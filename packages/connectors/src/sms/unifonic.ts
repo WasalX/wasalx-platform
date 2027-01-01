@@ -2,6 +2,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { measureSms, normalizeSmsE164 } from "../../../core/src/sms.js";
 import type { CanonicalReceipt } from "../../../core/src/messaging-contract.js";
+import { mapOutbound } from "../custom-http/mapping.js";
 import { customHttpPresets } from "../custom-http/presets.js";
 import { secretReference } from "../custom-http/schema.js";
 import type { OutboundResult } from "../custom-http/ssrf.js";
@@ -12,9 +13,14 @@ export const unifonicProvider = preset.identity.id;
 export const unifonicWebhookHeader = "x-unifonic-webhook-secret";
 
 // https://docs.unifonic.com/articles/products-documentation/sms-03-sending-api
-const endpoint = "https://el.cloud.unifonic.com/rest/SMS/messages";
+export const unifonicEndpoint =
+  "https://el.cloud.unifonic.com/rest/SMS/messages";
 // sms-05-pricing-latency caps each API submission at ten parts.
 const maxParts = 10;
+export { messageId as unifonicMessageId, senderId as unifonicSenderId };
+export const unifonicWebhookSecret = z
+  .string()
+  .regex(/^[A-Za-z0-9._~+/=-]{16,256}$/u);
 const messageId = z.string().regex(/^[1-9]\d{0,63}$/u);
 const senderId = z
   .string()
@@ -118,8 +124,7 @@ export function decodeUnifonicDlr(
   const secret = binding.webhookSecret;
   const actual = headers.get(unifonicWebhookHeader);
   if (
-    typeof secret !== "string" ||
-    !/^[A-Za-z0-9._~+/=-]{16,256}$/u.test(secret) ||
+    !unifonicWebhookSecret.safeParse(secret).success ||
     !actual ||
     actual.length > 256
   )
@@ -177,6 +182,34 @@ export function decodeUnifonicDlr(
   };
 }
 
+export function encodeUnifonicForm(
+  {
+    SenderID,
+    Recipient,
+    Body,
+  }: { SenderID: string; Recipient: string; Body: string },
+  appSid: string,
+) {
+  if (
+    typeof appSid !== "string" ||
+    !/^[!-~]{1,4096}$/u.test(appSid) ||
+    appSid.startsWith("secret://")
+  )
+    throw new ProviderError(
+      "Invalid Unifonic credential",
+      false,
+      "UNIFONIC_INVALID_CREDENTIAL",
+    );
+  return new URLSearchParams({
+    AppSid: appSid,
+    SenderID,
+    Recipient,
+    Body,
+    responseType: "JSON",
+    async: "false",
+  }).toString();
+}
+
 export type UnifonicSendBinding = Readonly<{
   senderId: string;
   appSidRef: string;
@@ -211,6 +244,18 @@ export function prepareUnifonicSms(
     );
 
   const destination = recipient.slice(1);
+  const mapped = mapOutbound(preset, { participantPhone: destination, text });
+  if (mapped.recipient !== destination || mapped.body !== text)
+    throw new ProviderError(
+      "Invalid Unifonic SMS mapping",
+      false,
+      "SMS_INVALID_MAPPING",
+    );
+  const fields = Object.freeze({
+    SenderID: sender,
+    Recipient: destination,
+    Body: text,
+  });
   return {
     // Authorize the exact E.164 address encoded in this single-recipient form.
     recipient,
@@ -218,33 +263,15 @@ export function prepareUnifonicSms(
       preset: "unifonicSms",
       appSidRef,
       retries: 0,
-      url: endpoint,
+      url: unifonicEndpoint,
       method: "POST",
       redirect: "error",
       headers: {
         Accept: "application/json",
         "Content-Type": "application/x-www-form-urlencoded",
       },
-      encodeBody(appSid: string) {
-        if (
-          typeof appSid !== "string" ||
-          !/^[!-~]{1,4096}$/u.test(appSid) ||
-          appSid.startsWith("secret://")
-        )
-          throw new ProviderError(
-            "Invalid Unifonic credential",
-            false,
-            "UNIFONIC_INVALID_CREDENTIAL",
-          );
-        return new URLSearchParams({
-          AppSid: appSid,
-          SenderID: sender,
-          Recipient: destination,
-          Body: text,
-          responseType: "JSON",
-          async: "false",
-        }).toString();
-      },
+      fields,
+      encodeBody: (appSid: string) => encodeUnifonicForm(fields, appSid),
     } as const,
     decode(result: OutboundResult): string {
       const { state, status, attempts, body } = result;

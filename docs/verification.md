@@ -10,6 +10,8 @@ pnpm run test:e2e
 
 The runner builds and starts the portal with synthetic fixtures and drives the five tenant roles in English and Arabic. It writes one Playwright JSON report per locale and role to `output/playwright/application/<locale>/results/<role>/report.json`. An English-only run uses `application-en` in place of `application`. Check the exit status and the results from that run.
 
+In CI, each tenant owner shard lists its weighted Playwright selection first. Two isolated fixture workers share that selection by case count, keeping each spec together and matching the exact project and test titles. The runner verifies their combined results against the original selection before publishing a passing shard report for the capture checks.
+
 These results are simulated-provider evidence. For a change, verify the affected journey and its outcome in the running app. For a fix, record the failing case before the change and the passing case after it, then rerun it on `main` after merge.
 
 For tenant workspace journeys, `waitForTenantView` waits for the access-verified, hydrated shell and the requested primary view to commit, then returns the active workspace locator. Scope primary-view controls to that locator so hidden streaming copies under `body` cannot match. For a locator defined before or shared across navigations, `tenantWorkspace` gives the same scope without waiting. Role queries skip the hidden copy; ID, CSS, label and text queries do not. Use role and accessible name where available. Sections that load independently expose their own loading and enabled states.
@@ -35,7 +37,11 @@ Audit, Meta usage, and Meta statement CSV downloads begin with one UTF-8 byte-or
 
 Two Storybook checks cover the new screens in English and Arabic with synthetic answers: [new conversation](../tests/new-conversation-browser.mjs) (an approved WhatsApp message, an email or phone case, and an unknown result) and [conversation settings](../tests/conversation-setup-browser.mjs) (tags and fields, saved replies and customer rating). They prove the screens only, not the help desk or the provider.
 
+The [X and TikTok setup stories](../app/design-system/XTikTokSetup.stories.tsx) exercise display-name staging, authorization and health in English and Arabic at 390 and 1440 px. The [browser checks](../tests/visual/x-tiktok-setup.ts) use synthetic callbacks only. The Channels parent owns each workspace and provider snapshot, changes its revision when authority or connection changes, and retains the stage receipt to reconcile pending or uncertain writes before offering setup again. Supply verified capabilities only from current runtime health. Neither the receipt nor a successful handoff proves messaging access.
+
 The [provider ping stories](../app/design-system/ProviderPing.stories.tsx) simulate an HTTPS server response, including a server error that still proves reachability. The [English and Arabic checks](../tests/visual/design-system.spec.ts) also cover delayed replies after a URL edit, blocked redirects and retry guidance. The [portal tests](../tests/provider-ping-portal.test.mjs) verify that only the origin reaches the authenticated control API. A successful check says nothing about credentials or delivery.
+
+The [provider review stories](../app/design-system/ProviderReview.stories.tsx) hold publication locally so the [English and Arabic checks](../tests/visual/provider-review.ts) can exercise keyboard submission, duplicate prevention, conflict and failure recovery. The review shows only the server origin, checks inbound signing independently of outbound authentication, and distinguishes publication from activation. The shell supplies the validated draft and current origin check and owns publication.
 
 Storybook exercises inbox replies and group messages through a generic synthetic operator in `synthetic inbox operators complete browser journeys` and `synthetic groups operators complete browser journeys`. The signed-in platform checks run in the platform operator CI job. [Storybook spec](../tests/visual/inbox-synthetic.spec.ts "synthetic ${surface} operators complete browser journeys") · [CI jobs](../DELIVERY.md#checks)
 
@@ -129,11 +135,19 @@ Storybook runs the operators' console with mocked answers in English and Arabic,
 
 The public pages journey (run once, in the `agent` job, English and Arabic, desktop and 390 px) opens help, service status, request access, terms and privacy from the footer in both themes, and checks field errors, a failed send and the confirmation in the request form. By default the fixture backend has no services to check, so `/status` must show every service as unchecked, and the legal pages must show the default text with its date and no gap. [Public pages](../tests/e2e/public-pages.spec.ts)
 
-The [support oversight checks](../tests/support-oversight-postgres.mjs) verify the global status allowlist, audit attribution, database role separation, requester-only cancellation and phone redaction. The [signed support journey](../tests/support/slice-three-support.fixture.mjs) opens another operator’s request in English and Arabic at desktop and phone widths. It refreshes after approval without fetching a workspace overview or offering cancellation, then exercises the requester’s own flow.
+The [support oversight checks](../tests/support-oversight-postgres.mjs) verify the global status allowlist, audit attribution, database role separation, requester-only cancellation and phone redaction. The [signed support journey](../tests/support/slice-three-support.fixture.mjs) opens another operator’s request in English and Arabic at desktop and phone widths. It matches the visible request reference and exact detail ID, then follows that row into the active queue after approval alongside other requests for the same workspace. It checks that no workspace overview is fetched or cancellation offered, then exercises the requester’s own flow. Each subtest closes its own remaining live requests even after an assertion failure.
+
+The [signed console journey](../tests/e2e/platform-operations.spec.ts) loads the settings registry in English and Arabic, submits a mismatched version, and verifies the refreshed value before saving again.
+The [proxy tests](../tests/platform-management-proxy.test.mjs) check that only operators with `settings:manage` can read or update the registry and status records. The operator snapshot includes tenant IDs and targeted notice text, so `platform:read` alone cannot open it.
+Registry writes carry `expectedVersion` in the JSON body. Status writes omit it on creation and send it as a positive integer in the query on edits. The [registry](../tests/platform-settings-postgres.mjs) and [status](../tests/platform-status-postgres.mjs) database scenarios check the returned fields and stale-write conflicts.
 
 PostgreSQL integration verifies platform operator retries for provisioning, support access, metering and Meta routing reviews. See the [operator UUID replay fixture](../tests/operator-uuid-replay-postgres.mjs) for canonical and legacy receipts.
 
+The [messaging setup scenario](../tests/messaging-provisioning-postgres.mjs) stages and reserves X connections under recent MFA and checks tenant, operator and version binding. The tenant catalog advertises OAuth 2.0 with no messaging grants. Reservation leaves the connection in `PROVISIONING` without a credential, revision or webhook. The [adapter checks](../tests/messaging-provisioning.test.mjs) verify that [X capabilities](x-adapter.md) reflect the approved account’s scopes and subscriptions. A setup snapshot cannot satisfy dispatch equality with that account’s runtime projection.
+
 PostgreSQL integration also checks the audit filters, people list and paging for one tenant beside another, and that the operators' log lists each operator change once, leaves out member activity and is refused to the application role. Storybook runs the operators' log in English and Arabic at 1440 and 390 px: filters, older activity, export and accessibility. [Audit log fixture](../tests/audit-log-postgres.mjs) · [Operator log](../tests/visual/design-system.spec.ts "the operators' audit log filters, pages and exports in ${locale} at ${width}px")
+
+The [client routing scenario](../tests/routing-policy-postgres.mjs) verifies plan, tenant and active member overrides through the routing capabilities API under the application role. It checks that supplied scopes, foreign users and mismatched sign-in identities cannot select a policy. Workspace-wide routing has no selected team or mailbox. System webhooks use only the stored route tenant. The product feature switch must allow external connectors before a routing policy can enable them.
 
 The [policy resolver scenario](../tests/policy-resolver-postgres.mjs) checks that direct reads expose only the current workspace’s policy heads and versions. The resolver merges active system and plan defaults for that workspace. The [foreign key check](../tests/support/tenant-foreign-keys.mjs) verifies that each tenant key matches its parent tenant or has the specific trigger guards required for global policies and notices.
 
@@ -142,6 +156,12 @@ The [policy resolver scenario](../tests/policy-resolver-postgres.mjs) checks tha
 The [worker PostgreSQL fixture](../tests/canonical-message-persistence-postgres.mjs) runs in the `sharedCore` direct-message transaction. It checks exact WAHA and Meta identifiers through replay, tenant isolation, the active revision and provider binding, the group capture start time, retention, legal holds and replay. Run `node --test tests/canonical-message-persistence.test.mjs` for the provider projections alone.
 
 Verified generic ingress calls [persistCanonicalMessage](../services/connector-worker/src/canonical-message-persistence.ts) with the tenant, connection and active revision from the trusted binding. Keep the call in the tenant transaction and start downstream work only when `inserted` is true. Mapped WhatsApp messages use the same persistence path after legacy admission. Group history requires capture at the provider timestamp.
+
+## Canonical Zammad handoff
+
+The [worker](../services/connector-worker/src/canonical-zammad-handoff.ts) accepts only the internal tenant, connection, revision, conversation and message UUIDs from trusted automation. Call `enqueueCanonicalZammadHandoff(client, work)` inside the tenant transaction for a new, unsuppressed inbound. A server-approved active revision must explicitly set `configuration.zammadHandoff` to `{ "groupId": "8" }` with the destination’s numeric group ID. Omit the setting to disable handoff. Only unthreaded, direct-only text with no public capability is supported. The add-on must have the generic ticket columns and the compatibility group ID must fit 255 characters.
+
+After commit, call `handoffCanonicalMessage({ pool, secrets }, work)` in conversation order. The worker rechecks the channel and typed sender identity and skips redacted or expired messages only if they were never attempted. A committed attempt without a receipt permits only recovery from matching native ticket and customer article evidence. If the write cannot be confirmed, reconcile it before advancing the conversation. The [tenant isolation scenario](../tests/canonical-zammad-handoff-postgres.mjs) uses the worker database role and a synthetic Zammad endpoint to exercise rollback, recovery, append and replay.
 
 ## PostgreSQL scale and query-plan checks
 
@@ -212,6 +232,14 @@ Both surfaces recheck eligibility before returning a link. Successful reads and 
 The [signed portal integration test](../tests/multitenant-e2e.test.mjs) uses a disposable provider stub, verifying that the original invite link returns `200` before reset, `410` after the real portal reset rotates it, and `200` for the replacement link. The [managed-group invite fixture](../tests/e2e/group-invite.fixture.ts) also registers a standalone `tenant_owner` tablet journey on owner shard 3/3 in English and Arabic to cover synchronized capability denial, concealed obtain, focus-selected manual copy, clipboard copy, reset cancellation and same-key reconciliation, recipient-page old-link `410` invalidation, and session clearing on untraced pages. [Meta Groups API reference](https://developers.facebook.com/documentation/business-messaging/whatsapp/groups/reference#get-and-reset-group-invite-link)
 
 ### Platform status and first-workspace activation
+
+In Platform → Settings, only operators with `settings:manage` can manage status.
+In English and Arabic at desktop and 390 px, check that a component update keeps
+its key, resolving an incident sends its version, and a conflict requires reloading.
+Enter maintenance times in UTC and choose the IANA display zone. Verify the audience
+before publishing and confirm it stays locked on edit. Cancelling must send no write.
+Reload to check end, auto-clear and acknowledgement settings. Global notices disappear
+from Home and `/status` at the earlier of the end time and auto-clear time.
 
 Open `/status` in English and Arabic and confirm component states, active incidents,
 maintenance windows, and global notices use the selected language. Check the same page

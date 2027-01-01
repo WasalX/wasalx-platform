@@ -2,9 +2,12 @@ import { verifyCanonicalMessagePersistence } from './canonical-message-persisten
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import pg from 'pg';
-import { tryLockDirectConversation, assertDirectNativeBarrier, resetDirectHumanPauseForCompletedBatch } from '../packages/core/dist/direct-keep-open.js';
+import { tryLockDirectConversation, assertDirectEffectsClear, assertDirectNativeBarrier, resetDirectHumanPauseForCompletedBatch } from '../packages/core/dist/direct-keep-open.js';
 import { prepareDirectCustomerClose, directCustomerCloseAdmission, recordDirectCloseReceipt } from '../packages/core/dist/direct-customer-close.js';
 import { reserveDirectNativeReply, admitDirectReplyIntent, completeDirectReplyIntent } from '../services/control-api/dist/direct-native-operations.js';
+import { ratingExpiry } from '../packages/core/dist/direct-rating.js';
+import { directHumanDeliveryAllowed } from '../packages/core/dist/direct-delivery-guards.js';
+import { ZammadInternalController } from '../services/control-api/dist/zammad-internal.controller.js';
 import { ZammadTicketStateController } from '../services/control-api/dist/zammad-ticket-state.controller.js';
 import { OutboxRepository } from '../services/connector-worker/dist/services/connector-worker/src/repository.js';
 import { InboundRepository } from '../services/connector-worker/dist/services/connector-worker/src/inbound-repository.js';
@@ -302,6 +305,135 @@ export async function verifyDirectKeepOpenConstraints(client, tenantId, fixture)
       return id;
     };
     const applicationRejects=(name,pattern,action)=>check(name,()=>trial(()=>assert.rejects(action,pattern)));
+    await check('rating: provider time, tenant and ticket scope, delayed native admission, immutable retry',()=>trial(async()=>{
+      const route=await runtimeConversation('rating','98560'),session='rating-'+randomUUID();
+      const target={tenantId,instanceId,connectionId:runtimeConnectionId,conversationId:route.id,
+        ticketId:route.ticketId,chatId:route.chatId};
+      await client.query(`INSERT INTO provider_sessions(tenant_id,connection_id,opaque_session_id,state,session_storage_reference,ownership_state,created_at)
+        VALUES($1,$2,$3,'WORKING',$4,'ACTIVE',now()-interval '2 days')`,[tenantId,runtimeConnectionId,session,'session://'+runtimeConnectionId]);
+      const {closed_at,provider_at}=(await client.query(`SELECT to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS closed_at,
+        date_trunc('second',now())-interval '1 hour' AS provider_at`)).rows[0];
+      const expires_at=new Date(provider_at.getTime()+86400000).toISOString();
+      const expiry=(overrides={})=>ratingExpiry(client,{...target,...overrides},closed_at);
+      const insertInbound=async({timestamp=provider_at,linkedAt=null,fromMe=false,fromApi=false,sourceSession=session,
+        status='PROCESSED',processing='COMPLETE',metadata={},receivedAt=null}={})=>{
+        const id=randomUUID();
+        await client.query(`INSERT INTO event_inbox(id,tenant_id,connection_id,provider,provider_event_id,event_type,payload,payload_sha256,status,received_at)
+          VALUES($1,$2,$3,'WAHA',$4,'message',$5,$6,$7,COALESCE($8,now()))`,[id,tenantId,runtimeConnectionId,prefix+id,{session:sourceSession},hash,status,receivedAt]);
+        await client.query(`INSERT INTO normalized_messages(tenant_id,connection_id,event_inbox_id,external_message_id,external_group_id,
+          external_participant_id,message_text,provider_metadata,provider_timestamp,processing_status,from_me,from_api)
+          VALUES($1,$2,$3,$4,$5,$5,'Synthetic inbound',$6,$7,$10,$8,$9)`,[tenantId,runtimeConnectionId,id,prefix+id,
+          route.chatId,{direct:true,input_type:'text',zammad_customer_id:77,...metadata},timestamp,fromMe,fromApi,processing]);
+        await client.query(`INSERT INTO message_links(tenant_id,connection_id,external_message_id,zammad_ticket_id,direction,created_at)
+          VALUES($1,$2,$3,$4,'INBOUND',COALESCE($5,now()))`,[tenantId,runtimeConnectionId,prefix+id,route.ticketId,linkedAt]);
+      };
+      assert.equal(await app(()=>expiry()),null);
+      for(const invalid of [{fromMe:true},{fromApi:true},{sourceSession:'retired'},{timestamp:new Date(provider_at.getTime()-86400000)},
+        {receivedAt:new Date(provider_at.getTime()-1)},{status:'QUARANTINED'},{processing:'PROCESSING'},{metadata:{mutations:[{kind:'REVOKED'}]}},
+        {metadata:{zammad_customer_id:78}},{metadata:{input_type:'reaction'}}]){
+        await trial(async()=>{await insertInbound(invalid);assert.equal(await app(()=>expiry()),null);});
+      }
+      await insertInbound();
+      for(const role of ['wasalx_app','wasalx_connector_worker']){
+        await scoped(tenantId,role,async()=>{
+          const sources=['message_links','normalized_messages','bot_conversations','zammad_instances','connections',
+            'provider_sessions','event_inbox','waha_outbound_connection_policies','messaging_connections',
+            'messaging_connection_revisions','zammad_ticket_state_events','privacy_job_targets','direct_native_reply_intents'];
+          assert.deepEqual((await client.query('SELECT name FROM unnest($1::text[]) AS name WHERE NOT row_security_active(name::regclass)',[sources])).rows,[]);
+          assert.equal(await expiry(),expires_at);
+        });
+        assert.equal(await scoped(foreignTenantId,role,()=>expiry()),null);
+      }
+      await trial(async()=>{
+        await insertInbound({timestamp:new Date(provider_at.getTime()+1000),status:'QUARANTINED'});
+        assert.equal(await worker(()=>expiry()),null,'ineligible latest inbound must not fall back to earlier proof');
+      });
+      for(const foreign of [{instanceId:foreignInstanceId},{connectionId:foreignConnectionId},{ticketId:'98561'},
+        {chatId:'other@c.us'},{conversationId:closeConversationId},{tenantId:foreignTenantId}]){
+        assert.equal(await app(()=>expiry(foreign)),null);
+      }
+      const policy=seconds=>client.query('UPDATE waha_outbound_connection_policies SET response_window_seconds=$1 WHERE connection_id=$2',
+        [seconds,runtimeConnectionId]);
+      await policy(172800);
+      assert.equal(await app(()=>expiry()),expires_at);
+      await policy(7200);
+      assert.equal(await app(()=>expiry()),new Date(provider_at.getTime()+7200000).toISOString());
+      await policy(86400);
+      const claims={tenantId,instanceId,userId:'77',groupIds:['2'],groupAdmin:false};
+      const api=new ZammadInternalController({rows:async(scope,sql,values)=>{assert.equal(scope,tenantId);return (await app(()=>client.query(sql,values))).rows;},
+        withTenant:async(scope,fn)=>{assert.equal(scope,tenantId);return app(()=>fn(client));}},{verify:async()=>claims},{wake:async()=>{}});
+      const rating={version:1,closed_at,expires_at};
+      const body={tenant_id:tenantId,ticket_id:route.ticketId,group_id:route.chatId,connection_id:runtimeConnectionId,
+        agent:{id:'77'},body:'Synthetic survey',article_id:'985601',idempotency_key:prefix+'-rating',native_reply_intent_id:randomUUID()};
+      assert.deepEqual((await api.replyPreview('fixture',{...body,has_attachments:false,rating:{version:1,closed_at}})).rating,{version:1,expires_at});
+      const intent={operation_id:body.native_reply_intent_id,chat_id:route.chatId,connection_id:runtimeConnectionId,
+        ticket_id:route.ticketId,native_group_id:'2',request_sha256:hash,rating};
+      await assert.rejects(api.nativeReplyIntent('fixture',{...intent,rating:{...rating,expires_at:closed_at.slice(0,23)+'Z'}}),/window/);
+      await api.nativeReplyIntent('fixture',intent);
+      await assert.rejects(api.outbound('fixture',body),/DIRECT_NATIVE_INTENT_DENIED/);
+      const submit=(changes={})=>api.outbound('fixture',{...body,rating,...changes});
+      const invalidate=changes=>submit({rating_invalidated:true,...changes});
+      await assert.rejects(invalidate({native_reply_intent_id:randomUUID()}),/reservation/);
+      await assert.rejects(invalidate({group_id:'another@c.us'}),/destination/);
+      await assert.rejects(invalidate({ticket_id:'98561'}),/reservation/);
+      await assert.rejects(invalidate({rating:{...rating,expires_at:closed_at.slice(0,23)+'Z'}}),/DIRECT_NATIVE_INTENT_DENIED/);
+      const rejectDuplicate=async()=>{
+        await assert.rejects(api.nativeReplyIntent('fixture',{...intent,operation_id:randomUUID()}),/already exists/);
+        await app(()=>assertDirectEffectsClear(client,{tenantId,conversationId:route.id}));
+        assert.equal((await client.query('SELECT id FROM delivery_outbox WHERE bot_conversation_id=$1',[route.id])).rowCount,1);
+      };
+      for(const invalidated of [true,false])await trial(async()=>{
+        if(!invalidated)await policy(300);
+        const expired=await (invalidated?invalidate():submit());
+        assert.equal(expired.state,'FAILED_TERMINAL');
+        assert.equal((await submit()).id,expired.id);
+        assert.equal((await invalidate()).id,expired.id);
+        await assert.rejects(invalidate({article_id:'985602'}),/Idempotency/);
+        if(!invalidated)await policy(86400);
+        await rejectDuplicate();
+        assert.deepEqual((await client.query('SELECT state,native_article_id,delivery_id FROM direct_native_reply_intents WHERE id=$1',
+          [intent.operation_id])).rows[0],{state:'ADMITTED',native_article_id:body.article_id,delivery_id:expired.id});
+        await api.nativeReplyIntent('fixture',{...intent,operation_id:randomUUID(),rating:undefined});
+        assert.deepEqual((await client.query('SELECT attempts,manual_retry_allowed FROM delivery_outbox WHERE id=$1',[expired.id])).rows[0],
+          {attempts:0,manual_retry_allowed:false});
+      });
+      const receipt=await submit();
+      assert.equal(receipt.state,'QUEUED');
+      assert.equal((await invalidate()).id,receipt.id,'an accepted article keeps its receipt if invalidation races with admission');
+      await trial(async()=>{
+        await client.query("UPDATE delivery_outbox SET state='SENT',external_message_id=$2 WHERE id=$1",[receipt.id,prefix+'-sent']);
+        await rejectDuplicate();
+      });
+      const allowed=()=>directHumanDeliveryAllowed(client,{tenantId,conversationId:route.id,deliveryId:receipt.id});
+      assert.equal(await worker(allowed),true);
+      await trial(async()=>{
+        const lease=randomUUID(),repository=Object.create(OutboxRepository.prototype);
+        repository.tenant=(scope,action)=>scoped(scope,'wasalx_connector_worker',()=>action(client));
+        const job={tenantId,id:receipt.id,botConversationId:route.id,directOrigin:'HUMAN',ratingExpiresAt:expires_at,
+          connectionId:runtimeConnectionId,groupId:route.chatId,ticketId:route.ticketId,articleId:body.article_id};
+        await client.query(`UPDATE delivery_outbox SET state='SENDING',attempts=1,lease_id=$2,
+          lease_expires_at=clock_timestamp()+interval '1 minute' WHERE id=$1`,[receipt.id,lease]);
+        assert.equal(await repository.ratingDispatchAllowed(job,lease),true);
+        assert.equal(await repository.ratingDispatchAllowed(job,randomUUID()),false);
+        await policy(300);
+        assert.equal(await repository.ratingDispatchAllowed(job,lease),false);
+      });
+      await trial(async()=>{
+        await client.query(`INSERT INTO zammad_ticket_state_events (tenant_id,zammad_instance_id,idempotency_key,request_sha256,
+          zammad_ticket_id,zammad_state_id,zammad_state_name,zammad_state_type_name,lifecycle_state,transitioned_at,request_id)
+          VALUES ($1,$2,$3,$4,$5,1,'open','open','OPEN',$6::timestamptz+interval '1 microsecond',$3)`,
+          [tenantId,instanceId,prefix+'-reopened',hash,route.ticketId,closed_at]);
+        assert.equal(await worker(allowed),false,'reopening the ticket invalidates the queued survey');
+      });
+      await rejects('rating: stripping a queued proof is forbidden','55000',()=>client.query(
+        'UPDATE delivery_outbox SET bot_content=NULL WHERE id=$1',[receipt.id]));
+      await policy(7200);
+      assert.equal(await app(allowed),false,'a changed window cannot renew the stored proof');
+      await policy(86400);
+      await insertInbound({timestamp:new Date(provider_at.getTime()-60000),linkedAt:new Date(Date.parse(closed_at)+1)});
+      assert.equal(await worker(allowed),false,'a delayed older inbound invalidates the close');
+      assert.equal((await submit()).id,receipt.id,'a replay returns the already accepted receipt');
+    }));
     await check('runtime: reserve, admission, durable completion and exact replay',()=>trial(async()=>{
       const route=await runtimeConversation('native-runtime','98551');
       await app(()=>client.query("UPDATE bot_conversations SET state='BOT' WHERE id=$1",[route.id]));

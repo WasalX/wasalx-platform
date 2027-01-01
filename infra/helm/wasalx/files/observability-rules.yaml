@@ -3,9 +3,9 @@ groups:
     interval: 30s
     rules:
       - record: wasalx:webhook_acceptance:ratio5m
-        expr:
-          sum(rate(wasalx_webhook_accepted_total[5m])) / clamp_min(sum(rate(wasalx_webhook_accepted_total[5m]))
-          + sum(rate(wasalx_webhook_rejected_total[5m])), 0.000001)
+        expr: (sum(rate(wasalx_webhook_accepted_total[5m])) or vector(0))
+          / ((sum(rate(wasalx_webhook_accepted_total[5m])) or vector(0))
+          + (sum(rate(wasalx_webhook_rejected_total[5m])) or vector(0)) > 0)
       - record: wasalx:ticket_operation_success:ratio5m
         expr:
           sum(rate(wasalx_ticket_operation_total{result="succeeded"}[5m])) / clamp_min(sum(rate(wasalx_ticket_operation_total[5m])),
@@ -28,21 +28,21 @@ groups:
     interval: 30s
     rules:
       - record: wasalx:webhook_acceptance:error_ratio5m
-        expr:
-          sum(rate(wasalx_webhook_rejected_total[5m])) / clamp_min(sum(rate(wasalx_webhook_accepted_total[5m]))
-          + sum(rate(wasalx_webhook_rejected_total[5m])), 0.000001)
+        expr: (sum(rate(wasalx_webhook_rejected_total[5m])) or vector(0))
+          / ((sum(rate(wasalx_webhook_accepted_total[5m])) or vector(0))
+          + (sum(rate(wasalx_webhook_rejected_total[5m])) or vector(0)) > 0)
       - record: wasalx:webhook_acceptance:error_ratio1h
-        expr:
-          sum(rate(wasalx_webhook_rejected_total[1h])) / clamp_min(sum(rate(wasalx_webhook_accepted_total[1h]))
-          + sum(rate(wasalx_webhook_rejected_total[1h])), 0.000001)
+        expr: (sum(rate(wasalx_webhook_rejected_total[1h])) or vector(0))
+          / ((sum(rate(wasalx_webhook_accepted_total[1h])) or vector(0))
+          + (sum(rate(wasalx_webhook_rejected_total[1h])) or vector(0)) > 0)
       - record: wasalx:webhook_acceptance:error_ratio30m
-        expr:
-          sum(rate(wasalx_webhook_rejected_total[30m])) / clamp_min(sum(rate(wasalx_webhook_accepted_total[30m]))
-          + sum(rate(wasalx_webhook_rejected_total[30m])), 0.000001)
+        expr: (sum(rate(wasalx_webhook_rejected_total[30m])) or vector(0))
+          / ((sum(rate(wasalx_webhook_accepted_total[30m])) or vector(0))
+          + (sum(rate(wasalx_webhook_rejected_total[30m])) or vector(0)) > 0)
       - record: wasalx:webhook_acceptance:error_ratio6h
-        expr:
-          sum(rate(wasalx_webhook_rejected_total[6h])) / clamp_min(sum(rate(wasalx_webhook_accepted_total[6h]))
-          + sum(rate(wasalx_webhook_rejected_total[6h])), 0.000001)
+        expr: (sum(rate(wasalx_webhook_rejected_total[6h])) or vector(0))
+          / ((sum(rate(wasalx_webhook_accepted_total[6h])) or vector(0))
+          + (sum(rate(wasalx_webhook_rejected_total[6h])) or vector(0)) > 0)
       - record: wasalx:ticket_operation:error_ratio5m
         expr:
           sum(rate(wasalx_ticket_operation_total{result!="succeeded"}[5m])) / clamp_min(sum(rate(wasalx_ticket_operation_total[5m])),
@@ -422,10 +422,28 @@ groups:
         annotations:
           summary: Prometheus rule evaluation is alive.
           runbook_url: https://github.com/WasalX/wasalx-platform/blob/main/docs/runbooks/alert-response.md#prometheus-dead-man-switch
+      # Match the same scrape before stripping job, instance and other labels.
+      - record: wasalx:tls:verified_expiry_seconds
+        expr: |
+          min by (wasalx_tls_scope, wasalx_tls_target) (
+            (probe_ssl_earliest_cert_expiry{job="wasalx-tls"} > time())
+            and (probe_success{job="wasalx-tls"} == 1)
+            and (up{job="wasalx-tls"} == 1)
+          )
+          and on (wasalx_tls_scope, wasalx_tls_target) (wasalx:tls:expected == 1)
+      - alert: WasalXCertificateProbeFailed
+        expr: |
+          (wasalx:tls:expected == 1)
+          unless on (wasalx_tls_scope, wasalx_tls_target) wasalx:tls:verified_expiry_seconds
+        labels:
+          severity: critical
+          owner: platform
+        annotations:
+          summary: A monitored HTTPS target has no successful TLS observation.
+          runbook_url: https://github.com/WasalX/wasalx-platform/blob/main/docs/runbooks/alert-response.md#certificate-probe-failed
+        for: 5m
       - alert: WasalXCertificateExpiringSoon
-        expr:
-          wasalx_certificate_expiry_timestamp_seconds > 0 and wasalx_certificate_expiry_timestamp_seconds
-          - time() < 30 * 24 * 60 * 60
+        expr: wasalx:tls:verified_expiry_seconds - time() < 30 * 24 * 60 * 60
         labels:
           severity: warning
           owner: platform
@@ -433,17 +451,80 @@ groups:
           summary: A monitored TLS certificate expires within 30 days.
           runbook_url: https://github.com/WasalX/wasalx-platform/blob/main/docs/runbooks/alert-response.md#certificate-expiring-soon
         for: 15m
-      - alert: WasalXBackupObservationFailed
-        expr: wasalx_runtime_storage_observation_failed > 0
+      # The Helm target exists independently of kube-state-metrics. Collapse
+      # replica labels before comparing timestamps for one release CronJob.
+      # @control-backup-target
+      - record: wasalx:control_backup:created_timestamp_seconds
+        expr: |
+          max by (namespace, cronjob) (kube_cronjob_created)
+          and on (namespace, cronjob) wasalx:control_backup:expected
+      - record: wasalx:control_backup:last_success_timestamp_seconds
+        expr: |
+          max by (namespace, cronjob) (kube_cronjob_status_last_successful_time)
+          >= wasalx:control_backup:created_timestamp_seconds
+      # With concurrencyPolicy Forbid, idle schedules persist after pruning. Retained
+      # terminal failures cover a cold Prometheus start during the next run.
+      # A failed pod can still be retried, so use the Job condition.
+      - record: wasalx:control_backup:last_finished_attempt_timestamp_seconds
+        expr: |
+          max by (namespace, cronjob) (
+            (
+              kube_cronjob_status_last_schedule_time{cronjob="wasalx-control-backup"}
+              and on (namespace, cronjob) (max by (namespace, cronjob) (kube_cronjob_status_active) == 0)
+            )
+            or (
+              label_replace(
+                kube_job_owner{owner_kind="CronJob",owner_name="wasalx-control-backup",owner_is_controller="true"},
+                "cronjob", "$1", "owner_name", "(.+)"
+              )
+              * on (namespace, job_name) group_left
+              max by (namespace, job_name) (
+                kube_job_created{job_name=~"wasalx-control-backup-.+"}
+                and on (namespace, job_name) (kube_job_failed{job_name=~"wasalx-control-backup-.+",condition="true"} == 1)
+              )
+            )
+          ) and wasalx:control_backup:created_timestamp_seconds
+      - alert: WasalXBackupObservationMissing
+        expr: |
+          wasalx:control_backup:expected
+          unless on (namespace, cronjob) (
+            wasalx:control_backup:created_timestamp_seconds
+            and on (namespace, cronjob) kube_cronjob_status_active
+          )
         labels:
           severity: critical
           owner: platform
         annotations:
-          summary: The latest backup or storage-protection observation failed.
+          summary: Control-plane backup CronJob observations are missing.
+          runbook_url: https://github.com/WasalX/wasalx-platform/blob/main/docs/runbooks/alert-response.md#backup-observation-missing
+        for: 5m
+      - alert: WasalXBackupObservationFailed
+        # Bridge a pruned Job through the next run (55m deadline plus up to
+        # 60m scheduling delay). Before first success, count attempts even in
+        # the creation second but ignore Jobs from a previous CronJob.
+        expr: |
+          (
+            max_over_time(wasalx:control_backup:last_finished_attempt_timestamp_seconds[2h])
+            >= wasalx:control_backup:created_timestamp_seconds
+          ) > (
+            wasalx:control_backup:last_success_timestamp_seconds
+            or (wasalx:control_backup:created_timestamp_seconds - 1)
+          )
+        labels:
+          severity: critical
+          owner: platform
+        annotations:
+          summary: A scheduled control-plane backup ended without verified completion.
           runbook_url: https://github.com/WasalX/wasalx-platform/blob/main/docs/runbooks/alert-response.md#backup-observation-failed
         for: 5m
       - alert: WasalXBackupStale
-        expr: time() - wasalx_backup_last_success_timestamp_seconds > 26 * 60 * 60
+        # LastSuccessfulTime is absent until the first success. Creation grants
+        # one recovery window without inventing a successful verification.
+        expr: |
+          time() - (
+            wasalx:control_backup:last_success_timestamp_seconds
+            or wasalx:control_backup:created_timestamp_seconds
+          ) > 26 * 60 * 60
         labels:
           severity: critical
           owner: platform

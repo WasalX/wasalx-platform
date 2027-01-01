@@ -21,6 +21,7 @@ import {
   tenantName,
   withSignedPlatformFixture,
 } from "./support/signed-platform-fixture.mjs";
+import { assertSignedOperatorDenial } from "./support/signed-operator-denial.mjs";
 import {
   assertSignedOperatorDeletionReview,
   withSignedPublicDeletionClock,
@@ -36,7 +37,7 @@ const standardCases = new Map([
   ["meta-cost-operator.spec.ts", 5],
   ["meta-transition-operator.spec.ts", 5],
   ["meta-deletion.fixture.ts", 1],
-  ["platform-operations.spec.ts", 12],
+  ["platform-operations.spec.ts", 14],
   ["platform-releases.spec.ts", 1],
   ["platform-worker-conflict.spec.ts", 1],
 ]);
@@ -326,7 +327,13 @@ if (
   failedCases = "";
   try {
     await withSignedPlatformFixture(
-      async ({ resources, portalOrigin, browserExecutable, signIn }) => {
+      async ({
+        resources,
+        controlOrigin,
+        portalOrigin,
+        browserExecutable,
+        signIn,
+      }) => {
         await resources.admin.query(
           `INSERT INTO waha_workers (worker_key, engine, base_url, secret_reference, capacity, version)
          VALUES ($1, 'GOWS', 'https://waha.example.test', 'secret://fixture/worker', 10, 7)`,
@@ -361,6 +368,17 @@ if (
           session,
           locale,
         });
+        phase = "signed operator denial and audit exports";
+        await assertSignedOperatorDenial({
+          resources,
+          controlOrigin,
+          portalOrigin,
+          page,
+          locale,
+        });
+        console.log(
+          "Signed first and returning denials matched the audit list and CSV and JSON downloads",
+        );
         await context.close();
         console.log(
           "Signed synthetic deletion review replay returned one persisted decision and audit event",

@@ -1,3 +1,4 @@
+import { SMS_PROVIDER_IDS } from "../../../core/src/sms.js";
 import {
   parseCustomProviderDefinition,
   type CustomProviderDefinition,
@@ -6,17 +7,25 @@ import {
 const preset = (value: unknown): CustomProviderDefinition =>
   parseCustomProviderDefinition(value);
 
+// These templates have outbound credentials only. Their mappings are also
+// used by native adapters after provider-specific webhook authentication.
+const unsignedSmsCapabilities = {
+  sendText: true,
+  receiveText: false,
+  receipts: false,
+  media: false,
+  groups: false,
+};
+
 export const customHttpPresets = {
   twilioSms: preset({
-    identity: { id: "twilio-sms", name: "Twilio SMS", version: "1.0.0" },
-    channelKind: "SMS",
-    capabilities: {
-      sendText: true,
-      receiveText: true,
-      receipts: true,
-      media: false,
-      groups: false,
+    identity: {
+      id: SMS_PROVIDER_IDS.twilio,
+      name: "Twilio SMS",
+      version: "1.0.0",
     },
+    channelKind: "SMS",
+    capabilities: unsignedSmsCapabilities,
     auth: {
       scheme: "BASIC",
       username: "secret://twilio/account-id",
@@ -55,15 +64,13 @@ export const customHttpPresets = {
     limits: { maxMappingDepth: 8, maxMappingCount: 64 },
   }),
   vonageSms: preset({
-    identity: { id: "vonage-sms", name: "Vonage SMS", version: "1.0.0" },
-    channelKind: "SMS",
-    capabilities: {
-      sendText: true,
-      receiveText: true,
-      receipts: true,
-      media: false,
-      groups: false,
+    identity: {
+      id: SMS_PROVIDER_IDS.vonage,
+      name: "Vonage SMS",
+      version: "1.0.0",
     },
+    channelKind: "SMS",
+    capabilities: unsignedSmsCapabilities,
     auth: {
       scheme: "API_KEY_HEADER",
       header: "X-API-Key",
@@ -101,15 +108,13 @@ export const customHttpPresets = {
     limits: { maxMappingDepth: 8, maxMappingCount: 64 },
   }),
   unifonicSms: preset({
-    identity: { id: "unifonic-sms", name: "Unifonic SMS", version: "1.0.0" },
-    channelKind: "SMS",
-    capabilities: {
-      sendText: true,
-      receiveText: true,
-      receipts: true,
-      media: false,
-      groups: false,
+    identity: {
+      id: SMS_PROVIDER_IDS.unifonic,
+      name: "Unifonic SMS",
+      version: "1.0.0",
     },
+    channelKind: "SMS",
+    capabilities: unsignedSmsCapabilities,
     auth: { scheme: "BEARER", token: "secret://unifonic/api-token" },
     outbound: {
       method: "POST",

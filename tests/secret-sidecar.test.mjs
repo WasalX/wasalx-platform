@@ -9,7 +9,8 @@ import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import test from 'node:test';
 import { secretHandler, kubernetesTransport } from '../tools/production-secret-sidecar.mjs';
-import { SecretResolutionError, SidecarSecretResolver } from '../services/connector-worker/dist/services/connector-worker/src/secrets.js';
+import { messagingSecretOwner } from '../services/connector-worker/dist/packages/core/src/secret-reference.js';
+import { bindMessagingSecretResolver, SecretResolutionError, SidecarSecretResolver } from '../services/connector-worker/dist/services/connector-worker/src/secrets.js';
 
 test('secret contract preserves durable values and separates reader/writer authority', async t => {
   const readToken = 'r'.repeat(40), writeToken = 'w'.repeat(40);
@@ -110,6 +111,15 @@ test('real HTTPS transport validates certificates, rotates tokens, bounds replie
   expectedToken = 'rotated-test-token';
   await writeFile(tokenFile, expectedToken);
   assert.equal((await api('GET', '/ok', undefined, AbortSignal.timeout(1000))).status, 200);
+  let checks = 0;
+  const guard = () => { checks++; };
+  assert.equal((await api('PUT', '/ok', { synthetic: true }, AbortSignal.timeout(1000), guard)).status, 200);
+  assert.equal(checks, 2);
+  const beforeExpiry = hits;
+  await assert.rejects(api('PUT', '/expired', { synthetic: true }, AbortSignal.timeout(1000), () => {
+    if (++checks === 4) throw new Error('expired while queued');
+  }), /expired while queued/);
+  assert.equal(hits, beforeExpiry);
   const before = hits;
   assert.equal((await api('GET', '/redirect', undefined, AbortSignal.timeout(1000))).status, 302);
   assert.equal(hits, before + 1);
@@ -148,6 +158,124 @@ function cachedResolver(t, { trusted = [], ...cache } = {}) {
   const resolver = new SidecarSecretResolver('http://secrets.internal', 'read-token', false, trusted, { ttlMs: 15_000, now: () => clock.now, ...cache });
   return { resolver, sidecar, calls, clock };
 }
+
+const tenantId = '10000000-0000-4000-8000-000000000001';
+const connectionId = '20000000-0000-4000-8000-000000000002';
+const revisionId = '30000000-0000-4000-8000-000000000003';
+const nextRevision = '40000000-0000-4000-8000-000000000004';
+const credential = '50000000-0000-4000-8000-000000000005';
+const replacement = '60000000-0000-4000-8000-000000000006';
+const connectionPath = `secret://${tenantId}/connections/${connectionId}`;
+const active = { tenantId, connectionId, revisionId, provider: 'telegram', secretReference: `${connectionPath}/telegram/${credential}` };
+const exact = expectedReference => ({ kind: 'exact', expectedReference });
+
+test('messaging callbacks pin only the trusted revision fields and reject provider-supplied scope before resolution', async () => {
+  const scope = { ...active, configuration: { tenantId: nextRevision }, kind: 'exact' };
+  const calls = [];
+  const resolve = bindMessagingSecretResolver({
+    async resolve(reference, owner) {
+      calls.push({ reference, owner });
+      return { accessToken: 'synthetic', hmacKey: 'webhook' };
+    },
+  }, scope);
+  const ref = active.secretReference;
+  const other = ref.replace(credential, replacement);
+  Object.assign(scope, { revisionId: nextRevision, secretReference: other });
+  for (const [reference, request] of [
+    [other, exact(other)], [other, exact(ref)], [ref, exact(other)], [ref, undefined],
+    [ref, messagingSecretOwner(active)], [ref, { ...exact(ref), revisionId: nextRevision }],
+    [ref, { ...exact(ref), tenantId: nextRevision }], [ref, { ...exact(ref), provider: 'slack' }],
+    [ref, { ...exact(ref), connectionId: nextRevision }], [ref, { ...exact(ref), kind: 'routing' }],
+  ]) await assert.rejects(resolve(reference, request), isTerminal);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(await resolve(ref, exact(ref)), { accessToken: 'synthetic', hmacKey: 'webhook' });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].reference, ref);
+  assert.ok(Object.isFrozen(calls[0].owner));
+  assert.deepEqual({ ...calls[0].owner }, { kind: 'messaging-connection', ...active });
+});
+
+test('messaging ownership rejects malformed, unreserved and legacy paths even when exact requests agree', async t => {
+  const { resolver, calls } = cachedResolver(t);
+  const invalid = [
+    ...['waha', 'meta', '', 'Slack', 'slack ', '2bots', 'a'.repeat(65), 'slack/../telegram', 'slack%2Fbot'].map(provider =>
+      ({ provider, secretReference: `${connectionPath}/${provider}/${credential}` })),
+    ...['', credential + '/', credential + '/other', credential + '?token', credential + '#other', '../' + credential,
+      credential.replace('-4000-', '-1000-'), credential.replace('-8000-', '-7000-')].map(version =>
+      ({ secretReference: `${connectionPath}/telegram/${version}` })),
+    { secretReference: `${connectionPath}/webhook` }, { secretReference: `${connectionPath}/meta` },
+    { secretReference: `${connectionPath}/meta/rotations/${'a'.repeat(64)}` },
+    { secretReference: 'secret://platform/waha/admin' },
+    { secretReference: `secret://tenants/${tenantId}/routing/telegram` },
+    { tenantId: 'other', secretReference: active.secretReference.replace(tenantId, 'other') },
+    { connectionId: 'other', secretReference: active.secretReference.replace(connectionId, 'other') },
+    { revisionId: '' }, { revisionId: [revisionId] }, { revisionId: undefined },
+  ];
+  for (const changed of invalid) {
+    const binding = { ...active, ...changed };
+    const ref = binding.secretReference;
+    await assert.rejects(bindMessagingSecretResolver(resolver, binding)(ref, exact(ref)), isTerminal);
+    await assert.rejects(resolver.resolve(ref, messagingSecretOwner(binding), { bypassCache: true }), isTerminal);
+  }
+  assert.deepEqual(calls, []);
+});
+
+test('messaging lookups isolate pending and cached credentials by tenant, connection, provider, revision and reservation', async t => {
+  const waha = 'secret://platform/waha/admin';
+  const { resolver, sidecar, calls } = cachedResolver(t, { trusted: [waha] });
+  const ref = active.secretReference;
+  const scopes = [
+    active,
+    { ...active, revisionId: nextRevision },
+    { ...active, tenantId: nextRevision, secretReference: ref.replace(tenantId, nextRevision) },
+    { ...active, connectionId: nextRevision, secretReference: ref.replace(connectionId, nextRevision) },
+    { ...active, provider: 'slack', secretReference: ref.replace('telegram', 'slack') },
+    { ...active, secretReference: ref.replace(credential, replacement) },
+  ];
+  const release = Promise.withResolvers();
+  sidecar.reply = async () => {
+    const accessToken = `synthetic-${calls.length}`;
+    await release.promise;
+    return Response.json({ accessToken });
+  };
+  const load = binding => bindMessagingSecretResolver(resolver, binding)(binding.secretReference, exact(binding.secretReference));
+  const expected = scopes.map((_, i) => ({ accessToken: `synthetic-${i + 1}` }));
+  const pending = scopes.map(load);
+  const shared = load(active);
+  const owner = messagingSecretOwner(active);
+  const unauthorized = [
+    exact(ref), { ...owner }, { ...owner, revisionId: nextRevision },
+    ...[{ tenantId: nextRevision }, { connectionId: nextRevision }, { provider: 'slack' },
+      { secretReference: ref.replace(credential, replacement) }].map(change => messagingSecretOwner({ ...active, ...change })),
+  ];
+  for (const candidate of unauthorized) await assert.rejects(resolver.resolve(ref, candidate), isTerminal);
+  release.resolve();
+  assert.deepEqual(await Promise.all(pending), expected);
+  assert.deepEqual(await shared, expected[0]);
+  for (const candidate of unauthorized) await assert.rejects(resolver.resolve(ref, candidate), isTerminal);
+  assert.deepEqual(await Promise.all(scopes.map(load)), expected);
+  assert.deepEqual(calls, scopes.map(scope => scope.secretReference));
+  resolver.invalidate(ref, owner);
+  assert.deepEqual(await load(scopes[1]), expected[1]);
+  assert.deepEqual(await load(active), { accessToken: 'synthetic-7' });
+  await resolver.resolve(waha, exact(waha));
+  assert.deepEqual(calls.slice(scopes.length), [ref, waha]);
+});
+
+test('an expired dispatch cannot receive a pending or cached credential', async t => {
+  const { resolver, sidecar, calls } = cachedResolver(t);
+  const controller = new AbortController();
+  const resolve = bindMessagingSecretResolver(resolver, { ...active, signal: controller.signal });
+  const ref = active.secretReference;
+  const release = Promise.withResolvers();
+  sidecar.reply = () => release.promise;
+  const pending = resolve(ref, exact(ref));
+  controller.abort();
+  release.resolve(Response.json({ accessToken: 'synthetic' }));
+  await assert.rejects(pending, { name: 'AbortError' });
+  await assert.rejects(resolve(ref, exact(ref)), { name: 'AbortError' });
+  assert.deepEqual(calls, [ref]);
+});
 
 test('worker secret cache shares one sidecar request between concurrent and repeated lookups', async t => {
   const { resolver, calls } = cachedResolver(t);

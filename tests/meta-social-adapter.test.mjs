@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import test from "node:test";
 import * as api from "../services/connector-worker/dist/packages/connectors/src/index.js";
+import { mockPoolDispatcher } from "./helpers/x-mock-dispatcher.mjs";
 
 const { equal, deepEqual, rejects, throws, notEqual, ok } = assert;
 const now = 1780000000000,
@@ -269,6 +270,44 @@ test("simulated Messenger buttons, quick replies and saved dispatch replay", asy
   equal((await replay.send()).externalId, "sent");
   await replay.send();
   equal(replay.calls.length, 1);
+});
+
+for (const status of [200, 421]) {
+  for (const [provider, site] of [
+    ["instagram", "instagram"],
+    ["messenger", "facebook"],
+  ]) {
+    test(`native fetch dispatches ${provider} messages once on HTTP ${status}`, async (t) => {
+      const { calls, reply } = mockPoolDispatcher(
+        t,
+        "meta-social",
+        `https://graph.${site}.com`,
+      );
+      const path = `/${config.graphVersion}/${accountId}/messages`;
+      reply(path, status, { message_id: "sent", recipient_id: peer });
+      const sent = fixture(provider, dm, { fetchImpl: fetch }).send();
+      if (status === 421)
+        await rejects(sent, {
+          code: "META_UNKNOWN_OUTCOME",
+          retryable: false,
+          outcomeKnown: false,
+        });
+      else equal((await sent).externalId, "sent");
+      deepEqual(calls, [["POST", path]]);
+    });
+  }
+}
+
+test("a surfaced 421 leaves delivery uncertain while a 400 is definitive", async () => {
+  for (const status of [400, 421]) {
+    const fetchImpl = async () => new Response("private-token", { status });
+    await rejects(fixture("instagram", dm, { fetchImpl }).send(), {
+      code: status === 421 ? "META_UNKNOWN_OUTCOME" : "META_GRAPH",
+      retryable: false,
+      outcomeKnown: status === 400,
+      message: "Meta social request failed",
+    });
+  }
 });
 
 test("redact transport, response and credential failures", async () => {

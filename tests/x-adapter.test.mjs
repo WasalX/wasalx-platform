@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import test from "node:test";
+import {
+  messagingProviderDescriptor,
+  xApprovedCapabilities,
+  xSubscription,
+} from "../packages/core/dist/messaging-providers.js";
 import { MessagingAdapterRegistry } from "../services/connector-worker/dist/packages/connectors/src/messaging-adapter-registry.js";
 import {
   createXAdapter,
@@ -82,6 +87,91 @@ test("runtime exports preserve access checks and project only granted capabiliti
   assert.throws(() => validateXConfig(unsigned), denied);
   const noScopes = { ...input, access: { ...access, scopes: [] } };
   assert.throws(() => xChannelCapabilities(noScopes), denied);
+});
+
+const dmEvent = "dm.received";
+const mentionEvent = "post.mention.create";
+const replyEvent = "post.reply.create";
+const evidence = {
+  meteredApproved: true,
+  subscriptionVerified: true,
+  subscription: { model: "XAA", events: [replyEvent, dmEvent] },
+  scopes,
+};
+
+test("approved snapshots match the registered adapter and delegate without granting setup access", () => {
+  const { capabilities: setup } = messagingProviderDescriptor({
+    provider: "x",
+  });
+  const posts = { publicComments: true, publicCommentReplies: true };
+  const full = { direct: true, media: true, ...posts };
+  for (const [granted, events, flags] of [
+    [baseScopes, undefined, { publicComments: true }],
+    [scopes, undefined, full],
+    [[...baseScopes, "dm.read"], [dmEvent], { direct: true }],
+    [scopes, [dmEvent], { direct: true, media: true }],
+    [scopes, [mentionEvent], { media: true, ...posts }],
+    [baseScopes, [replyEvent], { publicComments: true }],
+    [scopes, evidence.subscription.events, full],
+  ]) {
+    const subscription = events ? { model: "XAA", events } : { model: "AAA" };
+    const snapshot = xApprovedCapabilities({
+      ...evidence,
+      scopes: granted,
+      subscription,
+    });
+    const registered = adapter({
+      ...approved,
+      scopes: granted,
+      subscribedEventTypes: events,
+    });
+    assert.deepEqual(snapshot, { ...setup, text: true, ...flags });
+    assert.deepEqual(snapshot, registered.capabilities);
+    assert.deepEqual(snapshot, registered.canonicalDelegate.capabilities);
+    assert.ok(Object.isFrozen(snapshot) && Object.isFrozen(snapshot.authModes));
+  }
+  assert.equal(Object.values(setup).includes(true), false);
+  assert.deepEqual(xSubscription.parse(evidence.subscription).events, [
+    dmEvent,
+    replyEvent,
+  ]);
+  assert.deepEqual(evidence.subscription.events, [replyEvent, dmEvent]);
+});
+
+test("approved revisions require explicit, scoped subscriptions and current approvals", () => {
+  for (const subscription of [
+    undefined,
+    {},
+    { model: "unknown" },
+    { model: "AAA", events: [dmEvent] },
+    { model: "XAA" },
+    ...[
+      [],
+      [dmEvent, dmEvent],
+      [mentionEvent, "post.create"],
+      ["chat.received"],
+    ].map((events) => ({ model: "XAA", events })),
+  ]) {
+    assert.throws(() => xApprovedCapabilities({ ...evidence, subscription }), {
+      name: "ZodError",
+    });
+  }
+  for (const change of [
+    { meteredApproved: false },
+    { subscriptionVerified: false },
+    { mode: "simulation" },
+    { accountId: "11" },
+    { approvalId: "other" },
+    { scopes: baseScopes },
+    { scopes: ["users.read", "dm.read"] },
+    { scopes: [...scopes, "media"] },
+    { scopes: [...scopes, "media.write"] },
+    { scopes: [...baseScopes, "dm.write"] },
+  ]) {
+    assert.throws(() => xApprovedCapabilities({ ...evidence, ...change }), {
+      name: "ZodError",
+    });
+  }
 });
 
 test("CRC requires a signed, unambiguous query and strictly formatted token", () => {
@@ -242,7 +332,8 @@ test("unverified grants and mismatched destinations cannot invoke transport", as
     target,
     scopes: scopes.filter((s) => s !== scope),
   });
-  const readOnly = adapter(without("dm.read"), send);
+  assert.throws(() => adapter(without("dm.read"), send), denied);
+  const readOnly = adapter({ ...approved, scopes: baseScopes }, send);
   assert.equal(readOnly.capabilities.direct, false);
   const events = webhook({ direct_message_events: [dm] });
   assert.equal(await readOnly.verifyWebhook(...events), false);
