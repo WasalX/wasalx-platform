@@ -6396,7 +6396,7 @@ if (shouldRun("platformOperatorAudit")) {
   console.log(JSON.stringify({ platformOperatorAudit: result }));
 }
 if (shouldRun("auditChains")) {
-  const result = await runRegisteredScenario("auditChains", () => verifyAuditChains(adminUrl, appUrl));
+  const result = await runRegisteredScenario("auditChains", () => verifyAuditChains(adminUrl, appUrl, connectorWorkerConfig));
   console.log(JSON.stringify({ auditChains: result }));
 }
 if (!workerMode) {
