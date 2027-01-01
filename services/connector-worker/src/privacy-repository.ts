@@ -5,6 +5,10 @@ import { discoverCoexistencePrivacy, finalizeCoexistencePrivacy, exportCoexisten
 import { discoverMetaRoutingPrivacy,finalizeMetaRoutingPrivacy,exportMetaRoutingPrivacy } from "./meta-routing-privacy.js";
 import {
   type MessagingTarget,
+  ACTIVE_MESSAGING_POLICY,
+  HELD_MESSAGE_PROJECTION,
+  assertMappedRetentionAllowed,
+  assertMappedRetentionComplete,
   discoverOmnichannelMessagingPrivacy,
   exportOmnichannelMessagingPrivacy,
   finalizeOmnichannelMessagingPrivacy,
@@ -194,6 +198,62 @@ const NON_TARGET_MESSAGE_REFERENCE_SQL = `EXISTS (
      )
 )`;
 
+// A message shared with a retained ticket cannot leave via a different
+// retention clock (captured history, canonical expiry or conversation expiry).
+export const RETAINED_TICKET_MESSAGES = `SELECT message.id FROM normalized_messages message
+  WHERE message.tenant_id=$1 AND ${NON_TARGET_MESSAGE_REFERENCE_SQL}`;
+
+// Discovery and resumed manifests must protect the same rows. Receipts
+// follow their message, while even unused addresses belong to the chat.
+export const RETAINED_TICKET_TARGETS = `WITH retained AS NOT MATERIALIZED (${RETAINED_TICKET_MESSAGES}),
+  mapped AS NOT MATERIALIZED (
+    SELECT m.id,m.conversation_id FROM messaging_messages m
+    WHERE m.tenant_id=$1 AND m.legacy_normalized_message_id IN (SELECT id FROM retained)
+  )
+  SELECT 'NORMALIZED_MESSAGE' AS kind,id FROM retained
+  UNION ALL SELECT 'MESSAGING_MESSAGE',id FROM mapped
+  UNION ALL SELECT 'MESSAGING_CONVERSATION',conversation_id FROM mapped
+  UNION ALL SELECT 'MESSAGING_RECEIPT',r.id FROM messaging_receipts r
+    WHERE r.tenant_id=$1 AND r.message_id IN (SELECT id FROM mapped)
+  UNION ALL SELECT 'MESSAGING_PARTICIPANT_ADDRESS',a.id FROM messaging_participant_addresses a
+    WHERE a.tenant_id=$1 AND a.conversation_id IN (SELECT conversation_id FROM mapped)`;
+
+// A returning customer can start another conversation on a resolved ticket.
+// Aggregate *before* filtering so every owner of the ticket must qualify.
+function eligibleRetentionTickets(single: boolean) {
+  return `WITH active_policy AS (
+    SELECT tenant_id,include_open_cases,resolved_case_days
+    FROM retention_policies WHERE tenant_id=$1 AND state='ACTIVE' FOR SHARE
+  )
+  SELECT candidate.zammad_ticket_id FROM (
+    SELECT correlation.zammad_ticket_id,
+      (correlation.state='RESOLVED' OR policy.include_open_cases)
+      AND correlation.updated_at <= $3::timestamptz-make_interval(days=>LEAST(policy.resolved_case_days,binding.retention_days))
+      AND NOT app.has_applicable_privacy_hold('ZAMMAD_TICKET',correlation.zammad_ticket_id) AS eligible
+    FROM case_correlations correlation
+    JOIN group_bindings binding ON binding.tenant_id=correlation.tenant_id AND binding.id=correlation.group_binding_id
+    JOIN active_policy policy ON policy.tenant_id=correlation.tenant_id
+    WHERE correlation.tenant_id=$1 AND correlation.zammad_ticket_id IS NOT NULL
+      ${single ? "AND correlation.zammad_ticket_id=$4" : ""}
+    UNION ALL
+    SELECT conversation.zammad_ticket_id,
+      (conversation.state='RESOLVED' OR policy.include_open_cases)
+      AND conversation.last_activity_at <= $3::timestamptz-make_interval(days=>policy.resolved_case_days)
+      AND NOT app.has_applicable_privacy_hold('ZAMMAD_TICKET',conversation.zammad_ticket_id)
+    FROM bot_conversations conversation
+    JOIN active_policy policy ON policy.tenant_id=conversation.tenant_id
+    WHERE conversation.tenant_id=$1 AND conversation.zammad_ticket_id IS NOT NULL
+      ${single ? "AND conversation.zammad_ticket_id=$4" : ""}
+  ) candidate GROUP BY candidate.zammad_ticket_id
+  HAVING bool_and(candidate.eligible IS TRUE) AND NOT EXISTS (
+    SELECT 1 FROM message_links link
+    JOIN normalized_messages message ON message.tenant_id=link.tenant_id
+      AND message.connection_id=link.connection_id AND message.external_message_id=link.external_message_id
+    WHERE link.tenant_id=$1 AND link.zammad_ticket_id=candidate.zammad_ticket_id
+      AND ${HELD_MESSAGE_PROJECTION}
+  )`;
+}
+
 const NON_TARGET_DELIVERY_REFERENCE_SQL = `(
   (delivery.zammad_ticket_id IS NOT NULL AND NOT EXISTS (
     SELECT 1 FROM privacy_job_targets targeted_ticket
@@ -332,6 +392,8 @@ export class PrivacyRepository {
       // existing maintenance scheduler discover a fresh, hold-filtered sweep.
       if ((job.jobType === "DELETE" || (job.jobType === "RETENTION_SWEEP" && job.stage !== "DISCOVER"))
         && await this.hasApplicableHold(client, job)) throw new PrivacyLegalHoldError();
+      if (job.jobType === "RETENTION_SWEEP" && job.stage !== "DISCOVER")
+        await this.assertRetentionCurrent(client, job);
       await this.expireAbandonedBotUploads(client,job);
       await this.assertPrivacyWorkDrained(client,job);
       if (job.stage !== "DISCOVER") {
@@ -478,6 +540,10 @@ export class PrivacyRepository {
   async beginTargetExternal(job: PrivacyJob, leaseId: string, target: PrivacyTarget) {
     return this.tenant(job.tenantId, async (client) => {
       await this.assertLease(client, job, leaseId);
+      if (job.jobType === "RETENTION_SWEEP" && target.type === "ZAMMAD_TICKET") {
+        await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [`privacy:${job.tenantId}`]);
+        await this.assertRetentionCurrent(client, job, target.targetId);
+      }
       const begun = await client.query<{ attempts: number }>(
         `UPDATE privacy_job_targets
             SET attempts=attempts+1,external_started_at=COALESCE(external_started_at,now()),updated_at=now()
@@ -785,6 +851,7 @@ export class PrivacyRepository {
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [`privacy:${job.tenantId}`]);
       if (job.jobType === "DELETE" && await this.hasApplicableHold(client, job)) throw new PrivacyLegalHoldError();
       await this.assertPrivacyWorkDrained(client,job);
+      if (job.jobType === "RETENTION_SWEEP") await this.assertRetentionCurrent(client, job);
       const pendingExternal = await client.query(
         `SELECT 1 FROM privacy_job_targets
           WHERE tenant_id=$1 AND job_id=$2
@@ -818,6 +885,8 @@ export class PrivacyRepository {
 
       const ticketCount = targetCounts.ZAMMAD_TICKET ?? 0;
       const normalizedCount = targetCounts.NORMALIZED_MESSAGE ?? 0;
+      const retainingMessages = job.jobType === "RETENTION_SWEEP" && normalizedCount > 0;
+      if (retainingMessages) await assertMappedRetentionAllowed(client, job);
       let deliveryBodies = 0;
       const unresolvedDelivery = await client.query(
           `SELECT 1 FROM delivery_outbox delivery
@@ -990,6 +1059,7 @@ export class PrivacyRepository {
       // Run after delivery_outbox redaction clears messaging_conversation_record_id.
       const omnichannelMessagingSummary =
         await finalizeOmnichannelMessagingPrivacy(client, job);
+      if (retainingMessages) await assertMappedRetentionComplete(client, job);
       // Account configuration is shared business data; only a tenant deletion retires it.
       // Historical IDs/policy versions remain attributable; no active authority survives.
       let metaManagedAuthority=0,metaFinancialEffects=0;
@@ -1318,39 +1388,36 @@ export class PrivacyRepository {
     await this.pool.end();
   }
 
+  // Recheck immutable manifests on resume, at the external ticket fence and
+  // before local cleanup removes message_links. Never broaden a stale job.
+  private async assertRetentionCurrent(client: PoolClient, job: PrivacyJob, ticketId?: string) {
+    const single = ticketId !== undefined;
+    const args = [job.tenantId, job.id, job.createdAt];
+    if (single) args.push(ticketId);
+    const stale = await client.query(
+      `WITH eligible AS (${eligibleRetentionTickets(single)})
+       SELECT 1 FROM privacy_job_targets t
+       WHERE t.tenant_id=$1 AND t.job_id=$2 AND t.target_type='ZAMMAD_TICKET'
+         ${single ? "AND t.target_id=$4" : ""}
+         AND NOT EXISTS (SELECT 1 FROM eligible WHERE eligible.zammad_ticket_id=t.target_id)
+       ${single ? "" : `UNION ALL
+       SELECT 1 FROM (${RETAINED_TICKET_TARGETS}) protected
+       JOIN privacy_job_targets t ON t.tenant_id=$1 AND t.job_id=$2
+         AND t.target_type=protected.kind AND t.target_id=protected.id::text`}
+       LIMIT 1`, args,
+    );
+    if (stale.rowCount) throw new PrivacyRepositoryError(
+      "PRIVACY_RETENTION_STALE", "Ticket eligibility changed. A new retention sweep is required.", false,
+    );
+  }
+
   private async insertTicketTargets(client: PoolClient, job: PrivacyJob) {
     if (job.jobType === "RETENTION_SWEEP") {
       await client.query(
         `INSERT INTO privacy_job_targets (tenant_id,job_id,target_type,target_id,target_sha256)
          SELECT $1::uuid,$2::uuid,'ZAMMAD_TICKET',candidate.zammad_ticket_id,
                 encode(digest(candidate.zammad_ticket_id,'sha256'),'hex')
-           FROM (
-             SELECT DISTINCT correlation.zammad_ticket_id
-               FROM case_correlations correlation
-               JOIN group_bindings binding
-                 ON binding.tenant_id=correlation.tenant_id AND binding.id=correlation.group_binding_id
-               JOIN retention_policies policy ON policy.tenant_id=correlation.tenant_id
-              WHERE correlation.tenant_id=$1 AND policy.state='ACTIVE'
-                AND (correlation.state='RESOLVED' OR policy.include_open_cases)
-                AND correlation.updated_at <= $3::timestamptz-make_interval(days=>LEAST(policy.resolved_case_days,binding.retention_days))
-                AND NOT app.has_applicable_privacy_hold('ZAMMAD_TICKET',correlation.zammad_ticket_id)
-           ) candidate
-         ON CONFLICT (tenant_id,job_id,target_type,target_sha256) DO NOTHING`,
-        [job.tenantId, job.id,job.createdAt],
-      );
-      await client.query(
-        `INSERT INTO privacy_job_targets (tenant_id,job_id,target_type,target_id,target_sha256)
-         SELECT $1::uuid,$2::uuid,'ZAMMAD_TICKET',candidate.zammad_ticket_id,
-                encode(digest(candidate.zammad_ticket_id,'sha256'),'hex')
-           FROM (
-             SELECT DISTINCT conversation.zammad_ticket_id
-               FROM bot_conversations conversation
-               JOIN retention_policies policy ON policy.tenant_id=conversation.tenant_id
-              WHERE conversation.tenant_id=$1 AND policy.state='ACTIVE'
-                AND (conversation.state='RESOLVED' OR policy.include_open_cases)
-                AND conversation.last_activity_at <= $3::timestamptz-make_interval(days=>policy.resolved_case_days)
-                AND NOT app.has_applicable_privacy_hold('ZAMMAD_TICKET',conversation.zammad_ticket_id)
-           ) candidate
+           FROM (${eligibleRetentionTickets(false)}) candidate
          ON CONFLICT (tenant_id,job_id,target_type,target_sha256) DO NOTHING`,
         [job.tenantId, job.id,job.createdAt],
       );
@@ -1539,7 +1606,7 @@ export class PrivacyRepository {
           AND message.external_message_id=link.external_message_id
         WHERE ticket.tenant_id=$1 AND ticket.job_id=$2 AND ticket.target_type='ZAMMAD_TICKET'
           AND NOT ${APPLICABLE_MESSAGE_HOLD_SQL}
-          AND NOT ${NON_TARGET_MESSAGE_REFERENCE_SQL}
+          AND NOT EXISTS (SELECT 1 FROM (${RETAINED_TICKET_MESSAGES}) retained WHERE retained.id=message.id)
           AND NOT EXISTS (
             SELECT 1 FROM whatsapp_groups group_record
             LEFT JOIN group_bindings binding
@@ -1590,6 +1657,9 @@ export class PrivacyRepository {
            ON workspace.tenant_id=group_record.tenant_id
           AND workspace.whatsapp_group_id=group_record.id
         WHERE message.tenant_id=$1 AND message.history_captured_at IS NOT NULL
+          AND EXISTS (${ACTIVE_MESSAGING_POLICY})
+          AND NOT EXISTS (SELECT 1 FROM (${RETAINED_TICKET_MESSAGES}) retained WHERE retained.id=message.id)
+          AND NOT ${HELD_MESSAGE_PROJECTION}
           AND message.provider_timestamp<=$3::timestamptz-make_interval(days=>workspace.retention_days)
           AND NOT ${APPLICABLE_MESSAGE_HOLD_SQL}
           AND NOT app.has_applicable_privacy_hold('PARTICIPANT',message.external_participant_id)

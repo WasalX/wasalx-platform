@@ -3,6 +3,8 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import {
   OMNICHANNEL_MESSAGING_TARGET_TYPES as TARGET_TYPES,
+  assertMappedRetentionAllowed,
+  assertMappedRetentionComplete,
   discoverOmnichannelMessagingPrivacy as discover,
   emptyOmnichannelMessagingExport as emptyExport,
   exportOmnichannelMessagingPrivacy as exportOmni,
@@ -117,7 +119,10 @@ test("discovery enforces param parity, TENANT DELETE, holds, and ACTIVE policy",
   const inserts = active.sqls().slice(1);
   assert.equal(inserts.length, 4);
   for (const kind of TARGET_TYPES.slice(5)) {
-    const q = inserts.find((s) => s.includes(`'${kind}'`));
+    const q = inserts.find((s) => s.includes(`'${kind}',row_id::text`));
+    assert.ok(
+      q.includes(`protected.kind='${kind}' AND protected.id=src.row_id`),
+    );
     assert.match(q, activePolicy);
     assert.match(q, /NOT app\.messaging_privacy_hold_active/u);
   }
@@ -233,6 +238,8 @@ test("finalize runs ordered deletes, safe UUID hold cast, redaction, audit, and 
   const sw = mkClient((sql) => {
     if (sql.startsWith("UPDATE messaging_messages"))
       return { rows: [], rowCount: 2 };
+    if (sql.startsWith("SELECT 1 FROM messaging_conversations"))
+      return { rows: [], rowCount: 0 };
     const ok = sql.includes("FROM privacy_job_targets");
     return { rows: ok ? [{ ok: 1 }] : [], rowCount: ok ? 1 : 0 };
   });
@@ -250,4 +257,33 @@ test("finalize runs ordered deletes, safe UUID hold cast, redaction, audit, and 
   for (const tbl of TABLES)
     assert.match(mig, new RegExp(`public\\.${tbl}\\b`, "u"));
   assert.match(mig, /TO wasalx_connector_worker/u);
+});
+
+test("mapped retention rejects a pause, a hold, or live content left by an incomplete manifest", async () => {
+  const job = mkJob("RETENTION_SWEEP", "TENANT", "LOCAL");
+  const paused = mkClient();
+  await assert.rejects(assertMappedRetentionAllowed(paused.client, job), {
+    code: "PRIVACY_RETENTION_PAUSED",
+    retryable: true,
+  });
+  const held = mkClient(() => ({ rowCount: 1 }));
+  await assert.rejects(
+    assertMappedRetentionAllowed(held.client, job),
+    PrivacyLegalHoldError,
+  );
+  const incomplete = mkClient(() => ({ rowCount: 1 }));
+  await assert.rejects(assertMappedRetentionComplete(incomplete.client, job), {
+    code: "PRIVACY_MESSAGE_RETAINED",
+    retryable: false,
+  });
+  const healthy = mkClient((sql) => ({
+    rowCount: sql.includes("FROM retention_policies") ? 1 : 0,
+  }));
+  await assertMappedRetentionAllowed(healthy.client, job);
+  await assertMappedRetentionComplete(healthy.client, job);
+  for (const query of healthy.calls.slice(1)) {
+    assert.deepEqual(query.values, [tid, job.id]);
+    assert.match(query.sql, /target_type='NORMALIZED_MESSAGE'/u);
+    assert.match(query.sql, /target_id=m.legacy_normalized_message_id::text/u);
+  }
 });
