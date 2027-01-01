@@ -65,7 +65,9 @@ export class StatusController {
 @UseGuards(PlatformOperatorGuard)
 export class PlatformStatusController {
   constructor(private readonly operations: PlatformOperationsService) {}
+  // This snapshot includes notices targeted to individual tenants.
   @Get()
+  @RequiresPlatform("settings:manage")
   snapshot() {
     return this.operations.statusSnapshot();
   }

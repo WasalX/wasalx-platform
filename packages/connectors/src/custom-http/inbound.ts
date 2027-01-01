@@ -1,6 +1,11 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { getJsonPointer } from "./mapping.js";
-import type { CustomProviderDefinition } from "./schema.js";
+import {
+  customProviderDefinitionSchema,
+  secretReference,
+  type CustomProviderDefinition,
+} from "./schema.js";
 
 export type SecretResolver = (reference: string) => Promise<string> | string;
 export type QuarantineReason =
@@ -15,96 +20,33 @@ export type InboundVerification =
   | { accepted: true; dedupeKey: string }
   | { accepted: false; reason: QuarantineReason; dedupeKey?: undefined };
 
+type WebhookHeaders = Headers | Record<string, string | undefined>;
+const rules = customProviderDefinitionSchema.shape.inbound.shape;
+const replayWindow = rules.replayWindowSeconds.removeDefault();
+const bodyLimit = rules.maxBodyBytes.removeDefault();
+
 function headerValue(
-  headers: Headers | Record<string, string | undefined>,
+  headers: WebhookHeaders,
   name: string,
 ): string | undefined {
   if (headers instanceof Headers) return headers.get(name) ?? undefined;
   const wanted = name.toLowerCase();
-  const entry = Object.entries(headers).find(
+  const entries = Object.entries(headers).filter(
     ([key]) => key.toLowerCase() === wanted,
   );
-  return entry?.[1];
+  const value = entries.length === 1 ? entries[0][1] : undefined;
+  return typeof value === "string" ? value : undefined;
 }
-function decodeSignature(value: string): Buffer | undefined {
-  const normalized = value.trim().replace(/^(?:sha256|sha512)=/i, "");
+
+function decodeSignature(value: string, algorithm: string): Buffer | undefined {
+  const text = value.trim();
+  const prefix = /^(sha256|sha512)=/i.exec(text);
+  if (prefix && prefix[1].toUpperCase() !== algorithm) return undefined;
+  const normalized = prefix ? text.slice(prefix[0].length) : text;
   if (/^[0-9a-f]+$/i.test(normalized) && normalized.length % 2 === 0)
     return Buffer.from(normalized, "hex");
-  try {
-    const result = Buffer.from(normalized, "base64");
-    return result.length ? result : undefined;
-  } catch {
-    return undefined;
-  }
-}
-function safeEqual(actual: Buffer, expected: Buffer): boolean {
-  return actual.length === expected.length && timingSafeEqual(actual, expected);
-}
-
-export async function verifyInboundWebhook(
-  definition: CustomProviderDefinition,
-  rawBody: Uint8Array | string,
-  headers: Headers | Record<string, string | undefined>,
-  secretResolver: SecretResolver,
-  now = Date.now(),
-  payload?: unknown,
-): Promise<InboundVerification> {
-  const bytes = Buffer.from(rawBody);
-  const failure = await verificationFailure(
-    definition,
-    bytes,
-    headers,
-    secretResolver,
-    now,
-  );
-  return failure ?? dedupe(definition, bytes, payload);
-}
-
-/** Authenticate a snapshot before decoding. Never trust a separately parsed body. */
-export async function verifyInboundJsonWebhook(
-  definition: CustomProviderDefinition,
-  webhookSecretRef: string,
-  rawBody: unknown,
-  headers: Headers,
-  secretResolver: SecretResolver,
-  now: number,
-): Promise<InboundVerification & { payload?: unknown }> {
-  const { signatureHeader, timestampHeader, hmacAlgorithm } =
-    definition.inbound;
-  if (!signatureHeader || !hmacAlgorithm || !webhookSecretRef)
-    return { accepted: false, reason: "MISSING_SIGNATURE" };
-  if (
-    !timestampHeader ||
-    signatureHeader.toLowerCase() === timestampHeader.toLowerCase() ||
-    !Number.isFinite(now)
-  )
-    return { accepted: false, reason: "INVALID_TIMESTAMP" };
-  if (typeof rawBody !== "string" && !(rawBody instanceof Uint8Array))
-    return { accepted: false, reason: "INVALID_BODY" };
-  if (Buffer.byteLength(rawBody) > definition.inbound.maxBodyBytes)
-    return { accepted: false, reason: "BODY_TOO_LARGE" };
-  const bytes = Buffer.from(rawBody);
-  const failure = await verificationFailure(
-    definition,
-    bytes,
-    headers,
-    secretResolver,
-    now,
-    { scheme: "HMAC", algorithm: hmacAlgorithm, secret: webhookSecretRef },
-  );
-  if (failure) return failure;
-  let payload: unknown;
-  try {
-    payload = JSON.parse(
-      new TextDecoder("utf-8", { fatal: true }).decode(bytes),
-    );
-  } catch {
-    return { accepted: false, reason: "INVALID_BODY" };
-  }
-  if (!payload || typeof payload !== "object" || Array.isArray(payload))
-    return { accepted: false, reason: "INVALID_BODY" };
-  const result = dedupe(definition, bytes, payload);
-  return result.accepted ? { ...result, payload } : result;
+  if (/^[A-Za-z0-9+/_-]+={0,2}$/.test(normalized))
+    return Buffer.from(normalized, "base64");
 }
 
 export function customHttpSignature(
@@ -118,84 +60,163 @@ export function customHttpSignature(
   return hmac.update(body).digest();
 }
 
-async function verificationFailure(
+/** Legacy HMAC definitions. A caller's parsed payload is only a consistency check. */
+export async function verifyInboundWebhook(
   definition: CustomProviderDefinition,
-  bytes: Buffer,
-  headers: Headers | Record<string, string | undefined>,
+  rawBody: Uint8Array | string,
+  headers: WebhookHeaders,
   secretResolver: SecretResolver,
-  now: number,
-  auth: CustomProviderDefinition["auth"] = definition.auth,
-): Promise<Extract<InboundVerification, { accepted: false }> | undefined> {
-  if (bytes.byteLength > definition.inbound.maxBodyBytes)
-    return { accepted: false, reason: "BODY_TOO_LARGE" };
-  const hmac = auth.scheme === "HMAC" ? auth : undefined;
-  if (definition.inbound.signatureHeader || hmac) {
-    const signatureHeader =
-      definition.inbound.signatureHeader ?? hmac?.signatureHeader;
-    const timestampHeader =
-      definition.inbound.timestampHeader ?? hmac?.timestampHeader;
-    if (!signatureHeader || !hmac?.secret || !hmac.algorithm)
-      return { accepted: false, reason: "MISSING_SIGNATURE" };
-    const signature = headerValue(headers, signatureHeader);
-    if (!signature) return { accepted: false, reason: "MISSING_SIGNATURE" };
-    const timestampText = timestampHeader
-      ? headerValue(headers, timestampHeader)
-      : undefined;
-    if (timestampHeader && timestampText === undefined)
-      return { accepted: false, reason: "INVALID_TIMESTAMP" };
-    const timestamp =
-      timestampText === undefined
-        ? now
-        : Number(timestampText) *
-          (String(timestampText).length > 11 ? 1 : 1000);
-    if (!Number.isFinite(timestamp))
-      return { accepted: false, reason: "INVALID_TIMESTAMP" };
-    if (
-      Math.abs(now - timestamp) >
-      definition.inbound.replayWindowSeconds * 1000
-    )
-      return { accepted: false, reason: "REPLAYED" };
-    const secret = await secretResolver(hmac.secret);
-    const supplied = decodeSignature(signature);
-    const validSignature =
-      supplied !== undefined &&
-      safeEqual(
-        supplied,
-        customHttpSignature(hmac.algorithm, secret, bytes, timestampText),
-      );
-    if (!validSignature)
-      return { accepted: false, reason: "INVALID_SIGNATURE" };
-  }
-  return undefined;
+  now = Date.now(),
+  payload?: unknown,
+): Promise<InboundVerification> {
+  const result = await verifySignedWebhook(
+    definition,
+    rawBody,
+    headers,
+    secretResolver,
+    now,
+    { payload },
+  );
+  return result.accepted
+    ? { accepted: true, dedupeKey: result.dedupeKey }
+    : result;
 }
 
-function dedupe(
+/** Independent inbound signing credentials. Only the authenticated JSON reaches mapping. */
+export function verifyInboundJsonWebhook(
   definition: CustomProviderDefinition,
+  webhookSecretRef: string,
+  rawBody: unknown,
+  headers: WebhookHeaders,
+  secretResolver: SecretResolver,
+  now: number,
+) {
+  return verifySignedWebhook(
+    definition,
+    rawBody,
+    headers,
+    secretResolver,
+    now,
+    { webhookSecretRef },
+  );
+}
+
+type SigningBinding = { webhookSecretRef: string } | { payload: unknown };
+type VerifiedWebhook = InboundVerification & { payload?: unknown };
+
+async function verifySignedWebhook(
+  definition: CustomProviderDefinition,
+  rawBody: unknown,
+  headers: WebhookHeaders,
+  secretResolver: SecretResolver,
+  now: number,
+  binding: SigningBinding,
+): Promise<VerifiedWebhook> {
+  const { inbound, auth } = definition;
+  if (typeof rawBody !== "string" && !(rawBody instanceof Uint8Array))
+    return { accepted: false, reason: "INVALID_BODY" };
+  if (
+    !bodyLimit.safeParse(inbound.maxBodyBytes).success ||
+    Buffer.byteLength(rawBody) > inbound.maxBodyBytes
+  )
+    return { accepted: false, reason: "BODY_TOO_LARGE" };
+
+  const independent = "webhookSecretRef" in binding;
+  const legacy = !independent && auth.scheme === "HMAC" ? auth : undefined;
+  const reference = independent ? binding.webhookSecretRef : legacy?.secret;
+  const algorithm = inbound.hmacAlgorithm ?? legacy?.algorithm;
+  const signatureHeader = inbound.signatureHeader ?? legacy?.signatureHeader;
+  const timestampHeader = inbound.timestampHeader ?? legacy?.timestampHeader;
+  if (
+    !reference ||
+    !secretReference.safeParse(reference).success ||
+    (independent && Object.values(auth).includes(reference)) ||
+    !signatureHeader ||
+    !rules.signatureHeader.safeParse(signatureHeader).success ||
+    !algorithm ||
+    !rules.hmacAlgorithm.safeParse(algorithm).success
+  )
+    return { accepted: false, reason: "MISSING_SIGNATURE" };
+  const signature = headerValue(headers, signatureHeader);
+  if (!signature) return { accepted: false, reason: "MISSING_SIGNATURE" };
+  if (
+    !timestampHeader ||
+    !rules.timestampHeader.safeParse(timestampHeader).success ||
+    signatureHeader.toLowerCase() === timestampHeader.toLowerCase() ||
+    !Number.isFinite(now) ||
+    !replayWindow.safeParse(inbound.replayWindowSeconds).success
+  )
+    return { accepted: false, reason: "INVALID_TIMESTAMP" };
+  const timestampText = headerValue(headers, timestampHeader);
+  if (!timestampText || !/^(?:0|[1-9]\d{0,12})$/.test(timestampText))
+    return { accepted: false, reason: "INVALID_TIMESTAMP" };
+  const timestamp =
+    Number(timestampText) * (timestampText.length > 11 ? 1 : 1000);
+  if (Math.abs(now - timestamp) > inbound.replayWindowSeconds * 1000)
+    return { accepted: false, reason: "REPLAYED" };
+
+  // Snapshot mutable input before awaiting the scoped secret lookup.
+  const bytes = Buffer.from(rawBody);
+  const { dedupePointer } = inbound;
+  const supplied = decodeSignature(signature, algorithm);
+  if (!supplied) return { accepted: false, reason: "INVALID_SIGNATURE" };
+  const secret = await secretResolver(reference);
+  if (typeof secret !== "string" || !secret.trim())
+    return { accepted: false, reason: "INVALID_SIGNATURE" };
+  const expected = customHttpSignature(algorithm, secret, bytes, timestampText);
+  if (
+    supplied.length !== expected.length ||
+    !timingSafeEqual(supplied, expected)
+  )
+    return { accepted: false, reason: "INVALID_SIGNATURE" };
+
+  return readVerifiedBody(bytes, dedupePointer, binding);
+}
+
+function readVerifiedBody(
   bytes: Buffer,
-  payload: unknown,
-): InboundVerification {
-  const extracted =
-    definition.inbound.dedupePointer && payload !== undefined
-      ? getJsonPointer(payload, definition.inbound.dedupePointer)
-      : undefined;
+  dedupePointer: string | undefined,
+  binding: SigningBinding,
+): VerifiedWebhook {
+  const independent = "webhookSecretRef" in binding;
+  let payload: unknown;
   if (
-    definition.inbound.dedupePointer &&
-    (extracted === undefined ||
-      extracted === null ||
-      (typeof extracted !== "string" && typeof extracted !== "number"))
-  )
+    independent ||
+    dedupePointer !== undefined ||
+    binding.payload !== undefined
+  ) {
+    try {
+      payload = JSON.parse(
+        new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+      );
+    } catch {
+      return { accepted: false, reason: "INVALID_BODY" };
+    }
+    if (
+      independent &&
+      (!payload || typeof payload !== "object" || Array.isArray(payload))
+    )
+      return { accepted: false, reason: "INVALID_BODY" };
+  }
+  if (!rules.dedupePointer.safeParse(dedupePointer).success)
     return { accepted: false, reason: "MISSING_DEDUPE_KEY" };
-  const dedupeKey =
-    extracted === undefined ||
-    extracted === null ||
-    (typeof extracted !== "string" && typeof extracted !== "number")
+  const key =
+    dedupePointer === undefined
       ? createHash("sha256").update(bytes).digest("hex")
-      : String(extracted);
-  if (
-    !dedupeKey.trim() ||
-    dedupeKey.length > 256 ||
-    (typeof extracted === "number" && !Number.isSafeInteger(extracted))
-  )
+      : getJsonPointer(payload, dedupePointer);
+  if (typeof key !== "string" && !Number.isSafeInteger(key))
     return { accepted: false, reason: "MISSING_DEDUPE_KEY" };
-  return { accepted: true, dedupeKey };
+  const dedupeKey = String(key);
+  if (dedupeKey.length > 256 || !dedupeKey.trim())
+    return { accepted: false, reason: "MISSING_DEDUPE_KEY" };
+  if (!independent && binding.payload !== undefined) {
+    try {
+      if (!isDeepStrictEqual(payload, binding.payload))
+        return { accepted: false, reason: "INVALID_BODY" };
+    } catch {
+      // A non-JSON caller object or excessive nesting can throw during comparison.
+      return { accepted: false, reason: "INVALID_BODY" };
+    }
+  }
+  return { accepted: true, dedupeKey, payload };
 }

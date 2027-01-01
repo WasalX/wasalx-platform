@@ -94,6 +94,7 @@ import { verifyMetaPricingReceipts } from "../tests/meta-pricing-postgres.mjs";
 import { verifyGroupWorkspaceReceipts } from "../tests/group-workspace-receipts-postgres.mjs";
 import { verifyGroupDesignation } from "../tests/group-designation-postgres.mjs";
 import { verifyNativeMembership } from "../tests/native-membership-postgres.mjs";
+import { verifyMessagingRevisionPublication } from "../tests/messaging-revision-publication-postgres.mjs";
 import { verifyNativeRouting } from "../tests/native-routing-postgres.mjs";
 import {verifyWahaRenewal} from '../tests/waha-renewal-postgres.mjs';
 import {verifyNotionOAuthRecovery,verifyRoutingReconnect} from '../tests/routing-reconnect-postgres.mjs';
@@ -102,6 +103,7 @@ import { verifySupportOversight } from "../tests/support-oversight-postgres.mjs"
 import { verifyOperatorUuidReplays } from "../tests/operator-uuid-replay-postgres.mjs";
 import { verifyPlatformSettings } from "../tests/platform-settings-postgres.mjs";
 import { verifyPlatformStatus } from "../tests/platform-status-postgres.mjs";
+import { verifyMessagingProvisioning } from "../tests/messaging-provisioning-postgres.mjs";
 import { verifyOmnichannelMessagingPrivacy } from "../tests/omnichannel-messaging-privacy-postgres.mjs";
 import { verifyClientRoutingPostgres } from "../tests/client-routing-postgres.mjs";
 import { verifyDeveloperAccess } from "../tests/developer-access-postgres.mjs";
@@ -6396,7 +6398,7 @@ if (shouldRun("platformOperatorAudit")) {
   console.log(JSON.stringify({ platformOperatorAudit: result }));
 }
 if (shouldRun("auditChains")) {
-  const result = await runRegisteredScenario("auditChains", () => verifyAuditChains(adminUrl, appUrl));
+  const result = await runRegisteredScenario("auditChains", () => verifyAuditChains(adminUrl, appUrl, connectorWorkerConfig));
   console.log(JSON.stringify({ auditChains: result }));
 }
 if (!workerMode) {
@@ -6516,9 +6518,11 @@ if (shouldRun("workspaceClosure")) {
       PLATFORM_OPERATIONS_DATABASE_URL:platformOperationsUrl.toString(),
     })],
     ["platformStatus",()=>verifyPlatformStatus(adminUrl,appUrl)],
+    ["messagingProvisioning",()=>verifyMessagingProvisioning(adminUrl,appUrl)],
     ["omnichannelMessagingPrivacy",()=>verifyOmnichannelMessagingPrivacy(adminUrl,appUrl)],
     ["productReleases",()=>verifyProductReleases(adminUrl,appUrl,platformOperationsUrl.toString())],
     ["qualificationFixtures", () => verifyQualificationFixtures(adminUrl, appUrl)],
+    ["messagingRevisionPublication",()=>verifyMessagingRevisionPublication(adminUrl)],
     ["accessRequests",()=>verifyAccessRequests(adminUrl,appUrl,platformOperationsUrl.toString())],
     ["metaDeletion",()=>verifyMetaDeletionPostgres(adminUrl,appUrl,connectorWorkerConfig,platformOperationsUrl.toString(),cleanupUrl.toString())],
     ["metaPricingObservations",()=>verifyMetaPricingReceipts(adminUrl,connectorWorkerConfig,appUrl)],

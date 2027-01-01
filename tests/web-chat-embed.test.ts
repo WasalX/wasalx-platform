@@ -38,16 +38,43 @@ test("frame CSP and boot data use only configured origins and public fields", as
   assert.ok(csp.endsWith("frame-ancestors " + host));
   assert.match(csp, /default-src 'none'; base-uri 'none'; form-action 'none'/u);
   assert.equal(r.headers.get("Cache-Control"), "no-store");
-  const html = await r.text();
-  assert.doesNotMatch(html, /private|<script>/u);
+  assertFrame(await r.text(), brand.name);
+});
+
+function assertFrame(html: string, name: string) {
+  assert.doesNotMatch(html, /private/iu);
   const boot = JSON.parse(
     decodeURIComponent(html.match(/data-chat="([^"]+)"/u)![1]),
   );
   assert.deepEqual(boot, {
     widgetId,
-    brand: { name: brand.name },
+    brand: { name },
     parentOrigin: host,
   });
+  assert.equal(
+    html,
+    `<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="/web-chat/frame.css">
+<script type="module" src="/web-chat/frame.js"></script>
+<main data-chat="${encodeURIComponent(JSON.stringify(boot))}"></main>`,
+  );
+}
+
+test("script tags in branding remain data regardless of case or attributes", async () => {
+  for (const name of [
+    '"><SCRIPT>alert(1)</SCRIPT>',
+    '"><ScRiPt src="/extra.js"></sCrIpT>',
+  ]) {
+    const response = frameDocument({
+      widgetId,
+      brand: { name },
+      allowedOrigins: [host],
+      referrer: host + "/",
+    });
+    assertFrame(await response.text(), name);
+  }
 });
 
 function deliver(

@@ -3,6 +3,7 @@ import type { ApiKeyRequest } from "./api-key.js";
 import { DatabaseService } from "./database.service.js";
 import {
   observeDuration,
+  type Provider,
   recordMetric,
   recordStructuredLog,
   recordWebhook,
@@ -13,6 +14,14 @@ import {
 } from "@wasalx/observability";
 
 const startedAt = new WeakMap<object, number>();
+const rejectedWebhooks = new WeakSet<object>();
+
+// A controller can classify a rejection before the HTTP status fallback runs.
+export function recordWebhookRejection(request: object, provider: Provider, reason: string) {
+  if (rejectedWebhooks.has(request)) return;
+  rejectedWebhooks.add(request);
+  recordWebhook(provider, "rejected", reason);
+}
 
 export function registerHttpObservability(app: NestFastifyApplication) {
   const instance = app.getHttpAdapter().getInstance();
@@ -40,7 +49,9 @@ export function registerHttpObservability(app: NestFastifyApplication) {
       const status = statusClass(reply.statusCode);
       recordMetric("wasalx_http_server_requests_total", 1, { component: "control_api", operation: method, status });
       observeDuration("wasalx_http_server_duration_seconds", start, { component: "control_api", operation: method, status });
-      if (reply.statusCode >= 400 && request.url.startsWith("/webhooks/")) recordWebhook(webhookProvider(request.url), "rejected", status);
+      if (reply.statusCode >= 400 && request.url.startsWith("/webhooks/")) {
+        recordWebhookRejection(request, webhookProvider(request.url), status);
+      }
       const apiKey = (request as ApiKeyRequest).apiKey;
       if (apiKey && reply.statusCode >= 400) {
         try {

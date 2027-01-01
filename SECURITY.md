@@ -4,6 +4,12 @@ We support `main` and, once published, the latest release.
 
 To report a vulnerability, open the repository's **Security** (or **Security and quality**) tab and select **Report a vulnerability**. Keep vulnerability reports out of public issues.
 
+## Mailbox authorization attempts
+
+The [attempt store](services/control-api/src/mailbox-oauth-attempts.ts) expects a fresh, authorized help-desk read and server-side provider configuration on both legs. Bind the native mailbox and team IDs, the mailbox configuration version, the instance and the applied membership revision. Never supply this snapshot from browser parameters. The caller must check ownership again before saving a grant.
+
+Provision a separate random 32-byte key per tenant as unpadded base64url in the secret manager's `hmacKey` field at `secret://tenants/{tenantId}/mailbox-oauth/attempts`. The store derives a distinct authenticated encryption key for each attempt. Missing or rotated keys invalidate pending authorizations. Start a fresh authorization after rotation.
+
 ## Security boundaries and controls
 
 - **Infrastructure-enforced isolation:** Never place production credentials, production database access, or real customer data on developer workstations or agent machines. Enforce isolation via OS, network, IAM, PostgreSQL RLS, and GitHub Environment boundaries rather than prompt instructions.
@@ -20,5 +26,7 @@ To report a vulnerability, open the repository's **Security** (or **Security and
 - [Microsoft 365](https://learn.microsoft.com/en-us/entra/identity-platform/id-token-claims-reference) requires a tenant-specific v2 issuer, matching `tid` and immutable `oid`, plus the mailbox email claim. Missing email fails closed. [Exchange delegated access](https://learn.microsoft.com/en-us/exchange/client-developer/legacy-protocols/how-to-authenticate-an-imap-pop-smtp-application-by-using-oauth) requires IMAP and SMTP permissions and offline access.
 
 Google ID tokens must have an issuer of `https://accounts.google.com` or `accounts.google.com` and be at most five minutes old. Entra ID tokens may be up to ten minutes old to allow for backdated `iat` timestamps. Both providers require strict expiry, not-before and future issuance checks.
+
+For refresh, the broker must hold a cross-replica mailbox lock from grant lookup through commit. Load the verified grant's original binding from trusted storage. Recheck ownership, binding, active grant ID and generation atomically before replacing credentials or requiring reauthorization. Advance the generation in either case. Never replay an ambiguous exchange. [Google](https://developers.google.com/identity/protocols/oauth2/web-server#offline) and [Microsoft](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow#refresh-the-access-token) may omit a replacement token. Retain the existing token only on omission and replace it on rotation. A refresh never establishes a new identity.
 
 Persist only the state digest alongside its five-minute server record. Protect the PKCE verifier as a secret and atomically consume the scoped record once, including on denial. Recheck ownership and permissions when storing the grant. Keep tokens in scoped secret storage. Exclude callback query strings, provider responses, account details and state records from logs and browser responses. Only the provider redirect and a fixed outcome may leave this contract.
