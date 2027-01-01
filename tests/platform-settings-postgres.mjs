@@ -263,6 +263,14 @@ export async function verifyPlatformSettings(adminUrl, appUrl, operationsUrl) {
       false,
     );
     const registry = await operations.platformSettings();
+    for (const item of registry.items) {
+      assert.deepEqual(Object.keys(item).sort(), [
+        "key",
+        "updatedAt",
+        "value",
+        "version",
+      ]);
+    }
     assert.deepEqual(
       registry.items.map((row) => row.key),
       [
@@ -283,6 +291,12 @@ export async function verifyPlatformSettings(adminUrl, appUrl, operationsUrl) {
       "fixture-request",
     );
     assert.equal(savedRetention.version, 2);
+    assert.deepEqual(Object.keys(savedRetention).sort(), [
+      "key",
+      "updatedAt",
+      "value",
+      "version",
+    ]);
     await assert.rejects(
       operations.setPlatformSetting(
         "retention",

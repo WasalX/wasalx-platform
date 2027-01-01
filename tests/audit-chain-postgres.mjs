@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Client } from "pg";
+import { verifyClosureAttribution, verifyPrivacyJobAudit } from "./privacy-job-audit-postgres.mjs";
 
 /** Verifies both streams and proves a changed row is rejected by the verifier. */
-export async function verifyAuditChains(adminUrl, appUrl) {
+export async function verifyAuditChains(adminUrl, appUrl, workerConfig) {
   const admin = new Client({ connectionString: adminUrl });
   const app = new Client({ connectionString: appUrl });
   const tenant = randomUUID();
@@ -23,6 +24,7 @@ export async function verifyAuditChains(adminUrl, appUrl) {
       VALUES($1,'SYSTEM','chain-test','audit.chain_test','fixture','fixture','chain-request')`,
       [tenant],
     );
+    await verifyClosureAttribution(admin, tenant);
     const good = (
       await admin.query("SELECT app.verify_audit_chain($1) AS result", [tenant])
     ).rows[0].result;
@@ -87,7 +89,10 @@ export async function verifyAuditChains(adminUrl, appUrl) {
     await admin.query("DELETE FROM access_requests WHERE email=$1", [
       legacyEmail,
     ]);
+    await verifyPrivacyJobAudit(admin, app, workerConfig);
     return {
+      privacy_job_audit: true,
+      closure_attribution: true,
       tenant_chain: true,
       tamper_rejected: true,
       cross_tenant_denied: true,

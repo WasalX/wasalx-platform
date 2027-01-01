@@ -46,7 +46,7 @@
     "observability": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["enabled", "otlpEndpoint", "metricExportIntervalMs", "tracesSampler", "tracesSamplerArg", "collector", "prometheusRule"],
+      "required": ["enabled", "otlpEndpoint", "metricExportIntervalMs", "tracesSampler", "tracesSamplerArg", "collector", "prometheusRule", "tlsProbes"],
       "properties": {
         "enabled": { "type": "boolean" },
         "otlpEndpoint": { "type": "string", "format": "uri", "pattern": "^https?://" },
@@ -67,6 +67,27 @@
               "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 63 }
             },
             "port": { "type": "integer", "minimum": 1, "maximum": 65535 }
+          }
+        },
+        "tlsProbes": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["exporterHost", "exporterPort", "module", "targets"],
+          "properties": {
+            "exporterHost": {
+              "type": "string", "maxLength": 253,
+              "pattern": "^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*)?$"
+            },
+            "exporterPort": { "type": "integer", "minimum": 1, "maximum": 65535 },
+            "module": { "type": "string", "pattern": "^[a-zA-Z0-9_-]{1,63}$" },
+            "targets": {
+              "type": "object", "maxProperties": 32,
+              "propertyNames": { "pattern": "^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$" },
+              "additionalProperties": {
+                "type": "string", "maxLength": 261,
+                "pattern": "^https://[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?$"
+              }
+            }
           }
         },
         "prometheusRule": {
@@ -808,5 +829,19 @@
         "provisioner": { "properties": { "enabled": { "const": false } } }
       }
     }
+  }, {
+    "if": { "properties": {
+      "observability": { "properties": {
+        "tlsProbes": { "properties": { "targets": { "minProperties": 1 } } }
+      } }
+    } },
+    "then": { "properties": {
+      "deploymentProfile": { "const": "standard" },
+      "observability": { "properties": {
+        "enabled": { "const": true },
+        "prometheusRule": { "properties": { "enabled": { "const": true } } },
+        "tlsProbes": { "properties": { "exporterHost": { "minLength": 1 } } }
+      } }
+    } }
   }]
 }

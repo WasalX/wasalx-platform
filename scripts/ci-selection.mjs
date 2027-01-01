@@ -810,6 +810,14 @@ export function postgresScenarioSelection(changes = []) {
     typeof entry === "string" ? entry : entry?.file,
   );
   const relevant = files.filter((file) => typeof file === "string");
+  const scenarios = affectedDatabaseScenarios(relevant);
+  // Keep directly edited scenarios even when migrations select the core set.
+  if (relevant.includes("tests/workspace-closure-postgres.mjs"))
+    scenarios.push("workspaceClosure");
+  return scenarios;
+}
+
+function affectedDatabaseScenarios(relevant) {
   if (
     !relevant.some(
       (file) =>
@@ -1111,6 +1119,15 @@ export function createSelectionPlanner(tracked, cwd) {
     return inputs.get(key);
   };
   const plan = (changes) => {
+    // Full PR checks don't include the scheduled PostgreSQL shards. Keep
+    // affected scenarios even when a new migration or sidecar forces full CI.
+    const postgresScenarios = postgresScenarioSelection(changes);
+    const fullPlan = (reason) => ({
+      ...full(reason),
+      ...(postgresScenarios.length
+        ? { integration: true, postgresScenarios }
+        : {}),
+    });
     for (const { status, file } of changes) {
       const graphed =
         status === "M" ||
@@ -1121,7 +1138,7 @@ export function createSelectionPlanner(tracked, cwd) {
           postgresMigrationPath.test(file) ||
           controlApiDatabasePath.test(file));
       if (fullInput.test(file) || (!graphed && !dedicatedLane)) {
-        return full(`shared or structural input changed (${file})`);
+        return fullPlan(`shared or structural input changed (${file})`);
       }
     }
     const deleted = changes
@@ -1140,8 +1157,7 @@ export function createSelectionPlanner(tracked, cwd) {
         !checkInputs.has(file) &&
         !jobInputs.some(([, inputs]) => inputs.has(file)),
     );
-    if (unmapped) return full(`unmapped input (${unmapped})`);
-    const postgresScenarios = postgresScenarioSelection(changes);
+    if (unmapped) return fullPlan(`unmapped input (${unmapped})`);
     return {
       full: false,
       // The checks matrix guards path names, so every added or deleted path runs it.
