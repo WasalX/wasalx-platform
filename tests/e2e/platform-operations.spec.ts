@@ -1601,10 +1601,10 @@ test("revenue uses currency totals and pages the signed invoice queue without ga
     name: t("operatorBilling.revenue.title"),
   });
   await expect(totals.locator("dd")).toHaveText([
-    formatCurrency(20.01, "SAR", locale),
-    formatCurrency(10.01, "USD", locale),
-    formatCurrency(240.06, "SAR", locale),
-    formatCurrency(120.13, "USD", locale),
+    formatCurrency(21.01, "SAR", locale),
+    formatCurrency(10.26, "USD", locale),
+    formatCurrency(252.06, "SAR", locale),
+    formatCurrency(123.13, "USD", locale),
     formatCurrency(0, "SAR", locale),
     formatCurrency(11.02, "USD", locale),
     formatCurrency(2012.01, "SAR", locale),

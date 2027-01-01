@@ -1464,15 +1464,15 @@ async function verifyRevenue(admin, app) {
     ).rows.map(({ id }) => id);
     await admin.query("SET LOCAL ROLE wasalx_platform_operations_client");
     const arr = {
-      SAR: baseline.arrMinor.SAR + 24006,
-      USD: baseline.arrMinor.USD + 12013,
+      SAR: baseline.arrMinor.SAR + 12003 + 12003 + 1200,
+      USD: baseline.arrMinor.USD + (501 + 25) * 12 + 6001,
     };
     const seen = [];
     let cursor = null;
     for (let offset = 0; offset < expected.length; offset += 200) {
       const page = await read(cursor);
       assert.deepEqual(page.arrMinor, arr);
-      // Two SAR 12003 annual plans together round up by one minor unit.
+      // Round the combined annual plans and recurring add-on once per currency.
       assert.deepEqual(page.mrrMinor, {
         SAR: Math.round(arr.SAR / 12),
         USD: Math.round(arr.USD / 12),

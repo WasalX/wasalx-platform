@@ -17,12 +17,13 @@ BEGIN
 
   -- Annualize first. Round only once per currency, never per subscription.
   WITH recurring AS (
-    SELECT v.currency,
-           sum(v.price_minor * CASE v.billing_interval WHEN 'MONTH' THEN 12 ELSE 1 END) AS annual
-      FROM public.tenant_subscriptions s
-      JOIN public.billing_plan_versions v ON v.id = s.plan_version_id
+    SELECT r.currency,
+           sum(r.amount_minor * CASE r.billing_interval WHEN 'MONTH' THEN 12 ELSE 1 END) AS annual
+      FROM app.billing_recurring_amounts(now()) r
+      JOIN public.tenant_subscriptions s
+        ON s.tenant_id = r.tenant_id AND s.plan_version_id = r.plan_version_id
      WHERE s.state IN ('ACTIVE', 'PAST_DUE')
-     GROUP BY v.currency
+     GROUP BY r.currency
   ), aging AS (
     SELECT currency,
            sum(total_minor - paid_minor) FILTER (WHERE due_at > now()) AS current_minor,

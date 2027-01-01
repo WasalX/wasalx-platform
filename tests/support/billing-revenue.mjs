@@ -35,9 +35,32 @@ export async function seedBillingRevenue(admin) {
       JOIN billing_plans p ON p.plan_key = 'revenue-' || s.plan
       JOIN billing_plan_versions v ON v.plan_id = p.id;
 
+    -- Activate two qualifying overrides through the same operator path as renewal.
+    -- Also enroll one-time, mismatched and disabled terms, and leave one quote unapproved.
+    INSERT INTO billing_addons(addon_key, name_en, name_ar, unit_price_minor, currency, term)
+    SELECT 'rev-' || key, key, 'إضافة', 9999, currency, term
+      FROM (VALUES
+        ('annual', 'SAR', 'YEAR'), ('monthly', 'USD', 'MONTH'),
+        ('once', 'SAR', 'ONE_TIME'), ('wrong-currency', 'USD', 'YEAR'),
+        ('wrong-interval', 'SAR', 'MONTH'), ('disabled', 'SAR', 'YEAR'),
+        ('quote', 'USD', 'MONTH')
+      ) a(key, currency, term);
+
+    SELECT app.operator_billing_addon_override(
+      t.id, a.id, o.price, NULL, NULL, 0, 'billing-test', 'rev-' || o.key, o.billable
+    ) FROM (VALUES
+        ('annual', 1, 1200, true), ('monthly', 3, 25, true),
+        ('once', 1, 900, true), ('wrong-currency', 1, 800, true),
+        ('wrong-interval', 1, 700, true), ('disabled', 1, 600, false),
+        ('quote', 3, 500, NULL)
+      ) o(key, workspace, price, billable)
+      JOIN tenants t ON t.slug = 'revenue-' || o.workspace
+      JOIN billing_addons a ON a.addon_key = 'rev-' || o.key;
+
     INSERT INTO billing_adjustment_ledger(tenant_id, kind, amount_minor, currency, reason, actor_subject)
-    SELECT id, 'CREDIT', 1234, 'SAR', 'One-time credit', 'billing-test'
-      FROM tenants WHERE slug = 'revenue-1';
+    SELECT t.id, l.kind, l.amount, l.currency, 'One-time posting', 'billing-test'
+      FROM (VALUES (1, 'CREDIT', 1234, 'SAR'), (3, 'DEBIT', 567, 'USD')) l(workspace, kind, amount, currency)
+      JOIN tenants t ON t.slug = 'revenue-' || l.workspace;
 
     -- Reverse insertion order and identical due dates across the page boundary.
     INSERT INTO billing_invoices(id, tenant_id, invoice_number, plan_version_id, currency,

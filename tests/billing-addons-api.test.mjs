@@ -11,8 +11,8 @@ test("billing revenue and auditable adjustment routes are allow-listed", async (
   const calls = [];
   const invoice = "41000000-1000-4000-8000-000000000001";
   const page = {
-    mrrMinor: { SAR: 2001, USD: 1001 },
-    arrMinor: { SAR: 24006, USD: 12013 },
+    mrrMinor: { SAR: 2101, USD: 1026 },
+    arrMinor: { SAR: 25206, USD: 12313 },
     arAging: {
       current: { SAR: 0, USD: 1102 },
       pastDue: { SAR: 201201, USD: 0 },
