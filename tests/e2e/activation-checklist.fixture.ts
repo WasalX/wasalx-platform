@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import type { Locale } from "../../lib/i18n/locales";
 import { getMessages } from "../../lib/i18n/messages";
 import { navigateToView, viewPath } from "./shell";
@@ -16,11 +16,13 @@ const destinations = [
   ["developer", "settings", "button", "developer.keys.new"],
 ] as const;
 
-export function registerActivationChecklist(locale: Locale, role: string) {
+export async function expectActivationChecklist(
+  page: Page,
+  locale: Locale,
+  role: string,
+) {
   const copy = getMessages(locale);
-  test("activation checklist respects access and opens each workspace section", async ({
-    page,
-  }) => {
+  await test.step("activation checklist respects access and opens each workspace section", async () => {
     // Start with shell scope so Home must load the empty workspace through the
     // real dashboard request. Keep the fixture tenant, role and session intact.
     await page.route("**/api/dashboard", async (route) => {
