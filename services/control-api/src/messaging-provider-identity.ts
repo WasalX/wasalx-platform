@@ -9,11 +9,46 @@ export type MessagingIdentityBinding = Readonly<{
   revisionId: string | null;
 }>;
 
-// Construct only from verified getMe or Slack OAuth/auth.test evidence.
+type Registration = Readonly<{
+  tenantId: string;
+  connectionId: string;
+  actorId: string;
+  provider: "x" | "tiktok";
+  channelType: "X" | "TIKTOK";
+  state: "PROVISIONING";
+  version: number;
+  revisionId: string; // registration digest, never the active revision UUID
+}>;
+
+// Narrow server-only surface of loadChannelOAuthApps. No token or secret
+// resolver crosses this boundary. Both methods re-read the protected file.
+type ApprovedAccount = Readonly<{
+  registration: Registration;
+  apps: {
+    accountProof(
+      scope: Registration,
+      linkedId: string,
+    ): {
+      registrationVersion: number;
+      approvalId: string;
+      expiresAtMs: number;
+    };
+    attemptRegistration(
+      stage: Omit<Registration, "revisionId">,
+    ):
+      | { provider: "x"; revisionId: string }
+      | { provider: "tiktok"; revisionId: string; appId: string };
+  };
+}>;
+
+// Construct only from getMe, Slack OAuth/auth.test, /2/users/me or verified
+// TikTok open_id evidence, after authorizing the locked connection.
 // Never accept an installation key, digest or this union from a request body.
 export type VerifiedMessagingIdentity =
   | Readonly<{ provider: "telegram"; botId: string }>
-  | Readonly<{ provider: "slack"; appId: string; teamId: string }>;
+  | Readonly<{ provider: "slack"; appId: string; teamId: string }>
+  | (ApprovedAccount & Readonly<{ provider: "x"; accountId: string }>)
+  | (ApprovedAccount & Readonly<{ provider: "tiktok"; businessId: string }>);
 
 export type MessagingIdentityIntent =
   | Readonly<{ action: "BIND" }>
@@ -27,7 +62,58 @@ type Receipt = Readonly<{
 const unavailable = () =>
   new ConflictException("Messaging installation is unavailable");
 
-function identityDigest(identity: VerifiedMessagingIdentity) {
+function approvedAccountKey(
+  binding: MessagingIdentityBinding,
+  identity: Extract<VerifiedMessagingIdentity, ApprovedAccount>,
+) {
+  try {
+    const { apps, registration, provider } = identity;
+    const { revisionId, ...stage } = registration;
+    const id = provider === "x" ? identity.accountId : identity.businessId;
+    if (
+      stage.tenantId !== binding.tenantId ||
+      stage.connectionId !== binding.connectionId ||
+      stage.provider !== provider ||
+      (binding.revisionId === null
+        ? String(stage.version) !== binding.connectionVersion
+        : BigInt(stage.version) >= BigInt(binding.connectionVersion))
+    )
+      throw unavailable();
+    // TikTok open_id is app-scoped. Use only the approved app, never the
+    // rotating registration digest or a caller-supplied app ID as scope.
+    const key: string[] = [provider];
+    if (provider === "tiktok") {
+      const app = apps.attemptRegistration(stage);
+      if (
+        app.provider !== provider ||
+        app.revisionId !== revisionId ||
+        !app.appId
+      )
+        throw unavailable();
+      key.push(app.appId);
+    }
+    // accountProof validates the exact provider schema, linked ID, pinned
+    // digest, consent and expiry, including on confirmation and release.
+    const proof = apps.accountProof(registration, id);
+    if (
+      proof.registrationVersion !== stage.version ||
+      !uuid(proof.approvalId) ||
+      !Number.isSafeInteger(proof.expiresAtMs) ||
+      proof.expiresAtMs <= Date.now()
+    )
+      throw unavailable();
+    return [...key, id];
+  } catch {
+    throw unavailable();
+  }
+}
+
+function identityDigest(
+  binding: MessagingIdentityBinding,
+  identity: VerifiedMessagingIdentity,
+) {
+  if (identity?.provider === "x" || identity?.provider === "tiktok")
+    return sha256Hex(JSON.stringify(approvedAccountKey(binding, identity)));
   if (
     identity?.provider === "telegram" &&
     typeof identity.botId === "string" &&
@@ -72,7 +158,7 @@ async function transition(
       (intent?.action !== "UNBIND" || !uuid(intent.claimId)))
   )
     throw unavailable();
-  const digest = await identityDigest(identity);
+  const digest = await identityDigest(binding, identity);
   try {
     const { rows } = await client.query<Receipt>(
       `SELECT claim AS "claimId", status
@@ -90,6 +176,13 @@ async function transition(
       ],
     );
     if (!rows[0]) throw unavailable();
+    // Row/unique-index waits can outlive approval. Abort the enclosing
+    // transaction if the protected registration changed while blocked.
+    if (
+      (identity.provider === "x" || identity.provider === "tiktok") &&
+      (await identityDigest(binding, identity)) !== digest
+    )
+      throw unavailable();
     return rows[0];
   } catch (error) {
     if (
