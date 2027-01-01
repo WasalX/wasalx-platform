@@ -86,6 +86,7 @@
     "src/product-features.ts",
     "src/http-pool.ts",
     "src/web-chat-session.ts",
+    "src/custom-http.ts",
     "src/messaging-contract.ts",
     "src/messaging-providers.ts",
     "src/sms.ts",
