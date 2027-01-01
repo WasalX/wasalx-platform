@@ -10,18 +10,19 @@ async function workspace(admin) {
   const tenantId = randomUUID(),
     userId = randomUUID(),
     email = `${userId}@example.invalid`;
-  await admin.query("INSERT INTO tenants(id,name,slug,state) VALUES ($1,'Synthetic mapping',$2,'ACTIVE')", [
-    tenantId,
-    `mapping-${tenantId}`,
-  ]);
+  await admin.query(
+    "INSERT INTO tenants(id,name,slug,state) VALUES ($1,'Synthetic mapping',$2,'ACTIVE')",
+    [tenantId, `mapping-${tenantId}`],
+  );
   await admin.query(
     "INSERT INTO users(id,oidc_subject,email,display_name) VALUES ($1,$2,$3,'Synthetic mapping user')",
     [userId, userId, email],
   );
   await withFixtureTenant(admin, tenantId, async () => {
-    await admin.query("INSERT INTO tenant_settings(tenant_id) VALUES ($1) ON CONFLICT DO NOTHING", [
-      tenantId,
-    ]);
+    await admin.query(
+      "INSERT INTO tenant_settings(tenant_id) VALUES ($1) ON CONFLICT DO NOTHING",
+      [tenantId],
+    );
     await admin.query(
       "INSERT INTO tenant_memberships(tenant_id,user_id,role,state) VALUES ($1,$2,'tenant_owner','ACTIVE')",
       [tenantId, userId],
@@ -68,7 +69,9 @@ async function legacy(admin, tenantId, provider) {
         tenantId,
         id,
         remote,
-        waha ? `waha-session://${session}` : `meta-cloud://987654321098765/${remote}`,
+        waha
+          ? `waha-session://${session}`
+          : `meta-cloud://987654321098765/${remote}`,
         waha ? {} : { wabaId: "987654321098765" },
       ],
     );
@@ -85,7 +88,11 @@ async function legacy(admin, tenantId, provider) {
       ],
     );
   });
-  return { body: { provider, legacyConnectionId: id, configuration: {} }, session, reference };
+  return {
+    body: { provider, legacyConnectionId: id, configuration: {} },
+    session,
+    reference,
+  };
 }
 
 const status = (code) => (error) => error.getStatus?.() === code;
@@ -105,16 +112,32 @@ export async function verifyMessagingConnections(adminUrl, appUrl) {
     const { tenantId, userId } = owner.principal;
     const waha = await legacy(admin, tenantId, "waha"),
       meta = await legacy(admin, tenantId, "meta");
-    const mutate = (sql, values) => withFixtureTenant(admin, tenantId, () => admin.query(sql, values));
+    const mutate = (sql, values) =>
+      withFixtureTenant(admin, tenantId, () => admin.query(sql, values));
     const rows = (sql, params = []) => database.rows(tenantId, sql, params);
     await assert.rejects(api.onboard(other, waha.body), status(404));
-    await assert.rejects(api.onboard(owner, { ...waha.body, provider: "meta" }), status(404));
     await assert.rejects(
-      api.onboard({ ...owner, principal: { ...owner.principal, authenticationMethods: [] } }, waha.body),
+      api.onboard(owner, { ...waha.body, provider: "meta" }),
+      status(404),
+    );
+    await assert.rejects(
+      api.onboard(
+        {
+          ...owner,
+          principal: { ...owner.principal, authenticationMethods: [] },
+        },
+        waha.body,
+      ),
       status(403),
     );
     await assert.rejects(
-      api.onboard({ ...owner, principal: { ...owner.principal, userId: other.principal.userId } }, waha.body),
+      api.onboard(
+        {
+          ...owner,
+          principal: { ...owner.principal, userId: other.principal.userId },
+        },
+        waha.body,
+      ),
       status(403),
     );
 
@@ -127,13 +150,25 @@ export async function verifyMessagingConnections(adminUrl, appUrl) {
     });
     await assert.rejects(api.onboard(owner, waha.body), status(409));
     const second = await api.onboard(owner, meta.body);
-    assert.deepEqual(await api.list(other, {}), { items: [], next_cursor: null });
+    assert.deepEqual(await api.list(other, {}), {
+      items: [],
+      next_cursor: null,
+    });
     const first = await api.list(owner, { limit: "1" });
-    const last = await api.list(owner, { limit: "1", cursor: first.next_cursor });
+    const last = await api.list(owner, {
+      limit: "1",
+      cursor: first.next_cursor,
+    });
     assert.equal(first.next_cursor, first.items[0].id);
     assert.equal(last.next_cursor, null);
-    assert.deepEqual([first.items[0].id, last.items[0].id], [draft.id, second.id].sort());
-    assert.doesNotMatch(JSON.stringify([first, last]), /secret|configuration|Synthetic|capability/iu);
+    assert.deepEqual(
+      [first.items[0].id, last.items[0].id],
+      [draft.id, second.id].sort(),
+    );
+    assert.doesNotMatch(
+      JSON.stringify([first, last]),
+      /secret|configuration|Synthetic|capability/iu,
+    );
 
     const activate = (request, receipt, overrides = {}) =>
       api.activate(request, receipt.id, {
@@ -142,8 +177,14 @@ export async function verifyMessagingConnections(adminUrl, appUrl) {
         ...overrides,
       });
     await assert.rejects(activate(other, draft), status(409));
-    await assert.rejects(activate(owner, draft, { revisionId: second.revisionId }), status(409));
-    await assert.rejects(activate(owner, draft, { expectedVersion: 2 }), status(409));
+    await assert.rejects(
+      activate(owner, draft, { revisionId: second.revisionId }),
+      status(409),
+    );
+    await assert.rejects(
+      activate(owner, draft, { expectedVersion: 2 }),
+      status(409),
+    );
     await mutate(
       "UPDATE messaging_provider_adapters SET capability_snapshot='{}',version=version+1 WHERE tenant_id=$1 AND provider_key='waha'",
       [tenantId],
@@ -162,38 +203,64 @@ export async function verifyMessagingConnections(adminUrl, appUrl) {
       "UPDATE messaging_provider_adapters SET configuration_schema='{}',version=version+1 WHERE tenant_id=$1 AND provider_key='waha'",
       [tenantId],
     );
-    await mutate("UPDATE messaging_channel_types SET state='RETIRED',version=version+1 WHERE tenant_id=$1", [
-      tenantId,
-    ]);
+    await mutate(
+      "UPDATE messaging_channel_types SET state='RETIRED',version=version+1 WHERE tenant_id=$1",
+      [tenantId],
+    );
     await assert.rejects(activate(owner, draft), status(409));
-    await mutate("UPDATE messaging_channel_types SET state='ACTIVE',version=version+1 WHERE tenant_id=$1", [
-      tenantId,
-    ]);
-    await mutate("UPDATE messaging_connections SET secret_reference=$2,version=version+1 WHERE id=$1", [
-      second.id,
-      `secret://${other.principal.tenantId}/connections/${meta.body.legacyConnectionId}/meta`,
-    ]);
-    await assert.rejects(activate(owner, second, { expectedVersion: 2 }), status(409));
-    await mutate("UPDATE messaging_connections SET secret_reference=$2,version=version+1 WHERE id=$1", [
-      second.id,
-      meta.reference,
-    ]);
-    await mutate("UPDATE webhook_routes SET state='PAUSED' WHERE connection_id=$1", [
-      waha.body.legacyConnectionId,
-    ]);
+    await mutate(
+      "UPDATE messaging_channel_types SET state='ACTIVE',version=version+1 WHERE tenant_id=$1",
+      [tenantId],
+    );
+    await mutate(
+      "UPDATE messaging_connections SET secret_reference=$2,version=version+1 WHERE id=$1",
+      [
+        second.id,
+        `secret://${other.principal.tenantId}/connections/${meta.body.legacyConnectionId}/meta`,
+      ],
+    );
+    await assert.rejects(
+      activate(owner, second, { expectedVersion: 2 }),
+      status(409),
+    );
+    await mutate(
+      "UPDATE messaging_connections SET secret_reference=$2,version=version+1 WHERE id=$1",
+      [second.id, meta.reference],
+    );
+    await mutate(
+      "UPDATE webhook_routes SET state='PAUSED' WHERE connection_id=$1",
+      [waha.body.legacyConnectionId],
+    );
     await assert.rejects(activate(owner, draft), status(404));
-    await mutate("UPDATE webhook_routes SET state='ACTIVE' WHERE connection_id=$1", [
-      waha.body.legacyConnectionId,
-    ]);
+    await mutate(
+      "UPDATE webhook_routes SET state='ACTIVE' WHERE connection_id=$1",
+      [waha.body.legacyConnectionId],
+    );
     assert.equal(
-      (await rows("SELECT id FROM messaging_connection_revisions WHERE state='ACTIVE'")).length,
+      (
+        await rows(
+          "SELECT id FROM messaging_connection_revisions WHERE state='ACTIVE'",
+        )
+      ).length,
       0,
     );
 
-    const attempts = await Promise.allSettled([activate(owner, draft), activate(owner, draft)]);
-    assert.equal(attempts.filter((item) => item.status === "fulfilled").length, 1);
-    assert.equal(attempts.find((item) => item.status === "rejected").reason.getStatus(), 409);
-    await assert.rejects(activate(owner, draft, { expectedVersion: 2 }), status(409));
+    const attempts = await Promise.allSettled([
+      activate(owner, draft),
+      activate(owner, draft),
+    ]);
+    assert.equal(
+      attempts.filter((item) => item.status === "fulfilled").length,
+      1,
+    );
+    assert.equal(
+      attempts.find((item) => item.status === "rejected").reason.getStatus(),
+      409,
+    );
+    await assert.rejects(
+      activate(owner, draft, { expectedVersion: 2 }),
+      status(409),
+    );
     const active = await activate(owner, second, { expectedVersion: 3 });
     assert.deepEqual(active, { ...second, state: "WORKING", version: 4 });
     for (const [receipt, source] of [
@@ -218,25 +285,39 @@ export async function verifyMessagingConnections(adminUrl, appUrl) {
             providerSessionId: source.session,
             configuration: {},
           },
-          capability_snapshot: channelCapabilitiesForProvider(source.body.provider),
+          capability_snapshot: channelCapabilitiesForProvider(
+            source.body.provider,
+          ),
         },
       ]);
     }
     assert.deepEqual(await rows("SELECT id FROM messaging_webhook_routes"), []);
     await assert.rejects(
-      rows("UPDATE messaging_connection_revisions SET state='RETIRED',activated_at=NULL WHERE id=$1", [
-        draft.revisionId,
-      ]),
+      rows(
+        "UPDATE messaging_connection_revisions SET state='RETIRED',activated_at=NULL WHERE id=$1",
+        [draft.revisionId],
+      ),
       (error) => error.code === "23514",
     );
     const audit = await rows(
       "SELECT action,actor_id,request_id,new_value FROM audit_events WHERE action LIKE 'messaging.%' AND request_id=$1",
       [owner.id],
     );
-    assert.equal(audit.filter((row) => row.action === "messaging.connection.activated").length, 2);
-    assert.equal(audit.filter((row) => row.action === "messaging.connection.onboarded").length, 2);
+    assert.equal(
+      audit.filter((row) => row.action === "messaging.connection.activated")
+        .length,
+      2,
+    );
+    assert.equal(
+      audit.filter((row) => row.action === "messaging.connection.onboarded")
+        .length,
+      2,
+    );
     assert.ok(audit.every((row) => row.actor_id === userId));
-    assert.doesNotMatch(JSON.stringify(audit), /secret|configuration|Synthetic|capability/iu);
+    assert.doesNotMatch(
+      JSON.stringify(audit),
+      /secret|configuration|Synthetic|capability/iu,
+    );
     return { activated: 2 };
   } finally {
     await Promise.all([database.onModuleDestroy(), admin.end()]);

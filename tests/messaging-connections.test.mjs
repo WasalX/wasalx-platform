@@ -20,16 +20,29 @@ test("catalog is limited to adapters with delegated credential ownership", () =>
     const adapter = messagingConnectionProvider(provider);
     assert.equal(adapter.provider, provider);
     assert.equal(adapter.channelType, "WHATSAPP");
-    assert.deepEqual(adapter.capabilities, channelCapabilitiesForProvider(provider));
+    assert.deepEqual(
+      adapter.capabilities,
+      channelCapabilitiesForProvider(provider),
+    );
     assert.deepEqual(adapter.parseConfiguration({}), {});
-    assert.throws(() => adapter.parseConfiguration({ secretReference: "secret://foreign" }));
+    assert.throws(() =>
+      adapter.parseConfiguration({ secretReference: "secret://foreign" }),
+    );
     adapter.capabilities.authModes.length = 0;
     assert.deepEqual(
       messagingConnectionProvider(provider).capabilities,
       channelCapabilitiesForProvider(provider),
     );
   }
-  for (const provider of ["WAHA", "meta ", "__proto__", "constructor", "custom", "slack", "telegram"])
+  for (const provider of [
+    "WAHA",
+    "meta ",
+    "__proto__",
+    "constructor",
+    "custom",
+    "slack",
+    "telegram",
+  ])
     assert.equal(messagingConnectionProvider(provider), undefined);
 });
 
@@ -43,7 +56,8 @@ test("only administrators can onboard or activate, and reading requires membersh
         switchToHttp: () => ({ getRequest: () => ({ principal }) }),
       });
     assert.throws(() => allow(undefined), denied);
-    for (const role of ["tenant_owner", "tenant_admin"]) assert.equal(allow({ role }), true);
+    for (const role of ["tenant_owner", "tenant_admin"])
+      assert.equal(allow({ role }), true);
     for (const role of ["supervisor", "agent", "auditor"]) {
       if (name === "list") assert.equal(allow({ role }), true);
       else assert.throws(() => allow({ role }), denied);
@@ -52,7 +66,11 @@ test("only administrators can onboard or activate, and reading requires membersh
 });
 
 test("onboarding rejects client scope, schema, capabilities, secrets and unknown settings", async () => {
-  const base = { provider: "meta", legacyConnectionId: randomUUID(), configuration: {} };
+  const base = {
+    provider: "meta",
+    legacyConnectionId: randomUUID(),
+    configuration: {},
+  };
   for (const change of [
     { tenantId: randomUUID() },
     { provider: "META" },
@@ -67,7 +85,10 @@ test("onboarding rejects client scope, schema, capabilities, secrets and unknown
     { configuration: null },
     { configuration: [] },
   ])
-    await assert.rejects(controller.onboard({}, { ...base, ...change }), invalid);
+    await assert.rejects(
+      controller.onboard({}, { ...base, ...change }),
+      invalid,
+    );
 });
 
 test("activation cannot override the path, revision or optimistic version", async () => {
@@ -83,5 +104,8 @@ test("activation cannot override the path, revision or optimistic version", asyn
     { expectedVersion: "1" },
     { expectedVersion: 2 ** 53 },
   ])
-    await assert.rejects(controller.activate({}, randomUUID(), { ...valid, ...change }), invalid);
+    await assert.rejects(
+      controller.activate({}, randomUUID(), { ...valid, ...change }),
+      invalid,
+    );
 });

@@ -1,5 +1,8 @@
 import { z } from "zod";
-import { ChannelCapabilitiesSchema, channelCapabilitiesForProvider } from "./messaging-contract.js";
+import {
+  ChannelCapabilitiesSchema,
+  channelCapabilitiesForProvider,
+} from "./messaging-contract.js";
 
 // These adapters inherit their settings from a verified legacy connection.
 // New transports need an explicit validator and a credential ownership policy.
@@ -12,7 +15,9 @@ export function messagingConnectionProvider(provider: string) {
   return {
     provider: key.data,
     channelType: "WHATSAPP",
-    capabilities: ChannelCapabilitiesSchema.parse(channelCapabilitiesForProvider(key.data)),
+    capabilities: ChannelCapabilitiesSchema.parse(
+      channelCapabilitiesForProvider(key.data),
+    ),
     parseConfiguration: (value: unknown) => inheritedConfiguration.parse(value),
   };
 }
@@ -27,5 +32,8 @@ export const MessagingConnectionOnboardingSchema = z.strictObject({
 
 export const MessagingConnectionActivationSchema = z.strictObject({
   connectionId: id,
-  body: z.strictObject({ revisionId: id, expectedVersion: z.number().int().positive() }),
+  body: z.strictObject({
+    revisionId: id,
+    expectedVersion: z.number().int().positive(),
+  }),
 });

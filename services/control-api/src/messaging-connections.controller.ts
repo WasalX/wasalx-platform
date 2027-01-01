@@ -22,7 +22,12 @@ import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
 import { appendAudit } from "./audit.js";
 import { DatabaseService } from "./database.service.js";
-import { listCursor, listLimit, takeListPage, type ListPageQuery } from "./list-pagination.js";
+import {
+  listCursor,
+  listLimit,
+  takeListPage,
+  type ListPageQuery,
+} from "./list-pagination.js";
 import { Requires } from "./permission.guard.js";
 import { requirePrivilegedAuthentication } from "./privileged-auth.js";
 import { can } from "./rbac.js";
@@ -43,21 +48,29 @@ type Connection = {
 };
 
 function unavailable() {
-  return new ConflictException("Messaging connection changed or is unavailable");
+  return new ConflictException(
+    "Messaging connection changed or is unavailable",
+  );
 }
 
-async function authorizeWrite(client: PoolClient, request: AuthenticatedRequest) {
+async function authorizeWrite(
+  client: PoolClient,
+  request: AuthenticatedRequest,
+) {
   const actor = request.principal;
   const current = (
     await client
-      .query<{ role: string | null }>("SELECT app.lock_current_operator_principal($1,$2,$3,$4) AS role", [
-        actor.userId,
-        actor.subject,
-        actor.email,
-        actor.role,
-      ])
+      .query<{ role: string | null }>(
+        "SELECT app.lock_current_operator_principal($1,$2,$3,$4) AS role",
+        [actor.userId, actor.subject, actor.email, actor.role],
+      )
       .catch((error: unknown) => {
-        if (error && typeof error === "object" && "code" in error && error.code === "55P03")
+        if (
+          error &&
+          typeof error === "object" &&
+          "code" in error &&
+          error.code === "55P03"
+        )
           throw unavailable();
         throw error;
       })
@@ -65,12 +78,16 @@ async function authorizeWrite(client: PoolClient, request: AuthenticatedRequest)
   if (current?.role !== actor.role || !can(actor.role, "connection:write")) {
     throw new ForbiddenException("Messaging connection access denied");
   }
-  await requirePrivilegedAuthentication(client, actor, "changing messaging connections");
+  await requirePrivilegedAuthentication(
+    client,
+    actor,
+    "changing messaging connections",
+  );
   // Attribute the row-level audit triggers as well as the user action.
-  await client.query("SELECT set_config('app.actor_id',$1,true),set_config('app.request_id',$2,true)", [
-    actor.userId,
-    String(request.id),
-  ]);
+  await client.query(
+    "SELECT set_config('app.actor_id',$1,true),set_config('app.request_id',$2,true)",
+    [actor.userId, String(request.id)],
+  );
 }
 
 async function loadBinding(
@@ -98,7 +115,9 @@ async function loadBinding(
 
   // WAHA's admin reference is shared infrastructure and must never be copied.
   const waha = adapter.provider === "waha";
-  const reference = waha ? source.hmac_secret_reference : source.secret_reference;
+  const reference = waha
+    ? source.hmac_secret_reference
+    : source.secret_reference;
   if (
     !isOwnedSecretReference(reference, {
       kind: waha ? "waha-webhook" : "meta-connection",
@@ -118,7 +137,11 @@ async function loadBinding(
   };
 }
 
-async function ensureAdapter(client: PoolClient, tenantId: string, adapter: Descriptor) {
+async function ensureAdapter(
+  client: PoolClient,
+  tenantId: string,
+  adapter: Descriptor,
+) {
   // Never overwrite a retired catalog row or silently expand existing permissions.
   await client.query(
     `INSERT INTO messaging_channel_types(tenant_id,channel_key,display_name)
@@ -177,10 +200,15 @@ export class MessagingConnectionsController {
 
   @Get()
   @Requires("connection:read")
-  async list(@Req() request: AuthenticatedRequest, @Query() query: ListPageQuery) {
+  async list(
+    @Req() request: AuthenticatedRequest,
+    @Query() query: ListPageQuery,
+  ) {
     const limit = listLimit(query.limit);
     const tenantId = request.principal.tenantId;
-    const rows = await this.database.rows<Connection & { provider: string; revisionId: string | null }>(
+    const rows = await this.database.rows<
+      Connection & { provider: string; revisionId: string | null }
+    >(
       tenantId,
       `SELECT c.id,c.state,c.version,a.provider_key AS provider,c.legacy_connection_id AS "legacyConnectionId",
               r.id AS "revisionId",r.state AS "revisionState",t.channel_key AS "channelType"
@@ -205,10 +233,12 @@ export class MessagingConnectionsController {
   @Requires("connection:write")
   async onboard(@Req() request: AuthenticatedRequest, @Body() body: unknown) {
     const parsed = MessagingConnectionOnboardingSchema.safeParse(body);
-    if (!parsed.success) throw new BadRequestException("Invalid messaging connection");
+    if (!parsed.success)
+      throw new BadRequestException("Invalid messaging connection");
     const { provider, legacyConnectionId } = parsed.data;
     const adapter = messagingConnectionProvider(provider);
-    if (!adapter) throw new BadRequestException("Unsupported messaging provider");
+    if (!adapter)
+      throw new BadRequestException("Unsupported messaging provider");
     const { tenantId, userId } = request.principal;
     return this.database.withTenant(tenantId, async (client) => {
       await authorizeWrite(client, request);
@@ -228,7 +258,14 @@ export class MessagingConnectionsController {
          VALUES ($1,$2,$3,$4::uuid,$4::uuid::text,$5,$6)
          ON CONFLICT (tenant_id,provider_adapter_id,provider_connection_id) DO NOTHING
          RETURNING id,state,version`,
-          [tenantId, catalog.channel_type_id, catalog.id, legacyConnectionId, source.name, source.reference],
+          [
+            tenantId,
+            catalog.channel_type_id,
+            catalog.id,
+            legacyConnectionId,
+            source.name,
+            source.reference,
+          ],
         )
       ).rows[0];
       if (!connection) throw unavailable();
@@ -237,7 +274,13 @@ export class MessagingConnectionsController {
           `INSERT INTO messaging_connection_revisions
            (tenant_id,connection_id,revision_no,configuration,capability_snapshot,created_by)
          VALUES ($1,$2,1,$3,$4,$5) RETURNING id`,
-          [tenantId, connection.id, source.configuration, adapter.capabilities, userId],
+          [
+            tenantId,
+            connection.id,
+            source.configuration,
+            adapter.capabilities,
+            userId,
+          ],
         )
       ).rows[0]!;
       return receipt(client, request, connection, revision.id, "onboarded");
@@ -247,9 +290,17 @@ export class MessagingConnectionsController {
   @Post(":id/activate")
   @HttpCode(200)
   @Requires("connection:write")
-  async activate(@Req() request: AuthenticatedRequest, @Param("id") id: string, @Body() body: unknown) {
-    const parsed = MessagingConnectionActivationSchema.safeParse({ connectionId: id, body });
-    if (!parsed.success) throw new BadRequestException("Invalid messaging activation");
+  async activate(
+    @Req() request: AuthenticatedRequest,
+    @Param("id") id: string,
+    @Body() body: unknown,
+  ) {
+    const parsed = MessagingConnectionActivationSchema.safeParse({
+      connectionId: id,
+      body,
+    });
+    if (!parsed.success)
+      throw new BadRequestException("Invalid messaging activation");
     const {
       connectionId,
       body: { revisionId, expectedVersion },
@@ -294,7 +345,13 @@ export class MessagingConnectionsController {
         !isDeepStrictEqual(adapter.capabilities, draft.capability_snapshot)
       )
         throw unavailable();
-      const source = await loadBinding(client, tenantId, draft.legacy_connection_id, adapter, {});
+      const source = await loadBinding(
+        client,
+        tenantId,
+        draft.legacy_connection_id,
+        adapter,
+        {},
+      );
       if (
         source.reference !== draft.secret_reference ||
         !isDeepStrictEqual(source.configuration, draft.configuration)
