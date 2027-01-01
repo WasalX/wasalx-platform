@@ -1,0 +1,186 @@
+@font-face {
+  font-family: "Geist Sans";
+  src: url("../fonts/Geist-Variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+.widget {
+  --muted: var(--wx-color-text-muted);
+
+  display: flex;
+  flex-direction: column;
+  block-size: 100%;
+  min-block-size: 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  background: var(--wx-color-surface);
+  color: var(--wx-color-text);
+  font: var(--wx-weight-regular) var(--wx-font-size-message) /
+    var(--wx-line-height-default) var(--wx-font-sans);
+}
+
+.widget * {
+  box-sizing: border-box;
+  min-inline-size: 0;
+}
+
+.widget header {
+  padding: var(--wx-space-3) var(--wx-space-4);
+  border-block-end: 1px solid var(--wx-color-border);
+}
+
+.row,
+.file,
+.error {
+  display: flex;
+  align-items: center;
+  gap: var(--wx-space-2);
+}
+
+.identity {
+  flex: 1;
+}
+
+.identity h1 {
+  font-size: inherit;
+  margin: 0;
+  font-weight: var(--wx-weight-semibold);
+}
+
+.widget button {
+  min-inline-size: var(--wx-control-height-touch);
+  min-block-size: var(--wx-control-height-touch);
+  cursor: pointer;
+}
+
+.widget button:disabled {
+  opacity: 0.56;
+  cursor: not-allowed;
+}
+
+.start {
+  display: grid;
+  gap: var(--wx-space-4);
+  padding: var(--wx-space-6);
+  overflow: auto;
+}
+
+.start h2 {
+  margin: 0;
+  font-size: var(--wx-font-size-5);
+  font-weight: var(--wx-weight-semibold);
+}
+
+.start label {
+  display: grid;
+  gap: var(--wx-space-1);
+  font-size: var(--wx-font-size-2);
+  font-weight: var(--wx-weight-medium);
+}
+
+.start input,
+.footer textarea {
+  inline-size: 100%;
+  min-block-size: var(--wx-control-height-touch);
+  border: 1px solid var(--wx-color-border-field);
+  border-radius: var(--wx-radius-control);
+  padding: var(--wx-space-2) var(--wx-space-3);
+  color: inherit;
+  background: var(--wx-color-surface);
+  font: var(--wx-weight-regular) var(--wx-font-size-4) /
+    var(--wx-line-height-relaxed) var(--wx-font-sans);
+  caret-color: var(--wx-color-accent);
+}
+
+.detail,
+.error,
+.empty {
+  font-size: var(--wx-font-size-2);
+  color: var(--muted);
+}
+
+.start .invalid {
+  color: var(--wx-color-danger);
+}
+
+.error {
+  flex-wrap: wrap;
+  color: var(--wx-color-danger);
+}
+
+.log {
+  flex: 1;
+  min-block-size: var(--wx-space-16);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--wx-space-4);
+  outline-offset: calc(-1 * var(--wx-space-1));
+  background: var(--wx-color-wall);
+}
+
+.empty {
+  text-align: center;
+}
+
+.own,
+.reply {
+  display: grid;
+  justify-items: start;
+  gap: var(--wx-space-1);
+  margin-block-end: var(--wx-space-3);
+}
+
+.own {
+  justify-items: end;
+}
+
+.bubble {
+  max-inline-size: 88%;
+  padding: var(--wx-space-2) var(--wx-space-3);
+  border: 1px solid var(--wx-color-border);
+  border-radius: var(--wx-radius-panel);
+  background: var(--wx-color-surface);
+  white-space: pre-wrap;
+}
+
+.own .bubble {
+  background: var(--wx-hue-violet-soft);
+  border-color: transparent;
+}
+
+.file svg {
+  flex: none;
+  inline-size: var(--wx-icon-size-inline);
+}
+
+.footer {
+  padding: var(--wx-space-3);
+  padding-block-end: max(var(--wx-space-3), env(safe-area-inset-bottom));
+  border-block-start: 1px solid var(--wx-color-border);
+}
+
+.footer bdi {
+  flex: 1;
+  max-block-size: var(--wx-space-12);
+  overflow: auto;
+}
+
+.footer textarea {
+  field-sizing: content;
+  max-block-size: 8rem;
+  resize: none;
+}
+
+.footer .send {
+  background: var(--wx-color-accent-solid);
+  color: var(--wx-color-on-solid);
+}
+
+.footer .send:hover:enabled {
+  background: var(--wx-color-accent-solid-hover);
+}
+
+.widget[dir="rtl"] .send svg {
+  transform: scaleX(-1);
+}

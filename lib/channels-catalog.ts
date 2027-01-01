@@ -73,6 +73,15 @@ export const CHANNEL_CATALOG = [
   adapter("SLACK", "at", "violet", groupChat),
   adapter("INSTAGRAM", "camera", "pink"),
   adapter("MESSENGER", "message", "violet"),
+  adapter("X", "at", "gray"),
+  adapter(
+    "TIKTOK",
+    "play",
+    "pink",
+    undefined,
+    "tiktok",
+    "channels.catalog.entry.tiktokBusiness",
+  ),
   adapter("WEBCHAT", "globe", "teal"),
   adapter("SMS", "phone", "amber"),
   adapter("CUSTOM_HTTP", "plugin", "lime", ["text", "direct"]),
@@ -97,7 +106,7 @@ export function summarizeCatalogConnections(
     const key = String(
       row.provider || row.channel_type || row.channel || "",
     ).toLowerCase();
-    if (!byProvider.has(key)) continue;
+    if (!byProvider.get(key)?.capabilities) continue;
     const state = channelState(row).id;
     if (state === "disconnected" || row.state === "DISCONNECTED") continue;
     const count = counts.get(key) ?? { active: 0, configured: 0 };

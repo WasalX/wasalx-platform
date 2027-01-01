@@ -82,23 +82,28 @@ test("monitoring rules have unique alerts and actionable runbook anchors", async
   }
 });
 
-test("Alertmanager receiver configuration is environment-parameterized", async () => {
-  const [config, compose] = await Promise.all([
-    readFile(
+test("Alertmanager groups locally and keeps webhook delivery opt-in", async () => {
+  const config = parse(
+    await readFile(
       new URL(
         "../infra/docker/full/alertmanager/alertmanager.yaml",
         import.meta.url,
       ),
       "utf8",
     ),
-    readFile(new URL("../compose.full.yaml", import.meta.url), "utf8"),
-  ]);
-  assert.match(config, /receiver: \$\{ALERTMANAGER_DEFAULT_RECEIVER\}/u);
-  assert.match(config, /url: \$\{ALERTMANAGER_WEBHOOK_URL\}/u);
-  assert.match(compose, /--config\.expand-env/u);
-  assert.match(
-    compose,
-    /ALERTMANAGER_WEBHOOK_URL: \$\{ALERTMANAGER_WEBHOOK_URL:-http:\/\/alertmanager:9093\/-\/ready\}/u,
   );
-  assert.doesNotMatch(config, /https?:\/\/[^$\s]+/u);
+  assert.deepEqual(config.route, {
+    receiver: "local-operations",
+    group_by: ["alertname", "severity", "owner"],
+    group_wait: "30s",
+    group_interval: "5m",
+    repeat_interval: "4h",
+  });
+  assert.deepEqual(config.receivers, [
+    { name: "local-operations" },
+    {
+      name: "platform-webhook",
+      webhook_configs: [{ url_file: "/tmp/webhook-url", send_resolved: true }],
+    },
+  ]);
 });

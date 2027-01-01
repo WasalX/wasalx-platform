@@ -42,6 +42,15 @@ test("fixture personas mirror current identity and fine-grained team boundaries"
 });
 
 
+test("fixture dashboards exclude audit records for agents and retain them for auditors", async () => {
+  process.env.PORTAL_DATA_BACKEND = "fixture";
+  const { getDashboardData } = await import("../lib/fixture-data.ts");
+  process.env.PORTAL_FIXTURE_ROLE = "agent";
+  assert.deepEqual((await getDashboardData()).audit, []);
+  process.env.PORTAL_FIXTURE_ROLE = "auditor";
+  assert.ok((await getDashboardData()).audit.length > 0);
+});
+
 test("loopback request identity matches every fixture persona without changing authorization", async () => {
   const previousBackend = process.env.PORTAL_DATA_BACKEND;
   const previousRole = process.env.PORTAL_FIXTURE_ROLE;

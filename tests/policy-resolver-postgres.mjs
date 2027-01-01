@@ -148,6 +148,31 @@ export async function verifyPolicyResolver(adminUrl, appUrl, platformUrl) {
       "2",
       "platform scope may append a PLAN policy version",
     );
+    const writer = await app.query(
+      `SELECT rolcanlogin,rolbypassrls,pg_has_role(current_user,oid,'MEMBER') AS member
+         FROM pg_roles WHERE rolname='wasalx_policy_writer'`,
+    );
+    assert.deepEqual(writer.rows, [
+      { rolcanlogin: false, rolbypassrls: false, member: false },
+    ]);
+    const assertDirectAccess = async (expected) => {
+      for (const table of [
+        "policy_configuration_heads",
+        "policy_configuration_versions",
+      ]) {
+        const { rows } = await app.query(
+          `SELECT tenant_id,scope_type,scope_id,version FROM ${table}
+             WHERE policy_key=$1 ORDER BY scope_type,version`,
+          [policyKey],
+        );
+        assert.deepEqual(
+          rows,
+          expected,
+          `${table} exposes only the current tenant's policy rows`,
+        );
+      }
+    };
+    await assertDirectAccess([]);
     await withTenant(app, tenantId, async () => {
       await expectFailure(
         app,
@@ -231,15 +256,32 @@ export async function verifyPolicyResolver(adminUrl, appUrl, platformUrl) {
           ),
         "42501",
       );
-      const visible = await app.query(
-        "SELECT count(*)::int AS count FROM policy_configuration_versions WHERE policy_key=$1",
-        [policyKey],
-      );
-      assert.equal(
-        visible.rows[0].count,
-        6,
-        "tenant RLS hides global versions from direct reads",
-      );
+      await assertDirectAccess([
+        {
+          tenant_id: tenantId,
+          scope_type: "MAILBOX",
+          scope_id: mailboxId,
+          version: "1",
+        },
+        {
+          tenant_id: tenantId,
+          scope_type: "TEAM",
+          scope_id: teamId,
+          version: "1",
+        },
+        {
+          tenant_id: tenantId,
+          scope_type: "TENANT",
+          scope_id: tenantId,
+          version: "1",
+        },
+        {
+          tenant_id: tenantId,
+          scope_type: "USER",
+          scope_id: userId,
+          version: "1",
+        },
+      ]);
     });
     const tenantVersion = (
       await admin.query(
@@ -309,6 +351,7 @@ export async function verifyPolicyResolver(adminUrl, appUrl, platformUrl) {
       "PLAN heads accept a matching global version on direct UPDATE",
     );
     await withTenant(app, otherTenantId, async () => {
+      await assertDirectAccess([]);
       const hidden = await app.query(
         "SELECT count(*)::int AS count FROM policy_configuration_versions WHERE tenant_id=$1",
         [tenantId],
