@@ -29,14 +29,20 @@ export async function verifyPlatformSettings(adminUrl, appUrl, operationsUrl) {
     );
   const setMode = (mode, version) =>
     operations.setFeatureMode(key, mode, version, operator, "fixture-request");
-  const setTenant = (tenantId, value) =>
-    operations.setTenantFeature(
+  const tenantVersions = new Map();
+  const setTenant = async (tenantId, value) => {
+    const expectedVersion = tenantVersions.get(tenantId) ?? 0;
+    const result = await operations.setTenantFeature(
       key,
       tenantId,
       value,
+      expectedVersion,
       operator,
       "fixture-request",
     );
+    tenantVersions.set(tenantId, result.version);
+    return result;
+  };
   await admin.connect();
   try {
     await admin.query(
@@ -64,7 +70,9 @@ export async function verifyPlatformSettings(adminUrl, appUrl, operationsUrl) {
     await database.withTenant(first, (client) => requireFeature(client, key));
     await assert.rejects(
       database.withTenant(second, (client) => requireFeature(client, key)),
-      error => error?.response?.code === "FEATURE_DISABLED" && error.response.feature === key,
+      (error) =>
+        error?.response?.code === "FEATURE_DISABLED" &&
+        error.response.feature === key,
     );
     await setTenant(first, false);
     assert.equal(await enabled(first, true), false);
@@ -106,7 +114,7 @@ export async function verifyPlatformSettings(adminUrl, appUrl, operationsUrl) {
       "fixture-request",
     );
     assert.deepEqual(list.items, [
-      { tenantId: first, name: names[0], override: false },
+      { tenantId: first, name: names[0], override: false, version: 2 },
     ]);
     const found = await operations.featureWorkspaces(
       key,
@@ -221,6 +229,88 @@ export async function verifyPlatformSettings(adminUrl, appUrl, operationsUrl) {
       audited.rows.some((row) => row.metadata.includes("secret://")),
       false,
     );
+    const registry = await operations.platformSettings();
+    assert.deepEqual(
+      registry.items.map((row) => row.key),
+      [
+        "guardrails",
+        "maintenance_mode",
+        "notification_defaults",
+        "provider_defaults",
+        "retention",
+      ],
+    );
+    const retention = registry.items.find((row) => row.key === "retention");
+    assert.equal(retention.version, 1);
+    const savedRetention = await operations.setPlatformSetting(
+      "retention",
+      { resolvedCaseDays: 120, mediaDays: 30, groupHistoryDays: 90 },
+      retention.version,
+      operator,
+      "fixture-request",
+    );
+    assert.equal(savedRetention.version, 2);
+    await assert.rejects(
+      operations.setPlatformSetting(
+        "retention",
+        { resolvedCaseDays: 150, mediaDays: 30, groupHistoryDays: 90 },
+        1,
+        operator,
+        "fixture-request",
+      ),
+      { code: "40001" },
+    );
+    await assert.rejects(
+      admin.query(
+        "DELETE FROM platform_setting_versions WHERE setting_key='retention' AND version=1",
+      ),
+      { code: "55000" },
+    );
+    await admin.query(
+      `INSERT INTO tenant_platform_setting_states(tenant_id,setting_key,applied_version,draft_version)
+       VALUES($1,'retention',1,1)`,
+      [first],
+    );
+    await operations.setPlatformSetting(
+      "retention",
+      { resolvedCaseDays: 150, mediaDays: 30, groupHistoryDays: 90 },
+      2,
+      operator,
+      "fixture-request",
+    );
+    const upgradeEvents = await admin.query(
+      `SELECT tenant_id,action,kind,dedupe_key FROM notification_events
+        WHERE kind='workspace.upgrade_required' ORDER BY tenant_id,action`,
+    );
+    assert.deepEqual(upgradeEvents.rows, [
+      {
+        tenant_id: first,
+        action: "RAISE",
+        kind: "workspace.upgrade_required",
+        dedupe_key: "platform-setting:retention",
+      },
+    ]);
+    await admin.query(
+      `UPDATE tenant_platform_setting_states SET applied_version=3,draft_version=3
+        WHERE tenant_id=$1 AND setting_key='retention'`,
+      [first],
+    );
+    await operations.setPlatformSetting(
+      "retention",
+      { resolvedCaseDays: 180, mediaDays: 30, groupHistoryDays: 90 },
+      3,
+      operator,
+      "fixture-request",
+    );
+    const resolved = await admin.query(
+      `SELECT action FROM notification_events WHERE tenant_id=$1
+        AND kind='workspace.upgrade_required' ORDER BY id`,
+      [first],
+    );
+    assert.deepEqual(
+      resolved.rows.map((row) => row.action),
+      ["RAISE", "RESOLVE"],
+    );
     return { features: "isolated", history: own.length, metaApps: "stored" };
   } finally {
     await admin.query(
@@ -233,6 +323,10 @@ export async function verifyPlatformSettings(adminUrl, appUrl, operationsUrl) {
     );
     await admin.query(
       "DELETE FROM tenant_feature_overrides WHERE tenant_id=ANY($1::uuid[])",
+      [[first, second]],
+    );
+    await admin.query(
+      "DELETE FROM tenant_platform_setting_states WHERE tenant_id=ANY($1::uuid[])",
       [[first, second]],
     );
     await admin.end();

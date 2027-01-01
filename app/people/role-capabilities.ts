@@ -34,6 +34,7 @@ export const ROLE_CAPABILITIES = [
       "privacy:hold:write",
       "privacy:export",
       "privacy:delete",
+      "privacy:correction",
     ],
     see: ["privacy:read"],
   },

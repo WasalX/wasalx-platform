@@ -20,7 +20,7 @@ export const tenantPermissions = [
   "billing:read", "billing:export", "billing:write",
   "settings:read", "settings:write",
   "team:read", "team:invite", "team:write",
-  "privacy:read", "privacy:policy:write", "privacy:hold:write", "privacy:export", "privacy:delete",
+  "privacy:read", "privacy:policy:write", "privacy:hold:write", "privacy:export", "privacy:delete", "privacy:correction",
   "support:read", "support:approve",
   "notification:own", "account:own", "release:read", "developer:read", "developer:write",
 ] as const;
@@ -34,7 +34,7 @@ const rolePermissions: Record<TenantRole, ReadonlySet<Permission>> = {
     "rule:read", "rule:write", "bot:read", "bot:write", "bot:operate", "case:read", "case:detach",
     "delivery:read", "delivery:content:read", "delivery:retry", "review:read", "review:write",
     "audit:read", "audit:export", "billing:read", "billing:export", "settings:read", "team:read", "team:invite", "team:write",
-    "privacy:read", "privacy:export", "support:read",
+    "privacy:read", "privacy:export", "privacy:correction", "support:read",
     "ticket:read", "ticket:write", "notification:own", "account:own", "release:read", "developer:read", "developer:write",
   ]),
   supervisor: new Set([

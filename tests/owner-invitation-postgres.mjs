@@ -165,6 +165,7 @@ export async function verifyOwnerInvitation(adminUrl, spec) {
     assert.deepEqual(
       audits.map(({ action }) => action),
       [
+        "policy.configuration_updated",
         "team.invitation_accepted",
         "team.invitation_created",
         "team.invitation_resent",

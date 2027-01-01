@@ -5,13 +5,15 @@ import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { matchesGlob, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import { unitFiles, unitFilesNeedRubyOrAddon } from "./test-unit.mjs";
+import { unitFilesNeedRubyOrAddon } from "./test-unit.mjs";
+import { discoverUnitTests } from "./unit-test-discovery.mjs";
 import { validateUnitAddonInputs } from "./fetch-zammad-addon.mjs";
 
 const config = JSON.parse(
   readFileSync(new URL("./hosted-ci-config.json", import.meta.url)),
 );
 const unitWorkers = 4;
+const unitFiles = discoverUnitTests();
 const timingProfileFile = "hosted-ci-timings.json";
 const timings = validateTimings(
   JSON.parse(readFileSync(new URL(timingProfileFile, import.meta.url))),

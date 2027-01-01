@@ -12,6 +12,7 @@ const STEP_UP_FLOW = "wasalx-company-step-up";
 const KEEP_SECRET = "**********";
 
 export type ProviderMetadata = {
+  protocol?: "oidc";
   issuer: string;
   authorizationEndpoint: string;
   tokenEndpoint: string;
@@ -21,13 +22,22 @@ export type ProviderMetadata = {
   pkce: boolean;
 };
 
+export type SamlProviderMetadata = {
+  protocol: "saml";
+  issuer: string;
+  entityId: string;
+  singleSignOnServiceUrl: string;
+  signingCertificate: string;
+};
+
 export type CompanyProvider = {
+  protocol?: "oidc" | "saml";
   alias: string;
   name: string;
   clientId: string;
   /** Left out to keep the stored secret. */
   clientSecret?: string;
-  metadata: ProviderMetadata;
+  metadata: ProviderMetadata | SamlProviderMetadata;
   /** Verified email domains. Without one, nobody can sign in through the provider. */
   domains: string[];
 };
@@ -44,6 +54,15 @@ export class IdentityProvidersService {
 
   get enabled() {
     return this.accounts.enabled;
+  }
+
+  /** Validates a SAML 2.0 entity, SSO endpoint and signing certificate. */
+  discoverSaml(entityId: string, singleSignOnServiceUrl: string, signingCertificate: string): SamlProviderMetadata | null {
+    const entity = safeHttps(entityId);
+    const endpoint = safeHttps(singleSignOnServiceUrl);
+    const certificate = normalizePemCertificate(signingCertificate);
+    if (!entity || !endpoint || !certificate) return null;
+    return { protocol: "saml", issuer: entity, entityId: entity, singleSignOnServiceUrl: endpoint, signingCertificate: certificate };
   }
 
   /** Reads a company's OpenID Connect configuration, or null when the address does not serve a usable one. */
@@ -74,47 +93,37 @@ export class IdentityProvidersService {
 
   async save(provider: CompanyProvider) {
     const existing = await this.read(provider.alias);
-    // The stored secret was lost with the provider, so the owner has to enter it again.
-    if (!existing && !provider.clientSecret)
-      throw unavailable("provider_secret_missing");
+    const protocol = provider.protocol ?? "oidc";
+    if (!existing && protocol === "oidc" && !provider.clientSecret) throw unavailable("provider_secret_missing");
+    if (protocol === "saml") {
+      const metadata = provider.metadata as SamlProviderMetadata;
+      await this.write(existing ? "PUT" : "POST", existing ? instancePath(provider.alias) : "/identity-provider/instances", {
+        alias: provider.alias, displayName: provider.name, providerId: "saml", ...access(provider.domains),
+        trustEmail: true, storeToken: false, hideOnLogin: true,
+        firstBrokerLoginFlowAlias: "first broker login", postBrokerLoginFlowAlias: STEP_UP_FLOW,
+        config: { entityId: metadata.entityId, singleSignOnServiceUrl: metadata.singleSignOnServiceUrl,
+          signingCertificate: metadata.signingCertificate, validateSignature: "true", wantAssertionsSigned: "true", principalType: "SUBJECT",
+          ...emailFilter(provider.domains) },
+      }, "provider_save");
+      await this.saveUsernameMapper(provider.alias, "saml");
+      await this.saveEmailMapper(provider.alias);
+      return;
+    }
+    const metadata = provider.metadata as ProviderMetadata;
     const body = {
-      alias: provider.alias,
-      displayName: provider.name,
-      providerId: "oidc",
-      ...access(provider.domains),
-      // The email claim filter below admits only addresses at verified domains.
-      trustEmail: true,
-      storeToken: false,
-      // Other customers' names must not appear on the shared sign-in page.
-      hideOnLogin: true,
-      firstBrokerLoginFlowAlias: "first broker login",
-      postBrokerLoginFlowAlias: STEP_UP_FLOW,
+      alias: provider.alias, displayName: provider.name, providerId: "oidc", ...access(provider.domains),
+      trustEmail: true, storeToken: false, hideOnLogin: true,
+      firstBrokerLoginFlowAlias: "first broker login", postBrokerLoginFlowAlias: STEP_UP_FLOW,
       config: {
-        issuer: provider.metadata.issuer,
-        authorizationUrl: provider.metadata.authorizationEndpoint,
-        tokenUrl: provider.metadata.tokenEndpoint,
-        jwksUrl: provider.metadata.jwksUri,
-        ...(provider.metadata.userinfoEndpoint
-          ? { userInfoUrl: provider.metadata.userinfoEndpoint }
-          : { disableUserInfo: "true" }),
-        useJwksUrl: "true",
-        validateSignature: "true",
-        clientId: provider.clientId,
-        clientSecret: provider.clientSecret ?? KEEP_SECRET,
-        clientAuthMethod: provider.metadata.clientAuthentication,
-        defaultScope: "openid profile email",
-        pkceEnabled: String(provider.metadata.pkce),
-        ...(provider.metadata.pkce ? { pkceMethod: "S256" } : {}),
-        syncMode: "IMPORT",
-        ...emailFilter(provider.domains),
+        issuer: metadata.issuer, authorizationUrl: metadata.authorizationEndpoint, tokenUrl: metadata.tokenEndpoint, jwksUrl: metadata.jwksUri,
+        ...(metadata.userinfoEndpoint ? { userInfoUrl: metadata.userinfoEndpoint } : { disableUserInfo: "true" }),
+        useJwksUrl: "true", validateSignature: "true", clientId: provider.clientId,
+        clientSecret: provider.clientSecret ?? KEEP_SECRET, clientAuthMethod: metadata.clientAuthentication,
+        defaultScope: "openid profile email", pkceEnabled: String(metadata.pkce), ...(metadata.pkce ? { pkceMethod: "S256" } : {}),
+        syncMode: "IMPORT", ...emailFilter(provider.domains),
       },
     };
-    await this.write(
-      existing ? "PUT" : "POST",
-      existing ? instancePath(provider.alias) : "/identity-provider/instances",
-      body,
-      "provider_save",
-    );
+    await this.write(existing ? "PUT" : "POST", existing ? instancePath(provider.alias) : "/identity-provider/instances", body, "provider_save");
     await this.saveUsernameMapper(provider.alias);
   }
 
@@ -143,7 +152,7 @@ export class IdentityProvidersService {
   }
 
   /** A provider chooses its own user names, so they must not collide with other accounts. */
-  private async saveUsernameMapper(alias: string) {
+  private async saveUsernameMapper(alias: string, protocol: "oidc" | "saml" = "oidc") {
     const path = `${instancePath(alias)}/mappers`;
     const response = await this.accounts.admin("GET", path);
     const mappers = await boundedJson(response);
@@ -153,18 +162,20 @@ export class IdentityProvidersService {
     await this.write(
       "POST",
       path,
-      {
-        name: "username",
-        identityProviderAlias: alias,
-        identityProviderMapper: "oidc-username-idp-mapper",
-        config: {
-          syncMode: "INHERIT",
-          template: "${ALIAS}.${CLAIM.sub}",
-          target: "LOCAL",
-        },
-      },
+      protocol === "saml"
+        ? { name: "username", identityProviderAlias: alias, identityProviderMapper: "saml-username-idp-mapper", config: { syncMode: "INHERIT", template: "${ALIAS}.${ATTRIBUTE.email}", target: "LOCAL" } }
+        : { name: "username", identityProviderAlias: alias, identityProviderMapper: "oidc-username-idp-mapper", config: { syncMode: "INHERIT", template: "${ALIAS}.${CLAIM.sub}", target: "LOCAL" } },
       "provider_mapper",
     );
+  }
+
+  private async saveEmailMapper(alias: string) {
+    const path = `${instancePath(alias)}/mappers`;
+    const response = await this.accounts.admin("GET", path);
+    const mappers = await boundedJson(response);
+    if (response.status !== 200 || !Array.isArray(mappers)) throw unavailable(`provider_mappers_${response.status}`);
+    if (mappers.some((mapper) => mapper?.name === "email")) return;
+    await this.write("POST", path, { name: "email", identityProviderAlias: alias, identityProviderMapper: "saml-user-attribute-idp-mapper", config: { syncMode: "INHERIT", "attribute.name": "email", "user.attribute": "email" } }, "provider_email_mapper");
   }
 
   private async read(alias: string) {
@@ -257,4 +268,18 @@ function emailFilter(domains: string[]) {
 
 function instancePath(alias: string) {
   return `/identity-provider/instances/${encodeURIComponent(alias)}`;
+}
+
+function safeHttps(value: string) { try { const url = new URL(value.trim()); return url.protocol === "https:" && !url.username && !url.password && !url.search && !url.hash ? url.toString().replace(/\/$/u, "") : null; } catch { return null; } }
+
+/** Keycloak expects the PEM armor to remain intact when it stores a SAML certificate. */
+export function normalizePemCertificate(value: unknown) {
+  if (typeof value !== "string") return null;
+  const normalized = value.trim().replace(/\r\n?/gu, "\n");
+  const match = normalized.match(/^-----BEGIN CERTIFICATE-----([\s\S]+)-----END CERTIFICATE-----$/u);
+  if (!match) return null;
+  const body = match[1].replace(/[\s\n]/gu, "");
+  if (!body || !/^[A-Za-z0-9+/=]+$/u.test(body) || body.length % 4 !== 0) return null;
+  const wrapped = body.match(/.{1,64}/gu)?.join("\n");
+  return wrapped ? `-----BEGIN CERTIFICATE-----\n${wrapped}\n-----END CERTIFICATE-----` : null;
 }

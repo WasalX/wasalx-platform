@@ -12,9 +12,10 @@ digest=$(
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { isMigrationFilename } from "./packages/core/src/migration-format.mjs";
 const root = process.argv[2];
 const hash = input => createHash("sha256").update(input).digest("hex");
-const rows = readdirSync(root).filter(name => /^\d{4}_[a-z0-9_]+\.sql$/.test(name)).sort()
+const rows = readdirSync(root).filter(isMigrationFilename).sort()
   .map(name => [name, hash(readFileSync(join(root, name)))]);
 console.log(hash(JSON.stringify(rows)));
 NODE

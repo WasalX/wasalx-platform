@@ -7,6 +7,7 @@ export const platformPermissions = [
   "sending:control",
   "capacity:manage",
   "support:request",
+  "support:manage",
   "costs:manage",
   "reviews:manage",
   "settings:manage",

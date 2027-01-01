@@ -1,8 +1,16 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { randomUUID, sign } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { Client, Pool } from "pg";
 import { BillingRepository } from "../services/control-api/dist/billing.repository.js";
 import { ZatcaService } from "../services/control-api/dist/zatca.service.js";
+import { signingKey } from "../services/control-api/dist/zatca-certificate.js";
+import {
+  fixtureHash,
+  runZatcaConformance,
+  ZATCA_CONFORMANCE_FIXTURE_HASH,
+  decodeZatcaQr,
+} from "../services/control-api/dist/zatca-conformance.js";
 import { startZatcaService } from "./support/zatca-service.mjs";
 
 const operator = { subject: "zatca-operator", requestId: "zatca-test" };
@@ -149,6 +157,101 @@ export async function verifyBillingZatca({
       sellerAddress: address,
       expectedVersion: settings.version + 1,
     });
+
+    const conformanceChecks = {
+      ubl: true,
+      tlv: true,
+      pih: true,
+      signature: true,
+    };
+    await admin.query(
+      `INSERT INTO billing_zatca_conformance_evidence
+        (environment,fixture_version,fixture_hash,checks,verified_at,operator_subject,request_id)
+       VALUES ('PRODUCTION',$1,$2,$3::jsonb,now()-interval '365 days',$4,$5)`,
+      [
+        "zatca-phase2-conformance-v1",
+        ZATCA_CONFORMANCE_FIXTURE_HASH,
+        JSON.stringify(conformanceChecks),
+        operator.subject,
+        `${operator.requestId}-stale`,
+      ],
+    );
+    await assert.rejects(
+      connect("PRODUCTION"),
+      refusal("ZATCA_CONFORMANCE_REQUIRED"),
+      "the service boundary rejects stale conformance evidence before contacting ZATCA",
+    );
+    assert.equal(zatca.received.length, 0);
+    const staleConnectionId = randomUUID();
+    const staleConnectInput = {
+      environment: "PRODUCTION",
+      branch: "Main",
+      industry: "Software",
+      expectedVersion: (await status()).version,
+      connectionId: staleConnectionId,
+      secretReference: `secret://platform/zatca/${staleConnectionId}`,
+      certificateExpiresAt: new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString(),
+      conformanceFixtureVersion: "zatca-phase2-conformance-v1",
+      conformanceFixtureHash: ZATCA_CONFORMANCE_FIXTURE_HASH,
+      conformanceChecks,
+    };
+    await assert.rejects(
+      platform.query(
+        "SELECT app.operator_connect_zatca($1::jsonb,$2,$3) AS result",
+        [JSON.stringify(staleConnectInput), operator.subject, `${operator.requestId}-stale-db`],
+      ),
+      { code: "WX001" },
+      "the database activation boundary rejects stale conformance evidence",
+    );
+    await admin.query(
+      `UPDATE billing_zatca_conformance_evidence
+          SET verified_at=now()-interval '1 minute'
+        WHERE operator_subject=$1`,
+      [operator.subject],
+    );
+    const recentConnect = (
+      await platform.query(
+        "SELECT app.operator_connect_zatca($1::jsonb,$2,$3) AS result",
+        [
+          JSON.stringify(staleConnectInput),
+          operator.subject,
+          `${operator.requestId}-recent-db`,
+        ],
+      )
+    ).rows[0].result;
+    assert.equal(
+      recentConnect.environment,
+      "PRODUCTION",
+      "the database activation boundary accepts recent conformance evidence",
+    );
+    const disconnected = (
+      await platform.query(
+        "SELECT app.operator_connect_zatca($1::jsonb,$2,$3) AS result",
+        [
+          JSON.stringify({
+            environment: "OFF",
+            expectedVersion: recentConnect.version,
+          }),
+          operator.subject,
+          `${operator.requestId}-recent-db-off`,
+        ],
+      )
+    ).rows[0].result;
+    assert.equal(disconnected.environment, "OFF");
+    await admin.query(
+      "DELETE FROM billing_zatca_conformance_evidence WHERE operator_subject=$1",
+      [operator.subject],
+    );
+    await assert.rejects(
+      connect("PRODUCTION"),
+      refusal("ZATCA_CONFORMANCE_REQUIRED"),
+      "production activation is blocked before synthetic evidence exists",
+    );
+    assert.equal(
+      zatca.received.length,
+      0,
+      "the gate blocks before a production request",
+    );
     const saved = await command("SAVE_PLAN", null, {
       planId: null,
       expectedRevision: 0,
@@ -190,11 +293,114 @@ export async function verifyBillingZatca({
     // The test service: three samples to connect, then new documents only.
     const trial = await connect("SIMULATION");
     assert.equal(trial.environment, "SIMULATION");
+    assert.equal(trial.conformanceFixtureHash, ZATCA_CONFORMANCE_FIXTURE_HASH);
+    const expectedConformanceChecks = {
+      ubl: true,
+      tlv: true,
+      pih: true,
+      signature: true,
+    };
+    assert.deepEqual(trial.conformanceChecks, expectedConformanceChecks);
+    assert.deepEqual(
+      (await status()).conformanceChecks,
+      expectedConformanceChecks,
+      "the operator status response preserves the complete validation result",
+    );
     assert.ok(!("previousSecretReference" in trial));
     assert.ok(new Date(trial.certificateExpiresAt) > new Date());
+    const conformanceSamples = zatca.received.splice(0);
     assert.deepEqual(
-      zatca.received.splice(0).map(({ type }) => type),
+      conformanceSamples.map(({ type }) => type),
       ["388", "381", "383"],
+    );
+    assert.equal(
+      runZatcaConformance(
+        conformanceSamples.map(({ xml, hash }) => ({ xml, hash })),
+      ).fixtureHash,
+      ZATCA_CONFORMANCE_FIXTURE_HASH,
+    );
+    const migration = await readFile(
+      new URL(
+        "../services/control-api/migrations/0303_zatca_conformance_gate.sql",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    const migrationFixtureHash = migration.match(
+      /fixture_hash text NOT NULL CHECK \(fixture_hash='([0-9a-f]{64})'\)/u,
+    )?.[1];
+    assert.equal(
+      runZatcaConformance(
+        conformanceSamples.map(({ xml, hash }) => ({ xml, hash })),
+      ).fixtureHash,
+      migrationFixtureHash,
+      "runtime conformance evidence must equal the migration evidence hash",
+    );
+    const mutatedSamples = conformanceSamples.map(({ xml, hash }) => ({
+      xml,
+      hash,
+    }));
+    mutatedSamples[0].xml = mutatedSamples[0].xml.replace(
+      "<cbc:ID>SAMPLE-1</cbc:ID>",
+      "<cbc:ID>SAMPLE-MUTATED</cbc:ID>",
+    );
+    assert.notEqual(
+      fixtureHash(mutatedSamples),
+      migrationFixtureHash,
+      "mutating stamped fixture bytes must change the evidence hash",
+    );
+    const unit = [...secrets.values()][0];
+    const compliance = zatca.credentials.find(
+      ({ chain }) => chain === "simulation",
+    );
+    const sample = conformanceSamples[0];
+    const invoiceDigest = Buffer.from(sample.hash, "base64");
+    const invoiceDigestSignature = sign(
+      "sha256",
+      invoiceDigest,
+      signingKey(unit.privateKey),
+    ).toString("base64");
+    const qrMatch =
+      /(<cac:AdditionalDocumentReference><cbc:ID>QR<\/cbc:ID>.*?<cbc:EmbeddedDocumentBinaryObject[^>]*>)(.*?)(<\/cbc:EmbeddedDocumentBinaryObject>)/su.exec(
+        sample.xml,
+      );
+    assert.ok(qrMatch, "sample QR is present");
+    const qr = decodeZatcaQr(qrMatch[2]);
+    qr[6].value = Buffer.from(invoiceDigestSignature, "base64");
+    const replacementQr = Buffer.concat(
+      qr.flatMap(({ tag, value }) => [Buffer.from([tag, value.length]), value]),
+    ).toString("base64");
+    const invoiceDigestOnlyXml = sample.xml
+      .replace(
+        /(<ds:SignatureValue>).*?(<\/ds:SignatureValue>)/su,
+        `$1${invoiceDigestSignature}$2`,
+      )
+      .replace(qrMatch[0], `${qrMatch[1]}${replacementQr}${qrMatch[3]}`);
+    const rejected = await fetch(
+      `${zatca.url}/simulation/compliance/invoices`,
+      {
+        method: "POST",
+        headers: {
+          accept: "application/json",
+          "accept-version": "V2",
+          "content-type": "application/json",
+          authorization: `Basic ${Buffer.from(`${compliance.token}:${compliance.secret}`).toString("base64")}`,
+        },
+        body: JSON.stringify({
+          invoiceHash: sample.hash,
+          uuid: sample.uuid,
+          invoice: Buffer.from(invoiceDigestOnlyXml).toString("base64"),
+        }),
+      },
+    );
+    assert.equal(
+      rejected.status,
+      400,
+      "invoice-digest-only signatures are rejected",
+    );
+    assert.match(
+      (await rejected.json()).validationResults.errorMessages[0].message,
+      /signature/u,
     );
     assert.equal(secrets.size, 1);
     await assert.rejects(connect("SIMULATION", { expectedVersion: 1 }), {
@@ -222,6 +428,30 @@ export async function verifyBillingZatca({
       state: "QUEUED",
       qr: null,
     });
+    await admin.query(
+      "UPDATE billing_zatca_conformance_evidence SET verified_at=now()-interval '365 days'",
+    );
+    const staleClaim = (
+      await platform.query("SELECT app.claim_billing_zatca() AS result")
+    ).rows[0].result;
+    assert.deepEqual(
+      staleClaim,
+      { document: null },
+      "the submission boundary blocks claims while conformance evidence is stale",
+    );
+    await admin.query(
+      "UPDATE billing_zatca_conformance_evidence SET verified_at=now()-interval '1 minute'",
+    );
+    const recentClaim = (
+      await platform.query("SELECT app.claim_billing_zatca() AS result")
+    ).rows[0].result;
+    assert.ok(
+      recentClaim.document,
+      "the submission boundary accepts a claim with recent conformance evidence",
+    );
+    await admin.query(
+      "UPDATE billing_zatca SET lease_token=NULL,lease_until=NULL",
+    );
     zatca.next.push({ answer: [503, null] });
     await sender.tick();
     assert.equal((await status()).delayed, "HTTP_503");

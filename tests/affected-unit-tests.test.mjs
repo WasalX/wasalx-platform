@@ -311,7 +311,7 @@ test("pull request paths narrow the suite only for mapped modules", async (t) =>
         "scripts/test-unit.mjs": runner([one, two, three]),
       },
       [one, two, three],
-      [three],
+      [one, two, three],
     ],
     [
       "deleted source and test",

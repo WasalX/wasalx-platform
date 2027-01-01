@@ -15,6 +15,7 @@ import { sha256, preserveReplacement, readBoundArtifacts, writeArtifactState,
 import { produceRollbackSafety, readOptionalState, recordReplacementAfter } from "./installer-rollback-state.mjs";
 import { enterComposeStageLock as enterStageLock, composeStageLockConflict } from "./compose-stage-lock.mjs";
 import { assertLocalRegistry, hostedIssuer, localRegistryReference, readHostedInventory, verifyHostedImages, verifyStagedImage } from "./installer-hosted-images.mjs";
+import { isMigrationFilename, isMigrationReviewFilename, migrationFilenamePatternSource, mergeMigrationReviews, migrationPolicy, parseMigrationReviewManifest } from "./migration-format.mjs";
 
 const repository = resolve(fileURLToPath(new URL("../../", import.meta.url)));
 const bufferedExecFile = promisify(execFile);
@@ -24,7 +25,7 @@ const shaPattern = /^[0-9a-f]{40}$/u;
 const imageIdPattern = /^sha256:[0-9a-f]{64}$/u;
 const stages = ["preflight", "build", "verify-hosted", "preload-hosted", "admit-hosted", "replace", "smoke", "qualify", "rollback", "rollback-safety", "release-held"];
 const migrationVerifierScript = `const fs=require('node:fs'),crypto=require('node:crypto');
-    console.log(JSON.stringify(fs.readdirSync('/app/migrations').filter(n=>/^\\d{4}_[a-z0-9_]+\\.sql$/.test(n)).sort().map(name=>{
+    console.log(JSON.stringify(fs.readdirSync('/app/migrations').filter(n=>new RegExp(${JSON.stringify(`^(?:${migrationFilenamePatternSource})$`)}).test(n)).sort().map(name=>{
       const b=fs.readFileSync('/app/migrations/'+name);
       return {name,blob:crypto.createHash('sha1').update(Buffer.from('blob '+b.length+'\\0')).update(b).digest('hex'),
         checksum_sha256:crypto.createHash('sha256').update(b).digest('hex')};})));`;
@@ -102,27 +103,32 @@ export async function assertRepositoryBindMountsReadable(context) {
   assert.equal(failures.length, 0, `repository bind-mount readability refusal: ${failures.join("; ")}`);
 }
 
-export function assertReviewedMigrations(migrations, entries, { pendingOnly = false } = {}) {
+function migrationReviewFailure(error) {
+  const message = String(error?.message ?? error);
+  const missing = message.match(/missing review for ([^ ]+)/u);
+  if (missing) return `${missing[1]}: unlisted in reviewed migration ledger`;
+  const invalid = message.match(/(?:\[[0-9]+\]: )?([^: ]+): (?:SHA-256|destructive must be boolean|invalid migration filename)/u);
+  if (invalid) return `invalid reviewed migration entry: ${invalid[1]}`;
+  return message;
+}
+
+export function assertReviewedMigrations(migrations, entries, { pendingOnly = false, sidecars = [], allMigrations = migrations } = {}) {
   assert.ok(Array.isArray(entries), "invalid reviewed migration ledger");
+  if (allMigrations.length === 0 && sidecars.length === 0 && entries.length > 0) assert.fail(`reviewed migration files missing: ${entries.map((entry) => entry?.file).filter(Boolean).join(", ")}`);
+  let reviews;
+  try { reviews = mergeMigrationReviews(allMigrations, { manifestEntries: entries, sidecars }); }
+  catch (error) { assert.fail(migrationReviewFailure(error)); }
+  const byName = new Map(reviews.map((entry) => [entry.file, entry]));
   const reviewed = new Map();
-  for (const entry of entries) {
-    const { file, sha256: checksum, destructive } = entry ?? {};
-    assert.ok(typeof file === "string" && /^\d{4}_[a-z0-9_]+\.sql$/u.test(file)
-      && typeof checksum === "string" && /^[0-9a-f]{64}$/u.test(checksum)
-      && typeof destructive === "boolean", `invalid reviewed migration entry: ${file}`);
-    assert.ok(!reviewed.has(file), `duplicate reviewed migration entry: ${file}`);
-    reviewed.set(file, entry);
-  }
   for (const { name, checksum_sha256 } of migrations) {
-    const entry = reviewed.get(name);
+    const entry = byName.get(name);
     assert.ok(entry, `${name}: unlisted in reviewed migration ledger`);
     assert.equal(entry.sha256, checksum_sha256, `${name}: reviewed migration SHA-256 mismatch`);
     if (pendingOnly) assert.ok(!entry.destructive, `${name}: flagged destructive in reviewed migration ledger`);
-    reviewed.delete(name);
+    reviewed.set(name, entry);
   }
-  if (!pendingOnly) {
-    assert.equal(reviewed.size, 0, `reviewed migration files missing: ${[...reviewed.keys()].join(", ")}`);
-  }
+  if (!pendingOnly) assert.equal(reviewed.size, migrations.length, `reviewed migration files missing: ${migrations.filter(({ name }) => !reviewed.has(name)).map(({ name }) => name).join(", ")}`);
+  return reviews;
 }
 
 // Inspect immutable image bytes without application credentials or network access.
@@ -130,8 +136,7 @@ export async function verifyMigrationInputs(context, imageId) {
   const execute = context.command ?? run;
   const expected = (await execute("git", ["ls-tree", "-r", context.candidateSha,
     "--", "services/control-api/migrations"], context.environment)).split("\n")
-    .map((line) => line.match(/^100644 blob ([0-9a-f]{40})\tservices\/control-api\/migrations\/(\d{4}_[a-z0-9_]+\.sql)$/u))
-    .filter(Boolean).map((match) => ({ name: match[2], blob: match[1] }));
+    .map((line) => { const match = line.match(/^100644 blob ([0-9a-f]{40})\tservices\/control-api\/migrations\/(.+)$/u); return match && isMigrationFilename(match[2]) ? { name: match[2], blob: match[1] } : null; }).filter(Boolean);
   assert.ok(expected.length, "canonical migrations missing");
   const verifierName = `${context.project}-migration-input-${context.candidateSha.slice(0, 12)}`;
   const existing = (await execute("docker", ["ps", "-aq", "--filter", `name=^/${verifierName}$`], context.environment)).trim();
@@ -183,24 +188,109 @@ export async function verifyMigrationInputs(context, imageId) {
   if (context.requireCompleteMigrationLedger) assert.deepEqual(ledger,
     packaged.map(({ name, checksum_sha256 }) => ({ name, checksum_sha256 })), "DEV migration ledger is not the complete exact candidate");
   if (context.target) {
-    const reviewed = JSON.parse(await execute("git", ["show",
-      `${context.candidateSha}:scripts/release/migration-reviewed.json`], context.environment));
-    return assertHostedMigrationLedger(packaged, ledger, reviewed);
+    const manifestEntries = parseMigrationReviewManifest(
+      await execute(
+        "git",
+        [
+          "show",
+          `${context.candidateSha}:scripts/release/migration-reviewed.json`,
+        ],
+        context.environment,
+      ),
+    );
+    const sidecarPaths = (
+      await execute(
+        "git",
+        [
+          "ls-tree",
+          "-r",
+          "--name-only",
+          context.candidateSha,
+          "--",
+          "scripts/release/migration-reviews",
+        ],
+        context.environment,
+      )
+    )
+      .split("\n")
+      .map((path) => path.trim())
+      .filter((path) => path.startsWith("scripts/release/migration-reviews/"));
+    for (const path of sidecarPaths) {
+      const relativePath = path.slice(
+        "scripts/release/migration-reviews/".length,
+      );
+      assert.ok(
+        path.startsWith("scripts/release/migration-reviews/") &&
+          !relativePath.includes("/") &&
+          isMigrationReviewFilename(relativePath),
+        `unexpected migration review sidecar: ${path}`,
+      );
+    }
+    const sidecars = await Promise.all(
+      sidecarPaths.map(async (path) => ({
+        path,
+        raw: await execute(
+          "git",
+          ["show", `${context.candidateSha}:${path}`],
+          context.environment,
+        ),
+      })),
+    );
+    return assertHostedMigrationLedger(packaged, ledger, {
+      manifestEntries,
+      sidecars,
+    });
   }
   // Check historical bytes, not clean-install/boundary policy (owned by migrate.ts).
-  for (const row of ledger.filter(({ name }) => /^\d{4}_/u.test(name))) {
+  for (const row of ledger.filter(({ name }) => isMigrationFilename(name))) {
     assert.equal(packaged.find(({ name }) => name === row.name)?.checksum_sha256,
       row.checksum_sha256, "packaged migration differs from applied ledger");
   }
 }
 
 export function assertHostedMigrationLedger(migrations, ledger, reviewed) {
-  assert.ok(Array.isArray(ledger) && ledger.length > 0, "target migration revision is missing");
-  assert.deepEqual(ledger, migrations.slice(0, ledger.length).map(({ name, checksum_sha256 }) => ({ name, checksum_sha256 })),
-    "target migration ledger is not an exact candidate prefix");
-  const pending = migrations.slice(ledger.length);
-  assertReviewedMigrations(pending, reviewed, { pendingOnly: true });
-  return pending.length;
+  assert.ok(
+    Array.isArray(ledger) && ledger.length > 0,
+    "target migration revision is missing",
+  );
+  const candidateByName = new Map(
+    migrations.map((migration) => [migration.name, migration]),
+  );
+  const appliedLegacy = ledger
+    .filter(({ name }) => name.startsWith("0"))
+    .map(({ name }) => name);
+  const candidateLegacy = migrations
+    .filter(({ name }) => name.startsWith("0"))
+    .map(({ name }) => name);
+  assert.deepEqual(
+    appliedLegacy,
+    candidateLegacy.slice(0, appliedLegacy.length),
+    "target migration ledger is not an exact candidate prefix",
+  );
+  for (const row of ledger) {
+    const candidate = candidateByName.get(row.name);
+    assert.ok(
+      candidate && candidate.checksum_sha256 === row.checksum_sha256,
+      "target migration ledger is not an exact candidate prefix",
+    );
+  }
+  const reviewOptions = Array.isArray(reviewed)
+    ? { manifestEntries: reviewed }
+    : reviewed;
+  let entries;
+  try {
+    entries = mergeMigrationReviews(migrations, reviewOptions);
+  } catch (error) {
+    assert.fail(migrationReviewFailure(error));
+  }
+  let policy;
+  try {
+    policy = migrationPolicy(migrations, entries, ledger);
+  } catch (error) {
+    assert.fail(migrationReviewFailure(error));
+  }
+  assert.ok(!policy.destructive, "pending migration is destructive");
+  return policy.pending;
 }
 
 export function matchesCandidate(image, sha, tree, dockerfile, buildContextSha256) {

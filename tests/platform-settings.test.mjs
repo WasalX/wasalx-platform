@@ -7,6 +7,10 @@ import {
   productFeatureEnabled,
 } from "../packages/core/dist/product-features.js";
 import {
+  PLATFORM_SETTING_DEFAULTS,
+  parsePlatformSetting,
+} from "../packages/core/dist/platform-settings.js";
+import {
   FeatureGuard,
   RequiresFeature,
 } from "../services/control-api/dist/feature.guard.js";
@@ -95,6 +99,30 @@ test("a feature keeps the state its server variable gave it until someone change
     "only a real true turns a feature on",
   );
   assert.deepEqual(calls, [["reports", true]]);
+});
+
+test("platform setting schemas reject unknown fields and unsafe values", () => {
+  assert.deepEqual(
+    parsePlatformSetting("retention", PLATFORM_SETTING_DEFAULTS.retention),
+    { value: PLATFORM_SETTING_DEFAULTS.retention },
+  );
+  for (const [key, value] of [
+    ["retention", { ...PLATFORM_SETTING_DEFAULTS.retention, mediaDays: 0 }],
+    ["retention", { ...PLATFORM_SETTING_DEFAULTS.retention, extra: 1 }],
+    [
+      "maintenance_mode",
+      { ...PLATFORM_SETTING_DEFAULTS.maintenance_mode, messageAr: "\u0000" },
+    ],
+    [
+      "provider_defaults",
+      { ...PLATFORM_SETTING_DEFAULTS.provider_defaults, inbound: "OTHER" },
+    ],
+    ["unknown", {}],
+  ])
+    assert.ok(
+      "problem" in parsePlatformSetting(key, value),
+      `${key} should fail`,
+    );
 });
 
 test("every feature has a name and an explanation in both languages", () => {
@@ -209,6 +237,27 @@ test("operator settings refuse unknown features and malformed changes before the
       () => api.saveMetaApp(request, "2000000002", { ...app, ...change }),
       (error) => error.getStatus() === 400,
     );
+});
+
+test("operator platform registry validates before it reaches the repository", () => {
+  const calls = [];
+  const api = settings({
+    setPlatformSetting: async (...args) => calls.push(args),
+  });
+  assert.throws(
+    () =>
+      api.setPlatformSetting(request, "retention", {
+        value: { mediaDays: 0 },
+        expectedVersion: 1,
+      }),
+    (error) => error.getStatus() === 400,
+  );
+  return api
+    .setPlatformSetting(request, "retention", {
+      value: PLATFORM_SETTING_DEFAULTS.retention,
+      expectedVersion: 1,
+    })
+    .then(() => assert.equal(calls.length, 1));
 });
 
 test("a stale change, a missing workspace and an outage are told apart", async () => {

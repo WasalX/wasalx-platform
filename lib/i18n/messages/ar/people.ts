@@ -126,6 +126,7 @@ export const arabicPeopleMessages = {
   "people.roles.may.privacy:hold:write": "حماية البيانات من الحذف",
   "people.roles.may.privacy:export": "تصدير البيانات الشخصية",
   "people.roles.may.privacy:delete": "حذف البيانات الشخصية",
+  "people.roles.may.privacy:correction": "صحح",
   "people.roles.may.support:read": "عرض طلبات وصول الدعم",
   "people.roles.may.support:approve": "السماح بوصول الدعم أو إنهاؤه",
 } as const;

@@ -2,7 +2,9 @@
 
 import {
   Fragment,
+  lazy,
   memo,
+  Suspense,
   useId,
   useMemo,
   useState,
@@ -47,6 +49,9 @@ import { isOpaqueIdentifier, RelativeTime, type RecordRow } from "./tenant-ui";
 import styles from "./Home.module.css";
 import type { WorkspaceHealthState } from "./shell-waiting";
 import { PlatformNoticeBanner } from "./PlatformNoticeBanner";
+const WorkspaceHealth = lazy(async () => ({
+  default: (await import("./WorkspaceHealth")).WorkspaceHealth,
+}));
 import { activationChecklist } from "../lib/activation-checklist";
 
 /** A customer who waits longer than this is marked red. */
@@ -172,6 +177,9 @@ export const HomeScreen = memo(function HomeScreen({
           </p>
         </div>
       )}
+      <Suspense fallback={null}>
+        <WorkspaceHealth />
+      </Suspense>
       {setup ? (
         <Setup
           first={quiet && items.length === 0}

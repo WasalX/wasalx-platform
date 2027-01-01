@@ -32,6 +32,10 @@ const migrationUrl = new URL(
   "../services/control-api/migrations/0017_privacy_retention_lifecycle.sql",
   import.meta.url,
 );
+const lifecycleMigrationUrl = new URL(
+  "../services/control-api/migrations/0305_privacy_request_lifecycle.sql",
+  import.meta.url,
+);
 const directBotPrivacyUrl = new URL(
   "../services/control-api/migrations/0048_direct_bot_lifecycle_privacy.sql",
   import.meta.url,
@@ -235,6 +239,15 @@ test("privacy migration is tenant isolated, fenced, hold-aware, and caps unmatch
   assert.match(sql, /'privacy'::text/);
   assert.match(sql, /GRANT SELECT \(tenant_id,state,next_sweep_at\)/);
   assert.doesNotMatch(sql, /GRANT SELECT \([^)]*(?:scope_value|object_key|message_text|payload)/i);
+});
+
+test("privacy lifecycle migration keeps legacy workspace-closure producers valid", async () => {
+  const sql = await readFile(lifecycleMigrationUrl, "utf8");
+  assert.match(sql, /ALTER COLUMN due_days SET DEFAULT 30/);
+  assert.match(sql, /ALTER COLUMN due_day_source SET DEFAULT 'LEGACY_DEFAULT'/);
+  assert.match(sql, /ALTER COLUMN due_at SET DEFAULT \(now\(\)\+make_interval\(days=>30\)\)/);
+  assert.match(sql, /PRIVACY_REQUEST_EXTEND/);
+  assert.match(sql, /UNIQUE \(tenant_id,operation_key\)/);
 });
 
 test("direct bot lifecycle permits a new resolved chat and includes its ticket in hold containment", async () => {
@@ -1005,6 +1018,63 @@ test('public privacy claim updates claimed request rows in one statement', async
   assert.deepEqual(updates[0].values, [tenantId, [first.requestId, second.requestId]]);
 });
 
+test("correction claims survive tenants without a Zammad instance", async () => {
+  const correction = job({
+    jobType: "CORRECTION",
+    disposition: "CORRECTION",
+    zammadBaseUrl: "",
+    zammadPrivacySecretReference: "",
+  });
+  const row = {
+    id: correction.id,
+    tenant_id: correction.tenantId,
+    request_id: correction.requestId,
+    job_type: correction.jobType,
+    scope_type: correction.scopeType,
+    scope_value: correction.scopeValue,
+    disposition: correction.disposition,
+    state: correction.state,
+    stage: correction.stage,
+    attempts: correction.attempts,
+    max_attempts: correction.maxAttempts,
+    fencing_token: correction.fencingToken,
+    created_at: correction.createdAt,
+    zammad_base_url: null,
+    zammad_privacy_secret_reference: null,
+    unmatched_diagnostic_hours: correction.unmatchedDiagnosticHours,
+    export_ttl_hours: correction.exportTtlHours,
+    export_part_number: null,
+    export_part_cursors: null,
+  };
+  const queries = [];
+  const client = {
+    query: async (sql, values = []) => {
+      queries.push({ sql, values });
+      if (sql.includes("WITH claimed AS (SELECT * FROM app.claim_privacy_jobs")) return { rows: [row] };
+      return { rows: [], rowCount: 1 };
+    },
+    release() {},
+  };
+  const repository = new PrivacyRepository({ connect: async () => client });
+  const claimed = await repository.claim(tenantId, "40000000-0000-4000-8000-000000000009", 1);
+  assert.equal(claimed.length, 1);
+  assert.equal(claimed[0].jobType, "CORRECTION");
+  assert.equal(claimed[0].zammadBaseUrl, "");
+  assert.equal(claimed[0].zammadPrivacySecretReference, "");
+  assert.match(queries.find(({ sql }) => sql.includes("zammad_instances"))?.sql ?? "", /LEFT JOIN zammad_instances/u);
+
+  const completed = [];
+  const processor = new PrivacyProcessor({
+    expireHolds: async () => 0,
+    ensureMaintenanceJob: async () => null,
+    claim: async () => claimed,
+    complete: async (_job, _lease, summary) => { completed.push(summary); return true; },
+    fail: async () => assert.fail("correction must not fail"),
+  }, { resolve: async () => assert.fail("correction must not resolve Zammad") }, { put: async () => {}, delete: async () => {} });
+  assert.equal((await processor.drainTenant(tenantId)).succeeded, 1);
+  assert.deepEqual(completed, [{ correctionRequested: true }]);
+});
+
 test("tenant signup metadata reaches uploaded bytes and count-only completion", async () => {
   const history=[{id:"signup-history-1",name:"Authorized signup name",status:"OUTCOME_UNKNOWN",selectedAsset:null},
     {id:"signup-history-2",name:"[removed]",status:"COMPLETED",selectedAsset:{phoneId:"5555555",proofSha256:"c".repeat(64)}}];
@@ -1114,6 +1184,20 @@ test("privacy request jobs and holds persist only server-resolved native IDs and
     const auditor = { ...h.request, principal: { ...h.request.principal, role: "auditor" } };
     await h.controller.listRequests(auditor); assert.equal(h.statements.at(-1).values[1], false);
   }
+});
+
+test("forged privacy receipt times cannot change the server deadline", async () => {
+  const h = privacySelectionHarness();
+  const forged = "2000-01-01T00:00:00.000Z";
+  await h.controller.createRequest(h.request, "privacy-forged-received-at", {
+    requestType: "EXPORT",
+    ...h.input,
+    receivedAt: forged,
+  });
+  const inserted = h.statements.find(row => row.sql.includes("INSERT INTO privacy_requests"));
+  assert.ok(inserted);
+  assert.equal(inserted.values.includes(forged), false);
+  assert.match(inserted.sql, /received_at[\s\S]*now\(\)[\s\S]*make_interval\(days=>policy\.privacy_request_due_days\)/u);
 });
 
 test("privacy deletion under an active legal hold is refused with a stable code", async () => {

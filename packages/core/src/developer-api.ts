@@ -4,11 +4,16 @@ import type { Permission } from "./tenant-permissions.js";
 export const API_KEY_SCOPES = [
   "connection:read",
   "group:read",
+  "group:write",
   "case:read",
   "delivery:read",
   "audit:read",
 ] as const satisfies readonly Permission[];
 export type ApiKeyScope = (typeof API_KEY_SCOPES)[number];
+
+/** The version selected by `/api/v1`. Keep this value stable for the lifetime of v1. */
+export const API_VERSION = "1";
+export const API_VERSION_HEADER = "X-API-Version";
 
 export const WEBHOOK_EVENT_TYPES = [
   "delivery.updated",
@@ -87,6 +92,15 @@ type Operation = {
   scope: ApiKeyScope;
   summary: string;
   fields: readonly Field[];
+};
+
+type WriteOperation = {
+  id: "groupNotes";
+  method: "post";
+  path: string;
+  scope: ApiKeyScope;
+  summary: string;
+  description: string;
 };
 
 const id = { name: "id", type: "string", format: "uuid" } as const;
@@ -195,6 +209,30 @@ export const API_OPERATIONS = [
   },
 ] as const satisfies readonly Operation[];
 
+/** Narrow, idempotent mutations. Keep this list deliberately smaller than the staff API. */
+export const API_WRITE_OPERATIONS = [
+  {
+    id: "groupNotes",
+    method: "post",
+    path: "/api/v1/groups/{group_id}/notes",
+    scope: "group:write",
+    summary: "Add a private group note",
+    description:
+      "Adds a note visible to workspace staff. The note never reaches WhatsApp. Requires Idempotency-Key.",
+  },
+] as const satisfies readonly WriteOperation[];
+export const API_ROUTES = [...API_OPERATIONS, ...API_WRITE_OPERATIONS] as const;
+
+/** Checks a request path against the published route templates before proxying it. */
+export function isApiRoute(method: "GET" | "POST", path: string) {
+  if (method === "GET")
+    return API_OPERATIONS.some((operation) => operation.path === path);
+  return API_WRITE_OPERATIONS.some((operation) => {
+    const pattern = `^${operation.path.replaceAll(/\{[^}]+\}/gu, "[^/]+")}$`;
+    return new RegExp(pattern, "u").test(path);
+  });
+}
+
 export const API_DEFAULT_PAGE_SIZE = 50;
 export const API_MAX_PAGE_SIZE = 200;
 
@@ -217,7 +255,7 @@ export function openApiDocument(serverUrl: string) {
     openapi: "3.1.0",
     info: {
       title: "WasalX API",
-      version: "1",
+      version: API_VERSION,
       description:
         "Read a workspace's numbers, groups, cases, messages and audit log. The API key selects the workspace. " +
         "The same key can be used for many requests at once; retry 429 and 5xx answers with increasing waits.",
@@ -225,73 +263,166 @@ export function openApiDocument(serverUrl: string) {
     servers: [{ url: serverUrl }],
     security: [{ apiKey: [] }],
     paths: Object.fromEntries(
-      (API_OPERATIONS as readonly Operation[]).map((operation) => [
-        operation.path,
-        {
-          get: {
-            operationId: operation.id,
-            summary: operation.summary,
-            description: `Needs the ${operation.scope} permission.`,
-            parameters: [
-              {
-                name: "limit",
-                in: "query",
-                description: "Items per page.",
-                schema: {
-                  type: "integer",
-                  minimum: 1,
-                  maximum: API_MAX_PAGE_SIZE,
-                  default: API_DEFAULT_PAGE_SIZE,
+      [
+        (API_OPERATIONS as readonly Operation[]).map((operation) => [
+          operation.path,
+          {
+            get: {
+              operationId: operation.id,
+              summary: operation.summary,
+              description: `Needs the ${operation.scope} permission.`,
+              parameters: [
+                {
+                  name: API_VERSION_HEADER,
+                  in: "header",
+                  description: "The API version to use. Defaults to v1.",
+                  schema: {
+                    type: "string",
+                    const: API_VERSION,
+                    default: API_VERSION,
+                  },
                 },
-              },
-              {
-                name: "cursor",
-                in: "query",
-                description: "next_cursor from the previous page.",
-                schema: { type: "string", format: "uuid" },
-              },
-            ],
-            responses: {
-              200: {
-                description: "One page.",
-                content: {
-                  "application/json": {
-                    schema: {
-                      type: "object",
-                      required: ["data", "next_cursor"],
-                      properties: {
-                        data: {
-                          type: "array",
-                          items: {
-                            type: "object",
-                            required: operation.fields.map(
-                              (field) => field.name,
-                            ),
-                            properties: Object.fromEntries(
-                              operation.fields.map((field) => [
-                                field.name,
-                                fieldSchema(field),
-                              ]),
-                            ),
+                {
+                  name: "limit",
+                  in: "query",
+                  description: "Items per page.",
+                  schema: {
+                    type: "integer",
+                    minimum: 1,
+                    maximum: API_MAX_PAGE_SIZE,
+                    default: API_DEFAULT_PAGE_SIZE,
+                  },
+                },
+                {
+                  name: "cursor",
+                  in: "query",
+                  description: "next_cursor from the previous page.",
+                  schema: { type: "string", format: "uuid" },
+                },
+              ],
+              responses: {
+                200: {
+                  description: "One page.",
+                  headers: responseHeaders(),
+                  content: {
+                    "application/json": {
+                      schema: {
+                        type: "object",
+                        required: ["data", "next_cursor"],
+                        properties: {
+                          data: {
+                            type: "array",
+                            items: {
+                              type: "object",
+                              required: operation.fields.map(
+                                (field) => field.name,
+                              ),
+                              properties: Object.fromEntries(
+                                operation.fields.map((field) => [
+                                  field.name,
+                                  fieldSchema(field),
+                                ]),
+                              ),
+                            },
                           },
-                        },
-                        next_cursor: {
-                          type: ["string", "null"],
-                          format: "uuid",
+                          next_cursor: {
+                            type: ["string", "null"],
+                            format: "uuid",
+                          },
                         },
                       },
                     },
                   },
                 },
+                400: problem("The limit or cursor is invalid."),
+                401: problem("The key is missing, wrong, expired or revoked."),
+                403: problem("The key lacks the permission."),
+                429: problem("Too many requests."),
               },
-              400: problem("The limit or cursor is invalid."),
-              401: problem("The key is missing, wrong, expired or revoked."),
-              403: problem("The key lacks the permission."),
-              429: problem("Too many requests."),
             },
           },
-        },
-      ]),
+        ]),
+        (API_WRITE_OPERATIONS as readonly WriteOperation[]).map((operation) => [
+          operation.path,
+          {
+            [operation.method]: {
+              operationId: operation.id,
+              summary: operation.summary,
+              description: `${operation.description} Needs the ${operation.scope} permission.`,
+              parameters: [
+                {
+                  name: "group_id",
+                  in: "path",
+                  required: true,
+                  schema: { type: "string", format: "uuid" },
+                },
+                {
+                  name: "Idempotency-Key",
+                  in: "header",
+                  required: true,
+                  description:
+                    "A stable key for safe retries of this mutation.",
+                  schema: { type: "string", minLength: 1, maxLength: 255 },
+                },
+              ],
+              requestBody: {
+                required: true,
+                content: {
+                  "application/json": {
+                    schema: {
+                      type: "object",
+                      required: ["text"],
+                      additionalProperties: false,
+                      properties: {
+                        text: { type: "string", minLength: 1, maxLength: 4096 },
+                      },
+                    },
+                  },
+                },
+              },
+              responses: {
+                201: {
+                  description: "The note was created or replayed.",
+                  headers: responseHeaders(),
+                  content: {
+                    "application/json": {
+                      schema: {
+                        type: "object",
+                        required: [
+                          "id",
+                          "group_id",
+                          "text",
+                          "created_at",
+                          "duplicate",
+                        ],
+                        properties: {
+                          id: { type: "string", format: "uuid" },
+                          group_id: { type: "string", format: "uuid" },
+                          text: { type: "string" },
+                          created_at: { type: "string", format: "date-time" },
+                          duplicate: { type: "boolean" },
+                        },
+                      },
+                    },
+                  },
+                },
+                400: problem(
+                  "The group ID, body or Idempotency-Key is invalid.",
+                ),
+                401: problem("The key is missing, wrong, expired or revoked."),
+                403: problem("The key lacks the group:write permission."),
+                404: problem(
+                  "The group was not found or group workspace is disabled.",
+                ),
+                409: problem(
+                  "The Idempotency-Key was already used for another note.",
+                ),
+                429: problem("Too many requests."),
+              },
+            },
+          },
+        ]),
+      ].flat(),
     ),
     webhooks: Object.fromEntries(
       WEBHOOK_EVENT_TYPES.map((type) => [
@@ -342,7 +473,33 @@ export function openApiDocument(serverUrl: string) {
           },
         },
       },
+      headers: {
+        [API_VERSION_HEADER]: {
+          description: "The customer API version used for this response.",
+          schema: { type: "string", const: API_VERSION },
+        },
+        Deprecation: {
+          description:
+            "Optional RFC 9745 deprecation marker. Present only when a route is deprecated.",
+          schema: { type: "string" },
+        },
+        Sunset: {
+          description:
+            "Optional RFC 8594 sunset date. Present only when a route has a scheduled removal.",
+          schema: { type: "string", format: "date-time" },
+        },
+      },
     },
+  };
+}
+
+function responseHeaders() {
+  return {
+    [API_VERSION_HEADER]: {
+      $ref: `#/components/headers/${API_VERSION_HEADER}`,
+    },
+    Deprecation: { $ref: "#/components/headers/Deprecation" },
+    Sunset: { $ref: "#/components/headers/Sunset" },
   };
 }
 

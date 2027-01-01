@@ -42,7 +42,7 @@ export class WorkspaceClosureService
     try {
       const result = await this.operations.advanceWorkspaceClosures(
         // Off until it is proven on a test cluster: what it deletes cannot be restored.
-        process.env.WORKSPACE_STORAGE_REMOVAL_ENABLED === "true",
+        storageRemovalReady(),
       );
       if (Number(result.failed) > 0) {
         recordStructuredLog("error", "workspace_closure.step_failed", {
@@ -73,4 +73,9 @@ export class WorkspaceClosureService
       await this.database.forgetClosedCompanySignIn(tenantId);
     }
   }
+}
+
+export function storageRemovalReady(environment: NodeJS.ProcessEnv = process.env) {
+  return environment.WORKSPACE_STORAGE_REMOVAL_ENABLED === "true"
+    && environment.WORKSPACE_STORAGE_REMOVAL_PRODUCTION_READY === "true";
 }

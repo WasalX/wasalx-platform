@@ -45,6 +45,12 @@ export async function verifyTenantIsolation({
       WHERE c.relkind IN ('r','p') AND c.relnamespace='public'::regnamespace ORDER BY c.relname`)
     ).rows;
     const rule = "(tenant_id = app.current_tenant_id())";
+    const globalPolicyRule =
+      "((tenant_id IS NULL) OR (tenant_id = (NULLIF(current_setting('app.tenant_id'::text, true), ''::text))::uuid))";
+    const globallyVisiblePolicyTables = new Set([
+      "policy_configuration_heads",
+      "policy_configuration_versions",
+    ]);
     for (const table of tables) {
       if (operatorLedgers.includes(table.name)) {
         assert.equal(
@@ -61,11 +67,13 @@ export async function verifyTenantIsolation({
       );
       assert.deepEqual(
         table.using_rules,
-        [rule],
+        [globallyVisiblePolicyTables.has(table.name) ? globalPolicyRule : rule],
         `${table.name} must be limited to the current workspace`,
       );
       assert.ok(
-        table.check_rules.every((check) => check === rule),
+        table.check_rules.every(
+          (check) => check === (globallyVisiblePolicyTables.has(table.name) ? globalPolicyRule : rule),
+        ),
         `${table.name} must limit writes to the current workspace`,
       );
     }
@@ -158,6 +166,7 @@ export async function verifyTenantIsolation({
       [
         [second.removedId, "Removed second"],
         ["connector-worker", null],
+        ["SYSTEM", null],
       ].sort(),
       "Audit history keeps the name of a removed person and tolerates service actors",
     );

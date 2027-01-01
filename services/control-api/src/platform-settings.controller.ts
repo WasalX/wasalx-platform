@@ -46,6 +46,52 @@ export class PlatformSettingsController {
   }
 
   @RequiresPlatform("settings:manage")
+  @Get("registry")
+  @Header("Cache-Control", "no-store")
+  registry() {
+    return this.settings.platformSettings();
+  }
+
+  @RequiresPlatform("settings:manage")
+  @Get("platform")
+  @Header("Cache-Control", "no-store")
+  platform() {
+    return this.settings.platformSettings();
+  }
+
+  @RequiresPlatform("settings:manage")
+  @Put("registry/:key")
+  setPlatformSetting(
+    @Req() request: PlatformOperatorRequest,
+    @Param("key") key: string,
+    @Body() body: unknown,
+  ) {
+    const input = fields(body, ["value", "expectedVersion"]);
+    return this.settings.setPlatformSetting(
+      key,
+      input.value,
+      versionAtLeastOne(input.expectedVersion),
+      actor(request),
+    );
+  }
+
+  @RequiresPlatform("settings:manage")
+  @Put("platform/:key")
+  setPlatformSettingAlias(
+    @Req() request: PlatformOperatorRequest,
+    @Param("key") key: string,
+    @Body() body: unknown,
+  ) {
+    const input = fields(body, ["value", "expectedVersion"]);
+    return this.settings.setPlatformSetting(
+      key,
+      input.value,
+      versionAtLeastOne(input.expectedVersion),
+      actor(request),
+    );
+  }
+
+  @RequiresPlatform("settings:manage")
   @Get("features/:key/workspaces")
   @Header("Cache-Control", "no-store")
   workspaces(
@@ -97,7 +143,10 @@ export class PlatformSettingsController {
     @Param("tenantId") tenantId: string,
     @Body() body: unknown,
   ) {
-    const { enabled } = fields(body, ["enabled"]);
+    const { enabled, expectedVersion } = fields(body, [
+      "enabled",
+      "expectedVersion",
+    ]);
     if (enabled !== null && typeof enabled !== "boolean")
       throw new BadRequestException("Workspace setting is invalid");
     if (!UUID.test(tenantId))
@@ -106,6 +155,7 @@ export class PlatformSettingsController {
       feature(key),
       tenantId,
       enabled,
+      version(expectedVersion),
       actor(request),
     );
   }
@@ -175,6 +225,11 @@ function version(value: unknown) {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0)
     throw new BadRequestException("Expected version is invalid");
   return value;
+}
+function versionAtLeastOne(value: unknown) {
+  const result = version(value);
+  if (result < 1) throw new BadRequestException("Expected version is invalid");
+  return result;
 }
 function optionalUuid(value: unknown) {
   if (value === undefined) return null;

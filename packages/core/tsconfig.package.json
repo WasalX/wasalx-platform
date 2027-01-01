@@ -80,7 +80,8 @@
     "src/workspace-sizes.ts",
     "src/product-features.ts",
     "src/http-pool.ts",
-    "src/messaging-contract.ts"
+    "src/messaging-contract.ts",
+    "src/platform-settings.ts"
   ],
   "exclude": [
     "node_modules",

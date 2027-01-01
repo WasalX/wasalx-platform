@@ -32,6 +32,11 @@ import {
   stampEInvoice,
   type StampedDocument,
 } from "./zatca-stamp.js";
+import {
+  isCurrentZatcaConformanceEvidence,
+  runZatcaConformance,
+  type ZatcaConformanceEvidence,
+} from "./zatca-conformance.js";
 
 const TICK_MS = 60_000;
 const DOCUMENTS_PER_TICK = 50;
@@ -84,6 +89,16 @@ export class ZatcaService implements OnApplicationBootstrap, OnModuleDestroy {
     },
     actor: Actor,
   ) {
+    if (input.environment === "PRODUCTION") {
+      const current = await this.billing.zatca<ZatcaConnection>("status");
+      if (!isCurrentZatcaConformanceEvidence(current.conformanceVerifiedAt)) {
+        throw new UnprocessableEntityException({
+          code: "ZATCA_CONFORMANCE_REQUIRED",
+          message:
+            "Run the synthetic ZATCA conformance checks before production activation",
+        });
+      }
+    }
     const { settings } = await this.billing.catalog();
     const seller: BillingParty = {
       name: settings.sellerName,
@@ -100,6 +115,7 @@ export class ZatcaService implements OnApplicationBootstrap, OnModuleDestroy {
     const privateKey = newSigningKey();
     const client = this.client(input.environment);
     let certificate, expiresAt;
+    let evidence: ZatcaConformanceEvidence;
     try {
       const compliance = await client.complianceCertificate(
         certificateRequest(
@@ -118,17 +134,20 @@ export class ZatcaService implements OnApplicationBootstrap, OnModuleDestroy {
       );
       const signer = readCertificate(compliance.token);
       let chain = FIRST_IN_CHAIN;
-      for (const document of samples(seller, new Date())) {
+      const stampedSamples: StampedDocument[] = [];
+      for (const document of samples(seller)) {
         const stamped = stampEInvoice(
           document,
           chain,
           privateKey,
           signer,
-          new Date(),
+          new Date("2026-01-01T00:00:00.000Z"),
         );
         await client.checkSample(compliance, stamped, document.uuid);
+        stampedSamples.push(stamped);
         chain = { counter: chain.counter + 1, previousHash: stamped.hash };
       }
+      evidence = runZatcaConformance(stampedSamples);
       certificate = await client.signingCertificate(
         compliance,
         compliance.requestId,
@@ -158,6 +177,9 @@ export class ZatcaService implements OnApplicationBootstrap, OnModuleDestroy {
           connectionId,
           secretReference,
           certificateExpiresAt: expiresAt.toISOString(),
+          conformanceFixtureVersion: evidence.fixtureVersion,
+          conformanceFixtureHash: evidence.fixtureHash,
+          conformanceChecks: evidence.checks,
           expectedVersion: input.expectedVersion,
         },
         actor,
@@ -281,11 +303,12 @@ export class ZatcaService implements OnApplicationBootstrap, OnModuleDestroy {
 const firstCode = (messages: ZatcaMessage[]) => messages[0]?.code ?? "UNKNOWN";
 
 /** One of each document, for ZATCA's check before it connects a company. They are not real invoices. */
-function samples(seller: BillingParty, now: Date): EInvoiceDocument[] {
-  const at = now.toISOString();
+function samples(seller: BillingParty): EInvoiceDocument[] {
+  // Fixed synthetic values keep the conformance artifact reproducible and contain no customer data.
+  const at = "2026-01-01T00:00:00.000Z";
   const invoice: BillingInvoice = {
-    id: randomUUID(),
-    tenantId: randomUUID(),
+    id: "00000000-0000-4000-8000-000000000001",
+    tenantId: "00000000-0000-4000-8000-000000000002",
     tenantName: "",
     number: "SAMPLE-1",
     state: "OPEN",
@@ -301,7 +324,7 @@ function samples(seller: BillingParty, now: Date): EInvoiceDocument[] {
     paidMinor: 0,
     sarRate: 1,
     periodStart: at,
-    periodEnd: new Date(now.getTime() + 30 * 86_400_000).toISOString(),
+    periodEnd: "2026-01-31T00:00:00.000Z",
     issuedAt: at,
     dueAt: at,
     seller,
@@ -320,7 +343,7 @@ function samples(seller: BillingParty, now: Date): EInvoiceDocument[] {
     },
     revision: 1,
     creditNote: {
-      id: randomUUID(),
+      id: "00000000-0000-4000-8000-000000000003",
       number: "SAMPLE-2",
       reason: "عينة",
       issuedAt: at,
@@ -332,6 +355,11 @@ function samples(seller: BillingParty, now: Date): EInvoiceDocument[] {
   return [
     sample,
     issuedDocument(invoice, "credit-note")!,
-    { ...sample, kind: "debit-note", uuid: randomUUID(), number: "SAMPLE-3" },
+    {
+      ...sample,
+      kind: "debit-note",
+      uuid: "00000000-0000-4000-8000-000000000004",
+      number: "SAMPLE-3",
+    },
   ];
 }

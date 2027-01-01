@@ -153,6 +153,12 @@ export class PlatformOperationsController {
     return this.operations.withdrawMetaRuntime(requireUuid(receiptId,"Runtime receipt"),request.platformOperator,String(request.id));
   }
 
+  @Get("health")
+  @RequiresPlatform("support:manage")
+  health(@Req() request: PlatformOperatorRequest) {
+    return this.operations.health(request.platformOperator, String(request.id));
+  }
+
   @Get("overview")
   overview(@Req() request: PlatformOperatorRequest) {
     return this.operations.overview(
