@@ -26,6 +26,14 @@ Implement `reserveReply` as a trusted atomic operation against durable state. Re
 - For media, match `ownedAssetId` against an upload or post belonging to this account and of the requested kind. For images, the adapter requires a server grant (`imageSend: true`) and checks [IMAGE_SEND](https://business-api.tiktok.com/portal/docs/check-the-capability-of-a-business-account-for-a-conversation/v1.3) for this conversation.
 - Enforce [endpoint rate limits](https://business-api.tiktok.com/portal/docs/business-messaging-api-get-started/v1.3) across workers. Honor the abort signal and redirect policy. The reservation, POST and 64 KiB response share one deadline. Reconcile unknown outcomes before any further attempt. Never automatically retry a send.
 
+### Canonical text reservation
+
+Use `createTikTokReplyReservation` in [the connector worker](../services/connector-worker/src/tiktok-reply.ts) only after canonical dispatch has committed the sending attempt and locked the original ticket route. Supply the active dispatch client, a separate tenant transaction that commits before returning, and a fresh server job. Both transactions use READ COMMITTED. Reserve independent pool capacity for claims and bound database waits to the job deadline. Keep the dispatch locks through transport and abort on revocation. The factory still needs this job context before activation.
+
+Bind the verified app route and the verified inbound event independently to the active tenant, connection, revision, version, app and business. Resolve the exact local message row, provider message ID, original timestamp, peer and conversation from authenticated ingress. Provide current peer-region permission independently of the account region. Missing evidence denies the reply. Only outbound text is supported by this reservation.
+
+The worker reads the committed claim back before granting a send. A lost response, cancelled job or rollback of dispatch cannot refund it. The rolling count follows the business and peer across revisions and conversations. Each charge lasts 48 hours after the sending lease deadline to cover the interval between admission and the possible send. [Delivery redaction](personal-data.md) removes the subject digest without restoring a slot.
+
 ## Media transfer
 
 - Scope every reservation and claim to tenant, connection, version, route, app, business account, credential revision, conversation, peer, message, kind and asset. Load these from verified server records and enforce exclusive, idempotent claims. Reject revoked or missing evidence. Supply `conversationType` from the provider conversation (`STRANGER` or `SINGLE`). Every image transfer requires a positive capability response for that conversation.

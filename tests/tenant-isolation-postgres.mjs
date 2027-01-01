@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Client } from "pg";
 import { verifySmsSuppression } from "./sms-suppression-postgres.mjs";
+import { verifyTikTokReply } from "./tiktok-reply-postgres.mjs";
 import { verifyMetaSocialReceipts } from "./meta-social-receipts-postgres.mjs";
 import { verifyMetaSocialPolicy } from "./meta-social-policy-postgres.mjs";
 import { AuditController } from "../services/control-api/dist/audit.controller.js";
@@ -193,6 +194,7 @@ export async function verifyTenantIsolation({
       tenantId: first.tenantId,
       otherTenantId: second.tenantId,
     });
+    await verifyTikTokReply(admin, workerConfig, second.tenantId);
     await verifyMetaSocialPolicy(admin, workerConfig, second.tenantId);
     return { tables: tables.length, populated };
   } finally {
