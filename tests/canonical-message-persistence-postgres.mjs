@@ -1,0 +1,407 @@
+import assert from "node:assert/strict";
+import { createHash, randomUUID } from "node:crypto";
+import { channelCapabilitiesForProvider } from "../services/connector-worker/dist/packages/core/src/messaging-contract.js";
+import { InboundRepository } from "../services/connector-worker/dist/services/connector-worker/src/inbound-repository.js";
+import { persistCanonicalMessage } from "../services/connector-worker/dist/services/connector-worker/src/canonical-message-persistence.js";
+
+// Reuse the direct worker fixture's assigned WAHA line, transaction and role savepoints.
+export async function verifyCanonicalMessagePersistence(
+  client,
+  {
+    tenantId,
+    foreignTenantId,
+    userId,
+    scoped,
+    trial,
+    connectionId,
+    direct,
+    processDirect,
+  },
+) {
+  const worker = (run, tenant = tenantId) =>
+    scoped(tenant, "wasalx_connector_worker", run);
+  const read = async (sql, args = []) => (await client.query(sql, args)).rows;
+  const repo = Object.create(InboundRepository.prototype);
+  repo.tenant = (tenant, run) => worker(() => run(client), tenant);
+  const channel = randomUUID();
+  await client.query(
+    `INSERT INTO messaging_channel_types(id,tenant_id,channel_key,display_name)
+    VALUES ($1,$2,'WHATSAPP','Synthetic channel')`,
+    [channel, tenantId],
+  );
+  async function bind(provider, legacy, channelId = channel) {
+    const capabilities = channelCapabilitiesForProvider(
+      provider === "synthetic" ? "waha" : provider,
+    );
+    const [adapter] = await read(
+      `INSERT INTO messaging_provider_adapters
+        (tenant_id,channel_type_id,provider_key,display_name,capability_snapshot)
+      VALUES ($1,$2,$3,'Synthetic provider',$4)
+      ON CONFLICT (tenant_id,channel_type_id,provider_key) DO UPDATE SET state='ACTIVE'
+      RETURNING id`,
+      [tenantId, channelId, provider, capabilities],
+    );
+    const [line] = await read(
+      `INSERT INTO messaging_connections
+        (tenant_id,channel_type_id,provider_adapter_id,legacy_connection_id,name,secret_reference,state)
+      VALUES ($1,$2,$3,$4,'Synthetic line','secret://synthetic/line','WORKING')
+      RETURNING id`,
+      [tenantId, channelId, adapter.id, legacy],
+    );
+    const [revision] = await read(
+      `INSERT INTO messaging_connection_revisions
+        (tenant_id,connection_id,revision_no,state,capability_snapshot,activated_at)
+      VALUES ($1,$2,1,'ACTIVE',$3,now()) RETURNING id`,
+      [tenantId, line.id, capabilities],
+    );
+    await client.query(
+      `UPDATE messaging_connections SET active_revision_id=$1,version=version+1
+      WHERE tenant_id=$2 AND id=$3`,
+      [revision.id, tenantId, line.id],
+    );
+    return {
+      tenantId,
+      connectionId: line.id,
+      revisionId: revision.id,
+      channelType: "WHATSAPP",
+      provider,
+    };
+  }
+  const countAudit = async () =>
+    (
+      await read(
+        `SELECT count(*)::int AS n FROM audit_events
+    WHERE tenant_id=$1 AND action LIKE 'messaging.%'`,
+        [tenantId],
+      )
+    )[0].n;
+  const projected = (id) =>
+    worker(() =>
+      read(
+        `SELECT m.message_type,m.text_content,m.direction,m.content,
+        m.recipient_addresses,s.address_value,s.address_type,v.external_conversation_id,
+        v.legacy_whatsapp_group_id,v.connection_id,n.external_message_id,
+        m.retention_expires_at=m.sent_at+interval '7 days' AS expires
+      FROM messaging_messages m
+      JOIN messaging_conversations v ON v.tenant_id=m.tenant_id AND v.id=m.conversation_id
+      JOIN messaging_participant_addresses s ON s.tenant_id=m.tenant_id AND s.id=m.sender_address_id
+        AND s.conversation_id=v.id
+      JOIN normalized_messages n ON n.tenant_id=m.tenant_id AND n.id=m.legacy_normalized_message_id
+      WHERE m.tenant_id=$1 AND m.external_message_id=$2`,
+        [tenantId, id],
+      ),
+    );
+  assert.deepEqual(
+    await worker(() =>
+      read(`SELECT current_user AS role,
+    row_security_active('public.messaging_messages') AS secured`),
+    ),
+    [{ role: "wasalx_connector_worker", secured: true }],
+  );
+  const waha = await bind("waha", connectionId);
+  const counters = { appended: 0 };
+  assert.equal((await processDirect(counters)).duplicate, false);
+  const auditBeforeReplay = await countAudit();
+  assert.equal((await processDirect(counters)).duplicate, true);
+  assert.equal(counters.appended, 1);
+  assert.equal(await countAudit(), auditBeforeReplay);
+  assert.deepEqual(await projected(direct.messageId), [
+    {
+      message_type: "TEXT",
+      text_content: direct.input.text,
+      direction: "INBOUND",
+      content: {},
+      recipient_addresses: [{ type: "EXTERNAL_ID", value: connectionId }],
+      address_value: direct.senderId,
+      address_type: "EXTERNAL_ID",
+      external_conversation_id: direct.chatId,
+      legacy_whatsapp_group_id: null,
+      connection_id: waha.connectionId,
+      external_message_id: direct.messageId,
+      expires: null,
+    },
+  ]);
+  assert.deepEqual(
+    await read(
+      "SELECT id FROM delivery_outbox WHERE tenant_id=$1 AND connection_id=$2",
+      [tenantId, connectionId],
+    ),
+    [],
+  );
+
+  const metaLine = randomUUID(),
+    groupId = randomUUID(),
+    eventId = randomUUID();
+  const group = "synthetic-group";
+  await client.query(
+    `INSERT INTO connections(id,tenant_id,name,provider,engine,state,secret_reference)
+    VALUES ($1,$2,'Synthetic group line','META','CLOUD_API','WORKING',$3)`,
+    [metaLine, tenantId, `secret://${tenantId}/connections/${metaLine}/meta`],
+  );
+  await client.query(
+    "UPDATE tenant_settings SET group_workspace_enabled=true WHERE tenant_id=$1",
+    [tenantId],
+  );
+  await client.query(
+    `INSERT INTO whatsapp_groups(id,tenant_id,connection_id,external_group_id,display_name)
+    VALUES ($1,$2,$3,$4,'Synthetic group')`,
+    [groupId, tenantId, metaLine, group],
+  );
+  await client.query(
+    `INSERT INTO group_workspace_settings
+      (tenant_id,whatsapp_group_id,capture_enabled,enabled_at,retention_days,visibility,updated_by)
+    VALUES ($1,$2,true,'2027-01-01T00:00:00Z',7,'RESTRICTED',$3)`,
+    [tenantId, groupId, userId],
+  );
+  const replayId = randomUUID();
+  await client.query(
+    `INSERT INTO event_inbox
+      (id,tenant_id,connection_id,provider,provider_event_id,event_type,payload,payload_sha256,status)
+    SELECT id,$2,$3,'META',id::text,'messages','{}',repeat('0',64),'PROCESSED' FROM unnest($1::uuid[]) AS ids(id)`,
+    [[eventId, replayId], tenantId, metaLine],
+  );
+  const event = {
+    id: eventId,
+    tenantId,
+    connectionId: metaLine,
+    provider: "meta",
+  };
+  const message = {
+    provider: "meta",
+    connectionId: metaLine,
+    groupId: group,
+    participantId: "+15550101001",
+    timestamp: "2027-01-01T00:00:00Z",
+    text: "Test caption",
+    fromApi: false,
+    fromMe: false,
+    media: { type: "image", url: "https://example.invalid/private" },
+  };
+  const normalize = (messageId, changes = {}, capture = true) =>
+    repo.normalize(event, { ...message, messageId, ...changes }, capture);
+  assert.equal(await normalize("unmapped"), "new");
+  assert.deepEqual(await projected("unmapped"), []);
+  const meta = await bind("meta", metaLine);
+  assert.equal(await normalize("unmapped"), "resume");
+  assert.deepEqual(await projected("unmapped"), []);
+  assert.equal(
+    await normalize("before", { timestamp: "2026-12-31T23:59:59Z" }),
+    "skipped",
+  );
+  await trial(async () => {
+    await client.query(
+      "UPDATE group_workspace_settings SET capture_enabled=false WHERE whatsapp_group_id=$1",
+      [groupId],
+    );
+    assert.equal(await normalize("excluded"), "skipped");
+    assert.equal(await normalize("case-only", {}, false), "new");
+    assert.deepEqual(await projected("case-only"), []);
+  });
+  assert.equal(await normalize("captured"), "new");
+  assert.equal(await normalize("captured"), "resume");
+  assert.equal(
+    await repo.normalize(
+      { ...event, id: replayId },
+      { ...message, messageId: "captured", text: "changed on redelivery" },
+      true,
+    ),
+    "duplicate",
+  );
+  assert.deepEqual(await projected("captured"), [
+    {
+      message_type: "MEDIA",
+      text_content: "Test caption",
+      content: {},
+      direction: "INBOUND",
+      recipient_addresses: [{ type: "EXTERNAL_ID", value: group }],
+      address_value: message.participantId,
+      address_type: "PHONE",
+      external_conversation_id: group,
+      legacy_whatsapp_group_id: groupId,
+      connection_id: meta.connectionId,
+      external_message_id: "captured",
+      expires: true,
+    },
+  ]);
+  await trial(async () => {
+    await bind("meta", metaLine);
+    await assert.rejects(normalize("ambiguous"), { code: "21000" });
+    assert.deepEqual(
+      await read(
+        "SELECT id FROM normalized_messages WHERE connection_id=$1 AND external_message_id='ambiguous'",
+        [metaLine],
+      ),
+      [],
+    );
+  });
+  await trial(async () => {
+    // The tenant FK alone allows another connection's active revision.
+    await client.query(
+      "UPDATE messaging_connections SET active_revision_id=$1,version=version+1 WHERE id=$2",
+      [waha.revisionId, meta.connectionId],
+    );
+    await assert.rejects(normalize("stale"), /binding unavailable/u);
+    assert.deepEqual(
+      await read(
+        "SELECT id FROM normalized_messages WHERE connection_id=$1 AND external_message_id='stale'",
+        [metaLine],
+      ),
+      [],
+    );
+  });
+  await trial(async () => {
+    await client.query(
+      "UPDATE messaging_provider_adapters SET state='RETIRED' WHERE tenant_id=$1 AND provider_key='meta'",
+      [tenantId],
+    );
+    await assert.rejects(normalize("retired"), /binding unavailable/u);
+  });
+  await trial(async () => {
+    const digest = createHash("sha256")
+      .update(`WHATSAPP_GROUP\0${groupId}`)
+      .digest("hex");
+    await client.query(
+      `INSERT INTO privacy_legal_holds(tenant_id,scope_type,scope_value,scope_sha256,reason,created_by)
+      VALUES ($1,'WHATSAPP_GROUP',$2,$3,'Synthetic hold',$4)`,
+      [tenantId, groupId, digest, userId],
+    );
+    assert.deepEqual(
+      await worker(() =>
+        read(
+          `SELECT app.messaging_privacy_hold_active(tenant_id,'MESSAGING_MESSAGE',id) AS held
+      FROM messaging_messages WHERE tenant_id=$1 AND external_message_id='captured'`,
+          [tenantId],
+        ),
+      ),
+      [{ held: true }],
+    );
+  });
+
+  await trial(async () => {
+    await client.query(
+      "UPDATE messaging_channel_types SET channel_key='OTHER' WHERE id=$1",
+      [channel],
+    );
+    await assert.rejects(normalize("wrong-channel"), /binding unavailable/u);
+  });
+  const [genericChannel] = await read(
+    `INSERT INTO messaging_channel_types(tenant_id,channel_key,display_name)
+    VALUES ($1,'SYNTHETIC','Synthetic') RETURNING id`,
+    [tenantId],
+  );
+  const scope = {
+    ...(await bind("synthetic", null, genericChannel.id)),
+    channelType: "SYNTHETIC",
+  };
+  const canonical = {
+    id: "logical-id",
+    conversationId: "logical-chat",
+    provider: "synthetic",
+    externalId: "remote-item",
+    direction: "INBOUND",
+    sender: { type: "EMAIL", value: "tester@example.invalid" },
+    recipients: [{ type: "USERNAME", value: "test-inbox" }],
+    type: "COMMENT",
+    text: "Synthetic comment",
+    sentAt: message.timestamp,
+    metadata: { token: "private" },
+    mediaAttachments: [
+      {
+        type: "IMAGE",
+        providerMediaId: "asset",
+        url: "https://example.invalid/private",
+      },
+    ],
+  };
+  const conversation = {
+    id: canonical.conversationId,
+    externalId: "remote-chat",
+    provider: scope.provider,
+    channelType: scope.channelType,
+    participants: [
+      { address: canonical.sender },
+      { address: { type: "EXTERNAL_ID", value: "participant" } },
+    ],
+    createdAt: canonical.sentAt,
+    updatedAt: canonical.sentAt,
+  };
+  const write = (change = {}, binding = scope) =>
+    worker(() =>
+      persistCanonicalMessage(
+        client,
+        binding,
+        { ...canonical, ...change },
+        conversation,
+      ),
+    );
+  const result = await write();
+  assert.equal(result.inserted, true);
+  const before = await countAudit();
+  assert.deepEqual(await write(), { ...result, inserted: false });
+  await assert.rejects(
+    write({ text: "conflicting replay" }),
+    /identity conflict/u,
+  );
+  await assert.rejects(
+    write({}, { ...scope, revisionId: meta.revisionId }),
+    /binding unavailable/u,
+  );
+  await assert.rejects(
+    write({}, { ...scope, tenantId: foreignTenantId }),
+    /tenant write unavailable/u,
+  );
+  assert.equal(await countAudit(), before);
+  assert.deepEqual(
+    await worker(
+      () =>
+        read("SELECT id FROM messaging_messages WHERE id=$1", [
+          result.messageId,
+        ]),
+      foreignTenantId,
+    ),
+    [],
+  );
+  assert.deepEqual(
+    await read(
+      `SELECT v.external_conversation_id,m.message_type,m.content,
+    (SELECT count(*)::int FROM messaging_participant_addresses WHERE conversation_id=v.id) AS participants
+    FROM messaging_messages m JOIN messaging_conversations v ON m.conversation_id=v.id WHERE m.id=$1`,
+      [result.messageId],
+    ),
+    [
+      {
+        external_conversation_id: "remote-chat",
+        message_type: "COMMENT",
+        content: {
+          mediaAttachments: [{ type: "IMAGE", providerMediaId: "asset" }],
+        },
+        participants: 3,
+      },
+    ],
+  );
+  await client.query(
+    `INSERT INTO messaging_messages
+      (tenant_id,conversation_id,external_message_id,direction,sender_address_id,recipient_addresses,message_type,sent_at,redacted_at,content)
+    SELECT tenant_id,conversation_id,'removed',direction,sender_address_id,recipient_addresses,message_type,sent_at,now(),'{"redacted":true}'
+    FROM messaging_messages WHERE id=$1`,
+    [result.messageId],
+  );
+  assert.equal((await write({ externalId: "removed" })).inserted, false);
+  assert.deepEqual(
+    await read(
+      "SELECT text_content,content FROM messaging_messages WHERE conversation_id=$1 AND external_message_id='removed'",
+      [result.conversationId],
+    ),
+    [{ text_content: null, content: { redacted: true } }],
+  );
+  await write({ externalId: "older", sentAt: "2026-12-31T23:59:59Z" });
+  assert.deepEqual(
+    await read(
+      `SELECT last_message_at=$2::timestamptz AS current,version::int,
+    (SELECT count(*)::int FROM messaging_participant_addresses WHERE conversation_id=$1) AS participants
+    FROM messaging_conversations WHERE id=$1`,
+      [result.conversationId, canonical.sentAt],
+    ),
+    [{ current: true, version: 2, participants: 3 }],
+  );
+}

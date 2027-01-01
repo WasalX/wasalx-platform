@@ -1,3 +1,4 @@
+import { verifyCanonicalMessagePersistence } from './canonical-message-persistence-postgres.mjs';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import pg from 'pg';
@@ -469,6 +470,13 @@ export async function verifyDirectKeepOpenConstraints(client, tenantId, fixture)
       (SELECT count(*)::int FROM direct_customer_close_commands WHERE tenant_id=$1 AND conversation_id=$2) AS closes,
       (SELECT count(*)::int FROM normalized_messages WHERE tenant_id=$1 AND connection_id=$3 AND external_group_id=$4) AS messages`,
       [tenantId,route.id,rc2Connection,route.chatId]).then(r=>r.rows[0]);
+
+    await check('Canonical messages: mapped direct and group ingestion under worker RLS',()=>trial(async()=>{
+      const route=await rc2Route({state:'HUMAN'});
+      const input=await rc2Input(route,await event(tenantId,rc2Connection),'Synthetic inbound','2027-01-01T00:01:00Z');
+      await verifyCanonicalMessagePersistence(client,{tenantId,foreignTenantId,userId,scoped,trial,
+        connectionId:rc2Connection,direct:input.message,processDirect:counters=>rc2Process(input,counters)});
+    }));
 
     await check('RC2 SQL: full successful welcome burst anchors last finish; partial/UNKNOWN holds and duplicate has no extra output',()=>trial(async()=>{
       const route=await rc2Route(),source=await event(tenantId,rc2Connection),first=await rc2Output(route),last=randomUUID();

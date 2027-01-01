@@ -129,6 +129,12 @@ PostgreSQL integration verifies platform operator retries for provisioning, supp
 
 PostgreSQL integration also checks the audit filters, people list and paging for one tenant beside another, and that the operators' log lists each operator change once, leaves out member activity and is refused to the application role. Storybook runs the operators' log in English and Arabic at 1440 and 390 px: filters, older activity, export and accessibility. [Audit log fixture](../tests/audit-log-postgres.mjs) · [Operator log](../tests/visual/design-system.spec.ts "the operators' audit log filters, pages and exports in ${locale} at ${width}px")
 
+## Canonical message persistence
+
+The [worker PostgreSQL fixture](../tests/canonical-message-persistence-postgres.mjs) runs in the shared direct-message transaction. It checks tenant isolation, the active revision and provider binding, the group capture start time, retention, legal holds and replay. Run `node --test tests/canonical-message-persistence.test.mjs` for the provider projections alone.
+
+Verified generic ingress calls [persistCanonicalMessage](../services/connector-worker/src/canonical-message-persistence.ts) with the tenant, connection and active revision from the trusted binding. Keep the call in the tenant transaction and start downstream work only when `inserted` is true. Mapped WhatsApp messages use the same persistence path after legacy admission. Group history requires capture at the provider timestamp.
+
 ## PostgreSQL scale and query-plan checks
 
 The [PostgreSQL scale scenario](../tests/database-scale-postgres.mjs) (seeded by [database-scale-seed-postgres.mjs](../tests/database-scale-seed-postgres.mjs) and registered as `databaseScale` in shard 4 of [postgres-scenario-registry.mjs](../scripts/postgres-scenario-registry.mjs)) creates and migrates an isolated temporary database on the same PostgreSQL server (dropped in `finally` so earlier shard tests and dead tuples cannot perturb query plans or the main test database), loads a deterministic multi-tenant dataset using set-based `INSERT ... SELECT generate_series` with fixed identifiers and timestamps, and calls the real control API controllers, repositories and `DatabaseService` methods under the application (`wasalx_app`) and connector-worker (`wasalx_connector_worker`) roles with row-level security active.
