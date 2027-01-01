@@ -42,8 +42,9 @@ FROM public, wasalx_provisioner, wasalx_app;
 GRANT SELECT, INSERT, UPDATE (sealed_state)
 ON public.mailbox_oauth_attempts TO wasalx_app;
 
+-- RLS must reject foreign rows before the privileged membership lookup.
 CREATE TRIGGER tenant_actor_membership_guard
-BEFORE INSERT ON public.mailbox_oauth_attempts
+AFTER INSERT ON public.mailbox_oauth_attempts
 FOR EACH ROW EXECUTE FUNCTION app.enforce_bot_action_actor_membership(
     'actor_id'
 );

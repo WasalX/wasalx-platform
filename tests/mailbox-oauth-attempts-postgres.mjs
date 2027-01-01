@@ -147,12 +147,18 @@ export async function verifyMailboxOAuthAttempts({
         ],
       ),
     );
-  await assert.rejects(copy(foreign.tenantId, ownerId, instanceId), {
-    code: "42501",
-  });
-  await assert.rejects(copy(tenantId, foreign.ownerId, instanceId), {
-    code: "23503",
-  });
+  // The owner is active, the other local member suspended, and the foreign owner absent.
+  for (const actor of [ownerId, f.memberId, foreign.ownerId]) {
+    await assert.rejects(copy(foreign.tenantId, actor, instanceId), {
+      code: "42501",
+      message:
+        'new row violates row-level security policy for table "mailbox_oauth_attempts"',
+    });
+    if (actor !== ownerId)
+      await assert.rejects(copy(tenantId, actor, instanceId), {
+        code: "23503",
+      });
+  }
   await assert.rejects(copy(tenantId, ownerId, randomUUID()), {
     code: "23503",
   });
@@ -260,8 +266,31 @@ export async function verifyMailboxOAuthAttempts({
   );
   target.membershipRevision++;
   assert.equal(await first.consume(scope, stale.record.stateDigest), null);
-  const expired = await start();
-  // Move only the synthetic timestamps; the application cannot edit either column.
+  const expiring = await start();
+  const digest = expiring.record.stateDigest;
+  // Advance only the SQL clock to the exact deadline, first at lookup and
+  // then between lookup and consumption. Observe both real statement results.
+  for (const [phase, expected] of [
+    ["SELECT", [0]],
+    ["UPDATE", [1, 0]],
+  ]) {
+    const counts = [];
+    const atDeadline = store({
+      async query(sql, values) {
+        if (!sql.includes("mailbox_oauth_attempts"))
+          return owner.query(sql, values);
+        if (sql.trimStart().startsWith(phase))
+          sql = sql.replaceAll("clock_timestamp()", "expires_at");
+        const result = await owner.query(sql, values);
+        counts.push(result.rowCount);
+        return result;
+      },
+    });
+    assert.equal(await atDeadline.consume(scope, digest), null);
+    assert.deepEqual(counts, expected);
+  }
+  assert.deepEqual(await first.consume(scope, digest), expiring.record);
+  // Age the spent row only for cleanup. The application cannot edit either timestamp.
   await assert.rejects(
     asOwner(tenantId, (c) =>
       c.query("UPDATE mailbox_oauth_attempts SET issued_at=issued_at"),
@@ -271,9 +300,8 @@ export async function verifyMailboxOAuthAttempts({
   await admin.query(
     `UPDATE mailbox_oauth_attempts SET issued_at=issued_at-interval '1 hour',
     expires_at=expires_at-interval '1 hour' WHERE tenant_id=$1 AND state_digest=$2`,
-    [tenantId, expired.record.stateDigest],
+    [tenantId, digest],
   );
-  assert.equal(await first.consume(scope, expired.record.stateDigest), null);
   const tick = () =>
     admin.query(
       "UPDATE retention_policies SET next_sweep_at=next_sweep_at+interval '1 hour' WHERE tenant_id=$1",
@@ -284,7 +312,7 @@ export async function verifyMailboxOAuthAttempts({
     (
       await admin.query(
         "SELECT 1 FROM mailbox_oauth_attempts WHERE tenant_id=$1 AND state_digest=$2",
-        [tenantId, expired.record.stateDigest],
+        [tenantId, digest],
       )
     ).rowCount,
     0,

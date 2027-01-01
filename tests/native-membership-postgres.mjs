@@ -104,6 +104,7 @@ export async function verifyNativeMembership(adminUrl) {
 
     await admin.query("UPDATE tenant_memberships SET state='SUSPENDED' WHERE tenant_id=$1 AND user_id=$2",[f.tenantId,f.memberId]);
     assert.equal((await row(f)).revision,3);
+    await verifyMailboxOAuthAttempts({admin,owner,racer,begin,f,foreign,instanceId});
     await admin.query("DELETE FROM tenant_memberships WHERE tenant_id=$1 AND user_id=$2",[f.tenantId,f.memberId]);
     assert.equal((await row(f)).member_state,"REMOVED");
     await admin.query("INSERT INTO tenant_memberships(tenant_id,user_id,role) VALUES($1,$2,'agent')",[f.tenantId,f.memberId]);
@@ -148,7 +149,6 @@ export async function verifyNativeMembership(adminUrl) {
     await admin.query("UPDATE tenants SET state='SUSPENDED' WHERE id=$1",[reverse.tenantId]);
     await begin(owner,reverse.tenantId,true);
     await assert.rejects(()=>owner.query("SELECT app.enable_native_membership_sync($1)",[reverse.ownerId]),{code:"42501"});await owner.query("ROLLBACK");
-    await verifyMailboxOAuthAttempts({admin,owner,racer,begin,f,foreign,instanceId});
     const serviceAuthSecurity = await verifyServiceAuthSecurity(adminUrl);
     const paging = await verifyNativeMembershipPaging(admin, owner);
     await verifyInvitationTeams(adminUrl);
