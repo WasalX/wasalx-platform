@@ -20,6 +20,14 @@ Take each viewport screenshot in `tests/e2e/` with [`captureViewport`](../tests/
 
 For control API actions with canonical UUID fingerprints, keep the same idempotency key when retrying with a different spelling of the same UUID. A legacy receipt that used a mixed-case fingerprint can still be recovered using its original spelling.
 
+## Neutral Zammad direct text
+
+For a managed agent with current ticket update access, the add-on signs the ticket’s current native group as the sole group, with admin disabled. Both `GET /internal/v1/zammad/outbound/preflight` and `POST /internal/v1/zammad/outbound` use the same server-owned `ticket_id`, `native_group_id`, `connection_id`, `channel`, `conversation_id` and external `message_id`. A legacy `group_id` must match the conversation when present. The composer requires `available: true`, `keep_open: false` and `direct_text_reply: true`. A new send repeats admission under lock and accepts only unquoted plain text. A matching accepted replay reads the original receipt. Manual retry lacks a fresh ticket snapshot and cannot requeue a neutral reply.
+
+The [admission check](../services/control-api/src/zammad-direct-text.ts) requires a worker-backed `DirectTextAuthority`. No authority is registered yet. Keep neutral sends disabled until a tenant-scoped read can lock the latest completed ticket and article intent, verify its original route digest against the current binding, exclude competing or uncertain handoffs and privacy targets, and prove that the configured dispatcher and provider policy accept this exact source. Never infer those facts from an adapter, a connection state or a successful previous preflight. The worker must recheck policy before each provider effect.
+
+Run [the contract tests](../tests/zammad-generic-handoff.test.mjs) with synthetic authority decisions. The [tenant isolation scenario](../tests/zammad-direct-text-postgres.mjs) checks the application role against real membership, message, capability and SMS suppression rows. Verify denial after a group or membership change, a public comment, window expiry or STOP. On a database that cannot store the complete snapshot the healthy route also remains unavailable. Native email, WhatsApp groups, Meta direct replies and ratings use their existing paths.
+
 ## Operator journeys
 
 The [tenant workspace](../app/app/page.tsx) and [platform console](../app/platform/page.tsx) have separate sessions. Access-only entries describe the permission or read-only state the test checks.

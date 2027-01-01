@@ -9,6 +9,7 @@ import {
   UnauthorizedException,
 } from "../services/control-api/node_modules/@nestjs/common/index.js";
 import { SignJWT } from "jose";
+import { ChannelCapabilitiesSchema } from "../packages/core/dist/messaging-contract.js";
 import { ServiceAuthService } from "../services/control-api/dist/service-auth.service.js";
 import { ZammadInternalController } from "../services/control-api/dist/zammad-internal.controller.js";
 import { parseMigrationReview } from "../scripts/release/migration-format.mjs";
@@ -29,6 +30,21 @@ const legacyBotConvId = "16000000-0000-4000-8000-000000000001";
 const signingSecret = "zammad-generic-handoff-test-secret-0123456789";
 const secretRef = `secret://tenants/${tenantA}/zammad/service`;
 
+const directCapabilities = ChannelCapabilitiesSchema.parse({
+  text: true,
+  media: false,
+  location: false,
+  choices: "NONE",
+  templates: false,
+  flows: false,
+  reactions: false,
+  direct: true,
+  groups: false,
+  customerServiceWindowSeconds: 3600,
+});
+const handoffId = "51000000-0000-4000-8000-000000000001";
+const sourceId = "52000000-0000-4000-8000-000000000001";
+const revisionId = "53000000-0000-4000-8000-000000000001";
 const handoffFixture = (overrides = {}) => ({
   tenant_id: tenantA,
   zammad_instance_id: instanceA,
@@ -76,6 +92,7 @@ const outboundPayload = (overrides = {}) => ({
   content_type: "text/plain",
   idempotency_key: "zammad:default:501:901",
   internal: false,
+  native_group_id: "4",
   agent: { id: 17, display_name: "Support Agent" },
   ...overrides,
 });
@@ -87,6 +104,7 @@ async function issueToken(scope, overrides = {}) {
     instance_id: instanceA,
     scope,
     zammad_user_id: "17",
+    zammad_membership_revision: 8,
     zammad_group_ids: ["4"],
     zammad_group_admin: false,
     ...overrides,
@@ -106,7 +124,8 @@ function createAuthService() {
   const consumed = new Set();
   const rows = async (tenantId, sql, values) => {
     assert.equal(tenantId, tenantA);
-    if (sql.includes("FROM native_membership_projections")) return [];
+    if (sql.includes("FROM native_membership_projections"))
+      return [{ allowed: true, revision: 8, role: "agent" }];
     assert.match(sql, /service_secret_reference/u);
     return values[1] === instanceA
       ? [
@@ -145,6 +164,9 @@ function createAuthService() {
 /** In-memory SQL fixture modeling tenant-scoped neutral handoffs, legacy WhatsApp routes, and delivery_outbox. */
 function createOutboxHarness({
   neutralHandoffs = [],
+  authority,
+  source = {},
+  policy = {},
   legacyBindings = [],
   legacyDirectConversations = [],
 } = {}) {
@@ -167,7 +189,6 @@ function createOutboxHarness({
           connectionId,
           externalConvId,
           groupIds,
-          groupAdmin,
         ] = values;
         const normalizedConn = String(connectionId).toLowerCase();
         const match = neutralHandoffs.find(
@@ -175,22 +196,22 @@ function createOutboxHarness({
             h.tenant_id === tenantId &&
             h.zammad_instance_id === instanceId &&
             h.zammad_ticket_id === ticketId &&
-            (h.messaging_connection_id.toLowerCase() === normalizedConn ||
-              h.connection_id?.toLowerCase() === normalizedConn) &&
+            h.messaging_connection_id.toLowerCase() === normalizedConn &&
+            !h.connection_id &&
             h.external_conversation_id === externalConvId &&
             h.mc_state === "WORKING" &&
             h.ct_state === "ACTIVE" &&
             h.adapter_state === "ACTIVE" &&
             h.conv_state === "OPEN" &&
-            ["OPEN", "RESOLVED"].includes(h.handoff_state) &&
-            ((h.zammad_group_id !== null &&
-              groupIds.includes(h.zammad_group_id)) ||
-              (h.zammad_group_id === null && groupAdmin === true)),
+            h.handoff_state === "OPEN" &&
+            groupIds.includes(h.zammad_group_id),
         );
         return {
           rows: match
             ? [
                 {
+                  handoff_id: handoffId,
+                  native_group_id: match.zammad_group_id,
                   messaging_connection_id: match.messaging_connection_id,
                   connection_id: match.connection_id ?? null,
                   messaging_conversation_record_id:
@@ -202,6 +223,48 @@ function createOutboxHarness({
               ]
             : [],
         };
+      }
+      if (
+        sql.includes(
+          "SELECT delivery.id,delivery.state,delivery.manual_retry_allowed",
+        )
+      )
+        return {
+          rows: [
+            {
+              id: values[1],
+              state: "FAILED_RETRYABLE",
+              messaging_conversation_record_id: neutralConvTelegram,
+            },
+          ],
+        };
+      if (sql.includes("FROM audit_events")) return { rows: [] };
+      if (sql.includes("app.lock_current_operator_principal")) {
+        assert.deepEqual(values.slice(4, 8), [instanceA, "17", 8, "4"]);
+        return {
+          rows: policy.missing
+            ? []
+            : [
+                {
+                  role: "agent",
+                  capabilities: directCapabilities,
+                  revision_id: revisionId,
+                  source_id: sourceId,
+                  connection_version: "2",
+                  inbound_text: "Hello",
+                  peer: "+12025550124",
+                  destination: "+12025550125",
+                  ...source,
+                },
+              ],
+        };
+      }
+      if (sql.includes("app.sms_sending_allowed")) {
+        assert.deepEqual(values, [tenantA, "+12025550124"]);
+        return { rows: [{ allowed: policy.sms }] };
+      }
+      if (sql.includes("app.platform_sending_enabled")) {
+        return { rows: [{ allowed: policy.allowed ?? true }] };
       }
       if (sql.includes("JOIN group_bindings b")) {
         const [tenantId, connectionId, groupId, , groupIds, , ticketId] =
@@ -330,12 +393,16 @@ function createOutboxHarness({
         wakes.push(tenant);
       },
     },
+    undefined,
+    undefined,
+    authority,
   );
   return { controller, deliveries, queries, wakes };
 }
 
 test("(a) neutral non-WhatsApp handoff succeeds without WhatsApp group_id or group_bindings", async () => {
   const { controller, deliveries, queries, wakes } = createOutboxHarness({
+    authority: { lockEligibleHandoff: async () => true },
     neutralHandoffs: [
       handoffFixture(),
       handoffFixture({
@@ -367,11 +434,16 @@ test("(a) neutral non-WhatsApp handoff succeeds without WhatsApp group_id or gro
     queries.some(
       (q) =>
         q.sql.includes("JOIN group_bindings") ||
-        q.sql.includes("FROM bot_conversations"),
+        q.sql.includes("JOIN bot_assignments"),
     ),
     false,
   );
 
+  assert.ok(
+    queries.some((q) =>
+      q.sql.includes("NOT EXISTS (SELECT FROM bot_conversations"),
+    ),
+  );
   const storedTelegram = deliveries.get(`${tenantA}:zammad:telegram:501:901`);
   assert.equal(storedTelegram.connection_id, null);
   assert.equal(storedTelegram.group_binding_id, null);
@@ -387,7 +459,21 @@ test("(a) neutral non-WhatsApp handoff succeeds without WhatsApp group_id or gro
   assert.equal(storedTelegram.messaging_message_id, "tg-msg-42");
   assert.equal(storedTelegram.delivery_origin, "TICKET");
 
-  // Optional message_id omitted on Slack neutral handoff.
+  // A source is mandatory for new sends, even for an otherwise matching ticket.
+  await assert.rejects(
+    controller.outbound(
+      await issueToken("zammad:outbound"),
+      outboundPayload({
+        connection_id: neutralConnSlack,
+        channel: "SLACK",
+        conversation_id: "C01234567",
+        ticket_id: 502,
+        article_id: 902,
+      }),
+    ),
+    { status: 409 },
+  );
+  assert.equal(deliveries.size, 1);
   const slackResult = await controller.outbound(
     await issueToken("zammad:outbound"),
     outboundPayload({
@@ -397,13 +483,14 @@ test("(a) neutral non-WhatsApp handoff succeeds without WhatsApp group_id or gro
       ticket_id: 502,
       article_id: 902,
       body: "Hello Slack",
+      message_id: "slack-source",
       idempotency_key: "zammad:slack:502:902",
     }),
   );
   assert.equal(slackResult.id, "delivery-2");
   assert.equal(
     deliveries.get(`${tenantA}:zammad:slack:502:902`).messaging_message_id,
-    null,
+    "slack-source",
   );
 
   // Neutral preflight and reply-preview work without WhatsApp group_id.
@@ -416,8 +503,10 @@ test("(a) neutral non-WhatsApp handoff succeeds without WhatsApp group_id or gro
       undefined,
       "TELEGRAM",
       "tg-chat-987654",
+      "tg-msg-42",
+      "4",
     ),
-    { available: true, keep_open: false },
+    { available: true, keep_open: false, direct_text_reply: true },
   );
   assert.deepEqual(
     await controller.replyPreview(await issueToken("zammad:outbound"), {
@@ -580,6 +669,7 @@ test("(b) invalid inputs, cross-tenant/ticket mismatches, and channel/provider m
 
 test("(c) idempotent retries return existing delivery while conflicting payloads fail closed with 409", async () => {
   const { controller, deliveries } = createOutboxHarness({
+    authority: { lockEligibleHandoff: async () => true },
     neutralHandoffs: [handoffFixture()],
     legacyBindings: [wahaBindingFixture()],
   });
@@ -786,5 +876,261 @@ test("(e) timestamp migration and review sidecar enforce RLS, composite tenant F
     /CREATE OR REPLACE FUNCTION app\.snapshot_delivery_capabilities\(\)/u,
   ]) {
     assert.match(sql, pattern);
+  }
+});
+
+test("an ordinary handoff and client claims never authorize a direct reply", async () => {
+  const { controller, deliveries, wakes } = createOutboxHarness({
+    neutralHandoffs: [handoffFixture()],
+  });
+  const auth = await issueToken("zammad:outbound");
+  const input = outboundPayload({
+    channel: "TELEGRAM",
+    conversation_id: "tg-chat-987654",
+    message_id: "tg-msg-42",
+    direct_text_reply: true,
+    native_group_id: "4",
+  });
+  await assert.rejects(
+    controller.outboundPreflight(
+      auth,
+      input.connection_id,
+      undefined,
+      "501",
+      undefined,
+      input.channel,
+      input.conversation_id,
+      input.message_id,
+      "4",
+    ),
+    { status: 409 },
+  );
+  await assert.rejects(controller.outbound(auth, input), { status: 409 });
+  await assert.rejects(
+    controller.retry(await issueToken("zammad:retry"), {
+      tenant_id: tenantA,
+      instance_id: instanceA,
+      actor_id: "17",
+      ticket_id: "501",
+      article_id: "901",
+      delivery_id: randomUUID(),
+      idempotency_key: "retry:501:901",
+    }),
+    { status: 409 },
+  );
+  assert.equal(deliveries.size, 0);
+  assert.deepEqual(wakes, []);
+});
+
+function smsHarness(overrides = {}) {
+  const calls = [];
+  const policy = { sms: true, eligible: true, ...overrides.policy };
+  const harness = createOutboxHarness({
+    neutralHandoffs: [
+      handoffFixture({
+        channel_type: "SMS",
+        provider_key: "synthetic",
+        ...overrides.route,
+      }),
+    ],
+    source: overrides.source,
+    policy,
+    authority: {
+      lockEligibleHandoff: async (_client, binding) => {
+        calls.push(binding);
+        return policy.eligible;
+      },
+    },
+  });
+  const payload = outboundPayload({
+    channel: "SMS",
+    conversation_id: "tg-chat-987654",
+    message_id: "inbound",
+  });
+  const preflight = (auth, changes = {}) => {
+    const target = { ...payload, ...changes };
+    return harness.controller.outboundPreflight(
+      auth,
+      target.connection_id,
+      target.group_id,
+      String(target.ticket_id),
+      undefined,
+      target.channel,
+      target.conversation_id,
+      target.message_id,
+      target.native_group_id,
+    );
+  };
+  const send = (auth, changes = {}) =>
+    harness.controller.outbound(auth, { ...payload, ...changes });
+  return { ...harness, calls, policy, preflight, send };
+}
+
+test("both phases bind the actor and the exact current source, then recheck STOP and expiry", async () => {
+  const auth = await issueToken("zammad:outbound");
+  const { calls, policy, preflight, send, deliveries, wakes } = smsHarness();
+  assert.deepEqual(await preflight(auth), {
+    available: true,
+    keep_open: false,
+    direct_text_reply: true,
+  });
+  assert.deepEqual(calls, [
+    {
+      tenantId: tenantA,
+      instanceId: instanceA,
+      ticketId: "501",
+      groupId: "4",
+      handoffId,
+      provider: "synthetic",
+      channelType: "SMS",
+      connectionId: neutralConnTelegram,
+      connectionVersion: "2",
+      revisionId,
+      conversationId: neutralConvTelegram,
+      messageId: sourceId,
+      capabilities: directCapabilities,
+    },
+  ]);
+  for (const control of ["sms", "allowed", "eligible"]) {
+    policy[control] = false;
+    await assert.rejects(send(auth), { status: 409 });
+    await assert.rejects(preflight(auth), { status: 409 });
+    policy[control] = true;
+  }
+  assert.equal(deliveries.size, 0);
+  assert.deepEqual(wakes, []);
+  const receipt = await send(auth);
+  assert.equal(receipt.state, "QUEUED");
+  assert.equal(calls.length, 8);
+  policy.sms = false;
+  assert.equal((await send(auth)).id, receipt.id);
+  assert.equal(calls.length, 8);
+  assert.equal(deliveries.size, 1);
+});
+
+test("missing, stale, mixed, public and ambiguous evidence denies both phases", async () => {
+  const auth = await issueToken("zammad:outbound");
+  for (const overrides of [
+    { policy: { eligible: "true" } },
+    { policy: { missing: true } },
+    { policy: { sms: null } },
+    { source: { role: "auditor" } },
+    { source: { role: null } },
+    { source: { inbound_text: " STOP " } },
+    { source: { inbound_text: "توقف" } },
+    { source: { peer: "invalid" } },
+    { source: { destination: "invalid" } },
+    ...[
+      { groups: true },
+      { threads: true },
+      { storyReplies: true },
+      { publicComments: true },
+      { publicCommentReplies: true },
+      { privateReplyFromCommentWindowSeconds: 60 },
+      { direct: false },
+      { text: false },
+      { publicComments: undefined },
+      { futureFlag: true },
+    ].map((delta) => ({
+      source: { capabilities: { ...directCapabilities, ...delta } },
+    })),
+  ]) {
+    const { send, preflight, deliveries, wakes } = smsHarness(overrides);
+    await assert.rejects(preflight(auth), { status: 409 });
+    await assert.rejects(send(auth), { status: 409 });
+    assert.equal(deliveries.size, 0);
+    assert.deepEqual(wakes, []);
+  }
+  const { send, preflight, deliveries, wakes } = smsHarness();
+  for (const change of [
+    { message_id: undefined },
+    { native_group_id: undefined },
+    { native_group_id: "5" },
+    { connection_id: foreignConnB },
+    { ticket_id: 777 },
+    { group_id: "wrong" },
+    { conversation_id: "other" },
+  ]) {
+    await assert.rejects(
+      preflight(auth, change),
+      /unavailable|not found|do not match/,
+    );
+    await assert.rejects(
+      send(auth, change),
+      /unavailable|not found|do not match/,
+    );
+  }
+  for (const claim of [
+    { zammad_user_id: undefined },
+    { zammad_membership_revision: 7 },
+    { zammad_group_ids: ["5"] },
+  ]) {
+    const invalid = await issueToken("zammad:outbound", claim);
+    await assert.rejects(preflight(invalid), /identity|token|not found/);
+    await assert.rejects(send(invalid), /identity|token|not found/);
+  }
+  const broad = await issueToken("zammad:outbound", {
+    zammad_group_ids: ["4", "5"],
+  });
+  await assert.rejects(preflight(broad), { status: 409 });
+  await assert.rejects(send(broad), { status: 409 });
+  await assert.rejects(send(auth, { agent: { id: 18 } }), { status: 401 });
+  for (const change of [
+    { content_type: "text/html" },
+    { reply_to_message_id: "inbound" },
+    { reply_to_article_id: 124 },
+    { native_reply_intent_id: randomUUID() },
+    {
+      attachments: [
+        { id: 6, filename: "a.txt", content_type: "text/plain", size: 1 },
+      ],
+    },
+  ]) {
+    await assert.rejects(send(auth, change), { status: 409 });
+  }
+  assert.equal(deliveries.size, 0);
+  assert.deepEqual(wakes, []);
+});
+
+test("native email and WhatsApp never receive the neutral composer grant", async () => {
+  for (const channel of ["EMAIL", "WHATSAPP"]) {
+    const { controller, deliveries, wakes } = createOutboxHarness({
+      neutralHandoffs: [
+        handoffFixture({
+          channel_type: channel,
+          provider_key: channel === "EMAIL" ? "email" : "waha",
+        }),
+      ],
+      authority: {
+        lockEligibleHandoff: async () =>
+          assert.fail("unexpected neutral authority"),
+      },
+    });
+    const auth = await issueToken("zammad:outbound");
+    assert.deepEqual(
+      await controller.outboundPreflight(
+        auth,
+        neutralConnTelegram,
+        undefined,
+        "501",
+        undefined,
+        channel,
+        "tg-chat-987654",
+      ),
+      { available: true, keep_open: false },
+    );
+    await assert.rejects(
+      controller.outbound(
+        auth,
+        outboundPayload({
+          channel,
+          conversation_id: "tg-chat-987654",
+          message_id: "inbound",
+        }),
+      ),
+      { status: 409 },
+    );
+    assert.equal(deliveries.size, 0);
+    assert.deepEqual(wakes, []);
   }
 });
