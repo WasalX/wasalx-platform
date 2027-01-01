@@ -7,6 +7,7 @@ import {
   stageMessagingConnection,
   reserveMessagingConnection,
 } from "../services/control-api/dist/messaging-provisioning.js";
+import { bindSlackOAuthAttempts } from "../services/control-api/dist/messaging-oauth-attempts.js";
 import { pollFor } from "./support/poll-for.mjs";
 import { withFixtureTenant } from "./meta-routing-fixture.mjs";
 
@@ -207,6 +208,18 @@ export async function verifyMessagingProvisioning(adminUrl, appUrl) {
       ]);
     }
 
+    await verifySlackAttempts({
+      admin,
+      db,
+      stage,
+      claim,
+      rows,
+      owner,
+      peer,
+      other,
+      bot: d.value,
+      one: winner.value,
+    });
     const sms = { channelType: "SMS" };
     const voice = { channelType: "VOICE" };
     const custom = await stage(owner, "custom_http", sms);
@@ -240,8 +253,174 @@ export async function verifyMessagingProvisioning(adminUrl, appUrl) {
     );
     await assert.rejects(claim(owner, fresh), status(409));
     await assert.rejects(stage(owner), status(409));
-    return { reserved: 4 };
+    return { reserved: 5 };
   } finally {
     await Promise.all([db.onModuleDestroy(), admin.end()]);
   }
+}
+
+async function verifySlackAttempts({
+  admin,
+  db,
+  stage,
+  claim,
+  rows,
+  owner,
+  peer,
+  other,
+  bot,
+  one,
+}) {
+  const { tenantId } = owner;
+  const bind = (actor, row) =>
+    bindSlackOAuthAttempts(db, actor, randomUUID(), {
+      connectionId: row.connectionId,
+      expectedVersion: row.version,
+    });
+  await assert.rejects(bind(other, one), status(409));
+  await assert.rejects(bind(peer, one), status(409));
+  await assert.rejects(bind(peer, bot), status(409));
+  await assert.rejects(bind(owner, await stage(owner)), status(409));
+
+  const first = await bind(owner, one);
+  const callback = await bind(owner, one);
+  const attempt = { ...first.context, stateHash: "a".repeat(64) };
+  const expiresAt = Date.now() + 120000;
+  const issue = () => first.issue({ ...attempt, expiresAt });
+  const issued = await Promise.allSettled([issue(), issue()]);
+  assert.equal(issued.filter((x) => x.status === "fulfilled").length, 1);
+  assert.equal(
+    issued.find((x) => x.status === "rejected").reason.getStatus(),
+    409,
+  );
+  const key = [one.connectionId];
+  const lookup =
+    "SELECT consumed FROM messaging_oauth_attempts WHERE connection_id=$1";
+  assert.deepEqual(await rows(lookup, key), [{ consumed: false }]);
+  assert.deepEqual(await db.rows(other.tenantId, lookup, key), []);
+  assert.deepEqual(
+    await db.rows(
+      other.tenantId,
+      "UPDATE messaging_oauth_attempts SET consumed=true WHERE connection_id=$1 RETURNING connection_id",
+      key,
+    ),
+    [],
+  );
+  assert.equal(
+    await callback.consume({ ...attempt, stateHash: "b".repeat(64) }),
+    null,
+  );
+
+  const results = await Promise.all([
+    first.consume(attempt),
+    callback.consume(attempt),
+  ]);
+  assert.deepEqual(results.sort(), [expiresAt, null]);
+  assert.equal(await first.consume(attempt), null);
+  await assert.rejects(issue(), status(409));
+  await assert.rejects(
+    rows(
+      "UPDATE messaging_oauth_attempts SET consumed=false WHERE connection_id=$1",
+      key,
+    ),
+    { code: "55000" },
+  );
+  await assert.rejects(
+    rows("DELETE FROM messaging_oauth_attempts WHERE connection_id=$1", key),
+    { code: "42501" },
+  );
+  assert.deepEqual(
+    await rows(
+      `SELECT action,previous_value,new_value FROM audit_events
+      WHERE target_id=$1 AND action LIKE 'messaging.oauth.%' ORDER BY action`,
+      key,
+    ),
+    ["messaging.oauth.consumed", "messaging.oauth.issued"].map((action) => ({
+      action,
+      previous_value: null,
+      new_value: null,
+    })),
+  );
+
+  const expire = () =>
+    withFixtureTenant(admin, tenantId, () =>
+      admin.query(
+        "UPDATE messaging_oauth_attempts SET expires_at=clock_timestamp()-interval '1 second' WHERE connection_id=$1",
+        key,
+      ),
+    );
+  await expire();
+  const retry = { ...attempt, stateHash: "c".repeat(64) };
+  await first.issue({ ...retry, expiresAt });
+  await expire();
+  assert.equal(await first.consume(retry), null);
+  await rows(
+    "UPDATE retention_policies SET next_sweep_at=next_sweep_at+interval '1 hour' WHERE tenant_id=$1",
+    [tenantId],
+  );
+  assert.deepEqual(await rows(lookup, key), []);
+
+  // The provider may only receive the workspace from the exact live revision.
+  const installation = { teamId: "T123", appId: "A123", botUserId: "U123" };
+  const revisionId = randomUUID();
+  await db.withTenant(tenantId, async (client) => {
+    await client.query(
+      `INSERT INTO messaging_connection_revisions
+    (tenant_id,connection_id,id,revision_no,configuration,capability_snapshot,state,activated_at)
+    VALUES ($1,$2,$3,1,$4,$5,'ACTIVE',now())`,
+      [
+        tenantId,
+        one.connectionId,
+        revisionId,
+        { installation },
+        providerCapabilities.slack,
+      ],
+    );
+    await client.query(
+      `UPDATE messaging_connections SET version=version+1,active_revision_id=$2,
+    secret_reference='secret://synthetic/credential',state='WORKING' WHERE id=$1`,
+      [one.connectionId, revisionId],
+    );
+  });
+  await assert.rejects(first.issue({ ...attempt, expiresAt }), status(409));
+  const active = { ...one, version: one.version + 1 };
+  const reconnect = await bind(peer, active);
+  assert.deepEqual(reconnect.context.previous, installation);
+  assert.deepEqual(reconnect.binding, {
+    tenantId,
+    connectionId: one.connectionId,
+    connectionVersion: "3",
+    revisionId,
+  });
+  const pending = { ...reconnect.context, stateHash: "d".repeat(64) };
+  await reconnect.issue({ ...pending, expiresAt });
+  const another = await bind(owner, active);
+  assert.equal(
+    await another.consume({ ...another.context, stateHash: pending.stateHash }),
+    null,
+  );
+  await withFixtureTenant(admin, tenantId, () =>
+    admin.query(
+      "UPDATE tenant_memberships SET id=gen_random_uuid() WHERE tenant_id=$1 AND user_id=$2",
+      [tenantId, peer.userId],
+    ),
+  );
+  await assert.rejects(reconnect.consume(pending), status(409));
+  assert.equal(await (await bind(peer, active)).consume(pending), null);
+
+  // A committed child insert between context resolution and callback prevents exchange.
+  const reserved = await claim(owner, await stage(owner));
+  const late = await bind(owner, reserved);
+  const stale = { ...late.context, stateHash: "e".repeat(64) };
+  await late.issue({ ...stale, expiresAt });
+  await rows(
+    `INSERT INTO messaging_webhook_routes
+    (tenant_id,connection_id,route_token_hash,provider_path,state)
+    VALUES ($1,$2,repeat('e',64),'slack','PAUSED')`,
+    [tenantId, reserved.connectionId],
+  );
+  await assert.rejects(late.consume(stale), status(409));
+  assert.deepEqual(await rows(lookup, [reserved.connectionId]), [
+    { consumed: false },
+  ]);
 }

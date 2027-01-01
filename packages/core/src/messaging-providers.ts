@@ -130,10 +130,14 @@ const name = z
       !/[\p{Cc}\p{Cf}\p{Cs}]|secret:\/\//iu.test(value),
   );
 export const StageMessagingConnection = selection.safeExtend({ name });
-export const ReserveMessagingConnection = selection.safeExtend({
+export const MessagingConnectionVersion = z.strictObject({
   connectionId: z.uuid().lowercase(),
   expectedVersion: z.int().positive().lt(Number.MAX_SAFE_INTEGER),
 });
+
+export const ReserveMessagingConnection = selection.safeExtend(
+  MessagingConnectionVersion.shape,
+);
 
 export function messagingProviderDescriptor(input: z.infer<typeof selection>) {
   const { provider, channelType } = selection.parse(input);
@@ -143,3 +147,23 @@ export function messagingProviderDescriptor(input: z.infer<typeof selection>) {
     capabilities: providerCapabilities[provider],
   };
 }
+
+// Shared by the Slack transport and the control API's durable attempt store.
+export const slackOAuthLifetimeMs = 10 * 60_000;
+export const SlackIdentitySchema = z.strictObject({
+  teamId: z.string().regex(/^T[A-Z0-9]{1,63}$/u),
+  appId: z.string().regex(/^A[A-Z0-9]{1,63}$/u),
+  botUserId: z.string().regex(/^[UW][A-Z0-9]{1,63}$/u),
+});
+export const SlackInstallContextSchema = z.strictObject({
+  tenantId: z.uuid(),
+  actorId: z.uuid(),
+  connectionId: z.uuid(),
+  previous: SlackIdentitySchema.nullable(),
+});
+export const SlackOAuthAttempt = SlackInstallContextSchema.extend({
+  stateHash: z.string().regex(/^[a-f0-9]{64}$/u),
+});
+export const SlackOAuthIssue = SlackOAuthAttempt.extend({
+  expiresAt: z.int().positive(),
+});

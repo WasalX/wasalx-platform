@@ -1,98 +1,22 @@
-import {
-  BadRequestException,
-  ConflictException,
-  ForbiddenException,
-} from "@nestjs/common";
+import { BadRequestException } from "@nestjs/common";
 import {
   messagingProviderDescriptor,
   ReserveMessagingConnection,
   StageMessagingConnection,
 } from "@wasalx/core/messaging-providers";
-import { createHash, randomUUID } from "node:crypto";
-import type { PoolClient } from "pg";
+import { randomUUID } from "node:crypto";
 import { appendAudit } from "./audit.js";
 import type { DatabaseService } from "./database.service.js";
-import { requirePrivilegedAuthentication } from "./privileged-auth.js";
-import { can, isTenantRole } from "./rbac.js";
+import {
+  authorize,
+  conflict,
+  lockCatalog,
+  requireSetupPermission,
+  setupBinding,
+} from "./messaging-setup.js";
 import type { Principal } from "./types.js";
 
 type Database = Pick<DatabaseService, "withTenant">;
-type Descriptor = ReturnType<typeof messagingProviderDescriptor>;
-type Catalog = {
-  channel_id: string;
-  channel_version: string;
-  adapter_id: string;
-  adapter_version: string;
-};
-
-function conflict() {
-  return new ConflictException("Messaging setup changed or is unavailable");
-}
-
-async function authorize(
-  client: PoolClient,
-  actor: Principal,
-  requestId: string,
-) {
-  const current = await client.query<{ role: string | null; id: string }>(
-    `SELECT app.lock_current_operator_principal($1,$2,$3,$4) AS role, id
-       FROM tenant_memberships WHERE tenant_id=$5 AND user_id=$1`,
-    [actor.userId, actor.subject, actor.email, actor.role, actor.tenantId],
-  );
-  const membership = current.rows[0];
-  if (membership?.role !== actor.role) throw new ForbiddenException();
-  await requirePrivilegedAuthentication(
-    client,
-    actor,
-    "setting up messaging connections",
-  );
-  await client.query(
-    "SELECT set_config('app.actor_id',$1,true),set_config('app.request_id',$2,true)",
-    [actor.userId, requestId],
-  );
-  return membership.id;
-}
-
-async function lockCatalog(
-  client: PoolClient,
-  tenantId: string,
-  descriptor: Descriptor,
-  create: boolean,
-) {
-  const { channelType, provider, capabilities } = descriptor;
-  const args = [tenantId, channelType, provider, capabilities];
-  if (create) {
-    await client.query(
-      `INSERT INTO messaging_channel_types(tenant_id, channel_key, display_name)
-       VALUES ($1,$2,$2) ON CONFLICT (tenant_id,channel_key) DO NOTHING`,
-      [tenantId, channelType],
-    );
-    await client.query(
-      `INSERT INTO messaging_provider_adapters
-         (tenant_id, channel_type_id, provider_key, display_name, capability_snapshot)
-       SELECT tenant_id,id,$3,$3,$4 FROM messaging_channel_types
-        WHERE tenant_id=$1 AND channel_key=$2 AND state='ACTIVE'
-       ON CONFLICT (tenant_id,channel_type_id,provider_key) DO NOTHING`,
-      args,
-    );
-  }
-  // Compare JSONB before parsing. Applying defaults to a partial stored snapshot
-  // would silently approve it after a provider policy change.
-  const catalog = await client.query<Catalog>(
-    `SELECT t.id AS channel_id,t.version AS channel_version,
-            a.id AS adapter_id,a.version AS adapter_version
-       FROM messaging_provider_adapters a
-       JOIN messaging_channel_types t ON t.tenant_id=a.tenant_id AND t.id=a.channel_type_id
-      WHERE t.tenant_id=$1 AND t.channel_key=$2 AND a.provider_key=$3
-        AND a.state='ACTIVE' AND t.state='ACTIVE'
-        AND t.default_capabilities='{}'::jsonb
-        AND a.capability_snapshot=$4 AND a.configuration_schema='{}'::jsonb
-      FOR SHARE OF t,a`,
-    args,
-  );
-  if (!catalog.rows[0]) throw conflict();
-  return catalog.rows[0];
-}
 
 type Stage = ReturnType<typeof StageMessagingConnection.parse>;
 type Reservation = ReturnType<typeof ReserveMessagingConnection.parse>;
@@ -103,14 +27,13 @@ async function provision(
   requestId: string,
   input: Stage | Reservation,
 ) {
-  if (!isTenantRole(actor?.role) || !can(actor.role, "connection:write"))
-    throw new ForbiddenException();
-  const { tenantId, userId } = actor;
+  requireSetupPermission(actor);
+  const { tenantId } = actor;
   const descriptor = messagingProviderDescriptor({
     provider: input.provider,
     channelType: input.channelType,
   });
-  const { provider, channelType, capabilities } = descriptor;
+  const { provider, channelType } = descriptor;
   const initial = "name" in input;
   const connectionId = initial ? randomUUID() : input.connectionId;
   const version = initial ? 1 : input.expectedVersion;
@@ -120,25 +43,14 @@ async function provision(
       const catalog = await lockCatalog(client, tenantId, descriptor, initial);
       // A stage is bound to this membership incarnation and exact server policy.
       // The digest is not a credential. Advancing the version consumes it once.
-      const binding = createHash("sha256")
-        .update(
-          JSON.stringify([
-            tenantId,
-            userId,
-            membershipId,
-            actor.role,
-            connectionId,
-            version,
-            provider,
-            channelType,
-            catalog.channel_id,
-            catalog.channel_version,
-            catalog.adapter_id,
-            catalog.adapter_version,
-            capabilities,
-          ]),
-        )
-        .digest("hex");
+      const binding = setupBinding(
+        actor,
+        membershipId,
+        descriptor,
+        catalog,
+        connectionId,
+        version,
+      );
       const args = [
         tenantId,
         connectionId,

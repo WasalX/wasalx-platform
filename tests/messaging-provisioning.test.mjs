@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { bindSlackOAuthAttempts as bind } from "../services/control-api/dist/messaging-oauth-attempts.js";
 import { ChannelCapabilitiesSchema } from "../packages/core/dist/messaging-contract.js";
 import {
   messagingProviderDescriptor,
@@ -104,6 +105,8 @@ test("reject scope overrides, unknown or legacy providers and malformed IDs befo
 function fixture(t, current = owner.role) {
   t.mock.timers.enable({ apis: ["Date"], now: now * 1000 });
   const writes = [];
+  const live = { current, membership: "membership", revision: null };
+  let stored;
   const catalog = {
     channel_id: "channel",
     channel_version: "1",
@@ -117,14 +120,34 @@ function fixture(t, current = owner.role) {
         async query(sql, args) {
           if (sql.includes("lock_current_operator_principal")) {
             const { userId, subject, email, role } = owner;
-            assert.deepEqual(args, [userId, subject, email, role, tenant]);
-            return { rows: [{ role: current, id: "membership" }] };
+            assert.deepEqual(args, [userId, subject, email, role]);
+            return { rows: [{ role: live.current }] };
+          }
+          if (sql.includes("FROM tenant_memberships")) {
+            assert.equal(args[2], tenant);
+            return { rows: [{ id: live.membership }] };
           }
           if (sql.includes("privileged_reauth_minutes"))
             return { rows: [{ privileged_reauth_minutes: 5 }] };
           if (sql.includes("FOR SHARE OF t,a")) return { rows: [catalog] };
           if (/INSERT INTO|UPDATE messaging|FOR UPDATE/u.test(sql))
             writes.push({ sql, args });
+          if (sql.includes("SELECT active_revision_id"))
+            return { rows: [{ active_revision_id: live.revision }] };
+          if (sql.includes("UNION ALL")) return { rowCount: 0 };
+          if (sql.includes("AS installation"))
+            return { rows: [{ installation: live.previous }] };
+          if (sql.includes("INSERT INTO messaging_oauth_attempts")) {
+            stored = args;
+            return { rowCount: 1 };
+          }
+          if (sql.includes("UPDATE messaging_oauth_attempts")) {
+            if (!stored || !args.every((value, i) => stored[i] === value))
+              return { rows: [] };
+            const expires_at = stored[5];
+            stored = undefined;
+            return { rows: [{ expires_at }] };
+          }
           if (sql.includes("FOR UPDATE")) return { rowCount: 1 };
           if (sql.includes("RETURNING version"))
             return { rows: [{ version: sql.includes("INSERT") ? "1" : "2" }] };
@@ -133,7 +156,7 @@ function fixture(t, current = owner.role) {
       });
     },
   };
-  return { db, writes };
+  return { db, writes, live };
 }
 
 test("both operations enforce the live role and recent authoritative MFA", async (t) => {
@@ -199,5 +222,116 @@ test("the setup context starts the Slack installer without a credential or activ
   assert.doesNotMatch(
     JSON.stringify(context),
     /secret|configuration|capability|Synthetic/iu,
+  );
+});
+
+const target = { connectionId: claim.connectionId, expectedVersion: 2 };
+const app = {
+  appId: "A12345",
+  clientId: "12345.6789",
+  clientSecretReference: "secret://platform/slack/oauth",
+  redirectUri: "https://portal.example/oauth/slack/callback",
+};
+
+test("SlackOAuthV2 consumes the durable tag before attempting a single exchange", async (t) => {
+  const { db, writes } = fixture(t);
+  const start = await bind(db, owner, "begin", target);
+  const { authorizationUrl } = await new SlackOAuthV2(app, start).start(
+    start.context,
+  );
+  const state = new URL(authorizationUrl).searchParams.get("state");
+  const callback = new URLSearchParams({ state, code: "synthetic-code" });
+  const exchangeAfterConsume = [];
+  const finish = await bind(db, owner, "callback", target);
+  const installer = new SlackOAuthV2(app, {
+    ...finish,
+    resolveDns: async () => [{ address: "1.1.1.1", family: 4 }],
+    secrets: {
+      async resolveHmac() {
+        exchangeAfterConsume.push(
+          writes.some(({ args }) => args.includes("messaging.oauth.consumed")),
+        );
+        throw new Error("synthetic-no-network");
+      },
+    },
+  });
+  for (const code of ["SLACK_OAUTH_EXCHANGE", "SLACK_OAUTH_STATE"])
+    await assert.rejects(installer.complete(finish.context, callback), {
+      code,
+    });
+  assert.deepEqual(exchangeAfterConsume, [true]);
+  const stored = writes.find(({ sql }) =>
+    sql.includes("INSERT INTO messaging_oauth_attempts"),
+  ).args;
+  assert.match(stored[4], /^[a-f0-9]{64}$/u);
+  for (const value of [
+    state,
+    "synthetic-code",
+    app.redirectUri,
+    app.clientSecretReference,
+    owner.email,
+  ])
+    assert.ok(!JSON.stringify(writes).includes(value));
+});
+
+test("OAuth rejects stale authorization, membership, context and invalid windows on both legs", async (t) => {
+  const { db, live, writes } = fixture(t);
+  for (const extra of [
+    { tenantId: owner.tenantId },
+    { previous: null },
+    { provider: "slack" },
+  ])
+    await assert.rejects(
+      bind(db, owner, "test", { ...target, ...extra }),
+      status(400),
+    );
+  await assert.rejects(
+    bind(db, { ...owner, role: "agent" }, "test", target),
+    status(403),
+  );
+  live.revision = owner.tenantId;
+  live.previous = { appId: app.appId, teamId: "T123", botUserId: "U123" };
+  const bound = await bind(db, owner, "test", target);
+  const attempt = { ...bound.context, stateHash: "a".repeat(64) };
+  const expiresAt = now * 1000 + 600000;
+  const denied = async (code, change = {}) => {
+    await assert.rejects(
+      bound.issue({ ...attempt, ...change, expiresAt }),
+      status(code),
+    );
+    await assert.rejects(
+      bound.consume({ ...attempt, ...change }),
+      status(code),
+    );
+  };
+  for (const change of [
+    { previous: null },
+    { actorId: owner.tenantId },
+    { tenantId: owner.userId },
+    { connectionId: owner.userId },
+  ])
+    await denied(409, change);
+  for (const expiry of [now * 1000, expiresAt + 1, NaN, "invalid", undefined])
+    await assert.rejects(
+      bound.issue({ ...attempt, expiresAt: expiry }),
+      status(409),
+    );
+  assert.equal(
+    await bound.consume({ ...attempt, stateHash: "raw-state" }),
+    null,
+  );
+  live.current = "agent";
+  await denied(403);
+  live.current = owner.role;
+  live.membership = "replacement";
+  await denied(409);
+  live.membership = "membership";
+  live.revision = owner.userId;
+  await denied(409);
+  live.revision = owner.tenantId;
+  t.mock.timers.tick(301000);
+  await denied(403);
+  assert.ok(
+    !writes.some(({ sql }) => sql.includes("messaging_oauth_attempts")),
   );
 });
