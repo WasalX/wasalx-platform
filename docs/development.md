@@ -34,6 +34,14 @@ How to set up, run and test WasalX locally. Release checks run in [CI](../DELIVE
 - The Zammad mobile Groups ticket-navigation diagnostic records trusted input delivery, Vue Router outcomes, and failed browser resource types and status codes. Find it in `native-mobile-public-failure.json` on failure and in the browser job log on success.
 - Run the mounted Zammad sidebar harness separately from the root suite. Use the Node.js version pinned in the [CI workflow](../.github/workflows/ci.yml). Run `pnpm run zammad:fetch` from the repository root. In `.zammad-addon/tests/zammad-sidebar-component`, run `pnpm install --frozen-lockfile` so Corepack reads the add-on's pin. Return to the repository root and run `node --test tests/zammad-sidebar-component-harness.test.mjs`.
 
+## Workspace provider rollback replay
+
+Run provider migrations before starting the new worker. The migration identity must be able to create the non-login `wasalx_provider_rollback_reader` role and transfer function ownership to it, or use an equivalent pre-provisioned role with that name. Keep role membership separate from `wasalx_workspace_provider_runtime`. The provider records migration checksums and recognizes the legacy removal constraint and rollback index on upgrade.
+
+Only `workspace_provider.due_rollback_tenants(integer)` discovers work across tenants. It returns up to 25 tenant IDs, one per due operation. Claims, payload validation, fencing and audit writes run under transaction-local tenant context. A newer fence supersedes outstanding work. An expired final attempt becomes `FAILED` on the next scan, and replay never reopens a terminal operation.
+
+Run `pnpm run test:workspace-provider` for focused checks. The PostgreSQL `sharedCore` scenario exercises the migration upgrade, forced RLS, competing claims, stale leases and terminal audit records using synthetic fixtures.
+
 ## Web chat session storage
 
 Construct `createWebChatSessionStore(db, { tenantId, connectionId, revisionId, requestId, traceId })`
@@ -123,6 +131,12 @@ Supply [createMetaSocialActivation(issueRoute)](../services/control-api/src/meta
 [The registry factory](../services/connector-worker/src/meta-social-registry.ts) takes a locked canonical route and resolves its active OAuth grant independently. Supply the grant projection with expiry in Unix seconds, the app verification secret resolver, the worker secret resolver and a transactional `authorizeAndSend`. The latter must check conversation and comment ownership, reserve each delivery ID and request hash, and reconcile uncertain sends before retry. For Messenger the grant's Page is the account itself. Only linked Instagram settings include a separate Page ID.
 
 Use `createMetaSocialVerifier` for challenge handling and signed events. It only needs the grant and app verification dependencies. After compiling the worker, run `node --test tests/meta-social-registry.test.mjs tests/meta-social-adapter.test.mjs` against simulated Graph responses.
+
+## Native SMS outbox
+
+Pass the locked canonical scope and `{ client, job, route }` to [createSmsRegistryFactory](../services/connector-worker/src/sms-registry.ts)'s returned function once per delivery. Keep the tenant transaction and STOP lock through settlement. The job includes the delivery ID, lease and attempt number. Only the send callback may query the client. The route includes the delivery ID, source row UUID and external ID. Settings and the secret reference stay in the scope. Never reuse a registry or replay uncertain submissions. This factory is not installed in the dispatcher yet.
+
+Use [native SMS settings](../services/connector-worker/src/sms-binding.ts) without tenant, connection or callback fields. The shared `zammadHandoff.groupId` stays outside carrier settings. The only credential lookup is the active revision's exact secret record. Store the Twilio Auth Token, Vonage API secret or Unifonic AppSid in `token`, the Vonage key in `apiKey`, and separate callback signing secrets in `hmacKey`. For Twilio, provisioning must supply the issued `routeToken` securely in that record and update it on rotation. The worker checks its SHA-256 digest against the locked active route and builds the status callback from the trusted HTTPS public origin. Keep tokens and URLs out of revision JSON and logs.
 
 ## Background tenant sync
 
