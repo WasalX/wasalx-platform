@@ -8,7 +8,7 @@ export const API_KEY_ROUTE = "wasalx:api-key-scope";
 export const ApiKeyRoute = (scope: ApiKeyScope) =>
   SetMetadata(API_KEY_ROUTE, scope);
 
-export type ApiKeyIdentity = { id: string; tenantId: string; scopes: string[] };
+export type ApiKeyIdentity = { id: string; tenantId: string; scopes: string[]; rateLimitPerMinute: number | null };
 export type ApiKeyRequest = FastifyRequest & { apiKey: ApiKeyIdentity };
 
 export function apiKeyDigest(key: string) {

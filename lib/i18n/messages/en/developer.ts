@@ -4,8 +4,7 @@ export const englishDeveloperMessages = {
   "developer.area.reference": "API reference",
   "developer.copy": "Copy",
   "developer.copied": "Copied",
-  "developer.copyFailed":
-    "Couldn’t copy. Select the text and copy it yourself.",
+  "developer.copyFailed": "Couldn’t copy. Copy manually.",
   "developer.done": "Done",
   "developer.scope.connection": "WhatsApp numbers",
   "developer.scope.group": "Groups",
@@ -18,23 +17,23 @@ export const englishDeveloperMessages = {
   "developer.event.connection.updated": "A WhatsApp number changed status",
   "developer.event.webhook.test": "Test event",
   "developer.problem.failed": "That didn’t work. Try again.",
-  "developer.problem.unknown":
-    "No answer came back, so the change may have been made. Close this and check the list before you try again.",
+  "developer.problem.unknown": "No response. Close and check the list first.",
   "developer.problem.API_KEY_LIMIT":
-    "This workspace has as many active keys as it can. Revoke one first.",
-  "developer.problem.WEBHOOK_LIMIT":
-    "This workspace has as many webhooks as it can. Delete one first.",
+    "Active key limit reached. Revoke one first.",
+  "developer.problem.API_KEY_NON_EXPIRING_DISABLED": "Expiry required.",
+  "developer.problem.API_KEY_NOT_ACTIVE": "Active keys only.",
+  "developer.problem.WEBHOOK_LIMIT": "Webhook limit reached. Delete one first.",
   "developer.problem.WEBHOOK_URL_INVALID":
-    "Use a public address that starts with https://, without a port, sign-in details or a # part.",
+    "Use a public https:// URL without a port, credentials or #.",
   "developer.problem.VERSION_CONFLICT":
-    "Someone else changed this webhook. Close this and open it again to see the latest.",
-  "developer.problem.TEST_ALREADY_SENT":
-    "A test was just sent. Wait a few seconds.",
+    "Webhook changed. Reopen to see the latest.",
+  "developer.problem.TEST_ALREADY_SENT": "Test already sent. Wait a moment.",
   "developer.problem.WEBHOOK_PAUSED": "Turn this webhook on first.",
   "developer.problem.DELIVERY_NOT_FINISHED":
-    "This event is already waiting to be sent, or is no longer in the log.",
+    "Event is queued or no longer in the log.",
   "developer.keys.new": "New API key",
   "developer.keys.create": "Create key",
+  "developer.keys.rotate": "Rotate",
   "developer.keys.created": "Your new API key",
   "developer.keys.key": "API key",
   "developer.keys.once": "Copy this key now. It won’t be shown again.",
@@ -42,12 +41,15 @@ export const englishDeveloperMessages = {
   "developer.keys.scopes": "Access rights",
   "developer.keys.scopeRequired": "Choose at least one.",
   "developer.keys.expiry": "Works for",
+  "developer.keys.rateLimitLabel": "Req/m",
+  "developer.keys.rateLimitPlaceholder": "Optional",
   "developer.keys.neverExpires": "No end date",
   "developer.keys.expires": "Ends {date}",
   "developer.keys.used": "Last used {date}",
   "developer.keys.neverUsed": "Not used yet",
   "developer.keys.revokedOn": "Revoked {date}",
   "developer.keys.createdBy": "Created by {name}",
+  "developer.keys.state.overlap": "Grace period",
   "developer.keys.state.active": "Active",
   "developer.keys.state.expired": "Expired",
   "developer.keys.state.revoked": "Revoked",
@@ -56,7 +58,7 @@ export const englishDeveloperMessages = {
   "developer.keys.revokeNamed": "Revoke {name}",
   "developer.keys.revokeTitle": "Revoke {name}?",
   "developer.keys.revokeBody":
-    "Anything that uses this key stops working right away. This can’t be undone.",
+    "Calls using this key stop right away. This can’t be undone.",
   "developer.webhooks.new": "New webhook",
   "developer.webhooks.create": "Create webhook",
   "developer.webhooks.created": "Your new webhook",
@@ -70,14 +72,14 @@ export const englishDeveloperMessages = {
   "developer.webhooks.eventRequired": "Choose at least one event.",
   "developer.webhooks.secret": "Signing secret",
   "developer.webhooks.secretOnce":
-    "Copy this secret now. It won’t be shown again. Use it to check that events come from WasalX.",
+    "Copy now — shown once. Use it to verify WasalX events.",
   "developer.webhooks.replaceSecret": "Replace signing secret",
   "developer.webhooks.replaceConfirm": "Replace secret",
   "developer.webhooks.replaceBody":
-    "The old secret keeps working beside the new one for {time}, so you have time to switch.",
+    "Old and new secrets both work for {time}.",
   "developer.webhooks.deleteTitle": "Delete this webhook?",
   "developer.webhooks.deleteBody":
-    "WasalX stops sending events to this address, and its log is deleted. This can’t be undone.",
+    "Stops sending events and deletes its log. This can’t be undone.",
   "developer.webhooks.lastSuccess": "Last event received",
   "developer.webhooks.lastFailure": "Last failed try",
   "developer.webhooks.never": "Never",
@@ -87,8 +89,7 @@ export const englishDeveloperMessages = {
   "developer.webhooks.test": "Send test",
   "developer.webhooks.testSent": "Test sent. Its result shows in the log.",
   "developer.log.title": "Event log",
-  "developer.log.kept":
-    "Events stay here for {time}. An event that fails is sent again for about two days.",
+  "developer.log.kept": "Kept for {time}. Failed events retry for ~2 days.",
   "developer.log.empty": "Nothing sent yet",
   "developer.log.attempts": "Tries: {count}",
   "developer.log.next": "Next try {date}",
@@ -116,9 +117,9 @@ export const englishDeveloperMessages = {
     "WasalX couldn’t sign the event. It will try again.",
   "developer.api.start": "Getting started",
   "developer.api.startBody":
-    "Send your API key with every request. The key decides which workspace you read. Keep it on your server, never in a web page or an app.",
+    "Send your API key with each request. Keep it on your server only.",
   "developer.api.paging":
-    "Each answer holds one page in data. Pass next_cursor back as cursor to get the next page. Set limit for the page size: {limit} unless you choose, {maximum} at most.",
+    "One page per response in data. Pass next_cursor as cursor. Limit defaults to {limit} (max {maximum}).",
   "developer.api.openapi": "Download OpenAPI file",
   "developer.api.requests": "Requests",
   "developer.api.operation.connections": "List WhatsApp numbers",
@@ -134,10 +135,10 @@ export const englishDeveloperMessages = {
   "developer.api.values": "Possible values",
   "developer.api.webhooks": "Webhook events",
   "developer.api.webhooksBody":
-    "WasalX sends each event as a JSON POST request. Answer with any 2xx status within 10 seconds. An event can arrive twice or out of order, so use its id to skip repeats.",
+    "Events arrive as JSON POST. Return 2xx within 10s and skip duplicates by id.",
   "developer.api.verify": "Check the signature",
   "developer.api.verifyBody":
-    "Events follow the Standard Webhooks format, so its ready-made libraries work. Or check the raw request body yourself:",
+    "Uses Standard Webhooks format. Verify with its libraries or check the raw body:",
   "developer.api.errors": "When a request fails",
   "developer.api.error.400": "limit or cursor is wrong.",
   "developer.api.error.401": "The key is missing, wrong, expired or revoked.",

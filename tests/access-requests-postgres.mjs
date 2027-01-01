@@ -89,8 +89,12 @@ export async function verifyAccessRequests(adminUrl, appUrl, platformUrl) {
       contacted,
     );
     await assert.rejects(
-      operator.query(setState, [first.id, 1, "ACCEPTED", actor, "r3"]),
+      operator.query(setState, [first.id, 0, "CONTACTED", actor, "r3-stale"]),
       (error) => error.code === "40001",
+    );
+    await assert.rejects(
+      operator.query(setState, [first.id, 1, "ACCEPTED", actor, "r3"]),
+      (error) => error.code === "55000",
     );
     await assert.rejects(
       operator.query(setState, [first.id, 2, "ACCEPTED", actor, "r4"]),
@@ -99,6 +103,10 @@ export async function verifyAccessRequests(adminUrl, appUrl, platformUrl) {
     await operator.query(
       "SELECT app.operator_decline_access_request($1,$2,$3,$4,$5)",
       [first.id, 2, "decline-key", actor, "r4-decline"],
+    );
+    await assert.rejects(
+      operator.query(setState, [first.id, 3, "CONTACTED", actor, "r5-closed"]),
+      (error) => error.code === "40001",
     );
     await assert.rejects(
       operator.query(setState, [first.id, 3, "DECLINED", actor, "r5"]),

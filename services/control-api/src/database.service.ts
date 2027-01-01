@@ -99,7 +99,11 @@ export class DatabaseService implements OnModuleDestroy {
   async tenantStatusNotices(tenantId:string,userId:string,cursor:string|null,limit:number){return this.withTenant(tenantId,async client=>(await client.query<{result:Record<string,unknown>}>("SELECT app.tenant_status_notices($1,$2,$3) AS result",[userId,cursor,limit])).rows[0]?.result??{items:[],nextCursor:null})}
   async acknowledgeStatusNotice(tenantId:string,userId:string,noticeId:string){return this.withTenant(tenantId,async client=>(await client.query<{result:Record<string,unknown>}>("SELECT app.acknowledge_status_notice($1,$2) AS result",[noticeId,userId])).rows[0]!.result)}
   async rows<T extends QueryResultRow>(tenantId:string,sql:string,values:unknown[]=[]){return this.withTenant(tenantId,async(client)=>(await client.query<T>(sql,values)).rows)}
-  async resolveApiKey(digest:string){const result=await this.pool.query<{tenant_id:string;api_key_id:string;scopes:string[];touch_due:boolean}>("SELECT * FROM app.resolve_api_key($1)",[digest]);return result.rows[0]??null}
+  async resolveApiKey(digest:string){const result=await this.pool.query<{tenant_id:string;api_key_id:string;scopes:string[];touch_due:boolean;rate_limit_per_minute:number|null}>("SELECT * FROM app.resolve_api_key($1)",[digest]);return result.rows[0]??null}
+  async recordApiKeyUsage(tenantId:string,keyId:string,kind:"request"|"error"|"quota"){
+    const column={request:"request_count",error:"error_count",quota:"quota_exceeded_count"}[kind];
+    await this.rows(tenantId,`UPDATE api_keys SET ${column}=${column}+1 WHERE tenant_id=$1 AND id=$2`,[tenantId,keyId]);
+  }
   async acceptTenantInvitation(input:{tokenHash:string;oidcSubject:string;email:string;displayName:string}){
     const result=await this.pool.query<{
       tenant_id:string;tenant_name:string;tenant_slug:string;user_id:string;membership_role:string;

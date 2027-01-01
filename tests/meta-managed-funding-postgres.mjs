@@ -198,7 +198,7 @@ export async function createMetaManagedFundingFixture({adminUrl,workerConfig,app
    await tx(worker,tenantId,c=>c.query("INSERT INTO delivery_attempts(tenant_id,delivery_id,attempt_number,state) VALUES($1,$2,1,'CLAIMED')",[tenantId,id]));
    const snapshot=(await tx(worker,tenantId,c=>c.query('SELECT meta_billing_snapshot FROM delivery_outbox WHERE tenant_id=$1 AND id=$2',[tenantId,id]))).rows[0].meta_billing_snapshot;
    return{lease,job:{id,tenantId,connectionId,groupId:'managed-fixture-group',recipientType:'GROUP',groupWorkspaceGroupId:groupId,text:'Synthetic historical managed effect',contentType:'text/plain',idempotencyKey:`managed-${id}`,attempts:1,provider:'meta',sessionId:phoneNumberId,connectionSecretReference:secretReference,
-    metaCredentialContext:{providerSessionId:sessionId,phoneNumberId,wabaId:providerAccountId,proof},metaBillingSnapshot:snapshot,zammadBaseUrl:'https://zammad.invalid',zammadSecretReference:'unused'}};
+    metaCredentialContext:{providerSessionId:sessionId,phoneNumberId,wabaId:providerAccountId,appId,proof},metaBillingSnapshot:snapshot,zammadBaseUrl:'https://zammad.invalid',zammadSecretReference:'unused'}};
   };
   // No auto-complete: consumer controls receipt-before-response and response-
   // before-receipt with the real repository methods on the returned job/lease.

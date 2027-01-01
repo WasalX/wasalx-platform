@@ -1,4 +1,6 @@
 import type { NestFastifyApplication } from "@nestjs/platform-fastify";
+import type { ApiKeyRequest } from "./api-key.js";
+import { DatabaseService } from "./database.service.js";
 import {
   observeDuration,
   recordMetric,
@@ -39,6 +41,14 @@ export function registerHttpObservability(app: NestFastifyApplication) {
       recordMetric("wasalx_http_server_requests_total", 1, { component: "control_api", operation: method, status });
       observeDuration("wasalx_http_server_duration_seconds", start, { component: "control_api", operation: method, status });
       if (reply.statusCode >= 400 && request.url.startsWith("/webhooks/")) recordWebhook(webhookProvider(request.url), "rejected", status);
+      const apiKey = (request as ApiKeyRequest).apiKey;
+      if (apiKey && reply.statusCode >= 400) {
+        try {
+          await app.get(DatabaseService).recordApiKeyUsage(apiKey.tenantId, apiKey.id, "error");
+        } catch {
+          recordStructuredLog("warn", "api_key.telemetry_unavailable", { component: "control_api" });
+        }
+      }
     });
   });
   instance.addHook("onError", async (request, reply, error) => {

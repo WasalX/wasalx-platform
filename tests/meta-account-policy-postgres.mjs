@@ -40,7 +40,7 @@ export async function verifyMetaAccountPolicy(adminUrl,workerConfig,appUrl){
    VALUES($1,$2,$3,$4,'GROUP_WORKSPACE','Synthetic account proof','text/plain',$5,'CLAIMED',1,$6,now()+interval '120 seconds')`,[id,tenant,connection,group,`account-${id}`,lease]));
   await admin.query("INSERT INTO delivery_attempts(tenant_id,delivery_id,attempt_number,state) VALUES($1,$2,1,'CLAIMED')",[tenant,id]);
   const snapshot=(await admin.query('SELECT meta_billing_snapshot FROM delivery_outbox WHERE id=$1',[id])).rows[0].meta_billing_snapshot;
-  return{lease,job:{id,tenantId:tenant,connectionId:connection,groupId:'synthetic-meta-group',recipientType:'GROUP',groupWorkspaceGroupId:group,text:'Synthetic account proof',contentType:'text/plain',idempotencyKey:`account-${id}`,attempts:1,provider:'meta',sessionId:phone,connectionSecretReference:secret,metaCredentialContext:{providerSessionId:session,phoneNumberId:phone,wabaId:account,proof},metaBillingSnapshot:snapshot,zammadBaseUrl:'https://zammad.invalid',zammadSecretReference:'unused'}};};
+  return{lease,job:{id,tenantId:tenant,connectionId:connection,groupId:'synthetic-meta-group',recipientType:'GROUP',groupWorkspaceGroupId:group,text:'Synthetic account proof',contentType:'text/plain',idempotencyKey:`account-${id}`,attempts:1,provider:'meta',sessionId:phone,connectionSecretReference:secret,metaCredentialContext:{providerSessionId:session,phoneNumberId:phone,wabaId:account,appId,proof},metaBillingSnapshot:snapshot,zammadBaseUrl:'https://zammad.invalid',zammadSecretReference:'unused'}};};
  try{
   process.env.META_APP_ID=appId;
   await admin.query("INSERT INTO tenants(id,name,slug,state) VALUES($1,'Account policy',$2,'ACTIVE'),($3,'Account isolation',$4,'ACTIVE')",[tenant,`account-${tenant}`,other,`account-${other}`]);
@@ -195,7 +195,7 @@ export async function verifyMetaAccountPolicy(adminUrl,workerConfig,appUrl){
    await tx(worker,tenant,client=>client.query("INSERT INTO delivery_attempts(tenant_id,delivery_id,attempt_number,state) VALUES($1,$2,1,'CLAIMED')",[tenant,id]));
    const snap=(await admin.query('SELECT meta_billing_snapshot FROM delivery_outbox WHERE id=$1',[id])).rows[0].meta_billing_snapshot;
    return{lease,job:{...current.job,id,connectionId:connectionB,groupId:'synthetic-meta-group-b',groupWorkspaceGroupId:groupB,sessionId:phoneB,connectionSecretReference:secretB,
-    metaCredentialContext:{providerSessionId:sessionB,phoneNumberId:phoneB,wabaId:account,proof:proofB},metaBillingSnapshot:snap,idempotencyKey:`account-${id}`,attempts:1}};};
+    metaCredentialContext:{providerSessionId:sessionB,phoneNumberId:phoneB,wabaId:account,appId,proof:proofB},metaBillingSnapshot:snap,idempotencyKey:`account-${id}`,attempts:1}};};
   const stableB=await queueB();
   proof.credentialFingerprint=createHash('sha256').update('synthetic-rotated-account-token').digest('hex');proof.operationId=randomUUID();
   await withFixtureTenant(admin,tenant,()=>admin.query("UPDATE provider_sessions SET provider_state_data=jsonb_set(provider_state_data,'{metaAccountProof}',$1) WHERE id=$2",[proof,session]));
@@ -488,7 +488,7 @@ export async function verifyMetaLegacyNullBilling(adminUrl,workerConfig,appUrl,r
     VALUES($1,$2,$3,$4,'GROUP_WORKSPACE','Actual migration-age queue','text/plain',$5,'CLAIMED',1,$6,clock_timestamp()+interval '10 minutes')`,[id,tenant,ctx.connection,ctx.group,`upgrade-${id}`,lease]));
    await tx(pool,tenant,c=>c.query("INSERT INTO delivery_attempts(tenant_id,delivery_id,attempt_number,state) VALUES($1,$2,1,'CLAIMED')",[tenant,id]));
    return{lease,job:{id,tenantId:tenant,connectionId:ctx.connection,groupWorkspaceGroupId:ctx.group,groupId:ctx.proof?'schema1-group':'legacy-account-group',recipientType:'GROUP',provider:'meta',sessionId:ctx.phone,connectionSecretReference:ctx.secret,
-    metaCredentialContext:{providerSessionId:ctx.session,phoneNumberId:ctx.phone,wabaId:ctx.account,proof:ctx.proof},metaBillingSnapshot:null,attempts:1,text:'Actual migration-age queue',contentType:'text/plain',idempotencyKey:`upgrade-${id}`,zammadBaseUrl:'https://legacy.invalid',zammadSecretReference:'unused'}};
+    metaCredentialContext:{providerSessionId:ctx.session,phoneNumberId:ctx.phone,wabaId:ctx.account,appId:ctx.proof?.credentialMetadata?.appId??'',proof:ctx.proof},metaBillingSnapshot:null,attempts:1,text:'Actual migration-age queue',contentType:'text/plain',idempotencyKey:`upgrade-${id}`,zammadBaseUrl:'https://legacy.invalid',zammadSecretReference:'unused'}};
   };
   const nullBirth=await insert();
   await writeFile(resolve(directory,'0170_meta_account_policy.sql'),await readFile(new URL('0170_meta_account_policy.sql',source)));await migrate(directory);

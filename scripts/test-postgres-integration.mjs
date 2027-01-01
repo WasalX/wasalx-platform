@@ -3438,6 +3438,43 @@ try{
     assert.equal(replayed.id,created.id);assert.equal(replayed.duplicate,true);assert.equal(privacyWakeCount,2);
     assert.deepEqual((await tenant(botPrincipal.tenantId,()=>app.query("SELECT request_type,scope_type,disposition,state FROM privacy_requests WHERE id=$1",[created.id]))).rows,[{request_type:"EXPORT",scope_type:"ZAMMAD_USER",disposition:"EXPORT_ONLY",state:"QUEUED"}]);
     await assert.rejects(
+      ()=>tenant(botPrincipal.tenantId,()=>app.query(
+        `INSERT INTO privacy_request_extensions
+          (tenant_id,request_id,previous_due_at,extended_due_at,extension_days,reason,operation_key,extended_by)
+         SELECT tenant_id,id,due_at,due_at+interval '5 days',5,'Cross-tenant attribution proof','postgres-extension-cross-tenant','20200000-0000-4000-8000-000000000002'
+           FROM privacy_requests WHERE tenant_id=app.current_tenant_id() AND id=$1`,
+        [created.id],
+      )),
+      error=>error.code==="23503"&&error.message==="tenant actor must be an active member of its tenant",
+    );
+    const memberExtended=await privacyControl.extendRequest(
+      {...request,id:"postgres-privacy-extension-member"},
+      created.id,
+      "postgres-extension-member",
+      {extensionDays:5,reason:"Active tenant member extension proof"},
+    );
+    assert.equal(memberExtended.id,created.id);assert.equal(memberExtended.extension_days,5);
+    await tenant(botPrincipal.tenantId,()=>app.query(
+      `INSERT INTO privacy_request_extensions
+        (tenant_id,request_id,previous_due_at,extended_due_at,extension_days,reason,operation_key,extended_by,extended_by_operator)
+       SELECT tenant_id,id,due_at,due_at+interval '7 days',7,'Platform operator extension proof','postgres-extension-operator',NULL,'oidc-platform-operator'
+         FROM privacy_requests WHERE tenant_id=app.current_tenant_id() AND id=$1`,
+      [created.id],
+    ));
+    assert.deepEqual(
+      (await tenant(botPrincipal.tenantId,()=>app.query(
+        `SELECT operation_key,extended_by,extended_by_operator
+           FROM privacy_request_extensions
+          WHERE tenant_id=app.current_tenant_id() AND request_id=$1
+          ORDER BY operation_key`,
+        [created.id],
+      ))).rows,
+      [
+        {operation_key:"postgres-extension-member",extended_by:botPrincipal.userId,extended_by_operator:null},
+        {operation_key:"postgres-extension-operator",extended_by:null,extended_by_operator:"oidc-platform-operator"},
+      ],
+    );
+    await assert.rejects(
       ()=>privacyControl.createHold({...request,id:"postgres-invalid-binding-hold"},{scopeType:"GROUP_BINDING",scopeValue:"invalid",reason:"Invalid binding proof"}, "privacy-hold-fixture-1"),
       error=>error?.getStatus?.()===400,
     );
@@ -5855,7 +5892,7 @@ try{
         const consumerJob=id=>({id,tenantId:consentTenant,connectionId:consentConnection,groupWorkspaceGroupId:consumerGroup,metaBillingSnapshot:consumerBirths.get(id),
           groupId:"meta-p02b-consumer-group",text:"Synthetic consumer proof",contentType:"text/plain",idempotencyKey:`p02b-consumer-${consumerIds.indexOf(id)}`,
           attempts:1,provider:"meta",sessionId:active.opaque_session_id,connectionSecretReference:active.secret_reference,
-          metaCredentialContext:{providerSessionId:active.provider_session_id,phoneNumberId:active.opaque_session_id,wabaId:active.waba_id,proof:active.proof},
+          metaCredentialContext:{providerSessionId:active.provider_session_id,phoneNumberId:active.opaque_session_id,wabaId:active.waba_id,appId:active.proof.credentialMetadata.appId,proof:active.proof},
           zammadBaseUrl:"https://meta-consumer.invalid",zammadSecretReference:`secret://tenants/${consentTenant}/zammad/service`,mediaEnabled:true,retentionDays:30});
         const currentJob=consumerJob(consumerIds[0]);
         assert.equal(await consumerRepository.beginSend(currentJob,consumerLease),true);

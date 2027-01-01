@@ -49,9 +49,8 @@ export class AuthService {
     const found = await this.database.resolveApiKey(apiKeyDigest(key));
     if (!found) return null;
     // Last use is shown to staff, so a few minutes of precision is enough.
-    if (found.touch_due)
-      await this.database.rows(found.tenant_id, "UPDATE api_keys SET last_used_at=now() WHERE tenant_id=$1 AND id=$2", [found.tenant_id, found.api_key_id]);
-    return { id: found.api_key_id, tenantId: found.tenant_id, scopes: found.scopes };
+    await this.database.rows(found.tenant_id, "UPDATE api_keys SET last_used_at=CASE WHEN $3::boolean THEN now() ELSE last_used_at END,request_count=request_count+1 WHERE tenant_id=$1 AND id=$2", [found.tenant_id, found.api_key_id, found.touch_due]);
+    return { id: found.api_key_id, tenantId: found.tenant_id, scopes: found.scopes, rateLimitPerMinute: found.rate_limit_per_minute };
   }
   async discover(
     token: string,
