@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { mockPoolDispatcher } from "./helpers/x-mock-dispatcher.mjs";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
 import { stageMessagingCredentials } from "../services/control-api/dist/messaging-credentials.js";
@@ -31,11 +32,12 @@ test("reject invalid fields, paths, and unreadable sidecar records before reserv
   }
 });
 
-test("write only the worker-readable record, never resolve or relay a sidecar error", async (t) => {
+test("dispatch once even on 421, accept only 204 and redact sidecar failures", async (t) => {
+  const origin = "https://sidecar.invalid";
   const before = process.env;
   process.env = {
     ...before,
-    SECRET_SIDECAR_URL: "https://sidecar.invalid",
+    SECRET_SIDECAR_URL: origin,
     SECRET_SIDECAR_WRITE_TOKEN: "synthetic-write",
   };
   t.after(() => {
@@ -44,8 +46,16 @@ test("write only the worker-readable record, never resolve or relay a sidecar er
   const service = new SecretProvisioningService();
   t.after(() => service.onModuleDestroy());
   const requests = [];
+  const reference = `secret://${randomUUID()}/connections/${randomUUID()}/telegram/${randomUUID()}`;
   const deadline = "2027-01-01T05:59:00.000Z";
   t.mock.timers.enable({ apis: ["Date"], now: Date.parse(deadline) - 100 });
+  const path = "/v1/store-staged";
+  const { calls, reply } = mockPoolDispatcher(t, "secret-staging", origin);
+  reply(path, 421, {});
+  const store = (value, until = deadline) =>
+    service.storeMessagingCredential(reference, value, until);
+  await assert.rejects(store(primary), { code: "SECRET_SIDECAR_UNAVAILABLE" });
+  assert.deepEqual(calls, [["POST", path]]);
   const statuses = [204, 400, 404, 409, 503, 200, 202, 409];
   t.mock.method(globalThis, "fetch", async (url, opts) => {
     requests.push([
@@ -59,28 +69,15 @@ test("write only the worker-readable record, never resolve or relay a sidecar er
     const status = statuses[requests.length - 1];
     return new Response(status === 204 ? null : token, { status });
   });
-  const reference = `secret://${randomUUID()}/connections/${randomUUID()}/telegram/${randomUUID()}`;
   const value = { ...primary, hmacKey: "a".repeat(43) };
-  for (const invalid of [
-    deadline.replace(".000", ""),
-    new Date().toISOString(),
-  ])
-    await assert.rejects(
-      service.storeMessagingCredential(reference, value, invalid),
-      /window closed/,
-    );
-  await service.storeMessagingCredential(reference, value, deadline);
-  await assert.rejects(
-    service.storeMessagingCredential(
-      reference,
-      { ...value, nested: {} },
-      deadline,
-    ),
-    /Invalid messaging/,
-  );
+  const now = new Date().toISOString();
+  for (const invalid of [deadline.replace(".000", ""), now])
+    await assert.rejects(store(value, invalid), /window closed/);
+  await store(value);
+  await assert.rejects(store({ ...value, nested: {} }), /Invalid messaging/);
   for (const status of statuses.slice(1))
     await assert.rejects(
-      service.storeMessagingCredential(reference, primary, deadline),
+      store(primary),
       (error) =>
         error.code ===
           (status === 503
@@ -89,14 +86,11 @@ test("write only the worker-readable record, never resolve or relay a sidecar er
         !JSON.stringify(error).includes(token),
     );
   assert.ok(Date.now() > Date.parse(deadline) + 60_000);
-  await assert.rejects(
-    service.storeMessagingCredential(reference, primary, deadline),
-    /window closed/,
-  );
+  await assert.rejects(store(primary), /window closed/);
   assert.deepEqual(
     requests,
     statuses.map((status) => [
-      "/v1/store-staged",
+      path,
       "POST",
       "Bearer synthetic-write",
       {

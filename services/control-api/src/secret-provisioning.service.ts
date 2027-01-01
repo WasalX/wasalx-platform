@@ -1,5 +1,7 @@
+import { fetchOnceWithPool, getSharedOutboundHttpPool } from "@wasalx/core/http-pool";
 import { Injectable, OnModuleDestroy } from "@nestjs/common";
 
+const stagedPath = "/v1/store-staged";
 type ProvisionedWebhookSecret = {
   routeToken: string;
   hmacKey: string;
@@ -47,7 +49,7 @@ export class SecretProvisioningService implements OnModuleDestroy {
     const deadline = typeof writeBefore === "string" ? Date.parse(writeBefore) : NaN;
     if (!(deadline > Date.now()) || new Date(deadline).toISOString() !== writeBefore)
       throw new Error("Messaging credential write window closed");
-    await this.request("/v1/store-staged", { reference, value, writeBefore }, false);
+    await this.request(stagedPath, { reference, value, writeBefore }, false);
   }
 
   async storeBotActionCredential(reference: string, accessToken: string) {
@@ -92,7 +94,8 @@ export class SecretProvisioningService implements OnModuleDestroy {
     const signal = AbortSignal.any([this.controller.signal, AbortSignal.timeout(5_000)]);
     let response: Response;
     try {
-      response = await fetch(new URL(path, this.baseUrl), {
+      const url = new URL(path, this.baseUrl);
+      const init: RequestInit = {
         method: "POST",
         headers: {
           authorization: `Bearer ${this.bearerToken}`,
@@ -102,7 +105,10 @@ export class SecretProvisioningService implements OnModuleDestroy {
         body: JSON.stringify(body),
         redirect: "error",
         signal,
-      });
+      };
+      response = path === stagedPath
+        ? await fetchOnceWithPool(url, init, getSharedOutboundHttpPool("secret-staging"))
+        : await fetch(url, init);
     } catch {
       throw new SecretSidecarWriteError(
         "SECRET_SIDECAR_UNAVAILABLE",
@@ -111,7 +117,7 @@ export class SecretProvisioningService implements OnModuleDestroy {
       );
     }
     if (notFoundIsSuccess && response.status === 404) return;
-    if (!response.ok || (path === "/v1/store-staged" && response.status !== 204)) {
+    if (!response.ok || (path === stagedPath && response.status !== 204)) {
       const retryable = response.status === 408 || response.status === 425 || response.status === 429 || response.status >= 500;
       throw new SecretSidecarWriteError(
         retryable ? "SECRET_SIDECAR_TEMPORARY_FAILURE" : "SECRET_SIDECAR_REQUEST_REJECTED",
