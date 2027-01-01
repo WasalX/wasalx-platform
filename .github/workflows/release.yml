@@ -54,6 +54,10 @@ jobs:
     steps:
       - name: Require a release candidate tag
         run: '[[ "$GITHUB_REF_NAME" == v*-rc.* ]]'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - uses: ./.github/actions/release-tag-promotion
 
   stable-preflight:
@@ -106,6 +110,10 @@ jobs:
     timeout-minutes: 15
     permissions: {actions: read, attestations: read, contents: write, packages: write}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - uses: ./.github/actions/release-tag-promotion
 
   record:

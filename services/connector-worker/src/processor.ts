@@ -13,6 +13,7 @@ import { MetaGroupsAdapter, assertMetaTestOutboundAllowed } from "../../../packa
 import { parseWahaTestRecipientAllowlist } from "../../../packages/core/src/waha-test-recipient-scope.js";
 import { ProviderError } from "../../../packages/connectors/src/types.js";
 import { WahaAdapter, assertWahaTestOutboundAllowed } from "../../../packages/connectors/src/waha.js";
+import { MessagingAdapterRegistry, META_CHANNEL_CAPABILITIES, WAHA_CHANNEL_CAPABILITIES, type RegisteredMessagingAdapter } from "../../../packages/connectors/src/messaging-adapter-registry.js";
 import {
   backoffMs,
   botHandoffMaxAttemptsFromEnvironment,
@@ -40,11 +41,17 @@ import {
 const GROUP_REACTION_CONTENT_TYPE="application/vnd.wasalx.whatsapp-reaction";
 const AGENT_REPLY_SIGNAL_TIMEOUT_MS = 2_000;
 const AGENT_REPLY_SIGNAL_MAX_ATTEMPTS = 3;
+type RuntimeMessagingAdapter = MessagingProviderAdapter & Pick<RegisteredMessagingAdapter, "capabilities" | "delegate">;
+function capabilitiesEqual(left:RuntimeMessagingAdapter["capabilities"],right:RuntimeMessagingAdapter["capabilities"]){
+  return left.text===right.text&&left.media===right.media&&left.location===right.location&&left.choices===right.choices
+    &&left.templates===right.templates&&left.flows===right.flows&&left.reactions===right.reactions
+    &&left.groups===right.groups&&left.direct===right.direct&&left.customerServiceWindowSeconds===right.customerServiceWindowSeconds;
+}
 
 export class DeliveryProcessor{
   private readonly repository:OutboxRepository;private readonly secrets:SecretResolver;private readonly providerConfig:{wahaBaseUrl?:string;metaGraphVersion:string;metaAppId?:string};private readonly retryPolicy:Required<DeliveryRetryPolicy>;private readonly outboundMedia?:OutboundMediaPipeline;private readonly mediaSlots:AsyncSemaphore;
   constructor(repository:OutboxRepository,secrets:SecretResolver,providerConfig:{wahaBaseUrl?:string;metaGraphVersion:string;metaAppId?:string},retryPolicy:number|DeliveryRetryPolicy=DEFAULT_RETRY_POLICY,outboundMedia?:OutboundMediaPipeline,maxConcurrentMedia=2){if(!Number.isInteger(maxConcurrentMedia)||maxConcurrentMedia<1||maxConcurrentMedia>10)throw new Error("Outbound media concurrency is invalid");this.repository=repository;this.secrets=secrets;this.providerConfig=providerConfig;this.retryPolicy=normalizeRetryPolicy(retryPolicy);this.outboundMedia=outboundMedia;this.mediaSlots=new AsyncSemaphore(maxConcurrentMedia)}
-  async drainTenant(tenantId:string,metaTransitionEventIds:string[]=[]){if(metaTransitionEventIds.length>32||metaTransitionEventIds.some(id=>!(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u).test(id)))throw new Error("Invalid transition wake");const actionLease=crypto.randomUUID();const actions=await this.repository.claimBotActions(tenantId,actionLease);await Promise.all(actions.map(job=>this.runBotAction(job,actionLease)));const deliveryLease=crypto.randomUUID();const jobs=await this.repository.claimDeliveries(tenantId,deliveryLease);const replySignals:Promise<void>[]=[];await Promise.all(groupDeliveriesByDestination(jobs).map(async destination=>{for(const job of destination)if(!await(job.media?this.mediaSlots.run(()=>this.deliver(job,deliveryLease,replySignals)):this.deliver(job,deliveryLease,replySignals)))break}));const handoffLease=crypto.randomUUID();const handoffs=(await this.repository.claimBotHandoffs?.(tenantId,handoffLease))??[];await Promise.all(handoffs.map(job=>this.runBotHandoff(job,handoffLease)));const closeLease=crypto.randomUUID();const closes=(await this.repository.claimDirectCustomerCloses?.(tenantId,closeLease))??[];for(const job of closes)await this.runDirectCustomerClose(job,closeLease);const conversationStateLease=crypto.randomUUID();const conversationStates=(await this.repository.claimConversationStates?.(tenantId,conversationStateLease))??[];await Promise.all(conversationStates.map(job=>this.reportConversationState(job,conversationStateLease)));const statusLease=crypto.randomUUID();const statuses=await this.repository.claimStatuses(tenantId,statusLease);await Promise.all(statuses.map(job=>this.reportStatus(job,statusLease)));await this.repository.reconsiderMetaIdentityTransitions?.(tenantId,{conversationIds:[...new Set([...actions.filter(job=>job.origin==="DIRECT_FLOW").map(job=>job.conversationId),...handoffs.map(job=>job.conversationId),...conversationStates.map(job=>job.conversationId)])],deliveryIds:[...new Set([...jobs.map(job=>job.id),...statuses.map(job=>job.deliveryId)])],ticketIds:closes.map(job=>job.ticketId),sourceEventIds:metaTransitionEventIds},this.providerConfig.metaAppId??"");await Promise.all(replySignals);return{actions:actions.length,deliveries:jobs.length,statuses:statuses.length}}
+  async drainTenant(tenantId:string,metaTransitionEventIds:string[]=[]){if(metaTransitionEventIds.length>32||metaTransitionEventIds.some(id=>!(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u).test(id)))throw new Error("Invalid transition wake");const actionLease=crypto.randomUUID();const actions=await this.repository.claimBotActions(tenantId,actionLease);await Promise.all(actions.map(job=>this.runBotAction(job,actionLease)));const deliveryLease=crypto.randomUUID();const jobs=await this.repository.claimDeliveries(tenantId,deliveryLease);const invalidJobs=jobs.filter(job=>job.capabilitySnapshotError);await Promise.allSettled(invalidJobs.map(job=>this.repository.fail(job,deliveryLease,false,job.capabilitySnapshotError!,undefined,false,"CAPABILITY_SNAPSHOT_INVALID")));const validJobs=jobs.filter(job=>!job.capabilitySnapshotError);const replySignals:Promise<void>[]=[];await Promise.all(groupDeliveriesByDestination(validJobs).map(async destination=>{for(const job of destination)if(!await(job.media?this.mediaSlots.run(()=>this.deliver(job,deliveryLease,replySignals)):this.deliver(job,deliveryLease,replySignals)))break}));const handoffLease=crypto.randomUUID();const handoffs=(await this.repository.claimBotHandoffs?.(tenantId,handoffLease))??[];await Promise.all(handoffs.map(job=>this.runBotHandoff(job,handoffLease)));const closeLease=crypto.randomUUID();const closes=(await this.repository.claimDirectCustomerCloses?.(tenantId,closeLease))??[];for(const job of closes)await this.runDirectCustomerClose(job,closeLease);const conversationStateLease=crypto.randomUUID();const conversationStates=(await this.repository.claimConversationStates?.(tenantId,conversationStateLease))??[];await Promise.all(conversationStates.map(job=>this.reportConversationState(job,conversationStateLease)));const statusLease=crypto.randomUUID();const statuses=await this.repository.claimStatuses(tenantId,statusLease);await Promise.all(statuses.map(job=>this.reportStatus(job,statusLease)));await this.repository.reconsiderMetaIdentityTransitions?.(tenantId,{conversationIds:[...new Set([...actions.filter(job=>job.origin==="DIRECT_FLOW").map(job=>job.conversationId),...handoffs.map(job=>job.conversationId),...conversationStates.map(job=>job.conversationId)])],deliveryIds:[...new Set([...jobs.map(job=>job.id),...statuses.map(job=>job.deliveryId)])],ticketIds:closes.map(job=>job.ticketId),sourceEventIds:metaTransitionEventIds},this.providerConfig.metaAppId??"");await Promise.all(replySignals);return{actions:actions.length,deliveries:jobs.length,statuses:statuses.length}}
   private async runBotAction(job:BotActionJob,leaseId:string){
     const retriesRemain = job.attempts < this.retryPolicy.botAction;
     let result:Awaited<ReturnType<typeof executeBotAction>>=job.recordedResult??{state:"FAILED_TERMINAL",safeError:"Bot action result is unavailable"};
@@ -95,12 +102,12 @@ export class DeliveryProcessor{
       await this.repository.completeBotHandoff(job,leaseId);
     }catch(error){if(error instanceof MetaDirectEffectNotAttempted&&error.reason!=="BUSY"){await this.repository.failBotHandoff(job,leaseId,safeError(error));return;}const retryable=job.attempts<this.retryPolicy.botHandoff&&(!(error instanceof ZammadError)||error.retryable)&&(!(error instanceof SecretResolutionError)||error.retryable);const detail=safeError(error);if(retryable)await this.repository.retryBotHandoff(job,leaseId,detail,new Date(Date.now()+backoffMs(job.attempts)).toISOString());else await this.repository.failBotHandoff(job,leaseId,detail)}
   }
-  private async adapter(job:DeliveryJob,leaseId:string,authorizeTestRecipient?: (bsuid:string)=>Promise<string|undefined>,checkTestRecipient?:()=>Promise<void>):Promise<MessagingProviderAdapter>{
+  private async adapter(job:DeliveryJob,leaseId:string,authorizeTestRecipient?: (bsuid:string)=>Promise<string|undefined>,checkTestRecipient?:()=>Promise<void>):Promise<RuntimeMessagingAdapter>{
     const secret=await this.secrets.resolve(job.connectionSecretReference,job.provider==="waha"?{kind:"exact",expectedReference:job.connectionSecretReference}:{kind:"meta-connection",tenantId:job.tenantId,connectionId:job.connectionId});
     if(job.provider==="waha"){
       if(!secret.apiKey)throw new Error("WAHA API key is missing");
       if(!job.providerBaseUrl||!job.wahaWorkerId||job.wahaAssignmentFencingToken===undefined)throw new Error("WAHA worker assignment is unavailable");
-      return new WahaAdapter({baseUrl:job.providerBaseUrl,apiKey:secret.apiKey,sessionFor:()=>job.sessionId});
+      return new MessagingAdapterRegistry([{provider:"waha",channelType:"WHATSAPP",capabilities:WAHA_CHANNEL_CAPABILITIES,adapter:new WahaAdapter({baseUrl:job.providerBaseUrl,apiKey:secret.apiKey,sessionFor:()=>job.sessionId})}]).require("waha") as unknown as RuntimeMessagingAdapter;
     }
     if(!secret.accessToken)throw new Error("Meta access token is missing");
     const accessToken=secret.accessToken;
@@ -143,12 +150,12 @@ export class DeliveryProcessor{
       }
       catch(error){if(error instanceof ProviderError)throw error;throw new ProviderError("Message request admission is unavailable.",true,"META_MESSAGE_ADMISSION_UNAVAILABLE",undefined,true);}
     };
-    const adapter:MetaGroupsAdapter=new MetaGroupsAdapter({accessToken,graphVersion:this.providerConfig.metaGraphVersion,phoneNumberIdFor:()=>job.sessionId,
+    const adapter: MetaGroupsAdapter = new MetaGroupsAdapter({accessToken,graphVersion:this.providerConfig.metaGraphVersion,phoneNumberIdFor:()=>job.sessionId,
       wabaIdFor:()=>job.metaCredentialContext?.wabaId??"",beforeRequest,beforeMessageSend,authorizeTestRecipient});
-    return adapter;
+    return new MessagingAdapterRegistry([{provider:"meta",channelType:"WHATSAPP",capabilities:META_CHANNEL_CAPABILITIES,adapter}]).require("meta") as unknown as RuntimeMessagingAdapter;
   }
   private async deliver(job:DeliveryJob,leaseId:string,replySignals:Promise<void>[]){
-    let adapter:MessagingProviderAdapter;
+    let adapter:RuntimeMessagingAdapter;
     let sendInput!:Parameters<MessagingProviderAdapter["send"]>[0];
     let checkTestRecipient=async()=>{};
     const beforeNativeRequest=job.provider==="meta"&&job.recipientType==="DIRECT"
@@ -190,6 +197,8 @@ export class DeliveryProcessor{
         }else assertMetaTestOutboundAllowed(sendInput);
       }
       adapter=await this.adapter(job,leaseId,authorizeTestRecipient,checkTestRecipient);
+      if(job.capabilitySnapshot && !capabilitiesEqual(adapter.capabilities,job.capabilitySnapshot))
+        throw new ProviderError("The outbound capability snapshot no longer matches the registered adapter.",false,"CAPABILITY_SNAPSHOT_MISMATCH",undefined,true);
       // SENDING is the single durable privacy/handoff boundary for every
       // external mutation, including source cleanup and provider media upload.
       if(await this.repository.beginSend(job,leaseId)===false)return false;
@@ -230,9 +239,9 @@ export class DeliveryProcessor{
         }
         const mediaInput={filename:prepared.filename,mimeType:prepared.mimeType,bytes:prepared.bytes,providerMediaId:job.media.providerMediaId};
         sendInput={...sendInput,media:mediaInput};
-        if(adapter.prepareMedia&&!mediaInput.providerMediaId){
+        if(adapter.delegate.prepareMedia&&!mediaInput.providerMediaId){
           if(!await persistMediaState(()=>this.repository.renewDeliveryLease(job,leaseId),"Delivery lease could not be renewed before provider media upload"))return false;
-          const providerMedia=await adapter.prepareMedia(sendInput);
+          const providerMedia=await adapter.prepareMedia!(sendInput);
           try{
             await this.repository.linkProviderMedia(job,leaseId,providerMedia.providerMediaId);
           }catch{
@@ -299,11 +308,11 @@ export class DeliveryProcessor{
         if (!secret.accessToken) throw new Error("Meta access token is missing");
         const accessToken = secret.accessToken;
         assertMetaCredentialProof(source.proof, { appId, accessToken });
-        adapter = new MetaGroupsAdapter({ accessToken, graphVersion: this.providerConfig.metaGraphVersion,
-          phoneNumberIdFor: () => source.sessionId });
+        adapter = new MessagingAdapterRegistry([{provider:"meta",channelType:"WHATSAPP",capabilities:META_CHANNEL_CAPABILITIES,adapter:new MetaGroupsAdapter({ accessToken, graphVersion: this.providerConfig.metaGraphVersion,
+          phoneNumberIdFor: () => source.sessionId })}]).require("meta") as unknown as RuntimeMessagingAdapter;
       } else {
         if (!secret.apiKey || !source.providerBaseUrl) throw new Error("WAHA read transport is unavailable");
-        adapter = new WahaAdapter({ baseUrl: source.providerBaseUrl, apiKey: secret.apiKey, sessionFor: () => source.sessionId });
+        adapter = new MessagingAdapterRegistry([{provider:"waha",channelType:"WHATSAPP",capabilities:WAHA_CHANNEL_CAPABILITIES,adapter:new WahaAdapter({ baseUrl: source.providerBaseUrl, apiKey: secret.apiKey, sessionFor: () => source.sessionId })}]).require("waha") as unknown as RuntimeMessagingAdapter;
       }
       const expected = JSON.stringify(source);
       await this.runAgentSignals(adapter, {

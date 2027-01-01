@@ -326,7 +326,7 @@ type PrivacyPolicy = {
   media_days: number;
   unmatched_diagnostic_hours: number;
   export_ttl_hours: number;
-  privacy_request_due_days: number;
+  privacy_request_due_days?: number;
   next_sweep_at: string;
   version: number;
   updated_at: string;
@@ -391,7 +391,7 @@ function privacyPolicyForm(policy: PrivacyPolicy): PrivacyPolicyForm {
     mediaDays: String(policy.media_days),
     unmatchedDiagnosticHours: String(policy.unmatched_diagnostic_hours),
     exportTtlHours: String(policy.export_ttl_hours),
-    privacyRequestDueDays: String(policy.privacy_request_due_days),
+    privacyRequestDueDays: String(policy.privacy_request_due_days ?? 30),
   };
 }
 
@@ -810,7 +810,10 @@ export function PrivacySettings({
           mediaDays: Number(policyForm.mediaDays),
           unmatchedDiagnosticHours: Number(policyForm.unmatchedDiagnosticHours),
           exportTtlHours: Number(policyForm.exportTtlHours),
-          privacyRequestDueDays: Number(policyForm.privacyRequestDueDays),
+          ...(policy.privacy_request_due_days !== undefined ||
+          policyForm.privacyRequestDueDays !== "30"
+            ? { privacyRequestDueDays: Number(policyForm.privacyRequestDueDays) }
+            : {}),
           expectedVersion: policy.version,
         }),
       });
@@ -1049,7 +1052,7 @@ export function PrivacySettings({
                 ref={policyFields}
               >
                 <EditorField
-                  label={t("tenant.team.invite.expiry")}
+                  label={t("tenant.privacy.policy.resolvedDays")}
                   help={t("tenant.privacy.policy.resolvedHelp")}
                   immediateError={policyErrors.resolvedCaseDays}
                 >
@@ -1121,7 +1124,7 @@ export function PrivacySettings({
                   />
                 </EditorField>
                 <EditorField
-                  label={t("tenant.privacy.policy.resolvedDays")}
+                  label={t("tenant.team.invite.expiry")}
                   immediateError={policyErrors.privacyRequestDueDays}
                 >
                   <input required type="number" min={1} max={90} value={policyForm.privacyRequestDueDays}

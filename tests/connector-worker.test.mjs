@@ -21,7 +21,7 @@ import { signServiceJwt, ServiceAuthenticationError } from "../services/connecto
 import { DeliveryProcessor as ProductionDeliveryProcessor } from "../services/connector-worker/dist/services/connector-worker/src/processor.js";
 import { InboundProcessor as ProductionInboundProcessor } from "../services/connector-worker/dist/services/connector-worker/src/inbound-processor.js";
 import { InboundRepository } from "../services/connector-worker/dist/services/connector-worker/src/inbound-repository.js";
-import { OutboxRepository, metaAppIdFromProof } from "../services/connector-worker/dist/services/connector-worker/src/repository.js";
+import { OutboxRepository, deliveryCapabilityFields, metaAppIdFromProof } from "../services/connector-worker/dist/services/connector-worker/src/repository.js";
 import { isBotActionSecretReference, SecretResolutionError, SidecarSecretResolver } from "../services/connector-worker/dist/services/connector-worker/src/secrets.js";
 import { verifyDrainJob } from "../services/connector-worker/dist/services/connector-worker/src/tenant-job.js";
 
@@ -140,6 +140,37 @@ const agentReplyDelivery = { id: "reply-1", tenantId: "tenant-a", connectionId: 
     botConversationId: "conversation-1", recipientType: "DIRECT", directOrigin: "HUMAN", ticketId: "42", articleId: "9",
     text: "Synthetic reply", contentType: "text/plain", idempotencyKey: "reply-1", attempts: 1,
     provider: "waha", ...wahaAssignment, sessionId: "s1", connectionSecretReference: "secret://connection" };
+
+test("one invalid capability snapshot is terminally isolated from the rest of a tenant batch", async () => {
+  assert.deepEqual(deliveryCapabilityFields(null), {});
+  const reorderedWahaCapabilities = {
+    customerServiceWindowSeconds: null, direct: true, groups: true, reactions: true,
+    flows: false, templates: false, choices: "NUMBERED_TEXT", location: true, media: true, text: true,
+  };
+  assert.equal(deliveryCapabilityFields(reorderedWahaCapabilities).capabilitySnapshotError, undefined);
+  assert.equal(deliveryCapabilityFields(reorderedWahaCapabilities).capabilitySnapshot?.choices, "NUMBERED_TEXT");
+  const badParsed = deliveryCapabilityFields({ text: true, unexpected: true });
+  assert.equal(badParsed.capabilitySnapshot, undefined);
+  assert.match(badParsed.capabilitySnapshotError ?? "", /capability snapshot is invalid/u);
+  const invalid = { id: "invalid-capability", tenantId: "tenant-a", connectionId: "c1", groupId: "12025550120@g.us",
+    text: "blocked", contentType: "text/plain", idempotencyKey: "invalid-capability", attempts: 1,
+    provider: "waha", ...wahaAssignment, sessionId: "s1", connectionSecretReference: "secret://connection",
+    ...badParsed };
+  const valid = { ...invalid, id: "valid-capability", groupId: "12025550121@g.us", idempotencyKey: "valid-capability",
+    capabilitySnapshot: reorderedWahaCapabilities, capabilitySnapshotError: undefined };
+  const failed = [], completed = [];
+  const repository = { claimBotActions: async () => [], claimDeliveries: async () => [invalid, valid],
+    fail: async (job, _lease, retryable, safeError, _availableAt, _manualRetry, errorCode) => failed.push({ id: job.id, retryable, safeError, errorCode }),
+    beginSend: async () => true, complete: async job => completed.push(job.id),
+    outcomeUnknown: async () => {}, claimStatuses: async () => [] };
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = async () => Response.json({ id: "wamid.valid" });
+  try {
+    await new DeliveryProcessor(repository, { resolve: async () => ({ apiKey: "synthetic" }) }, { wahaBaseUrl: "https://waha.example", metaGraphVersion: "v24.0" }).drainTenant("tenant-a");
+  } finally { globalThis.fetch = previousFetch; }
+  assert.deepEqual(failed, [{ id: "invalid-capability", retryable: false, safeError: invalid.capabilitySnapshotError, errorCode: "CAPABILITY_SNAPSHOT_INVALID" }]);
+  assert.deepEqual(completed, ["valid-capability"]);
+});
 
 test("agent reply completes during a read timeout, with bounded signal backoff and inbound deduplication", async t => {
   const delivery = agentReplyDelivery, inbound = agentReplyInbound;

@@ -28,7 +28,7 @@ import {directCustomerCloseAdmission} from '@wasalx/core/direct-customer-close';
 import {ticketCommandAdmission,assertTicketCommandBarrier,lockTicketCommand} from '@wasalx/core/ticket-command-guards';
 
 type OutboundAttachment={id?:string|number;filename?:string;content_type?:string;size?:string|number};
-type OutboundBody={native_reply_intent_id?:string;tenant_id?:string;connection_id?:string;group_id?:string;ticket_id?:string|number;article_id?:string|number;body?:string;content_type?:string;reply_to_message_id?:string;reply_to_article_id?:string|number;idempotency_key?:string;internal?:boolean;agent?:{id?:string|number;display_name?:string};attachments?:OutboundAttachment[]};
+type OutboundBody={native_reply_intent_id?:string;tenant_id?:string;instance_id?:string;connection_id?:string;group_id?:string;channel?:string;conversation_id?:string;message_id?:string;ticket_id?:string|number;article_id?:string|number;body?:string;content_type?:string;reply_to_message_id?:string;reply_to_article_id?:string|number;idempotency_key?:string;internal?:boolean;agent?:{id?:string|number;display_name?:string};attachments?:OutboundAttachment[]};
 type TicketTemplateBody={tenant_id?:string;connection_id?:string;group_id?:string;ticket_id?:string|number;
   request_token?:string;delivery_id?:string;template_id?:string;template_sha256?:string;parameters?:unknown};
 type ConversationStartBody=TicketTemplateBody&{ticket_number?:string;customer_id?:string|number;query?:string;phone?:string};
@@ -36,8 +36,9 @@ type ValidAttachment={id:number;filename:string;mimeType:string;byteSize:number}
 export type QueuedOutboundAttachment=
   |{source:"ARTICLE";id:number;filename:string;mimeType:string;byteSize:number}
   |{source:"WORKSPACE";uploadId:string;storeId:number;uploadCacheId:string;sourceStoreId:number;filename:string;mimeType:string;byteSize:number};
-export type QueueOutboundInput={tenantId:string;connectionId:string;groupBindingId:string|null;workspaceGroupId:string|null;
+export type QueueOutboundInput={tenantId:string;connectionId:string|null;messagingConnectionId?:string|null;messagingConversationRecordId?:string|null;groupBindingId:string|null;workspaceGroupId:string|null;
   botConversationId:string|null;externalChatId:string|null;ticketId:string|null;articleId:string|null;body:string;contentType:string;
+  channelType?:string|null;messagingConversationId?:string|null;messagingMessageId?:string|null;
   replyToMessageId:string|null;idempotencyKey:string;requestSha256:string;legacyRequestSha256?:string;agentDisplayName:string|null;agentPrefixSnapshot:string|null;
   agentIdentityPlacementSnapshot:"HEADER"|"FOOTER"|"OFF"|null;
   deliveryOrigin:"TICKET"|"GROUP_WORKSPACE";directOrigin:"HUMAN"|null;attachments:QueuedOutboundAttachment[];mentions:string[];
@@ -50,6 +51,7 @@ type EmailRouteRow={id:string;zammad_instance_id:string|null;source_article_id:s
 type EmailRouteApplicationRow={route_id:string;idempotency_key:string;request_sha256:string;application_status:"APPLIED"|"MANUAL_OVERRIDE";observed_group_id:string;observed_owner_id:string|null};
 type TicketContextRow={ticket_id:string;connection_id:string;connection_name:string;provider:"WAHA"|"META";connection_state:string;binding_state:string;group_name:string;correlation_state:string;bot_state?:string|null;last_customer_message_at?:string|Date|null;last_heartbeat_at:string|Date|null;last_provider_event_at:string|Date|null;delivery_id:string|null;zammad_article_id:string|null;delivery_state:string|null;delivery_updated_at:string|Date|null;manual_retry_allowed:boolean|null};
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+const CHANNEL_KEY=/^[A-Z][A-Z0-9_]{0,63}$/u;
 const PROVIDER_CONTEXT_STATES=new Set(["WAHA","META"]);
 const CONNECTION_CONTEXT_STATES=new Set(["PROVISIONING","AWAITING_AUTH","CONNECTING","WORKING","DEGRADED","ACTION_REQUIRED","FAILED","PAUSED","REVOKED"]);
 const BINDING_CONTEXT_STATES=new Set(["DRAFT","ACTIVE","PAUSED"]);
@@ -421,9 +423,50 @@ async quotedCommandAdmission(@Headers('authorization') authorization:string|unde
 
   @Get("outbound/preflight")async outboundPreflight(@Headers("authorization")authorization:string|undefined,
     @Query("connection_id")connectionId:unknown,@Query("group_id")groupId:unknown,
-    @Query("ticket_id")ticketIdValue:unknown,@Req()request?:ZammadServiceRequest){
+    @Query("ticket_id")ticketIdValue:unknown,@Req()request?:ZammadServiceRequest,
+    @Query("channel")channel?:unknown,@Query("conversation_id")conversationId?:unknown){
     const claims=await this.claims(authorization,"zammad:outbound",request);
     if(!claims.userId)throw new UnauthorizedException("A Zammad agent identity is required");
+    const genericProvided=channel!==undefined||conversationId!==undefined;
+    if(genericProvided){
+      if(typeof connectionId!=="string"||!UUID.test(connectionId))throw new BadRequestException("Messaging destination is invalid");
+      const channelType=validateChannelKey(channel);
+      const messagingConversationId=genericIdentifier(conversationId,"conversation");
+      let validGroupId:string|undefined;
+      if(groupId!==undefined){
+        if(typeof groupId!=="string"||!groupId||groupId.length>512||hasControl(groupId))throw new BadRequestException("Messaging destination is invalid");
+        if(groupId!==messagingConversationId)throw new BadRequestException("Outbound destination identifiers do not match");
+        validGroupId=groupId;
+      }
+      const ticketId=String(positiveIdentifier(ticketIdValue,"Ticket ID"));
+      if(channelType==="WHATSAPP"&&validGroupId!==undefined){
+        const legacyAllowed=await this.database.withTenant(claims.tenantId,async client=>{
+          await assertTicketCommandBarrier(client,{tenantId:claims.tenantId,ticketId});
+          const route=await resolveLegacyWhatsAppRoute(client,claims,{connectionId,groupId:validGroupId,ticketId},true);
+          if(route){
+            if(route.bot_conversation_id&&route.provider==="META"){
+              await assertMetaDirectEffectCurrent(client,{tenantId:claims.tenantId,conversationId:route.bot_conversation_id,connectionId,ticketId,
+                appId:process.env.META_APP_ID??"",nonwaiting:true});
+            }
+            return true;
+          }
+          await resolveNeutralOutboundRoute(client,claims,{connectionId,ticketId,channelType,messagingConversationId});
+          return false;
+        });
+        if(!legacyAllowed)return{available:true,keep_open:false};
+        const keepOpen=(await this.database.rows<{enabled:boolean}>(claims.tenantId,`SELECT EXISTS(SELECT 1 FROM bot_conversations conversation
+          JOIN bot_flow_versions version ON version.tenant_id=conversation.tenant_id AND version.id=conversation.flow_version_id
+          WHERE conversation.tenant_id=$1 AND conversation.connection_id=$2 AND conversation.external_chat_id=$3
+            AND conversation.zammad_ticket_id=$4 AND conversation.state IN ('BOT','HUMAN')
+            AND jsonb_typeof(version.definition->'keepOpenPolicy')='object') AS enabled`,[claims.tenantId,connectionId,validGroupId,ticketId]))[0]?.enabled;
+        return{available:true,keep_open:keepOpen===true};
+      }
+      await this.database.withTenant(claims.tenantId,async client=>{
+        await assertTicketCommandBarrier(client,{tenantId:claims.tenantId,ticketId});
+        await resolveNeutralOutboundRoute(client,claims,{connectionId,ticketId,channelType,messagingConversationId});
+      });
+      return{available:true,keep_open:false};
+    }
     if(typeof connectionId!=="string"||!UUID.test(connectionId)||typeof groupId!=="string"||!groupId||groupId.length>512||hasControl(groupId))throw new BadRequestException("WhatsApp destination is invalid");
     const ticketId=String(positiveIdentifier(ticketIdValue,"Ticket ID"));
     const allowed=await this.database.withTenant(claims.tenantId,async client=>{await assertTicketCommandBarrier(client,{tenantId:claims.tenantId,ticketId});const routeAllowed=(await client.query<{allowed:boolean}>(`SELECT EXISTS (
@@ -481,14 +524,19 @@ async quotedCommandAdmission(@Headers('authorization') authorization:string|unde
     if(typeof body.has_attachments!=="boolean"||(!input.body.trim()&&!body.has_attachments))throw new BadRequestException("A message or attachment is required");
     return this.database.withTenant(claims.tenantId,async client=>{
       const route=await resolveOutboundRoute(client,claims,input,true);
+      if(route.kind==="NEUTRAL"){
+        return{text:renderOutboundText({text:input.body,contentType:input.contentType,agentDisplayName:input.agentDisplayName,
+          agentPrefix:null,agentIdentityPlacement:"OFF"}),replyToMessageId:input.replyToMessageId};
+      }
+      const legacyGroupId=input.groupId!;
       if(route.bot_conversation_id&&route.provider==='META'){
         await assertMetaDirectEffectCurrent(client,{
           tenantId:claims.tenantId,conversationId:route.bot_conversation_id,connectionId:input.connectionId,ticketId:input.ticketId,
           appId:process.env.META_APP_ID??'',nonwaiting:true});
-        await requireOpenCustomerWindow(client,input);
+        await requireOpenCustomerWindow(client,{connectionId:input.connectionId,groupId:legacyGroupId});
       }
       const prepared=await prepareTicketReply(client,{
-        tenantId:claims.tenantId,connectionId:input.connectionId,groupId:input.groupId,ticketId:input.ticketId,
+        tenantId:claims.tenantId,connectionId:input.connectionId,groupId:legacyGroupId,ticketId:input.ticketId,
         requested:input.replyToMessageId,requestedArticleId:input.replyToArticleId,direct:!!route.bot_conversation_id,
         groupBindingId:route.binding_id,body:input.body,contentType:input.contentType,hasAttachments:body.has_attachments!,
         agentDisplayName:input.agentDisplayName,agentPrefixSnapshot:route.agent_prefix,
@@ -542,6 +590,24 @@ async quotedCommandAdmission(@Headers('authorization') authorization:string|unde
     if(input.agentId!==claims.userId)throw new UnauthorizedException("Zammad agent identity does not match the article author");
     const result=await this.database.withTenant(claims.tenantId,async client=>{
       const route=await resolveOutboundRoute(client,claims,input);
+      const [requestSha256, legacyRequestSha256] = uuidReplayDigests(
+        (connectionId) => outboundFingerprint({ ...input, connectionId }), input.connectionId,
+      );
+      if(route.kind==="NEUTRAL"){
+        const queued=await queueOutboundParts(client,{tenantId:claims.tenantId,connectionId:route.connection_id,
+          messagingConnectionId:route.messaging_connection_id,messagingConversationRecordId:route.messaging_conversation_record_id,
+          groupBindingId:null,workspaceGroupId:null,botConversationId:null,externalChatId:null,
+          ticketId:input.ticketId,articleId:input.articleId,body:input.body,contentType:input.contentType,
+          replyToMessageId:input.replyToMessageId,idempotencyKey:input.idempotencyKey,requestSha256,legacyRequestSha256,
+          agentDisplayName:input.agentDisplayName,agentPrefixSnapshot:null,
+          agentIdentityPlacementSnapshot:input.agentDisplayName?"OFF":null,deliveryOrigin:"TICKET",
+          directOrigin:null,mentions:[],channelType:route.channel_type,
+          messagingConversationId:route.external_conversation_id,messagingMessageId:input.messagingMessageId??null,
+          attachments:input.attachments.map(attachment=>({source:"ARTICLE" as const,...attachment}))});
+        Reflect.deleteProperty(queued,"duplicate");
+        return queued;
+      }
+      const legacyGroupId=input.groupId!;
       let directOwnershipEpoch:number|undefined;
       let admitted:{epoch:number;routingEpoch?:number;routingSourceEventId?:string;acceptedDeliveryId:string|null}|undefined;
       if(route.bot_conversation_id){
@@ -556,19 +622,17 @@ async quotedCommandAdmission(@Headers('authorization') authorization:string|unde
         ? cleanText(route.agent_prefix,80,"Agent prefix")
         : null;
       const agentIdentityPlacementSnapshot=input.agentDisplayName?route.agent_identity_placement:null;
-      const [requestSha256, legacyRequestSha256] = uuidReplayDigests(
-        (connectionId) => outboundFingerprint({ ...input, connectionId }), input.connectionId,
-      );
       const queued=await queueOutboundParts(client,{tenantId:claims.tenantId,connectionId:route.connection_id,
         groupBindingId:route.binding_id,workspaceGroupId:route.group_workspace_group_id,botConversationId:route.bot_conversation_id,
         externalChatId:route.external_chat_id,ticketId:input.ticketId,articleId:input.articleId,body:input.body,
         contentType:input.contentType,replyToMessageId:input.replyToMessageId,idempotencyKey:input.idempotencyKey,
         requestSha256,legacyRequestSha256,agentDisplayName:input.agentDisplayName,agentPrefixSnapshot,agentIdentityPlacementSnapshot,deliveryOrigin:"TICKET",
         directOrigin:route.bot_conversation_id?"HUMAN":null,directOwnershipEpoch,metaRoutingEpoch:admitted?.routingEpoch,metaRoutingSourceEventId:admitted?.routingSourceEventId,mentions:[],
-        ...(!route.bot_conversation_id||input.replyToArticleId||input.replyToMessageId?{quoteGroupId:input.groupId}:{}),
+        channelType:input.channelType,messagingConversationId:input.messagingConversationId,messagingMessageId:input.messagingMessageId,
+        ...(!route.bot_conversation_id||input.replyToArticleId||input.replyToMessageId?{quoteGroupId:legacyGroupId}:{}),
         ...(input.replyToArticleId?{replyToArticleId:input.replyToArticleId}:{}),
         attachments:input.attachments.map(attachment=>({source:"ARTICLE" as const,...attachment}))},
-        route.bot_conversation_id&&route.provider==="META"?()=>requireOpenCustomerWindow(client,input):undefined);
+        route.bot_conversation_id&&route.provider==="META"?()=>requireOpenCustomerWindow(client,{connectionId:input.connectionId,groupId:legacyGroupId}):undefined);
       if(admitted&&!admitted.acceptedDeliveryId)await completeDirectReplyIntent(client,{tenantId:claims.tenantId,
         operationId:body.native_reply_intent_id!,articleId:input.articleId,deliveryId:queued.id});
       Reflect.deleteProperty(queued,"duplicate");
@@ -750,12 +814,20 @@ async quotedCommandAdmission(@Headers('authorization') authorization:string|unde
             AND group_record.id=COALESCE(delivery.group_workspace_group_id,binding.whatsapp_group_id)
           LEFT JOIN group_workspace_settings workspace ON workspace.tenant_id=group_record.tenant_id
             AND workspace.whatsapp_group_id=group_record.id
+          LEFT JOIN messaging_ticket_handoffs handoff ON handoff.tenant_id=delivery.tenant_id
+            AND handoff.messaging_connection_id=delivery.messaging_connection_id
+            AND handoff.messaging_conversation_id=delivery.messaging_conversation_record_id
+            AND handoff.zammad_ticket_id=delivery.zammad_ticket_id
+            AND handoff.state IN ('OPEN','RESOLVED')
           WHERE delivery.tenant_id=$1 AND delivery.id=$2 AND delivery.zammad_ticket_id=$3 AND delivery.zammad_article_id=$4
             AND delivery.content_redacted_at IS NULL
             AND NOT app.delivery_has_active_privacy_target(delivery.id)
             AND ((delivery.bot_conversation_id IS NOT NULL AND delivery.group_binding_id IS NULL
                   AND delivery.group_workspace_group_id IS NULL)
-              OR (group_record.id IS NOT NULL AND ${groupWorkspaceAccessSql("group_record","workspace","$5","$6","$7")}))
+              OR (group_record.id IS NOT NULL AND ${groupWorkspaceAccessSql("group_record","workspace","$5","$6","$7")})
+              OR (delivery.messaging_conversation_record_id IS NOT NULL AND handoff.id IS NOT NULL
+                  AND ((handoff.zammad_group_id IS NOT NULL AND handoff.zammad_group_id=ANY($6::text[]))
+                    OR (handoff.zammad_group_id IS NULL AND $7))))
           FOR UPDATE OF delivery`,[claims.tenantId,input.deliveryId,input.ticketId,input.articleId,
           claims.userId,claims.groupIds,claims.groupAdmin],
       )).rows[0];
@@ -879,9 +951,11 @@ function validateRetry(body:RetryBody,claims:ZammadClaims){
 }
 function positiveIdentifier(value:unknown,label:string){if(typeof value!=="string"&&typeof value!=="number")throw new BadRequestException(`${label} is invalid`);if(typeof value==="string"&&!/^\d{1,16}$/.test(value))throw new BadRequestException(`${label} is invalid`);const number=typeof value==="number"?value:Number(value);if(!Number.isSafeInteger(number)||number<=0)throw new BadRequestException(`${label} is invalid`);return number}
 function cleanText(value:string,limit:number,label:string){const normalized=value.normalize("NFC").trim();if(!normalized||normalized.length>limit||hasControl(normalized))throw new BadRequestException(`${label} is invalid`);return normalized}
+function genericIdentifier(value:unknown,label:string){if(typeof value!=="string"||value!==value.trim()||!value||value.length>512||hasControl(value))throw new BadRequestException(`Generic ${label} ID is invalid`);return value}
+function validateChannelKey(value:unknown){if(typeof value!=="string"||!CHANNEL_KEY.test(value))throw new BadRequestException("Generic channel is invalid");return value}
 function cleanFilename(value:string){const normalized=cleanText(value,120,"Attachment filename");if(normalized.includes("/")||normalized.includes("\\")||normalized.includes("..")||/[\p{Cf}]/u.test(normalized))throw new BadRequestException("Attachment filename is invalid");return normalized}
 function hasControl(value:string){return/[\p{Cc}\p{Cf}]/u.test(value)}
-function outboundFingerprint(input:{connectionId:string;groupId:string;ticketId:string;articleId:string;body:string;contentType:string;replyToMessageId:string|null;idempotencyKey:string;agentId:string|null;agentDisplayName:string|null;attachments:ValidAttachment[]}){return createHash("sha256").update(JSON.stringify(input)).digest("hex")}
+function outboundFingerprint(input:{connectionId:string;groupId?:string;ticketId:string;articleId:string;body:string;contentType:string;replyToMessageId:string|null;replyToArticleId?:string;idempotencyKey:string;agentId:string|null;agentDisplayName:string|null;channelType?:string;messagingConversationId?:string;messagingMessageId?:string;attachments:ValidAttachment[]}){return createHash("sha256").update(JSON.stringify(input)).digest("hex")}
 function retryFingerprint(input:{ticketId:string;articleId:string;actorId:string;deliveryId:string;confirmOutcomeUnknown:boolean}){return createHash("sha256").update(JSON.stringify(input)).digest("hex")}
 function mediaIdempotencyKey(base:string,attachmentId:string|number){return`wasalx-media:${createHash("sha256").update(`${base}\0${attachmentId}`).digest("hex")}`}
 
@@ -892,7 +966,7 @@ export async function queueOutboundParts(client:PoolClient,input:QueueOutboundIn
   if(input.ticketId)await assertTicketCommandBarrier(client,{tenantId:input.tenantId,ticketId:input.ticketId});
   await beforeEnqueue?.();
   let eventReceipt:TicketEventReceipt|null=null;
-  if(input.quoteGroupId&&input.ticketId){
+  if(input.quoteGroupId&&input.ticketId&&input.connectionId){
     await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[`ticket-outbound:${input.tenantId}:${input.ticketId}`]);
     const accepted=(await client.query<{reply_to_message_id:string|null}>(
       "SELECT reply_to_message_id FROM delivery_outbox WHERE tenant_id=$1 AND idempotency_key=$2",
@@ -900,7 +974,7 @@ export async function queueOutboundParts(client:PoolClient,input:QueueOutboundIn
     if(accepted)input={...input,replyToMessageId:accepted.reply_to_message_id};
     else{
       const prepared=await prepareTicketReply(client,{
-        ...input,groupId:input.quoteGroupId,ticketId:input.ticketId,requested:input.replyToMessageId,
+        ...input,connectionId:input.connectionId,groupId:input.quoteGroupId,ticketId:input.ticketId,requested:input.replyToMessageId,
         requestedArticleId:input.replyToArticleId,direct:!!input.botConversationId,hasAttachments:input.attachments.length>0,
       },true);
       eventReceipt=prepared.receipt;
@@ -923,14 +997,17 @@ export async function queueOutboundParts(client:PoolClient,input:QueueOutboundIn
     const created=(await client.query<{id:string;state:string;message_text:string;participant_name:string|null;provider_timestamp:string}>(`INSERT INTO delivery_outbox
       (tenant_id,connection_id,group_binding_id,group_workspace_group_id,bot_conversation_id,external_chat_id,zammad_ticket_id,zammad_article_id,
        message_body,content_type,reply_to_message_id,idempotency_key,state,available_at,safe_error,request_sha256,agent_display_name,
-       agent_prefix_snapshot,batch_id,batch_sequence,batch_part_count,direct_origin,delivery_origin,mentions,agent_identity_placement_snapshot,direct_ownership_epoch,meta_routing_epoch,meta_routing_source_event_id,bot_content)
+       agent_prefix_snapshot,batch_id,batch_sequence,batch_part_count,direct_origin,delivery_origin,mentions,agent_identity_placement_snapshot,direct_ownership_epoch,meta_routing_epoch,meta_routing_source_event_id,bot_content,
+       channel_type,messaging_conversation_id,messaging_message_id,messaging_connection_id,messaging_conversation_record_id)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'QUEUED',CASE WHEN $17=0 THEN now() ELSE 'infinity'::timestamptz END,
-       CASE WHEN $17=0 THEN NULL ELSE 'Waiting for an earlier message part to complete.' END,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)
+       CASE WHEN $17=0 THEN NULL ELSE 'Waiting for an earlier message part to complete.' END,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31)
       ${conflictClause}
       RETURNING id,state,message_body AS message_text,agent_display_name AS participant_name,created_at AS provider_timestamp`,[
       input.tenantId,input.connectionId,input.groupBindingId,input.workspaceGroupId,input.botConversationId,input.externalChatId,
       input.ticketId,input.articleId,part.body,part.contentType,input.replyToMessageId,partKey,input.requestSha256,
       input.agentDisplayName,index===0?input.agentPrefixSnapshot:null,batchId,index,parts.length,input.directOrigin,input.deliveryOrigin,index===0?input.mentions:[],index===0?input.agentIdentityPlacementSnapshot:"OFF",input.directOwnershipEpoch??null,input.metaRoutingEpoch??null,input.metaRoutingSourceEventId??null,input.templateContent??null,
+      input.channelType??null,input.messagingConversationId??null,input.messagingMessageId??null,
+      input.messagingConnectionId??null,input.messagingConversationRecordId??null,
     ])).rows[0];
     if(!created)break;
     primary??={...created,...(part.attachment?{media_filename:part.attachment.filename,
@@ -1010,7 +1087,11 @@ function emailRoutingAcknowledgementResult(row:EmailRouteApplicationRow,duplicat
     observed_group_id:row.observed_group_id,observed_owner_id:row.observed_owner_id,duplicate};
 }
 
-async function resolveOutboundRoute(client:PoolClient,claims:ZammadClaims,input:{connectionId:string;groupId:string;ticketId:string},allowBotPreview=false){
+type LegacyOutboundRoute={kind:"LEGACY";connection_id:string;binding_id:string|null;group_workspace_group_id:string|null;bot_conversation_id:string|null;external_chat_id:string|null;provider:"WAHA"|"META";agent_prefix:string;agent_identity_placement:"HEADER"|"FOOTER"|"OFF";media_enabled:boolean};
+type NeutralOutboundRoute={kind:"NEUTRAL";connection_id:string|null;messaging_connection_id:string;messaging_conversation_record_id:string;external_conversation_id:string;channel_type:string;provider_key:string};
+type ResolvedOutboundRoute=LegacyOutboundRoute|NeutralOutboundRoute;
+
+async function resolveLegacyWhatsAppRoute(client:PoolClient,claims:ZammadClaims,input:{connectionId:string;groupId:string;ticketId:string},allowBotPreview=false):Promise<LegacyOutboundRoute|null>{
       const binding=(await client.query<{connection_id:string;binding_id:string;group_workspace_group_id:null;bot_conversation_id:null;external_chat_id:null;provider:"WAHA"|"META";agent_prefix:string;agent_identity_placement:"HEADER"|"FOOTER"|"OFF";media_enabled:boolean}>(`SELECT c.id AS connection_id,b.id AS binding_id,NULL::uuid AS group_workspace_group_id,NULL::uuid AS bot_conversation_id,
                NULL::text AS external_chat_id,c.provider,b.agent_prefix,b.agent_identity_placement,b.media_enabled
         FROM connections c
@@ -1049,8 +1130,85 @@ async function resolveOutboundRoute(client:PoolClient,claims:ZammadClaims,input:
              AND group_record.connection_id=conversation.connection_id AND group_record.external_group_id=conversation.external_chat_id)
          ORDER BY conversation.created_at DESC LIMIT 1
          FOR SHARE OF c,conversation`,[claims.tenantId,input.connectionId,input.groupId,input.ticketId,allowBotPreview])).rows[0];
-      if(!route)throw new NotFoundException("WhatsApp destination was not found");
-  return route;
+      return route?{kind:"LEGACY",...route}:null;
+}
+
+async function resolveNeutralOutboundRoute(
+  client:PoolClient,
+  claims:ZammadClaims,
+  input:{connectionId:string;ticketId:string;channelType:string;messagingConversationId:string},
+):Promise<NeutralOutboundRoute>{
+  const row=(await client.query<{
+    messaging_connection_id:string;
+    connection_id:string|null;
+    messaging_conversation_record_id:string;
+    external_conversation_id:string;
+    channel_type:string;
+    provider_key:string;
+  }>(`SELECT mc.id AS messaging_connection_id,
+             mc.legacy_connection_id AS connection_id,
+             conv.id AS messaging_conversation_record_id,
+             conv.external_conversation_id,
+             ct.channel_key AS channel_type,
+             adapter.provider_key
+        FROM messaging_ticket_handoffs handoff
+        JOIN messaging_connections mc
+          ON mc.tenant_id=handoff.tenant_id
+         AND mc.id=handoff.messaging_connection_id
+        JOIN messaging_channel_types ct
+          ON ct.tenant_id=mc.tenant_id
+         AND ct.id=mc.channel_type_id
+         AND ct.id=handoff.channel_type_id
+        JOIN messaging_provider_adapters adapter
+          ON adapter.tenant_id=mc.tenant_id
+         AND adapter.id=mc.provider_adapter_id
+         AND adapter.channel_type_id=ct.id
+        JOIN messaging_conversations conv
+          ON conv.tenant_id=handoff.tenant_id
+         AND conv.id=handoff.messaging_conversation_id
+         AND conv.connection_id=mc.id
+         AND conv.channel_type_id=ct.id
+       WHERE handoff.tenant_id=$1
+         AND handoff.zammad_instance_id=$2
+         AND handoff.zammad_ticket_id=$3
+         AND (mc.id=$4 OR mc.legacy_connection_id=$4)
+         AND conv.external_conversation_id=$5
+         AND mc.state='WORKING'
+         AND ct.state='ACTIVE'
+         AND adapter.state='ACTIVE'
+         AND conv.state='OPEN'
+         AND handoff.state IN ('OPEN','RESOLVED')
+         AND ((handoff.zammad_group_id IS NOT NULL AND handoff.zammad_group_id=ANY($6::text[]))
+           OR (handoff.zammad_group_id IS NULL AND $7::boolean))
+       FOR SHARE OF handoff,mc,conv`,
+    [claims.tenantId,claims.instanceId,input.ticketId,input.connectionId,input.messagingConversationId,claims.groupIds,claims.groupAdmin],
+  )).rows[0];
+  if(!row)throw new NotFoundException("Messaging destination was not found");
+  if(row.channel_type!==input.channelType)throw new BadRequestException("Channel does not match the bound messaging connection");
+  return{kind:"NEUTRAL",...row};
+}
+
+async function resolveOutboundRoute(
+  client:PoolClient,
+  claims:ZammadClaims,
+  input:{connectionId:string;groupId?:string;ticketId:string;channelType?:string;messagingConversationId?:string},
+  allowBotPreview=false,
+):Promise<ResolvedOutboundRoute>{
+  const canUseLegacyWhatsApp=input.groupId!==undefined&&(input.channelType===undefined||input.channelType==="WHATSAPP");
+  if(canUseLegacyWhatsApp){
+    const legacy=await resolveLegacyWhatsAppRoute(client,claims,{connectionId:input.connectionId,groupId:input.groupId!,ticketId:input.ticketId},allowBotPreview);
+    if(legacy)return legacy;
+    if(!input.channelType||!input.messagingConversationId)throw new NotFoundException("WhatsApp destination was not found");
+  }
+  if(input.channelType&&input.messagingConversationId){
+    return resolveNeutralOutboundRoute(client,claims,{
+      connectionId:input.connectionId,
+      ticketId:input.ticketId,
+      channelType:input.channelType,
+      messagingConversationId:input.messagingConversationId,
+    });
+  }
+  throw new NotFoundException("WhatsApp destination was not found");
 }
 
 function ticketTemplateKey(claims:ZammadClaims,ticketId:string,token:string){
@@ -1075,8 +1233,25 @@ async function requireOpenCustomerWindow(client:PoolClient,input:{connectionId:s
 
 function validateReplyBody(body:OutboundBody,claims:ZammadClaims){
   if(body.tenant_id!==claims.tenantId)throw new UnauthorizedException("Tenant mismatch");
+  if(body.instance_id!==undefined&&body.instance_id!==claims.instanceId)throw new UnauthorizedException("Zammad instance mismatch");
   if(body.internal)throw new BadRequestException("Internal notes are never communicative");
-  if(typeof body.connection_id!=="string"||!UUID.test(body.connection_id)||typeof body.group_id!=="string"||!body.group_id||body.group_id.length>512||hasControl(body.group_id))throw new BadRequestException("Outbound identifiers are invalid");
+  if(typeof body.connection_id!=="string"||!UUID.test(body.connection_id))throw new BadRequestException("Outbound identifiers are invalid");
+  let groupId:string|undefined;
+  if(body.group_id!==undefined){
+    if(typeof body.group_id!=="string"||!body.group_id||body.group_id.length>512||hasControl(body.group_id))throw new BadRequestException("Outbound identifiers are invalid");
+    groupId=body.group_id;
+  }
+  const genericProvided=body.channel!==undefined||body.conversation_id!==undefined||body.message_id!==undefined;
+  let channelType:string|undefined;
+  let messagingConversationId:string|undefined;
+  let messagingMessageId:string|undefined;
+  if(genericProvided){
+    channelType=validateChannelKey(body.channel);
+    messagingConversationId=genericIdentifier(body.conversation_id,"conversation");
+    if(body.message_id!==undefined)messagingMessageId=genericIdentifier(body.message_id,"message");
+  }
+  if(groupId===undefined&&!genericProvided)throw new BadRequestException("Outbound identifiers are invalid");
+  if(groupId!==undefined&&messagingConversationId!==undefined&&groupId!==messagingConversationId)throw new BadRequestException("Outbound destination identifiers do not match");
   if(body.body!==undefined&&typeof body.body!=="string")throw new BadRequestException("Message body is invalid");
   const messageBody=body.body??"";
   if(messageBody.length>65_536)throw new BadRequestException("Message is too large");
@@ -1088,8 +1263,10 @@ function validateReplyBody(body:OutboundBody,claims:ZammadClaims){
   const agentId=String(positiveIdentifier(body.agent?.id,"Agent ID"));
   if(body.reply_to_message_id!==undefined&&(typeof body.reply_to_message_id!=="string"||!body.reply_to_message_id.trim()||body.reply_to_message_id.length>512||hasControl(body.reply_to_message_id)))throw new BadRequestException("Reply message ID is invalid");
   const replyToArticleId=body.reply_to_article_id===undefined?undefined:String(positiveIdentifier(body.reply_to_article_id,"Quoted article ID"));
-  return{connectionId:body.connection_id,groupId:body.group_id,ticketId,body:messageBody,contentType,
-    replyToMessageId:body.reply_to_message_id??null,...(replyToArticleId?{replyToArticleId}:{}),agentId,agentDisplayName};
+  return{connectionId:body.connection_id,...(groupId!==undefined?{groupId}:{}),ticketId,body:messageBody,contentType,
+    replyToMessageId:body.reply_to_message_id??null,...(replyToArticleId?{replyToArticleId}:{}),agentId,agentDisplayName,
+    ...(channelType!==undefined?{channelType}:{}),...(messagingConversationId!==undefined?{messagingConversationId}:{}),
+    ...(messagingMessageId!==undefined?{messagingMessageId}:{})};
 }
 
 async function acceptedOutboundParts(client:PoolClient,input:QueueOutboundInput){

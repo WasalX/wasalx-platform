@@ -14,7 +14,7 @@ export async function verifyAuditChains(adminUrl, appUrl) {
   try {
     await admin.query("BEGIN");
     await admin.query(
-      "INSERT INTO tenants(id,name,slug,state) VALUES($1,'Synthetic audit chain',$1,'ACTIVE')",
+      "INSERT INTO tenants(id,name,slug,state) VALUES($1::uuid,'Synthetic audit chain',$1::text,'ACTIVE')",
       [tenant],
     );
     await admin.query("SELECT set_config('app.tenant_id',$1,true)", [tenant]);

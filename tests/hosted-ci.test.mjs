@@ -2135,8 +2135,11 @@ test("full dispatch selects the same Tier 3 suite without a diff", async () => {
   const [clamavCheckout] = jobs["clamav-runtime"].steps;
   assert.match(clamavCheckout.uses, /^actions\/checkout@/u);
   assert.deepEqual(clamavCheckout.with, { "persist-credentials": false });
-  assert.equal(jobs.codeql.steps[0].uses, "./.github/actions/codeql-analysis");
-  assert.deepEqual(jobs.codeql.steps[0].with, {
+  const [codeqlCheckout, codeqlAnalysis] = jobs.codeql.steps;
+  assert.match(codeqlCheckout.uses, /^actions\/checkout@[0-9a-f]{40}$/u);
+  assert.deepEqual(codeqlCheckout.with, { "persist-credentials": false });
+  assert.equal(codeqlAnalysis.uses, "./.github/actions/codeql-analysis");
+  assert.deepEqual(codeqlAnalysis.with, {
     language: "${{ matrix.language }}",
   });
 });
@@ -3357,5 +3360,25 @@ test("no workflow uses pull_request_target", async () => {
       !Object.hasOwn(workflow.on ?? {}, "pull_request_target"),
       `${file} must not use pull_request_target`,
     );
+  }
+});
+
+test("every job checks out the repository before calling a local composite action", async () => {
+  const workflows = await readWorkflows();
+  for (const [file, workflow] of Object.entries(workflows)) {
+    for (const [jobId, job] of Object.entries(workflow.jobs ?? {})) {
+      let checkedOut = false;
+      for (const [index, step] of (job.steps ?? []).entries()) {
+        if (/^actions\/checkout@[0-9a-f]{40}$/u.test(step.uses ?? "")) {
+          checkedOut = true;
+        }
+        if (step.uses?.startsWith("./.github/actions/")) {
+          assert(
+            checkedOut,
+            `${file} job "${jobId}" step[${index}] calls ${step.uses} before actions/checkout`,
+          );
+        }
+      }
+    }
   }
 });

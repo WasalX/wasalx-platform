@@ -159,7 +159,7 @@ export function PlatformAudit({
   });
   const [busy, setBusy] = useState(true);
   const [failed, setFailed] = useState(false);
-  const [exporting, setExporting] = useState(false);
+  const [exporting, setExporting] = useState<"csv" | "json" | null>(null);
   const [notice, setNotice] = useState<string>();
   const latest = useRef(0);
 
@@ -233,7 +233,7 @@ export function PlatformAudit({
   }
 
   async function exportAudit(format: "csv" | "json") {
-    setExporting(true);
+    setExporting(format);
     setNotice(undefined);
     try {
       const query = filterQuery(filters);
@@ -257,7 +257,7 @@ export function PlatformAudit({
     } catch {
       setNotice(t("operatorAudit.exportFailed"));
     } finally {
-      setExporting(false);
+      setExporting(null);
     }
   }
 
@@ -292,8 +292,18 @@ export function PlatformAudit({
           <option value="DENIED">{t("operatorAudit.outcome.denied")}</option>
           <option value="FAILED">{t("operatorAudit.outcome.failed")}</option>
         </select>
-        <input aria-label={t("operatorAudit.field.target")} placeholder={t("operatorAudit.field.target")} value={filters.targetType} onChange={(event) => change({ targetType: event.target.value })} />
-        <input aria-label={t("operatorAudit.field.target")} placeholder={t("operatorAudit.field.target")} value={filters.targetId} onChange={(event) => change({ targetId: event.target.value })} />
+        <input
+          aria-label={t("operatorAudit.field.targetType")}
+          placeholder={t("operatorAudit.field.targetType")}
+          value={filters.targetType}
+          onChange={(event) => change({ targetType: event.target.value })}
+        />
+        <input
+          aria-label={t("operatorAudit.field.targetId")}
+          placeholder={t("operatorAudit.field.targetId")}
+          value={filters.targetId}
+          onChange={(event) => change({ targetId: event.target.value })}
+        />
         <select
           aria-label={t("operatorAudit.operator")}
           value={filters.operator}
@@ -328,13 +338,26 @@ export function PlatformAudit({
         <button
           type="button"
           className={styles.secondaryButton}
-          disabled={exporting}
+          disabled={exporting !== null}
           onClick={() => void exportAudit("csv")}
         >
-          {t(exporting ? "operatorAudit.exporting" : "operatorAudit.export")}
+          {t(
+            exporting === "csv"
+              ? "operatorAudit.exporting"
+              : "operatorAudit.export",
+          )}
         </button>
-        <button type="button" className={styles.secondaryButton} disabled={exporting} onClick={() => void exportAudit("json")}>
-          {t("operatorAudit.export")}
+        <button
+          type="button"
+          className={styles.secondaryButton}
+          disabled={exporting !== null}
+          onClick={() => void exportAudit("json")}
+        >
+          {t(
+            exporting === "json"
+              ? "operatorAudit.exporting"
+              : "operatorAudit.exportJson",
+          )}
         </button>
       </div>
       {notice ? (
