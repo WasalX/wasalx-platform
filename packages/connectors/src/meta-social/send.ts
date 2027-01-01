@@ -10,17 +10,8 @@ import {
   UTF8_FATAL_DECODER,
 } from "../../../core/src/http-pool.js";
 import type { MetaSocialBinding, SocialConfig } from "./index.js";
-import {
-  account,
-  DAY,
-  fail,
-  hash,
-  mediaUrl,
-  mid,
-  SocialError,
-  WEEK,
-} from "./protocol.js";
-
+import * as protocol from "./protocol.js";
+const { account, DAY, fail, hash, mediaUrl, mid, SocialError, WEEK } = protocol;
 const button = z.strictObject({
   title: z.string().min(1).max(20),
   payload: z.string().min(1).max(1000),
@@ -140,11 +131,12 @@ export async function send(
     const { path, body } = request(m, c);
     const { commentId, conversationId, id: messageId } = m;
     const recipientId = m.recipients[0].value;
-    const operation = !commentId
-      ? "DM"
-      : m.type === "COMMENT"
-        ? "PUBLIC_REPLY"
-        : "PRIVATE_REPLY";
+    const isPublic = m.type === "COMMENT";
+    const operation = isPublic
+      ? "PUBLIC_REPLY"
+      : commentId
+        ? "PRIVATE_REPLY"
+        : "DM";
     const host =
       c.authMode === "PAGE_OAUTH"
         ? "graph.facebook.com"
@@ -168,12 +160,7 @@ export async function send(
         const start = commentId
           ? policy.commentCreatedAtMs
           : policy.lastInboundAtMs;
-        const seconds =
-          operation === "PUBLIC_REPLY"
-            ? Infinity
-            : commentId || human
-              ? WEEK
-              : DAY;
+        const seconds = isPublic ? Infinity : commentId || human ? WEEK : DAY;
         if (
           !Number.isSafeInteger(now) ||
           !start ||
@@ -204,11 +191,7 @@ export async function send(
             getSharedOutboundHttpPool("meta-social"),
             c.fetchImpl,
           );
-          const bytes = await readBoundedBytes(
-            response,
-            65536,
-            () => new Error(),
-          );
+          const bytes = await readBoundedBytes(response, 65536, Error);
           if (!response.ok)
             fail("GRAPH", response.status >= 400 && response.status < 500);
           const result = JSON.parse(UTF8_FATAL_DECODER.decode(bytes));

@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import test from "node:test";
 import {
+  validateInstagramConfig,
+  validateMessengerConfig,
+  INSTAGRAM_CHANNEL_CAPABILITIES,
+  MESSENGER_CHANNEL_CAPABILITIES,
   createInstagramAdapter,
   createMessengerAdapter,
   MessagingAdapterRegistry,
@@ -21,6 +25,8 @@ const config = {
   authMode: "INSTAGRAM_LOGIN",
   graphVersion: "v27.0",
   secretRef: "secret://tenant/connections/conn/meta",
+};
+const runtime = {
   resolveSecret: async () => ({
     appSecret: "fixture",
     verifyToken: "verify",
@@ -34,6 +40,7 @@ function fixture(provider = "instagram", policy = dm, overrides = {}) {
     scopes = [];
   const settings = {
     ...config,
+    ...runtime,
     async authorizeAndSend(scope, dispatch) {
       scopes.push(scope);
       return dispatch(policy);
@@ -93,15 +100,34 @@ function signed(bytes) {
       "sha256=" + createHmac("sha256", "fixture").update(bytes).digest("hex"),
   });
 }
+test("validate connection rows before injecting credentials", () => {
+  const page = { ...config, authMode: "PAGE_OAUTH" };
+  assert.deepEqual(validateInstagramConfig(config), config);
+  assert.deepEqual(validateMessengerConfig(page), page);
+  assert.throws(() => validateInstagramConfig(page));
+  assert.throws(() => validateMessengerConfig(config));
+  assert.throws(() => validateMessengerConfig({ ...page, accessToken: "raw" }));
+  assert.deepEqual(
+    fixture().adapter.capabilities,
+    INSTAGRAM_CHANNEL_CAPABILITIES,
+  );
+  assert.deepEqual(
+    fixture("messenger").adapter.capabilities,
+    MESSENGER_CHANNEL_CAPABILITIES,
+  );
+});
 test("exact signatures, subscription token and connection ownership", async () => {
   const { adapter, factory, events } = fixture();
   const raw = Buffer.from(JSON.stringify({ text }, null, 2));
   const signature = signed(raw);
   assert.equal(await adapter.verifyWebhook(raw, signature), true);
-  assert.equal(
-    await adapter.verifyWebhook(JSON.stringify({ text }), signature),
-    false,
-  );
+  const bom = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), raw]);
+  assert.equal(await adapter.verifyWebhook(bom, signature), false);
+  assert.equal(await adapter.verifyWebhook(bom, signed(bom)), true);
+  const invalid = Buffer.from([0xff]);
+  assert.equal(await adapter.verifyWebhook(invalid, signed(invalid)), false);
+  const compact = JSON.stringify({ text });
+  assert.equal(await adapter.verifyWebhook(compact, signature), false);
   const hex = signature.get("x-hub-signature-256").slice(7);
   for (const value of [
     "",
@@ -149,12 +175,9 @@ test("Instagram replay, story and media, reactions, reads and comment identity",
     { reaction: { mid: "m", action: "react", emoji: "❤️" } },
     { read: { mid: "m" } },
   ];
-  const value = {
-    id: commentId,
-    text,
-    from: { id: peer },
-    media: { id: "101" },
-  };
+  const from = { id: peer },
+    media = { id: "101" };
+  const value = { id: commentId, text, from, media };
   const batch = () => events(rows, { changes: [{ field: "comments", value }] });
   const first = await batch();
   assert.deepEqual(await batch(), first);
@@ -187,15 +210,10 @@ test("Messenger postbacks, quick replies and cumulative receipts", async () => {
 });
 
 test("Instagram Login and linked Page routes, private reply reservation", async () => {
-  const { send, calls, scopes } = fixture(
-    "instagram",
-    {
-      ...dm,
-      commentCreatedAtMs: now - 7 * day + 1,
-      privateReplyAvailable: true,
-    },
-    { authMode: "PAGE_OAUTH", pageId: "88" },
-  );
+  const commentCreatedAtMs = now - 7 * day + 1;
+  const eligible = { ...dm, commentCreatedAtMs, privateReplyAvailable: true };
+  const linked = { authMode: "PAGE_OAUTH", pageId: "88" };
+  const { send, calls, scopes } = fixture("instagram", eligible, linked);
   await send();
   await send({ commentId });
   await send({ commentId, type: "COMMENT" });
@@ -219,11 +237,7 @@ test("Instagram Login and linked Page routes, private reply reservation", async 
       code: "META_POLICY",
     });
   }
-  const login = fixture("instagram", {
-    ...dm,
-    commentCreatedAtMs: now,
-    privateReplyAvailable: true,
-  });
+  const login = fixture("instagram", eligible);
   await login.send({
     type: "MEDIA",
     text: undefined,
@@ -256,21 +270,15 @@ test("trusted window only, approved human tag only, no automatic resend", async 
     }
   }
   const metadata = { messageTag: "HUMAN_AGENT" };
-  const f = fixture("messenger", {
-    lastInboundAtMs: now - day,
-    humanAgentApproved: true,
-  });
+  const approved = (lastInboundAtMs) =>
+    fixture("messenger", { lastInboundAtMs, humanAgentApproved: true });
+  const f = approved(now - day);
   await f.send({ metadata });
   assert.equal(f.calls[0].body.messaging_type, "MESSAGE_TAG");
   assert.equal(f.scopes[0].humanAgentRequested, true);
   await assert.rejects(fixture("messenger").send({ metadata }));
   await assert.rejects(f.send({ metadata: { messageTag: "ACCOUNT_UPDATE" } }));
-  await assert.rejects(
-    fixture("messenger", {
-      lastInboundAtMs: now - 7 * day,
-      humanAgentApproved: true,
-    }).send({ metadata }),
-  );
+  await assert.rejects(approved(now - 7 * day).send({ metadata }));
   assert.equal(f.calls.length, 1);
 });
 
@@ -283,10 +291,8 @@ test("simulated Messenger buttons, quick replies and saved dispatch replay", asy
   assert.equal(quick.path, "https://graph.facebook.com/v27.0/123/messages");
   assert.equal(quick.body.messaging_type, "RESPONSE");
   assert.equal(quick.body.message.quick_replies[0].title, text);
-  assert.equal(
-    button.body.message.attachment.payload.buttons[0].type,
-    "postback",
-  );
+  const { buttons } = button.body.message.attachment.payload;
+  assert.equal(buttons[0].type, "postback");
   assert.equal(quick.redirect, "error");
   assert.ok(quick.signal && quick.dispatcher);
   assert.equal(quick.headers.Authorization, "Bearer synthetic");

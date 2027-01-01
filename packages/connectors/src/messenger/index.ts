@@ -1,7 +1,11 @@
-import { socialAdapter, type MetaSocialConfig } from "../meta-social/index.js";
+import { z } from "zod";
+import { settings, socialProvider } from "../meta-social/index.js";
 
-export type MessengerConfig = MetaSocialConfig & { authMode: "PAGE_OAUTH" };
-
-export function createMessengerAdapter(config: MessengerConfig) {
-  return socialAdapter({ ...config, provider: "messenger" });
-}
+const channel = socialProvider(
+  "messenger",
+  settings.extend({ authMode: z.literal("PAGE_OAUTH") }),
+);
+export const MESSENGER_CHANNEL_CAPABILITIES = channel.capabilities;
+export const validateMessengerConfig = channel.validate;
+export const createMessengerAdapter = channel.create;
+export type MessengerConfig = Parameters<typeof channel.create>[0];

@@ -132,16 +132,9 @@ export function normalize(binding: MetaSocialBinding, raw: unknown) {
         });
       }
       for (const row of e.messaging ?? []) {
-        const {
-          sender,
-          recipient,
-          timestamp,
-          message: m,
-          reaction,
-          postback,
-          delivery,
-          read,
-        } = messaging.parse(row);
+        const event = messaging.parse(row);
+        const { sender, recipient, timestamp, message: m } = event;
+        const { reaction, postback, delivery, read } = event;
         const peerId = sender.id;
         if (m?.is_echo || m?.is_self || peerId === accountId) continue;
         if (recipient.id !== accountId) fail("ACCOUNT");
