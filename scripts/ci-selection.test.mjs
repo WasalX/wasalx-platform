@@ -1074,6 +1074,7 @@ concurrentTest(
         "zammad",
       ],
       "tests/helpers/css-source.mjs": [],
+      "tests/helpers/custom-http-lifecycle.mjs": ["integration"],
       "tests/helpers/customers-source.mjs": [],
       "tests/helpers/meta-simulation-fixture.mjs": ["integration", "zammad"],
       "tests/helpers/number-sections.ts": ["application-e2e"],

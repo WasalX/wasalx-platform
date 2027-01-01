@@ -305,3 +305,15 @@ export function parseCustomProviderDefinition(
 ): CustomProviderDefinition {
   return customProviderDefinitionSchema.parse(input);
 }
+
+export const customHttpBindingSchema = z.strictObject({
+  definition: customProviderDefinitionSchema,
+  webhookSecretRef: secretReference,
+});
+export type CustomHttpBinding = z.infer<typeof customHttpBindingSchema>;
+export const customHttpConfigurationSchema = customHttpBindingSchema.extend({
+  schemaVersion: z.literal(1),
+});
+export type CustomHttpConfiguration = z.infer<
+  typeof customHttpConfigurationSchema
+>;

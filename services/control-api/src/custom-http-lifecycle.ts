@@ -5,7 +5,6 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import { isUUID } from "class-validator";
-import type { PoolClient } from "pg";
 import { isDeepStrictEqual } from "node:util";
 import type { ChannelCapabilitiesInput } from "@wasalx/core/messaging-contract";
 import { appendAudit } from "./audit.js";
@@ -14,18 +13,23 @@ import {
   parseCustomHttpConfiguration,
   primaryReference,
   type CredentialField,
-  type CustomHttpConfiguration,
 } from "./custom-http-configuration.js";
+import type {
+  CustomHttpBinding,
+  CustomHttpConfiguration,
+} from "@wasalx/core/custom-http";
 import type { DatabaseService } from "./database.service.js";
 import { requirePrivilegedAuthentication } from "./privileged-auth.js";
 import { can, isTenantRole } from "./rbac.js";
 import type { Principal } from "./types.js";
 
 type Target = { connectionId: string; expectedVersion: number };
-type Draft = Target & { configuration: CustomHttpConfiguration };
+type Draft = Target & {
+  configuration: CustomHttpBinding;
+};
 export type CustomHttpChange = Target &
   (
-    | { action: "draft"; configuration: CustomHttpConfiguration }
+    | (Draft & { action: "draft" })
     | { action: "publish" | "activate"; revisionId: string }
     | { action: "rollback"; revisionId: string }
     | { action: "pause" }
@@ -48,10 +52,12 @@ type Revision = {
 type Database = Pick<DatabaseService, "withTenant">;
 
 function conflict(): never {
-  throw new ConflictException("The provider version or revision state has changed");
+  throw new ConflictException("Provider version or revision state changed");
 }
 
-function snapshot({ definition: { capabilities } }: CustomHttpConfiguration): ChannelCapabilitiesInput {
+function snapshot({
+  definition: { capabilities },
+}: CustomHttpConfiguration): ChannelCapabilitiesInput {
   // The delivery outbox accepts the original ten-field capability projection.
   return {
     text: capabilities.sendText,
@@ -68,20 +74,19 @@ function snapshot({ definition: { capabilities } }: CustomHttpConfiguration): Ch
 }
 
 /** Generic onboarding owns the connection, adapter and hashed, paused route. */
-export function createCustomHttpDraft(db: Database, principal: Principal, requestId: string, input: Draft) {
-  return mutate(db, principal, requestId, { ...input, action: "create" });
-}
-
-export function changeCustomHttpProvider(
+export function createCustomHttpDraft(
   db: Database,
   principal: Principal,
   requestId: string,
-  input: CustomHttpChange,
+  input: Draft,
 ) {
-  return mutate(db, principal, requestId, input);
+  return changeCustomHttpProvider(db, principal, requestId, {
+    ...input,
+    action: "create",
+  });
 }
 
-async function mutate(
+export async function changeCustomHttpProvider(
   db: Database,
   principal: Principal,
   requestId: string,
@@ -104,7 +109,11 @@ async function mutate(
   )
     conflict();
   return db.withTenant(tenantId, async (client) => {
-    await requirePrivilegedAuthentication(client, principal, "changing a custom messaging provider");
+    await requirePrivilegedAuthentication(
+      client,
+      principal,
+      "changing a custom messaging provider",
+    );
     const args = [tenantId, connectionId];
     const connection = (
       await client.query<Connection>(
@@ -127,50 +136,50 @@ async function mutate(
     )
       conflict();
 
-    const latest = (
-      await client.query<Revision>(
-        `
+    const activeId = connection.active_revision_id;
+    // Lock at most three revisions in a consistent order: latest, active and rollback target.
+    const { rows } = await client.query<Revision>(
+      `
       SELECT id,state,revision_no,configuration,capability_snapshot,published_at IS NOT NULL AS published
         FROM messaging_connection_revisions WHERE tenant_id=$1 AND connection_id=$2
-       ORDER BY revision_no DESC LIMIT 1 FOR UPDATE`,
-        args,
-      )
-    ).rows[0];
-    const activeId = connection.active_revision_id;
+         AND (id IN ($3,$4) OR revision_no=(
+           SELECT max(revision_no) FROM messaging_connection_revisions WHERE tenant_id=$1 AND connection_id=$2))
+       ORDER BY revision_no DESC FOR UPDATE`,
+      [...args, activeId, action === "rollback" ? input.revisionId : null],
+    );
+    const latest = rows[0];
     const parse = (value: unknown) => {
-      const config = parseCustomHttpConfiguration(tenantId, connectionId, value);
+      const config = parseCustomHttpConfiguration(
+        tenantId,
+        connectionId,
+        value,
+      );
       if (config.definition.channelKind !== connection.channel_key) conflict();
       return config;
     };
-    async function load(id: string, state: Revision["state"]) {
-      const row =
-        latest?.id === id
-          ? latest
-          : (
-              await client.query<Revision>(
-                `
-        SELECT id,state,revision_no,configuration,capability_snapshot,published_at IS NOT NULL AS published
-          FROM messaging_connection_revisions
-         WHERE tenant_id=$1 AND connection_id=$2 AND id=$3 FOR UPDATE`,
-                [...args, id],
-              )
-            ).rows[0];
-      if (!row || row.state !== state || !row.published) conflict();
+    function load(id: string, state: Revision["state"], published = true) {
+      const row = rows.find((row) => row.id === id);
+      if (!row || row.state !== state || row.published !== published)
+        conflict();
       const config = parse(row.configuration);
-      if (!isDeepStrictEqual(row.capability_snapshot, snapshot(config))) conflict();
+      if (!isDeepStrictEqual(row.capability_snapshot, snapshot(config)))
+        conflict();
       return config;
     }
     async function append(config: CustomHttpConfiguration, published: boolean) {
+      const last = latest?.revision_no ?? "0";
       const inserted = await client.query<{ id: string }>(
         `
         INSERT INTO messaging_connection_revisions
           (tenant_id,connection_id,revision_no,configuration,capability_snapshot,created_by,published_at)
         SELECT $1,$2,$3::bigint+1,$4::jsonb,$5,$6,CASE WHEN $7 THEN now() END
         WHERE octet_length($4::jsonb::text)<=65536 RETURNING id`,
-        [...args, latest?.revision_no ?? "0", config, snapshot(config), userId, published],
+        [...args, last, config, snapshot(config), userId, published],
       );
       if (!inserted.rowCount)
-        throw new BadRequestException("Provider configuration exceeds the storage limit");
+        throw new BadRequestException(
+          "Provider configuration exceeds the storage limit",
+        );
       return inserted.rows[0].id;
     }
 
@@ -181,17 +190,22 @@ async function mutate(
     switch (action) {
       case "create":
       case "draft": {
-        if (action === "create" ? latest || activeId || state !== "PROVISIONING" : !latest) conflict();
-        const config = parse(input.configuration);
+        if (action === "create" ? latest || activeId : !latest) conflict();
+        const config = parse({ schemaVersion: 1, ...input.configuration });
         if (activeId) {
-          const active = (await load(activeId, "ACTIVE")).definition;
+          const active = load(activeId, "ACTIVE").definition;
           const next = config.definition;
           // Changing the destination must never forward a previously bound key to another host.
-          const changedOrigin = new URL(next.outbound.url).origin !== new URL(active.outbound.url).origin;
+          const changedOrigin =
+            new URL(next.outbound.url).origin !==
+            new URL(active.outbound.url).origin;
           const changedIssuer = next.auth.tokenUrl !== active.auth.tokenUrl;
           if (
             (changedOrigin || changedIssuer) &&
-            authFields.some((field) => active.auth[field] && active.auth[field] === next.auth[field])
+            authFields.some(
+              (field) =>
+                active.auth[field] && active.auth[field] === next.auth[field],
+            )
           )
             conflict();
         }
@@ -200,9 +214,8 @@ async function mutate(
         break;
       }
       case "publish":
-        if (!latest || latest.id !== input.revisionId || latest.state !== "DRAFT" || latest.published)
-          conflict();
-        if (!isDeepStrictEqual(snapshot(parse(latest.configuration)), latest.capability_snapshot)) conflict();
+        if (latest?.id !== input.revisionId) conflict();
+        load(input.revisionId, "DRAFT", false);
         revisionId = latest.id;
         await client.query(
           "UPDATE messaging_connection_revisions SET published_at=now() WHERE tenant_id=$1 AND connection_id=$2 AND id=$3",
@@ -211,10 +224,10 @@ async function mutate(
         break;
       case "activate":
         if (input.revisionId === activeId && state === "PAUSED") {
-          binding = await load(activeId, "ACTIVE");
+          binding = load(activeId, "ACTIVE");
         } else {
           if (!latest || latest.id !== input.revisionId) conflict();
-          binding = await load(latest.id, "DRAFT");
+          binding = load(latest.id, "DRAFT");
           nextActive = revisionId = latest.id;
         }
         state = "WORKING";
@@ -226,12 +239,13 @@ async function mutate(
       case "rollback":
       case "rotate": {
         if (!activeId || state === "PROVISIONING") conflict();
-        const current = await load(activeId, "ACTIVE");
+        const current = load(activeId, "ACTIVE");
         if (action === "rollback") {
-          const previous = await load(input.revisionId, "RETIRED");
+          const previous = load(input.revisionId, "RETIRED");
           // Never resurrect a superseded credential or send one to a different origin.
           if (
-            previous.definition.auth.scheme !== current.definition.auth.scheme ||
+            previous.definition.auth.scheme !==
+              current.definition.auth.scheme ||
             new URL(previous.definition.outbound.url).origin !==
               new URL(current.definition.outbound.url).origin
           )
@@ -261,17 +275,27 @@ async function mutate(
       default:
         throw new BadRequestException("Invalid provider action");
     }
+    const reference = binding ? primaryReference(binding) : null;
     const changed = await client.query<{ version: string }>(
       `
       UPDATE messaging_connections SET version=version+1,updated_at=now(),state=$3,active_revision_id=$4,
              secret_reference=coalesce($5,secret_reference)
        WHERE tenant_id=$1 AND id=$2 AND version=$6 RETURNING version`,
-      [...args, state, nextActive, binding ? primaryReference(binding) : null, expectedVersion],
+      [...args, state, nextActive, reference, expectedVersion],
     );
     if (!changed.rowCount) conflict();
     if (nextActive && nextActive !== activeId) {
-      if (activeId) await transition(client, args, activeId, "RETIRED");
-      await transition(client, args, nextActive, "ACTIVE");
+      if (activeId) await transition(activeId, "RETIRED");
+      await transition(nextActive, "ACTIVE");
+    }
+    async function transition(id: string, state: "ACTIVE" | "RETIRED") {
+      const updated = await client.query(
+        `
+        UPDATE messaging_connection_revisions SET state=$4,activated_at=CASE WHEN $4='ACTIVE' THEN now() END
+         WHERE tenant_id=$1 AND connection_id=$2 AND id=$3 AND state=$5 AND published_at IS NOT NULL`,
+        [...args, id, state, state === "ACTIVE" ? "DRAFT" : "ACTIVE"],
+      );
+      if (!updated.rowCount) conflict();
     }
     if (action === "pause" || (binding && nextActive)) {
       const routes = await client.query<{ id: string; state: string }>(
@@ -282,7 +306,8 @@ async function mutate(
       );
       if (
         routes.rowCount !== 1 ||
-        routes.rows[0].state !== (connection.state === "WORKING" ? "ACTIVE" : "PAUSED")
+        routes.rows[0].state !==
+          (connection.state === "WORKING" ? "ACTIVE" : "PAUSED")
       )
         conflict();
       await client.query(
@@ -309,19 +334,13 @@ async function mutate(
       targetType: "messaging_connection",
       targetId: connectionId,
       requestId,
-      previousValue: { version: expectedVersion, state: connection.state, activeRevisionId: activeId },
+      previousValue: {
+        version: expectedVersion,
+        state: connection.state,
+        activeRevisionId: activeId,
+      },
       newValue: result,
     });
     return result;
   });
-}
-
-async function transition(client: PoolClient, args: string[], id: string, state: "ACTIVE" | "RETIRED") {
-  const changed = await client.query(
-    `
-    UPDATE messaging_connection_revisions SET state=$4,activated_at=CASE WHEN $4='ACTIVE' THEN now() END
-     WHERE tenant_id=$1 AND connection_id=$2 AND id=$3 AND state=$5 AND published_at IS NOT NULL`,
-    [...args, id, state, state === "ACTIVE" ? "DRAFT" : "ACTIVE"],
-  );
-  if (!changed.rowCount) conflict();
 }
