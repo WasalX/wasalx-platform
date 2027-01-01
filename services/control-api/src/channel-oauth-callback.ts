@@ -119,7 +119,7 @@ export type ChannelOAuthCallbackOptions = ChannelOAuthStartOptions & {
     storeMessagingCredential(
       reference: string,
       payload: unknown,
-      deadline: Date,
+      writeBefore: string,
     ): Promise<void>;
   };
   stageMessagingCredentials(

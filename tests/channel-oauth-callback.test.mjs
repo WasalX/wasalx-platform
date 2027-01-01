@@ -121,7 +121,14 @@ function database(live) {
         return row({ role: live.role });
       if (sql.includes("privileged_reauth_minutes"))
         return row({ privileged_reauth_minutes: 15 });
-      if (sql.includes("FROM tenant_memberships")) return row({ id: uuid(8) });
+      if (sql.includes("FROM tenant_memberships")) {
+        assert.deepEqual(args, [tenantId, actorId, live.role]);
+        return row({ id: uuid(8) });
+      }
+      if (sql.includes("SELECT set_config('app.actor_id'")) {
+        assert.deepEqual(args, [actorId, "synthetic"]);
+        return row({});
+      }
       if (sql.includes("FROM messaging_provider_adapters"))
         return row({
           channel_id: uuid(9),
@@ -269,7 +276,8 @@ async function fixture(t, provider, offline = true) {
       tiktok: (deps) => apps.tiktok({ ...worker, ...deps }),
     },
     writer: {
-      async storeMessagingCredential(ref, value) {
+      async storeMessagingCredential(ref, value, writeBefore) {
+        assert.equal(writeBefore, new Date(now + 60000).toISOString());
         live.writes.push([ref, value]);
         live.onWrite?.();
       },
@@ -290,7 +298,7 @@ async function fixture(t, provider, offline = true) {
         await writer.storeMessagingCredential(
           refs[key],
           value,
-          new Date(now + 60000),
+          new Date(now + 60000).toISOString(),
         );
       return { stageId: uuid(11), version: 2 };
     },
