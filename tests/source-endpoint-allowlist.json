@@ -446,6 +446,11 @@
   },
   {
     "path": "scripts/validate-infra.sh",
+    "literal": "https://github.com/prometheus/blackbox_exporter/releases/download/v",
+    "reason": "Public release and checksum manifest for the pinned loopback TLS probe test."
+  },
+  {
+    "path": "scripts/validate-infra.sh",
     "literal": "https://github.com/prometheus/prometheus/releases/download/v",
     "reason": "Public release download used by the pinned infrastructure validation toolchain."
   },
@@ -718,6 +723,11 @@
     "path": "packages/connectors/src/telegram/index.ts",
     "literal": "https://api.telegram.org",
     "reason": "Canonical Telegram Bot API default endpoint for the adapter."
+  },
+  {
+    "path": "packages/connectors/src/tiktok/oauth.ts",
+    "literal": "https://business-api.tiktok.com/open_api/v1.3/",
+    "reason": "Pin TikTok Business OAuth exchanges and account verification to v1.3 so a configurable host cannot receive client credentials or delegated tokens."
   },
   {
     "path": "packages/connectors/src/tiktok/transport.ts",

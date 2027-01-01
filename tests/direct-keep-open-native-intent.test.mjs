@@ -60,7 +60,7 @@ test('new opted-in BOT reply reacquires once and creates blocking intent, no pro
   assert.equal(db.calls.filter(c=>c.sql.startsWith('INSERT INTO direct_native_reply_intents')).length,1);
   assert.equal(db.calls.some(c=>c.sql.startsWith('INSERT INTO delivery_outbox')),false);
   const inserted=db.calls.find(c=>c.sql.startsWith('INSERT INTO direct_native_reply_intents'));
-  assert.deepEqual(inserted.values,[ids.operationId,ids.tenantId,ids.conversationId,ids.instanceId,ids.ticketId,ids.actorId,3,ids.requestSha256]);
+  assert.deepEqual(inserted.values,[ids.operationId,ids.tenantId,ids.conversationId,ids.instanceId,ids.ticketId,ids.actorId,3,ids.requestSha256,null]);
 });
 test('matching intent replay returns original epoch without another state/intent mutation',async()=>{
   const existing={id:ids.operationId,conversation_id:ids.conversationId,instance_id:ids.instanceId,native_ticket_id:ids.ticketId,native_actor_id:ids.actorId,request_sha256:ids.requestSha256,human_ownership_epoch:'2',state:'PENDING'};

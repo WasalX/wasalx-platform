@@ -30,6 +30,8 @@ test("the portal passes on only the developer requests it knows", () => {
     ["PATCH", `webhooks/${id}`],
     ["GET", `webhooks/${id}/deliveries`],
     ["POST", `webhooks/${id}/deliveries/${id}/resend`],
+    ["POST", `webhooks/${id}/deliveries/replay`],
+    ["POST", `webhooks/${id}/circuit/reset`],
   ])
     assert.equal(isDeveloperRoute(method, path), true, `${method} ${path}`);
   for (const [method, path] of [
@@ -225,6 +227,8 @@ test("rotated keys can be revoked until the earlier of expiry and grace", () => 
 
 test("every permission, event, request and delivery error has a name in both languages", () => {
   const keys = [
+    "copyFailed", "circuit.OPEN", "circuit.CLOSED", "circuit.HALF_OPEN", "circuit.reset",
+    "circuit.failureThreshold", "circuit.circuitCooldownSeconds", "log.state.DEAD_LETTER", "log.replay",
     ...API_KEY_SCOPES.map((scope) => `scope.${scope.split(":")[0]}`),
     ...WEBHOOK_EVENT_TYPES.map((type) => `event.${type}`),
     ...API_OPERATIONS.map((operation) => `api.operation.${operation.id}`),
@@ -241,4 +245,23 @@ test("every permission, event, request and delivery error has a name in both lan
   for (const locale of ["en", "ar"])
     for (const key of keys)
       assert.ok(getMessages(locale)[`developer.${key}`], `${locale} ${key}`);
+});
+
+test("preview holds queued events behind an open circuit and replays only selected dead letters", t => {
+  resetFixtureDeveloper();
+  t.after(resetFixtureDeveloper);
+  const request = (method, path, body = {}, query = {}) => fixtureDeveloperRequest(method, `webhooks/${id}/${path}`, query, body);
+  const dead = () => request("GET", "deliveries", {}, { state: "DEAD_LETTER" }).items;
+  const [row] = dead();
+  assert.equal(dead().length, 1);
+  assert.equal(row.dead_letter_reason, "TIMED_OUT");
+  assert.throws(() => request("POST", "deliveries/replay"), { code: "WEBHOOK_CIRCUIT_OPEN" });
+  const hook = request("POST", "circuit/reset");
+  assert.partialDeepStrictEqual(hook, { circuit_state: "CLOSED", dlq_count: 1, last_duration_ms: 10000 });
+  assert.throws(() => request("POST", "deliveries/replay", { limit: 0 }), { status: 400 });
+  assert.equal(request("POST", "deliveries/replay", { deliveryIds: [id] }).replayed, 0);
+  assert.deepEqual(request("POST", "deliveries/replay", { limit: 1 }), { replayed: 1, ids: [row.id] });
+  assert.equal(dead().length, 0);
+  assert.equal(hook.dlq_count, 0);
+  assert.partialDeepStrictEqual(row, { state: "PENDING", dead_lettered_at: null, dead_letter_reason: null });
 });

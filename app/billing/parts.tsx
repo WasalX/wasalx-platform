@@ -4,17 +4,20 @@ import {
   BILLING_COUNTRIES,
   billingAddressLines,
   billingCountryName,
+  normalizeBillingEnforcement,
   type BillingAccount,
   type BillingDocument,
   type BillingInvoice,
+  type BillingLimit,
   type BillingParty,
 } from "../../packages/core/src/billing.ts";
-import { formatNumber } from "../../lib/i18n/format.ts";
+import { formatNumber, isolate } from "../../lib/i18n/format.ts";
 import { Tag } from "../design-system/kit";
 import { useI18n } from "../I18nProvider";
 import {
   calendarDay,
   day,
+  enforcementHue,
   invoiceTone,
   limitLabel,
   limitValue,
@@ -22,6 +25,7 @@ import {
   planName,
   planPrice,
   taxRate,
+  usageProgress,
 } from "./presentation";
 import styles from "./Billing.module.css";
 
@@ -79,44 +83,81 @@ export function PlanSummary({
   );
 }
 
+const THRESHOLD_KEY = {
+  WARNING: "billing.usage.warning",
+  REACHED: "billing.usage.reached",
+  BLOCKED: "billing.usage.blocked",
+} as const;
+
 export function UsageMeters({ usage }: { usage: BillingAccount["usage"] }) {
   const { locale, t } = useI18n();
   return (
     <ul className={styles.meters}>
-      {usage.map(({ key, limit, used }) => {
-        const label = limitLabel(key, t);
-        const reached = limit !== null && used >= limit;
+      {usage.map((item) => {
+        const { key, limit, used, enforcement } = item;
+        const label = limitLabel(item, t, locale);
+        const effective =
+          limit !== null && enforcement
+            ? normalizeBillingEnforcement(enforcement)
+            : null;
+        const { state, percent } = usageProgress(item);
+        const mode = effective && t(`billing.usage.${effective}`);
+        const status = state === "OK" ? null : t(THRESHOLD_KEY[state]);
+        const value = isolate(limitValue(key, used, locale));
         const amount =
           limit === null
-            ? limitValue(key, used, locale)
+            ? `${value} · ${t("billing.plan.unlimited")}`
             : t("billing.usage.of", {
-                used: limitValue(key, used, locale),
-                limit: limitValue(key, limit, locale),
+                used: value,
+                limit: isolate(limitValue(key, limit, locale)),
               });
+        const formattedPercent =
+          percent === null
+            ? null
+            : formatNumber(percent / 100, locale, {
+                style: "percent",
+                maximumFractionDigits: 0,
+              });
+        const usageSummary = formattedPercent
+          ? `${amount} (${isolate(formattedPercent)})`
+          : amount;
         return (
-          <li data-reached={reached || undefined} key={key}>
+          <li data-threshold={state} key={key}>
             <span className={styles.meterLabel}>
-              <span>{label}</span>
-              <b>{amount}</b>
+              <span className={styles.meterHead}>
+                <bdi>{label}</bdi>
+                {effective ? (
+                  <span title={t(`billing.usage.tip.${effective}`)}>
+                    <Tag hue={enforcementHue(effective)}>{mode}</Tag>
+                  </span>
+                ) : null}
+                {status ? (
+                  <Tag filled hue={state === "WARNING" ? "amber" : "coral"}>
+                    {status}
+                  </Tag>
+                ) : null}
+              </span>
+              <b>{usageSummary}</b>
             </span>
-            {limit === null ? null : (
+            {limit === null || limit === 0 ? null : (
               <span
                 aria-label={label}
                 aria-valuemax={limit}
                 aria-valuemin={0}
                 aria-valuenow={Math.min(used, limit)}
-                aria-valuetext={amount}
+                aria-valuetext={[usageSummary, mode, status]
+                  .filter(Boolean)
+                  .join(" · ")}
                 className={styles.bar}
                 role="meter"
               >
                 <i
                   style={{
-                    inlineSize: `${limit === 0 ? 100 : Math.min(100, (used / limit) * 100)}%`,
+                    inlineSize: `${Math.min(100, (used / limit) * 100)}%`,
                   }}
                 />
               </span>
             )}
-            {reached ? <small>{t("billing.usage.reached")}</small> : null}
           </li>
         );
       })}
@@ -417,7 +458,7 @@ export function PlanLimits({
   limits,
 }: {
   features: { key: string; included: boolean }[];
-  limits: { key: string; value: number }[];
+  limits: Omit<BillingLimit, "enforcement">[];
 }) {
   const { locale, t } = useI18n();
   return limits.length || features.length ? (
@@ -425,8 +466,8 @@ export function PlanLimits({
       {limits.map((limit) => (
         <li key={limit.key}>
           {t("billing.plan.limit", {
-            name: limitLabel(limit.key, t),
-            value: limitValue(limit.key, limit.value, locale),
+            name: isolate(limitLabel(limit, t, locale)),
+            value: isolate(limitValue(limit.key, limit.value, locale)),
           })}
         </li>
       ))}
