@@ -4,7 +4,10 @@ import test from "node:test";
 import { ChannelRefresh } from "../packages/core/dist/messaging-providers.js";
 import { isOwnedSecretReference } from "../packages/core/dist/secret-reference.js";
 import { bindChannelOAuthRefresh as bind } from "../services/control-api/dist/channel-oauth-refresh.js";
-import { refreshFixture } from "./support/channel-refresh.fixture.mjs";
+import {
+  refreshDatabase,
+  refreshFixture,
+} from "./support/channel-refresh.fixture.mjs";
 
 const now = 1800000000000;
 const principal = {
@@ -24,31 +27,7 @@ function fixture(t) {
     secret_reference: reference(oauth.primaryId),
     refresh_claim_sha256: null,
   };
-  const db = {
-    async withTenant(_, work) {
-      return work({
-        async query(sql, args) {
-          const one = (value) => ({ rows: [value], rowCount: 1 });
-          if (sql.includes("lock_current_operator"))
-            return one({ role: principal.role });
-          if (sql.includes("FROM tenant_memberships"))
-            return one({ id: "member" });
-          if (sql.includes("privileged_reauth"))
-            return one({ privileged_reauth_minutes: 5 });
-          if (sql.includes("FOR SHARE OF t,a"))
-            return one({ adapter_id: "adapter" });
-          if (sql.includes("FOR UPDATE OF c,r")) return one(row);
-          if (sql.includes("UPDATE messaging_connection_revisions")) {
-            row.refresh_claim_sha256 = args[3];
-            row.refresh_claim_deadline = new Date(args[4]);
-          }
-          if (sql.includes("WHERE clock_timestamp()"))
-            return { rowCount: Number(args[0] <= now && now < args[1]) };
-          return one({});
-        },
-      });
-    },
-  };
+  const db = refreshDatabase(principal, row, now);
   const options = {
     principal,
     scope,
