@@ -52,7 +52,8 @@ const MAX_RESPONSE_BYTES = 2_000_000;
 const MAX_RETRIES = 2;
 const SLACK_SIGNATURE = /^v0=([0-9a-f]{64})$/u;
 
-export const SLACK_CHANNEL_CAPABILITIES: ChannelCapabilities = providerCapabilities.slack;
+export const SLACK_CHANNEL_CAPABILITIES: ChannelCapabilities =
+  providerCapabilities.slack;
 
 export type ConnectorSecretResolver = (
   reference: string,

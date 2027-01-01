@@ -48,7 +48,8 @@ const DEFAULT_TIMEOUT_MS = 15_000;
 const MAX_RESPONSE_BYTES = 2_000_000;
 const MAX_TOKEN_LENGTH = 4_096;
 
-export const TELEGRAM_CHANNEL_CAPABILITIES: ChannelCapabilities = providerCapabilities.telegram;
+export const TELEGRAM_CHANNEL_CAPABILITIES: ChannelCapabilities =
+  providerCapabilities.telegram;
 
 export type TelegramConfig = {
   /** Trusted scope for this registry instance. Omit only for legacy connections. */

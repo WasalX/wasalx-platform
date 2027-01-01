@@ -67,12 +67,9 @@ test("only complete server snapshots are shared with the actual adapters", () =>
 
 test("reject scope overrides, unknown or legacy providers and malformed IDs before SQL", async () => {
   const invalid = [
-    { provider: "waha" },
-    { provider: "meta" },
-    { provider: "Slack" },
-    { provider: "constructor" },
-    { provider: "__proto__" },
-    { provider: "custom_http" },
+    ...["waha", "meta", "Slack", "constructor", "__proto__", "custom_http"].map(
+      (provider) => ({ provider }),
+    ),
     { channelType: "CHAT" },
     { provider: "custom_http", channelType: "SLACK" },
     { capabilities: {} },
@@ -84,64 +81,51 @@ test("reject scope overrides, unknown or legacy providers and malformed IDs befo
     { providerConnectionId: "spoof" },
     { providerAdapterId: claim.connectionId },
   ];
-  for (const change of [
-    ...invalid,
-    { connectionId: claim.connectionId },
-    { name: " " },
-    { name: "secret://foreign" },
-    { name: "x\n" },
-  ])
-    await assert.rejects(
-      stage({}, owner, "test", { ...body, ...change }),
-      status(400),
-    );
-  for (const change of [
-    ...invalid,
-    { connectionId: "bad" },
-    { name: "x" },
-    ...[0, 1.1, "1", Number.MAX_SAFE_INTEGER].map((expectedVersion) => ({
-      expectedVersion,
-    })),
-  ])
-    await assert.rejects(
-      reserve({}, owner, "test", { ...claim, ...change }),
-      status(400),
-    );
+  const invalidStage = (change) =>
+    stage({}, owner, "test", { ...body, ...change });
+  const invalidClaim = (change) =>
+    reserve({}, owner, "test", { ...claim, ...change });
+  for (const change of invalid) {
+    await assert.rejects(invalidStage(change), status(400));
+    await assert.rejects(invalidClaim(change), status(400));
+  }
+  await assert.rejects(
+    invalidStage({ connectionId: claim.connectionId }),
+    status(400),
+  );
+  for (const name of [" ", "secret://foreign", "x\n"])
+    await assert.rejects(invalidStage({ name }), status(400));
+  await assert.rejects(invalidClaim({ connectionId: "bad" }), status(400));
+  await assert.rejects(invalidClaim({ name: "x" }), status(400));
+  for (const expectedVersion of [0, 1.1, "1", Number.MAX_SAFE_INTEGER])
+    await assert.rejects(invalidClaim({ expectedVersion }), status(400));
 });
 
 function fixture(t, current = owner.role) {
   t.mock.timers.enable({ apis: ["Date"], now: now * 1000 });
   const writes = [];
+  const catalog = {
+    channel_id: "channel",
+    channel_version: "1",
+    adapter_id: "adapter",
+    adapter_version: "1",
+  };
   const db = {
     async withTenant(tenant, work) {
       assert.equal(tenant, owner.tenantId);
       return work({
         async query(sql, args) {
           if (sql.includes("lock_current_operator_principal")) {
-            assert.deepEqual(args, [
-              owner.userId,
-              owner.subject,
-              owner.email,
-              owner.role,
-              tenant,
-            ]);
+            const { userId, subject, email, role } = owner;
+            assert.deepEqual(args, [userId, subject, email, role, tenant]);
             return { rows: [{ role: current, id: "membership" }] };
           }
           if (sql.includes("privileged_reauth_minutes"))
             return { rows: [{ privileged_reauth_minutes: 5 }] };
-          if (sql.includes("FOR SHARE OF t,a"))
-            return {
-              rows: [
-                {
-                  channel_id: "channel",
-                  channel_version: "1",
-                  adapter_id: "adapter",
-                  adapter_version: "1",
-                },
-              ],
-            };
-          if (/INSERT INTO|UPDATE messaging/u.test(sql))
+          if (sql.includes("FOR SHARE OF t,a")) return { rows: [catalog] };
+          if (/INSERT INTO|UPDATE messaging|FOR UPDATE/u.test(sql))
             writes.push({ sql, args });
+          if (sql.includes("FOR UPDATE")) return { rowCount: 1 };
           if (sql.includes("RETURNING version"))
             return { rows: [{ version: sql.includes("INSERT") ? "1" : "2" }] };
           return { rows: [] };
@@ -186,10 +170,11 @@ test("the setup context starts the Slack installer without a credential or activ
     expectedVersion: staged.version,
   });
   const { actorId, tenantId, connectionId } = context;
-  const [insert, update] = writes.filter(({ sql }) =>
-    sql.includes("RETURNING version"),
+  const [insert, lock, update] = writes.filter(({ sql }) =>
+    sql.includes("messaging_connections"),
   );
-  assert.deepEqual(update.args.slice(0, 5), insert.args.slice(0, 5));
+  assert.deepEqual(lock.args, [...insert.args.slice(0, 5), staged.version]);
+  assert.deepEqual(update.args, [tenantId, connectionId]);
   assert.deepEqual(context, {
     ...staged,
     version: 2,

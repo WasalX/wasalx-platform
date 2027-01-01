@@ -11,16 +11,12 @@ import {
 import { createHash, randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import { appendAudit } from "./audit.js";
+import type { DatabaseService } from "./database.service.js";
 import { requirePrivilegedAuthentication } from "./privileged-auth.js";
 import { can, isTenantRole } from "./rbac.js";
 import type { Principal } from "./types.js";
 
-type Database = {
-  withTenant<T>(
-    tenantId: string,
-    action: (client: PoolClient) => Promise<T>,
-  ): Promise<T>;
-};
+type Database = Pick<DatabaseService, "withTenant">;
 type Descriptor = ReturnType<typeof messagingProviderDescriptor>;
 type Catalog = {
   channel_id: string;
@@ -150,6 +146,20 @@ async function provision(
         catalog.adapter_id,
         binding,
       ];
+      if (!initial) {
+        // Wait for child FK locks before taking the READ COMMITTED snapshot
+        // used by both NOT EXISTS checks. Hold the parent until commit.
+        const locked = await client.query(
+          `SELECT id FROM messaging_connections
+            WHERE tenant_id=$1 AND id=$2 AND channel_type_id=$3 AND provider_adapter_id=$4
+              AND provisioning_binding_sha256=$5 AND version=$6
+              AND state='PROVISIONING' AND secret_reference IS NULL
+              AND legacy_connection_id IS NULL AND provider_connection_id IS NULL
+              AND active_revision_id IS NULL FOR UPDATE`,
+          [...args, version],
+        );
+        if (locked.rowCount !== 1) throw conflict();
+      }
       const row = initial
         ? await client.query<{ version: string }>(
             `INSERT INTO messaging_connections
@@ -159,17 +169,13 @@ async function provision(
           )
         : await client.query<{ version: string }>(
             `UPDATE messaging_connections c SET version=version+1,updated_at=now()
-            WHERE tenant_id=$1 AND id=$2 AND channel_type_id=$3 AND provider_adapter_id=$4
-              AND provisioning_binding_sha256=$5 AND version=$6
-              AND state='PROVISIONING' AND secret_reference IS NULL
-              AND legacy_connection_id IS NULL AND provider_connection_id IS NULL
-              AND active_revision_id IS NULL
+            WHERE tenant_id=$1 AND id=$2
               AND NOT EXISTS (SELECT FROM messaging_connection_revisions
                               WHERE tenant_id=$1 AND connection_id=c.id)
               AND NOT EXISTS (SELECT FROM messaging_webhook_routes
                               WHERE tenant_id=$1 AND connection_id=c.id)
            RETURNING version`,
-            [...args, version],
+            [tenantId, connectionId],
           );
       if (!row.rows[0]) throw conflict();
       const receipt = {

@@ -7,6 +7,7 @@ import {
   stageMessagingConnection,
   reserveMessagingConnection,
 } from "../services/control-api/dist/messaging-provisioning.js";
+import { pollFor } from "./support/poll-for.mjs";
 import { withFixtureTenant } from "./meta-routing-fixture.mjs";
 
 async function operator(admin, existing) {
@@ -72,18 +73,12 @@ export async function verifyMessagingProvisioning(adminUrl, appUrl) {
         ...extra,
       });
     const rows = (sql, args = []) => db.rows(owner.tenantId, sql, args);
-    await assert.rejects(
-      stage({ ...owner, role: "tenant_admin" }),
-      status(403),
-    );
-    await assert.rejects(
-      stage({ ...owner, subject: peer.subject }),
-      status(403),
-    );
-    await assert.rejects(
-      stage({ ...owner, tenantId: other.tenantId }),
-      status(403),
-    );
+    for (const change of [
+      { role: "tenant_admin" },
+      { subject: peer.subject },
+      { tenantId: other.tenantId },
+    ])
+      await assert.rejects(stage({ ...owner, ...change }), status(403));
 
     const [one, two, foreign, bot] = await Promise.all([
       stage(owner),
@@ -116,34 +111,20 @@ export async function verifyMessagingProvisioning(adminUrl, appUrl) {
     );
     await assert.rejects(claim(other, one), status(409));
     await assert.rejects(claim(peer, one), status(409));
-    await assert.rejects(
-      claim(owner, one, { provider: "telegram" }),
-      status(409),
-    );
-    await assert.rejects(
-      claim(owner, one, { expectedVersion: 2 }),
-      status(409),
-    );
-    await assert.rejects(
-      claim({ ...owner, authenticationMethods: [] }, one),
-      status(403),
-    );
+    for (const change of [{ provider: "telegram" }, { expectedVersion: 2 }])
+      await assert.rejects(claim(owner, one, change), status(409));
+    const unverified = { ...owner, authenticationMethods: [] };
+    await assert.rejects(claim(unverified, one), status(403));
     const [a, b, c, d] = await Promise.allSettled([
       claim(owner, one),
       claim(owner, one),
       claim(other, foreign),
       claim(peer, bot),
     ]);
-    const contenders = [a, b];
-    assert.deepEqual(contenders.map((r) => r.status).sort(), [
-      "fulfilled",
-      "rejected",
-    ]);
-    assert.equal(
-      contenders.find((r) => r.status === "rejected").reason.getStatus(),
-      409,
-    );
-    assert.deepEqual(contenders.find((r) => r.status === "fulfilled").value, {
+    const winner = [a, b].find((r) => r.status === "fulfilled");
+    const loser = [a, b].find((r) => r.status === "rejected");
+    assert.equal(loser.reason.getStatus(), 409);
+    assert.deepEqual(winner.value, {
       ...one,
       version: 2,
       tenantId: owner.tenantId,
@@ -162,26 +143,24 @@ export async function verifyMessagingProvisioning(adminUrl, appUrl) {
       ),
       (error) => error.code === "23514",
     );
-    assert.deepEqual(
-      await rows(
-        `SELECT state,version,secret_reference,active_revision_id,legacy_connection_id,
-      (SELECT count(*) FROM messaging_connection_revisions WHERE connection_id=$1) AS revisions,
-      (SELECT count(*) FROM messaging_webhook_routes WHERE connection_id=$1) AS routes
-      FROM messaging_connections WHERE id=$1`,
-        [one.connectionId],
-      ),
-      [
-        {
-          state: "PROVISIONING",
-          version: "2",
-          secret_reference: null,
-          active_revision_id: null,
-          legacy_connection_id: null,
-          revisions: "0",
-          routes: "0",
-        },
-      ],
+    const stored = await rows(
+      `SELECT state,version,secret_reference,active_revision_id,legacy_connection_id,
+        (SELECT count(*) FROM messaging_connection_revisions WHERE connection_id=$1) AS revisions,
+        (SELECT count(*) FROM messaging_webhook_routes WHERE connection_id=$1) AS routes
+       FROM messaging_connections WHERE id=$1`,
+      [one.connectionId],
     );
+    assert.deepEqual(stored, [
+      {
+        state: "PROVISIONING",
+        version: "2",
+        secret_reference: null,
+        active_revision_id: null,
+        legacy_connection_id: null,
+        revisions: "0",
+        routes: "0",
+      },
+    ]);
 
     const audit = await rows(
       `SELECT actor_id,new_value FROM audit_events
@@ -192,16 +171,48 @@ export async function verifyMessagingProvisioning(adminUrl, appUrl) {
       { actor_id: owner.userId, new_value: { ...one, version: 2 } },
     ]);
 
-    const custom = await stage(owner, "custom_http", { channelType: "SMS" });
-    await stage(owner, "custom_http", { channelType: "VOICE" });
-    await assert.rejects(
-      claim(owner, custom, { channelType: "VOICE" }),
-      status(409),
-    );
-    assert.equal(
-      (await claim(owner, custom, { channelType: "SMS" })).version,
-      2,
-    );
+    for (const insert of [
+      `INSERT INTO messaging_connection_revisions
+        (tenant_id,connection_id,revision_no,capability_snapshot) VALUES ($1,$2,1,'{}')`,
+      `INSERT INTO messaging_webhook_routes
+        (tenant_id,connection_id,route_token_hash,provider_path,state)
+        VALUES ($1,$2,repeat('b',64),'slack','PAUSED')`,
+    ]) {
+      const staged = await stage(owner);
+      let pending;
+      await withFixtureTenant(admin, owner.tenantId, async () => {
+        await admin.query(insert, [owner.tenantId, staged.connectionId]);
+        pending = Promise.allSettled([claim(owner, staged)]);
+        await pollFor(
+          async () => {
+            await admin.query("SELECT pg_stat_clear_snapshot()");
+            const wait = await admin.query(
+              `SELECT FROM pg_stat_activity WHERE datname=current_database()
+                AND pg_backend_pid()=ANY(pg_blocking_pids(pid))
+                AND wait_event_type='Lock' AND query LIKE '%FROM messaging_connections%'`,
+            );
+            return wait.rowCount === 1;
+          },
+          "Reservation must wait for the child insert",
+          10_000,
+          25,
+        );
+      });
+      const [result] = await pending;
+      assert.equal(result.status, "rejected");
+      assert.equal(result.reason.getStatus(), 409);
+      const sql = "SELECT version,state FROM messaging_connections WHERE id=$1";
+      assert.deepEqual(await rows(sql, [staged.connectionId]), [
+        { version: "1", state: "PROVISIONING" },
+      ]);
+    }
+
+    const sms = { channelType: "SMS" };
+    const voice = { channelType: "VOICE" };
+    const custom = await stage(owner, "custom_http", sms);
+    await stage(owner, "custom_http", voice);
+    await assert.rejects(claim(owner, custom, voice), status(409));
+    assert.equal((await claim(owner, custom, sms)).version, 2);
 
     for (const change of [
       "capability_snapshot=capability_snapshot-'threads'",
