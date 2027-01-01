@@ -1,4 +1,4 @@
-import type { PoolClient } from "pg";
+import type { PoolClient, QueryResultRow } from "pg";
 import { z } from "zod";
 import { ProviderError } from "../../../packages/connectors/src/types.js";
 import type { WebChatConfig } from "../../../packages/connectors/src/web-chat/index.js";
@@ -34,7 +34,13 @@ export function createWebChatPublisher(
     job,
     route,
   }: {
-    client: PoolClient;
+    client: {
+      getTransactionStatus: PoolClient["getTransactionStatus"];
+      query<R extends QueryResultRow>(
+        text: string,
+        values: unknown[],
+      ): Promise<{ rows: R[] }>;
+    };
     job: Readonly<{ id: string; lease: string; attempts: number }>;
     route: Readonly<{ sourceRecordId: string; sourceId: string }>;
   },
