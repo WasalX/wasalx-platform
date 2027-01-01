@@ -175,7 +175,7 @@ async function transition(
         confirmation,
       ],
     );
-    if (!rows[0]) throw unavailable();
+    if (rows.length !== 1) throw unavailable();
     // Row/unique-index waits can outlive approval. Abort the enclosing
     // transaction if the protected registration changed while blocked.
     if (

@@ -9,10 +9,15 @@ import {
   messagingCredentialReferences,
   type MessagingCredentialAddress,
 } from "./connection-secret-reference.js";
+import { confirmMessagingProviderIdentity } from "./messaging-provider-identity.js";
 import type { DatabaseService } from "./database.service.js";
 import {
   assertActiveMessagingRouteProof,
   claimRouteProof,
+  dispatchTelegramRegistration,
+  lockPendingTelegramClaim,
+  type TelegramRegistration,
+  type TelegramRegistrationBinding,
   releaseRouteClaim,
   requiresRouteProof,
   stageArgs,
@@ -101,7 +106,9 @@ async function lockStage(
   const row = rows[0];
   if (
     !row ||
-    requiresRouteProof(row.provider) !== Boolean(row.route_token_sha256) ||
+    (requiresRouteProof(row.provider) ||
+      (row.provider === "telegram" && state === "READY")) !==
+      Boolean(row.route_token_sha256) ||
     Boolean(row.route_token_sha256) !== Boolean(row.route_id) ||
     !row.fields.includes("primary") ||
     row.fields.some((key) => !fields.has(key)) ||
@@ -116,6 +123,7 @@ async function lockStage(
   return {
     refs,
     writeBefore: row.write_before.toISOString(),
+    routeId: row.route_id,
     routeTokenHash: row.route_token_sha256,
   };
 }
@@ -238,6 +246,27 @@ export async function adoptMessagingCredentials(
   activate: (client: PoolClient, refs: References) => Promise<void>,
   expectedRouteTokenHash?: string,
 ) {
+  return adopt(
+    db,
+    actor,
+    requestId,
+    reservation,
+    stageId,
+    activate,
+    expectedRouteTokenHash,
+  );
+}
+
+async function adopt(
+  db: Database,
+  actor: Principal,
+  requestId: string,
+  reservation: unknown,
+  stageId: string,
+  activate: (client: PoolClient, refs: References) => Promise<void>,
+  expectedRouteTokenHash?: string,
+  telegram?: Awaited<ReturnType<typeof dispatchTelegramRegistration>>,
+) {
   if (!isUUID(stageId, "4")) throw unavailable();
   await withReservedMessagingConnection(
     db,
@@ -246,12 +275,18 @@ export async function adoptMessagingCredentials(
     reservation,
     async (client, binding, current, catalog) => {
       const args = stageArgs(actor, current, binding);
-      const { refs, routeTokenHash } = await lockStage(
+      const { refs, routeId, routeTokenHash } = await lockStage(
         client,
         [...args, stageId],
         "READY",
       );
-      if ((routeTokenHash ?? undefined) !== expectedRouteTokenHash)
+      if (
+        (routeTokenHash ?? undefined) !== expectedRouteTokenHash ||
+        (current.provider === "telegram") !== Boolean(telegram) ||
+        (telegram &&
+          (telegram.routeId !== routeId ||
+            telegram.secretReference !== refs.primary))
+      )
         throw unavailable();
       await activate(client, refs);
       const active = await client.query<{
@@ -308,5 +343,94 @@ export async function adoptMessagingCredentials(
         });
       }
     },
+  );
+}
+
+/** Internal first registration only. The trusted adapter verifies the staged
+ * bot and remote URL, then acknowledges exactly one successful setWebhook. */
+export async function registerTelegramWebhook(
+  db: Database,
+  principal: Principal,
+  requestId: string,
+  binding: TelegramRegistrationBinding,
+  zammadHandoff: Readonly<{ groupId: string }> | undefined,
+  register: (claim: TelegramRegistration) => Promise<{ registered: true }>,
+) {
+  const actor = Object.freeze({
+    ...principal,
+    authenticationMethods: principal.authenticationMethods?.slice(),
+  });
+  const groupId = zammadHandoff?.groupId;
+  if (
+    zammadHandoff !== undefined &&
+    (typeof groupId !== "string" ||
+      !/^[1-9]\d{0,9}$/u.test(groupId) ||
+      Reflect.ownKeys(zammadHandoff).length !== 1 ||
+      Object.getOwnPropertyDescriptor(zammadHandoff, "groupId")?.value !==
+        groupId)
+  )
+    throw unavailable();
+  const proof = await dispatchTelegramRegistration(
+    db,
+    actor,
+    requestId,
+    binding,
+    register,
+  );
+  const { scope, reservation, routeTokenHash } = proof;
+  const { stageId, claimId, tenantId, connectionId, botId, version } = scope;
+  const configuration = {
+    stageId,
+    installation: { botId },
+    ...(groupId && { zammadHandoff: { groupId } }),
+  };
+  await adopt(
+    db,
+    actor,
+    requestId,
+    reservation,
+    stageId,
+    async (client, refs) => {
+      const { owner, identity, intent } = await lockPendingTelegramClaim(
+        client,
+        scope,
+      );
+      const confirmed = await confirmMessagingProviderIdentity(
+        client,
+        owner,
+        identity,
+        intent,
+        claimId,
+      );
+      if (confirmed.status !== "CONFIRMED" || confirmed.claimId !== claimId)
+        throw unavailable();
+      // Copy only the already locked catalog snapshot and verified bot ID.
+      const activated = await client.query(
+        `WITH revision AS (
+         INSERT INTO messaging_connection_revisions
+           (tenant_id,connection_id,revision_no,state,configuration,capability_snapshot,created_by,activated_at)
+         SELECT c.tenant_id,c.id,1,'ACTIVE',$3,a.capability_snapshot,$4,clock_timestamp()
+           FROM messaging_connections c
+           JOIN messaging_provider_adapters a ON a.tenant_id=c.tenant_id AND a.id=c.provider_adapter_id
+          WHERE c.tenant_id=$1 AND c.id=$2 AND c.version=$5 AND a.provider_key='telegram'
+         RETURNING id
+       )
+       UPDATE messaging_connections SET active_revision_id=revision.id,version=version+1,
+              provider_connection_id=$6,secret_reference=$7,state='WORKING',updated_at=clock_timestamp()
+         FROM revision WHERE tenant_id=$1 AND messaging_connections.id=$2 AND version=$5`,
+        [
+          tenantId,
+          connectionId,
+          configuration,
+          actor.userId,
+          version,
+          botId,
+          refs.primary,
+        ],
+      );
+      if (activated.rowCount !== 1) throw unavailable();
+    },
+    routeTokenHash,
+    proof,
   );
 }
