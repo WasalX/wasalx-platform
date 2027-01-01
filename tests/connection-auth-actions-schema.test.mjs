@@ -21,10 +21,9 @@ test("migration 0012 creates a tenant-isolated idempotency ledger with no respon
 test("PostgreSQL integration discovers and applies the complete ordered migration set", async () => {
   const integration = await read("scripts/test-postgres-integration.mjs");
   const migrator = await read("services/control-api/src/migrate.ts");
-  assert.match(integration, /readdir\(controlMigrationsUrl\)/);
+  assert.match(integration, /migrationFiles\s*=\s*postgresMigrationFiles\(await readdir\(controlMigrationsUrl\)\)/u);
   assert.match(integration, /for\(const file of appliedBeforeOwnership\)/);
   assert.match(integration, /await migrate\(/);
-  assert.match(integration, /new Set\(migrationFiles\.map\(file=>file\.split\("_",1\)\[0\]\)\)/);
   assert.match(integration, /fresh migration did not reach the blocked step/u);
   assert.match(migrator, /__wasalx_clean_install_0133__/u);
   assert.match(migrator, /marker\.checksum_sha256 !== manifestChecksum/u);

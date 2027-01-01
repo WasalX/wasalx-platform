@@ -9,6 +9,7 @@ import { arabicPlatformMessages } from "../lib/i18n/messages/ar/platform.ts";
 import { englishPlatformMessages } from "../lib/i18n/messages/en/platform.ts";
 import { arabicOperatorMessages } from "../lib/i18n/messages/ar/operator.ts";
 import { englishOperatorMessages } from "../lib/i18n/messages/en/operator.ts";
+import { platformState } from "../app/platform/platform-state.ts";
 import { allowedPlatformProxyRoute } from "../lib/platform-proxy-routes.ts";
 import {
   platformClaims,
@@ -311,6 +312,38 @@ test("platform return paths never leave the isolated console and transactions ex
   );
 });
 
+test("platform health has a read-only proxy route", () => {
+  assert.equal(allowedPlatformProxyRoute("GET", "operations/health"), true);
+  assert.equal(allowedPlatformProxyRoute("GET", "operations/health/details"), false);
+  for (const method of ["POST", "PUT", "PATCH", "DELETE"])
+    assert.equal(allowedPlatformProxyRoute(method, "operations/health"), false);
+});
+
+test("platform health labels and tones cover service, connector and provisioning states", () => {
+  for (const [value, tone, english, arabic] of [
+    ["operational", "success", "Operational", "يعمل بشكل طبيعي"],
+    ["degraded", "warning", "Degraded", "أداء متراجع"],
+    ["DEGRADED", "warning", "Degraded", "أداء متراجع"],
+    ["ACTION_REQUIRED", "warning", "Action required", "يلزم اتخاذ إجراء"],
+    ["FAILED", "danger", "Failed", "فشل"],
+    ["FAILED_RETRYABLE", "danger", "Retryable failure", "فشل قابل لإعادة المحاولة"],
+    ["HEALTHY", "success", "Healthy", "سليم"],
+    ["ACTIVE", "success", "Active", "نشط"],
+    ["WORKING", "success", "Working", "يعمل"],
+    ["UNHEALTHY", "danger", "Unhealthy", "غير سليم"],
+    ["DRAINING", "neutral", "Draining", "إيقاف تدريجي"],
+  ] as const) {
+    const state = platformState(value);
+    assert.equal(state.tone, tone, value);
+    assert.ok(state.key, value);
+    assert.equal(englishPlatformMessages[state.key], english, value);
+    assert.equal(arabicPlatformMessages[state.key], arabic, value);
+  }
+  for (const value of ["NOT_ACTIVE", "INCOMPLETE", "NOT_OPERATIONAL", "operational!", "constructor", ""]) {
+    assert.deepEqual(platformState(value), { key: undefined, tone: "warning" }, value);
+  }
+});
+
 test("platform BFF exposes only reviewed paths and never constructs tenant context", () => {
   assert.equal(allowedPlatformProxyRoute("GET", "operations/overview"), true);
   assert.equal(allowedPlatformProxyRoute("POST", "support-access"), true);
@@ -442,9 +475,10 @@ test("platform page is managed-control-plane only and supports real operator wor
 });
 
 test("operator states, provisioning choices, metering totals, and session recovery remain truthful", () => {
-  const danger = componentSource.indexOf('["FAILED", "UNHEALTHY", "REVOKED", "DENIED", "NEEDS_ATTENTION"]');
-  const success = componentSource.indexOf('["HEALTHY", "ACTIVE", "WORKING", "COMPLETE", "APPROVED"]');
-  assert.ok(danger > 0 && danger < success, "UNHEALTHY must be classified before HEALTHY");
+  for (const value of ["FAILED", "UNHEALTHY", "REVOKED", "DENIED", "NEEDS_ATTENTION"])
+    assert.equal(platformState(value).tone, "danger", value);
+  for (const value of ["HEALTHY", "ACTIVE", "WORKING", "COMPLETE", "APPROVED"])
+    assert.equal(platformState(value).tone, "success", value);
   // Versions, sizes and regions come from the server, never from the form.
   assert.match(componentSource, /"tenants\/deployment-options"/u);
   assert.doesNotMatch(componentSource, /sa-riyadh-1|<option value="(?:\d+\.\d+\.\d+|small)"/u);

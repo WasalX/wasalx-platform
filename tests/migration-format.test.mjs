@@ -3,6 +3,7 @@ import test from "node:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { postgresMigrationFiles } from "../scripts/postgres-template-runner.mjs";
 import {
   isMigrationFilename,
   migrationKind,
@@ -41,20 +42,35 @@ test("migration filenames support legacy and UTC timestamp formats with legacy-f
   assert.deepEqual([legacy, timestamp].sort(), [legacy, timestamp]);
 });
 
-test("parallel timestamp migrations retain distinct IDs and legacy-first ordering", () => {
+test("PostgreSQL orders same-second migrations by full filename after legacy migrations", () => {
   const names = [
     "0289_legacy.sql",
     "20261230090000_a.sql",
+    "20261230093000_a.sql",
     "20261230093000_b.sql",
   ];
-  const ordered = names.filter(isMigrationFilename).sort();
-  const timestampIds = ordered
-    .filter((name) => migrationKind(name) === "timestamp")
-    .map((name) => name.split("_", 1)[0]);
+  const ordered = postgresMigrationFiles([...names].reverse());
   assert.deepEqual(ordered, names);
-  assert.equal(new Set(timestampIds).size, timestampIds.length);
-  assert(timestampIds.every((id) => /^20[0-9]{12}$/u.test(id)));
-  assert(ordered.slice(1).every((name) => name > ordered[0]));
+  assert(ordered.slice(1).every((name) => migrationKind(name) === "timestamp"));
+});
+
+test("PostgreSQL rejects repeated legacy numbers, repeated filenames and invalid paths", () => {
+  for (const number of ["0289", "2000"]) {
+    assert.throws(
+      () => postgresMigrationFiles([`${number}_a.sql`, `${number}_b.sql`]),
+      /duplicate migration ID/u,
+    );
+  }
+  assert.throws(
+    () => postgresMigrationFiles([timestamp, timestamp]),
+    /duplicate migration ID/u,
+  );
+  for (const invalid of [`../${timestamp}`, "202612300930_bad.sql"]) {
+    assert.throws(
+      () => postgresMigrationFiles([legacy, invalid]),
+      /invalid migration filename/u,
+    );
+  }
 });
 
 test("dual review loading rejects duplicate, malformed, mismatched, orphan and checksum-invalid sidecars", () => {
@@ -143,8 +159,14 @@ test("migration policy preserves the wasalx-ops native-guard shape and rejects d
 });
 
 test("timestamp migrations use checksum-verified set difference after parallel merges", () => {
+  for (const first of ["20261230090000_a.sql", "20261230093000_a.sql"]) {
+    checkParallelMigrations(first);
+  }
+});
+
+function checkParallelMigrations(first) {
   const parallel = [
-    { name: "20261230090000_a.sql", checksum_sha256: "c".repeat(64) },
+    { name: first, checksum_sha256: "c".repeat(64) },
     { name: "20261230093000_b.sql", checksum_sha256: "d".repeat(64) },
   ];
   const reviews = mergeMigrationReviews(parallel, {
@@ -177,7 +199,7 @@ test("timestamp migrations use checksum-verified set difference after parallel m
       ]),
     /missing from candidate/u,
   );
-});
+}
 
 test("migration review sidecars reject traversal, nested entries, and empty checksums", () => {
   assert.throws(

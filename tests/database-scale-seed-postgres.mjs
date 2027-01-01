@@ -195,6 +195,7 @@ const CLEANUP_TABLES = [
   "delivery_attempts",
   "delivery_ticket_links",
   "delivery_media",
+  "audit_target_events",
   "audit_events",
   "notifications",
   "quarantine_records",

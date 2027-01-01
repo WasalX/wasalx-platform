@@ -48,8 +48,6 @@ function adapter(
   return { channel, icon, hue, provider, nameKey, capabilities };
 }
 
-const groupChat = ["text", "media", "groups", "direct", "interactive"] as const;
-
 // Providers without published capabilities are previews, never offered as ready.
 export const CHANNEL_CATALOG = [
   adapter(
@@ -69,8 +67,8 @@ export const CHANNEL_CATALOG = [
     "channels.catalog.entry.whatsappOfficial",
   ),
   adapter("EMAIL", "email", "sky", ["text", "media", "direct"]),
-  adapter("TELEGRAM", "send", "sky", groupChat),
-  adapter("SLACK", "at", "violet", groupChat),
+  adapter("TELEGRAM", "send", "sky"),
+  adapter("SLACK", "at", "violet"),
   adapter("INSTAGRAM", "camera", "pink"),
   adapter("MESSENGER", "message", "violet"),
   adapter("X", "at", "gray"),

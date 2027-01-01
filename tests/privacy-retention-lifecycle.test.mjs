@@ -447,7 +447,7 @@ test("privacy repository applies media retention, expires holds with audit, and 
   assert.match(repository, /DELETE FROM group_workspace_participants WHERE tenant_id=\$1/);
 });
 
-test("participant exports include only scoped, bounded identity and roster rows", async () => {
+test("participant exports include scoped identities, roster, SMS suppressions and web chat sessions together", async () => {
   const participantId = "12025550120@c.us";
   const queries = [];
   const client = {
@@ -466,6 +466,14 @@ test("participant exports include only scoped, bounded identity and roster rows"
       if (sql.includes("FROM group_workspace_participants")) {
         return { rows: [{ whatsapp_group_id: "group-1", external_participant_id: participantId }], rowCount: 1 };
       }
+      if (sql.includes("FROM sms_suppressions")) {
+        assert.deepEqual(values, [tenantId, false, participantId]);
+        return { rows: [{ id: "suppression-1", opted_out: true }], rowCount: 1 };
+      }
+      if (sql.includes("FROM web_chat_sessions")) {
+        assert.deepEqual(values, [tenantId, participantId]);
+        return { rows: [{ id: "session-1", visitor_address: participantId }], rowCount: 1 };
+      }
       return { rows: [], rowCount: 0 };
     },
     release() {},
@@ -479,6 +487,8 @@ test("participant exports include only scoped, bounded identity and roster rows"
   }), "lease-a");
   assert.deepEqual(exported.participantIdentities, [{ id: "identity-1", external_participant_id: participantId }]);
   assert.deepEqual(exported.groupWorkspaceParticipants, [{ whatsapp_group_id: "group-1", external_participant_id: participantId }]);
+  assert.deepEqual(exported.smsSuppressions, [{ id: "suppression-1", opted_out: true }]);
+  assert.deepEqual(exported.webChatSessions, [{ id: "session-1", visitor_address: participantId }]);
   for (const table of ["participant_identities", "group_workspace_participants"]) {
     const query = queries.find((entry) => entry.sql.includes(`FROM ${table}`));
     if (table === "group_workspace_participants") {
@@ -766,6 +776,7 @@ for (const {coexistence,routing,previews,label} of [
     exportData: async () => ({
       ticketIds: ["42"],
       messages: [{ id: "message-1", message_text: "authorized export body" }],
+      ...(previews.length ? { smsSuppressions: [{ id: "sms-private", opted_out: true, observed_at: null }] } : {}),
       participantIdentities:[{id:"identity-1",external_participant_id:"12025550120@c.us"}],
       metaDirectAliases:[{id:"alias-1",kind:"BSUID",value:"SA.PrivateExport"}],
       metaDirectIdentityEvents:[{id:"identity-event-1",meta_direct_identity_change:{scope:"ALIASES",previous:[{kind:"BSUID",value:"SA.PrivateExport"}]}}],
@@ -801,6 +812,7 @@ for (const {coexistence,routing,previews,label} of [
     complete: async (_job, _lease, summary) => {
       completionSummary = summary;
       assert.equal(JSON.stringify(summary).includes("authorized export body"), false);
+      assert.equal(JSON.stringify(summary).includes("sms-private"), false);
       assert.equal(JSON.stringify(summary).includes("privacy-exports"), false);
       assert.equal(JSON.stringify(summary).includes("SA.PrivateExport"), false);
       for (const value of ["wamid.private-export", "12025550162", "Private imported body", "Private imported contact"]) {
@@ -837,6 +849,7 @@ for (const {coexistence,routing,previews,label} of [
   assert.equal(uploaded.metadata.mime_type, "application/json");
   const exportValue = JSON.parse(new TextDecoder().decode(uploaded.bytes));
   assert.equal(exportValue.local.messages[0].message_text, "authorized export body");
+  assert.deepEqual(exportValue.local.smsSuppressions, previews.length ? [{ id: "sms-private", opted_out: true, observed_at: null }] : undefined);
   assert.deepEqual(exportValue.local.metaSignupAttempts,[]);
   assert.equal(completionSummary.metaSignupAttempts,0);
   assert.equal(exportValue.local.participantIdentities[0].external_participant_id,"12025550120@c.us");

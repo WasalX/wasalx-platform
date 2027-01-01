@@ -49,6 +49,8 @@ Tenant administrator shards measure and capture one workflow step and the open T
 
 The tablet routing journey runs at 820 px in English and Arabic. It verifies the draft and activation messages, checks that cancelling activation leaves the draft unchanged, and reads back the active and retired versions from the fixture API. [Tablet routing journey](../tests/e2e/slice-four-tablet.fixture.ts "tablet routing saves and activates an immutable client routing version")
 
+The [signed platform health journey](../tests/e2e/platform-operations.spec.ts) opens Health checks in English and Arabic on desktop and at 390 px. It reads all five queues through the signed portal and disposable database, then simulates a failed read. Confirm that Retry replaces the error with current service, connector and provisioning states. Operational is teal, degraded and action required are amber, and failures are coral. Unknown values show the translated fallback. A future retry shows zero waiting time.
+
 The saved Meta access journey holds the synthetic status and activation responses to verify that receiving stays disabled while checks are pending. It verifies the successful status after refresh and reload and counts writes to rule out replay after a lost response. [Saved access journey](../tests/e2e/meta-saved-activation.fixture.ts)
 
 The synthetic Inbox journey verifies that a recovered conversation receives heading focus when its detail appears and that a slow conversation load preserves focus the operator moved to another control. The journey runs in English and Arabic. [Inbox browser journey](../tests/inbox-browser.mjs)
@@ -123,7 +125,7 @@ The tenant API 401 journey (every role but `tenant_owner`, English and Arabic, d
 
 Storybook runs the operators' console with mocked answers in English and Arabic, at desktop and 390 px: giving roles, stopping linked-phone sending, and closing a workspace when the first answer is lost. It also checks the plan and numbers columns of the workspace list, at 820 px too. PostgreSQL integration runs a whole closing, with the real privacy worker, and the role rules. The billing fixture checks that the list names only a live plan, counts only numbers that were connected and not removed, and is refused to other database roles. [Console journeys](../tests/visual/design-system.spec.ts) · [Closing fixture](../tests/workspace-closure-postgres.mjs)
 
-The public pages journey (run once, in the `agent` job, English and Arabic, desktop and 390 px) opens help, service status, request access, terms and privacy from the footer in both themes, and checks field errors, a failed send and the confirmation in the request form. The fixture backend has no services to check, so `/status` must show every service as unchecked, and the legal pages must show the default text with its date and no gap. [Public pages](../tests/e2e/public-pages.spec.ts)
+The public pages journey (run once, in the `agent` job, English and Arabic, desktop and 390 px) opens help, service status, request access, terms and privacy from the footer in both themes, and checks field errors, a failed send and the confirmation in the request form. By default the fixture backend has no services to check, so `/status` must show every service as unchecked, and the legal pages must show the default text with its date and no gap. [Public pages](../tests/e2e/public-pages.spec.ts)
 
 PostgreSQL integration verifies platform operator retries for provisioning, support access, metering and Meta routing reviews. See the [operator UUID replay fixture](../tests/operator-uuid-replay-postgres.mjs) for canonical and legacy receipts.
 
@@ -204,10 +206,26 @@ The [signed portal integration test](../tests/multitenant-e2e.test.mjs) uses a d
 Open `/status` in English and Arabic and confirm component states, active incidents,
 maintenance windows, and global notices use the selected language. Check the same page
 at a narrow viewport and with `dir="rtl"` to verify status badges and dates stay readable.
+The [public pages journey](../tests/e2e/public-pages.spec.ts) keeps all three probes
+healthy through a component outage, incident monitoring and recovery. The headline
+must move from outage to degraded to working. Upcoming maintenance remains visible
+throughout. A running window (start inclusive, end exclusive), component maintenance,
+a degraded component or any started, unresolved incident indicates degraded service.
+An explicit component or probe outage takes precedence, followed by degradation,
+unknown and working. The individual service badges report only their own checks.
+The portal shares probes for 30 seconds and rechecks published schedules on each read.
+Only active global notices appear, and notices never determine health. The public
+page reads `/public/v1/status`. The authenticated `/api/status` is for workspace notices.
+
 In an authenticated workspace, load Home as a member of a targeted tenant and confirm
 the compact platform notice appears only for that tenant, can be acknowledged once, and
 disappears after its scheduled auto-clear time. Load Home as an unrelated tenant to
-confirm it is absent. On a first-use workspace, verify the activation checklist exposes
-team and roles, number, routing, business hours, replies, billing, security, privacy,
-and developer rows in English and Arabic, with actions opening the matching workspace
-view.
+confirm it is absent.
+
+On a first-use workspace, check Home on desktop and at 390 px in English and Arabic
+(RTL). Owners and administrators can connect a number and open People, Customers
+(routing), Working hours, Saved replies, Billing, Sign-in, Privacy, and API and webhooks
+from the activation checklist. Verify each destination shows its own controls. Reload
+a Settings section and confirm it stays open on mobile, then use browser Back to return
+to Home. Agents, supervisors and auditors should see no checklist. Pasting a restricted
+link must still enforce the role’s view and section permissions.

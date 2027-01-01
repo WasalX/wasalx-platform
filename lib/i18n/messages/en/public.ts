@@ -35,7 +35,7 @@ export const englishPublicMessages = {
   "public.status.checked": "Checked {time}",
   "public.status.refresh": "Check again",
   "public.status.note":
-    "These results come from live checks, repeated at most every 30 seconds. They don’t cover problems inside WhatsApp or your own email provider.",
+    "Status combines live checks and published updates. Changes can take 30 seconds to appear. Checks don’t cover problems inside WhatsApp or your email provider.",
   "public.status.components": "Platform components",
   "public.status.incidents": "Current incidents",
   "public.status.maintenance": "Maintenance windows",

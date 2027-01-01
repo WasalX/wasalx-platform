@@ -19,6 +19,7 @@ import { useVisibleRefresh } from "../use-visible-refresh";
 import { useShellTheme, type ThemeMode } from "../boundary-preferences.ts";
 import { platformFailureCode, platformRequest } from "../../lib/platform-client";
 import { Dialog, DialogActions, type DialogProps } from "./PlatformDialog";
+import { platformState } from "./platform-state.ts";
 import { useWorkspaceClosing } from "./use-workspace-closing";
 import type { PlatformPermission } from "../../packages/core/src/platform-permissions.ts";
 import styles from "./PlatformConsole.module.css";
@@ -95,7 +96,6 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
   const [supportInspection, setSupportInspection] = useState<SupportInspection | null>(null);
   const [supportQueue, setSupportQueue] = useState<PlatformSupportQueue | null>(null);
   const [loadingSupportQueue, setLoadingSupportQueue] = useState(false);
-  const [health, setHealth] = useState<PlatformHealth | null>(null);
   const [loadingSupport, setLoadingSupport] = useState<string>();
   const [loadingUsage, setLoadingUsage] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -240,21 +240,17 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
     } catch { /* The visible drawer keeps its last verified state until the next bounded refresh. */ }
   }, !signingOut && Boolean(supportInspection) && !busy);
   useEffect(() => {
-    if (view.place !== "health" && view.place !== "support") return;
+    if (view.place !== "support") return;
     const controller = new AbortController();
     void (async () => {
       try {
-        if (view.place === "health") {
-          setHealth(await platformRequest<PlatformHealth>(operator, "operations/health", { signal: controller.signal }));
-        } else {
-          await loadSupportQueue(undefined, true, controller.signal);
-        }
+        await loadSupportQueue(undefined, true, controller.signal);
       } catch {
         if (!controller.signal.aborted) setFeedback(t("platform.feedback.failed"));
       }
     })();
     return () => controller.abort();
-  }, [loadSupportQueue, operator, t, view.place]);
+  }, [loadSupportQueue, t, view.place]);
 
   useEffect(() => {
     if (!filterInitialized.current) {
@@ -557,13 +553,7 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
             </section>
           ) : null}
 
-          {view.place === "health" ? (
-            <section className={styles.stack} id="health" aria-label={t("operator.health.title")}>
-              <div className={styles.panel}>{!health ? <p className={styles.count} role="status">{t("platform.loading")}</p> : <ScrollRegion aria-label={t("operator.health.title")} className={styles.tableScroll}><table className="stacked-table"><thead><tr><th>{t("operator.health.service")}</th><th>{t("operator.health.status")}</th><th>{t("operator.health.queueDepth")}</th><th>{t("operator.health.oldest")}</th><th>{t("operator.health.failureRate")}</th><th>{t("operator.health.leaseAge")}</th><th>{t("operator.health.dlq")}</th></tr></thead><tbody>{health.services.map((service) => <tr key={service.service}><th scope="row"><bdi dir="ltr">{service.service}</bdi></th><td><Status value={service.status} /></td><td>{formatNumber(number(service.queue_depth), locale)}</td><td>{formatDuration(number(service.oldest_job_age_seconds), locale)}</td><td>{(number(service.failure_rate) * 100).toFixed(1)}%</td><td>{formatDuration(number(service.lease_age_seconds), locale)}</td><td>{formatNumber(number(service.dlq_count), locale)}</td></tr>)}</tbody></table></ScrollRegion>}</div>
-              {health?.degraded_connectors.length ? <div className={styles.panel}><h2>{t("operator.health.connectors")}</h2>{health.degraded_connectors.map((connector) => <p key={connector.connection_id}><bdi dir="ltr">{connector.connection_id}</bdi> · <Status value={connector.state} /> {connector.reason ?? ""}</p>)}</div> : null}
-              {health?.provisioning_failures.length ? <div className={styles.panel}><h2>{t("operator.health.provisioning")}</h2>{health.provisioning_failures.map((failure) => <p key={failure.tenant_id}><bdi dir="ltr">{failure.tenant_id}</bdi> · <Status value={failure.status} /> {failure.error_code ?? ""}</p>)}</div> : null}
-            </section>
-          ) : null}
+          {view.place === "health" ? <HealthView operator={operator} /> : null}
 
           {view.place === "support" ? (
             <section className={styles.stack} id="support" aria-label={t("operator.support.title")}>
@@ -826,6 +816,100 @@ function AccountMenu({ operator, signingOut, signOut, theme, toggleTheme }: { op
   </div>;
 }
 
+const healthServices = {
+  inbound: "operator.health.inbound",
+  delivery: "operator.health.delivery",
+  connection: "operator.health.connection",
+  privacy: "operator.health.privacy",
+  notification_email: "operator.health.notification_email",
+} as const;
+
+function HealthView({ operator }: { operator: Operator }) {
+  const { locale, t } = useI18n();
+  const [health, setHealth] = useState<PlatformHealth | "loading" | "failed">("loading");
+  const [attempt, setAttempt] = useState(0);
+  const matrix = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    void platformRequest<PlatformHealth>(operator, "operations/health", { signal })
+      .then((result) => {
+        if (!signal.aborted) setHealth(result);
+      })
+      .catch(() => {
+        if (!signal.aborted) setHealth("failed");
+      });
+    return () => controller.abort();
+  }, [operator, attempt]);
+
+  useLayoutEffect(() => {
+    if (attempt && matrix.current) focusResult(matrix.current);
+  }, [attempt, health]);
+
+  // A retry scheduled for the future has not spent any time waiting yet.
+  const age = (seconds: number | string) => formatDuration(Math.max(0, number(seconds)), locale);
+  return (
+    <section className={styles.stack} id="health" aria-label={t("operator.health.title")}>
+      {health === "loading" && !attempt ? <p className={styles.count} role="status">{t("platform.loading")}</p> :
+        typeof health === "string" ? (
+          <div className={styles.pagination} role="alert">
+            <span>{t(health === "failed" ? "operator.health.loadFailed" : "platform.loading")}</span>
+            <button type="button" className={styles.secondaryButton} {...busyButton(health === "loading")} onClick={() => {
+              setHealth("loading");
+              setAttempt((current) => current + 1);
+            }}>{t("platform.error.retry")}</button>
+          </div>
+        ) : <>
+          <div className={styles.panel}>
+            <ScrollRegion ref={matrix} aria-label={t("operator.health.title")} className={styles.tableScroll}>
+              <table className={`stacked-table ${styles.healthTable}`}>
+                <thead><tr>
+                  <th>{t("operator.health.service")}</th>
+                  <th>{t("operator.health.status")}</th>
+                  <th>{t("operator.health.queueDepth")}</th>
+                  <th>{t("operator.health.oldest")}</th>
+                  <th>{t("operator.health.failureRate")}</th>
+                  <th>{t("operator.health.leaseAge")}</th>
+                  <th>{t("operator.health.dlq")}</th>
+                </tr></thead>
+                <tbody>{health.services.map((service) => (
+                  <tr key={service.service}>
+                    <th scope="row">{Object.hasOwn(healthServices, service.service)
+                      ? t(healthServices[service.service as keyof typeof healthServices])
+                      : <bdi dir="ltr">{service.service}</bdi>}</th>
+                    <td><Status value={service.status} /></td>
+                    <td data-label={t("operator.health.queueDepth")}>{formatNumber(number(service.queue_depth), locale)}</td>
+                    <td data-label={t("operator.health.oldest")}>{age(service.oldest_job_age_seconds)}</td>
+                    <td data-label={t("operator.health.failureRate")}>{formatNumber(number(service.failure_rate), locale, { style: "percent", minimumFractionDigits: 1, maximumFractionDigits: 1 })}</td>
+                    <td data-label={t("operator.health.leaseAge")}>{age(service.lease_age_seconds)}</td>
+                    <td data-label={t("operator.health.dlq")}>{formatNumber(number(service.dlq_count), locale)}</td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </ScrollRegion>
+          </div>
+          {health.degraded_connectors.length ? (
+            <div className={`${styles.panel} ${styles.healthIssues}`}>
+              <h2>{t("operator.health.connectors")}</h2>
+              {health.degraded_connectors.map((connector) => (
+                <p key={connector.connection_id}><bdi dir="ltr">{connector.connection_id}</bdi> · <Status value={connector.state} /> {connector.reason ?? ""}</p>
+              ))}
+            </div>
+          ) : null}
+          {health.provisioning_failures.length ? (
+            <div className={`${styles.panel} ${styles.healthIssues}`}>
+              <h2>{t("operator.health.provisioning")}</h2>
+              {health.provisioning_failures.map((failure) => (
+                <p key={failure.tenant_id}><bdi dir="ltr">{failure.tenant_id}</bdi> · <Status value={failure.status} /> {failure.error_code ?? ""}</p>
+              ))}
+            </div>
+          ) : null}
+        </>}
+    </section>
+  );
+}
+
 function Metric({ label, value, attention = false }: { label: string; value: string | number; attention?: boolean }) {
   return <article className={attention ? styles.metricAttention : undefined}><span>{label}</span><strong>{value}</strong></article>;
 }
@@ -943,8 +1027,7 @@ function Progress({ tenant }: { tenant: TenantOperation }) {
 
 function Status({ value, label }: { value: string; label?: string }) {
   const { t } = useI18n();
-  const normalized = value.toUpperCase();
-  const state = ["FAILED", "UNHEALTHY", "REVOKED", "DENIED", "NEEDS_ATTENTION"].some((item) => normalized.includes(item)) ? "danger" : ["HEALTHY", "ACTIVE", "WORKING", "COMPLETE", "APPROVED"].some((item) => normalized.includes(item)) ? "success" : ["SUSPENDED", "CANCELLED", "EXPIRED", "DRAINING", "DISABLED"].includes(normalized) ? "neutral" : "warning";
+  const { tone: state } = platformState(value);
   const text = label ?? stateLabel(value, t);
   if (state === "neutral") return <Tag className={styles.statusPlain}>{text}</Tag>;
   if (state === "success") return <Tag className={styles.statusOk} hue="teal" icon="check">{text}</Tag>;
@@ -1077,11 +1160,8 @@ function tenantListPath(query: string, state: string, cursor?: string) {
 
 type Translator = (key: string, values?: Record<string, string | number>) => string;
 function stateLabel(value: string, t: Translator) {
-  const normalized = value.toLowerCase().replace(/[^a-z0-9]+/gu, "_").replace(/^_|_$/gu, "");
-  const known = new Set([
-    "active", "active_group_hours", "approved", "awaiting_auth", "cancelled", "canary", "complete", "connected_number_hours", "database", "day", "defaults", "deleting", "denied", "disabled", "draining", "expired", "failed", "failed_retryable", "full", "health", "healthy", "identity", "inbound_messages", "media_bytes", "month", "oidc", "outbound_messages", "package", "pending", "provisioning", "queued", "resume_pending", "resume_prepare", "resume_publish", "resuming", "revoked", "running", "search", "secrets", "stable", "stale", "storage", "suspend_pending", "suspended", "suspending", "unknown", "unhealthy", "waha_capacity_unit_hours", "waha_session_hours", "working", "zammad", "zammad_cpu_core_hours", "zammad_memory_gib_hours", "zammad_storage_gib_hours",
-  ]);
-  return known.has(normalized) ? t(`platform.states.${normalized}`) : t("platform.states.unavailable");
+  const { key } = platformState(value);
+  return key ? t(key) : t("platform.states.unavailable");
 }
 function failureStatus(failure: unknown) { return failure && typeof failure === "object" && "status" in failure ? failure.status : null; }
 function number(value: number | string) { const parsed = Number(value); return Number.isFinite(parsed) ? parsed : 0; }
