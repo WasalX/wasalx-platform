@@ -788,6 +788,7 @@ for (const {coexistence,routing,previews,label} of [
     exportData: async () => ({
       ticketIds: ["42"],
       messages: [{ id: "message-1", message_text: "authorized export body" }],
+      ...(previews.length ? { customHttpDefinitionRevisions: [{ id: "definition-private", revision_no: "2" }] } : {}),
       ...(previews.length ? { smsSuppressions: [{ id: "sms-private", opted_out: true, observed_at: null }] } : {}),
       participantIdentities:[{id:"identity-1",external_participant_id:"12025550120@c.us"}],
       metaDirectAliases:[{id:"alias-1",kind:"BSUID",value:"SA.PrivateExport"}],
@@ -861,6 +862,7 @@ for (const {coexistence,routing,previews,label} of [
   assert.equal(uploaded.metadata.mime_type, "application/json");
   const exportValue = JSON.parse(new TextDecoder().decode(uploaded.bytes));
   assert.equal(exportValue.local.messages[0].message_text, "authorized export body");
+  assert.deepEqual(exportValue.local.customHttpDefinitionRevisions, previews.length ? [{ id: "definition-private", revision_no: "2" }] : undefined);
   assert.deepEqual(exportValue.local.smsSuppressions, previews.length ? [{ id: "sms-private", opted_out: true, observed_at: null }] : undefined);
   assert.deepEqual(exportValue.local.metaSignupAttempts,[]);
   assert.equal(completionSummary.metaSignupAttempts,0);

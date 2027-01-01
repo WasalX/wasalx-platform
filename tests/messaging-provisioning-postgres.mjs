@@ -7,6 +7,7 @@ import {
   stageMessagingConnection,
   reserveMessagingConnection,
 } from "../services/control-api/dist/messaging-provisioning.js";
+import { verifyCustomHttpDefinitions } from "./messaging-provisioning-definitions-postgres.mjs";
 import { pollFor } from "./support/poll-for.mjs";
 import { withFixtureTenant } from "./meta-routing-fixture.mjs";
 
@@ -46,7 +47,11 @@ async function operator(admin, existing) {
 }
 
 const status = (code) => (error) => error.getStatus?.() === code;
-export async function verifyMessagingProvisioning(adminUrl, appUrl) {
+export async function verifyMessagingProvisioning(
+  adminUrl,
+  appUrl,
+  workerConfig,
+) {
   const admin = new Client({ connectionString: adminUrl });
   const previous = process.env.DATABASE_URL;
   process.env.DATABASE_URL = appUrl;
@@ -265,6 +270,19 @@ export async function verifyMessagingProvisioning(adminUrl, appUrl) {
     await assert.rejects(claim(owner, custom, voice), status(409));
     assert.equal((await claim(owner, custom, sms)).version, 2);
 
+    const definitions = await verifyCustomHttpDefinitions({
+      admin,
+      db,
+      workerConfig,
+      owner,
+      other,
+      stage,
+      claim,
+      custom,
+      nonCustom: one,
+      peer,
+    });
+
     for (const change of [
       "capability_snapshot=capability_snapshot-'threads'",
       "capability_snapshot=capability_snapshot||'{\"groups\":false}'",
@@ -291,7 +309,7 @@ export async function verifyMessagingProvisioning(adminUrl, appUrl) {
     );
     await assert.rejects(claim(owner, fresh), status(409));
     await assert.rejects(stage(owner), status(409));
-    return { reserved: 5 };
+    return { reserved: 5, definitions };
   } finally {
     await Promise.all([db.onModuleDestroy(), admin.end()]);
   }
