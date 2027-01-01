@@ -5,7 +5,10 @@ import {
 } from "@nestjs/common";
 import { recordStructuredLog, safeErrorCode } from "@wasalx/observability";
 import { DatabaseService } from "./database.service.js";
-import { IdentityAccountsService } from "./identity-accounts.service.js";
+import {
+  IdentityAccountsService,
+  type IdentityOutcome,
+} from "./identity-accounts.service.js";
 
 const INTERVAL_MS = 15_000;
 
@@ -48,27 +51,37 @@ export class IdentityOffboardingService
   }
 
   wake() {
-    void this.tick();
+    if (this.accounts.enabled) void this.tick();
   }
 
   private async drain() {
     for (const job of await this.database.claimIdentityOffboarding()) {
-      // A new invitation can restore a membership before this worker runs.
-      // Never disable an identity that is active again.
-      if (await this.database.hasActiveMembership(job.subject)) {
-        await this.database.cancelIdentityOffboarding(
-          job.subject,
-          job.claim_token,
-        );
-        continue;
-      }
       try {
-        await this.accounts.offboard(job.subject);
-        const completed = await this.database.completeIdentityOffboarding(
+        let outcome: IdentityOutcome | undefined;
+        const completed = await this.database.withIdentityOffboarding(
           job.subject,
           job.claim_token,
+          async (intent, client) => {
+            outcome = await this.accounts.offboard(job.subject, intent);
+            return this.database.completeIdentityOffboarding(
+              job.subject,
+              job.claim_token,
+              outcome,
+              client,
+            );
+          },
         );
-        if (!completed) {
+        if (completed && outcome) {
+          recordStructuredLog(
+            outcome === "UNOWNED" ? "warn" : "info",
+            "identity_offboarding.reconciled",
+            {
+              user_id: job.user_id,
+              outcome,
+              attempts: job.attempts,
+            },
+          );
+        } else {
           recordStructuredLog("warn", "identity_offboarding.stale_result", {
             reason: "CLAIM_LOST",
           });

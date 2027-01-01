@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { Client } from "pg";
+import { DatabaseService } from "../services/control-api/dist/database.service.js";
 import { NativeMembershipService } from "../services/control-api/dist/native-membership.service.js";
 import { TenantAdministrationController } from "../services/control-api/dist/tenant-administration.controller.js";
 
@@ -359,6 +360,65 @@ export async function verifyInvitationTeams(adminUrl) {
     assert.equal(partialStored.teams_result.state, "PARTIAL");
     assert.equal(partialStored.given, false);
     assert.deepEqual(partialStored.teams_result.missing_team_ids, ["9"]);
+
+    // Exercise the real app role and the normal invitation path. All synthetic
+    // memberships, jobs, tokens and revisions roll back with this fixture.
+    const members = new TenantAdministrationController(
+      database, {}, {}, { wake() {} }, {}, { enabled: true },
+    );
+    const email = "lifecycle@example.test";
+    const subject = `subject-${email}`;
+    const enroll = async (workspace) => {
+      await invite(workspace, email, { teams: undefined });
+      const { user_id } = await accept(email);
+      const [member] = await database.rows(workspace.principal.tenantId,
+        "SELECT id,version FROM tenant_memberships WHERE user_id=$1", [user_id]);
+      return member;
+    };
+    const job = async () => (await database.rows("",
+      `SELECT revision::text,state,attempts,logout_required,claim_token,last_outcome
+         FROM identity_offboarding_jobs WHERE subject=$1`, [subject]))[0];
+    const a = await enroll(mine);
+    const b = await enroll(other);
+    const changeState = (workspace, member, state) =>
+      members.updateMember(workspace, member.id, { role: "agent", state, expectedVersion: Number(member.version) });
+    const suspended = await changeState(mine, a, "SUSPENDED");
+    assert.equal(await job(), undefined, "the other tenant is invisible to the caller but still active");
+    await changeState(other, b, "SUSPENDED");
+    assert.deepEqual(await job(), {
+      revision: "1", state: "PENDING", attempts: 0, logout_required: true, claim_token: null, last_outcome: null,
+    });
+    const lease = async () => (await database.rows("",
+      `UPDATE identity_offboarding_jobs SET state='PROCESSING', attempts=attempts+1,
+              claim_token=gen_random_uuid(),lease_until=now()+interval '5 minutes'
+        WHERE subject=$1 RETURNING claim_token`, [subject]))[0].claim_token;
+    const stale = await lease();
+    const restored = await changeState(mine, suspended, "ACTIVE");
+    assert.deepEqual(await job(), {
+      revision: "2", state: "PENDING", attempts: 0, logout_required: true, claim_token: null, last_outcome: null,
+    });
+    const run = (token, apply) =>
+      DatabaseService.prototype.withIdentityOffboarding.call(database, subject, token, apply);
+    assert.equal(await run(stale, () => assert.fail("lost claim dispatched")), false);
+    const current = await lease();
+    assert.equal(await run(current, (intent, connection) => {
+      assert.equal(intent.active, true);
+      assert.equal(intent.logout_required, true);
+      return DatabaseService.prototype.completeIdentityOffboarding.call(
+        database, subject, current, "ACTIVE", connection);
+    }), true);
+    await members.removeMember(mine, restored.id, { expectedVersion: restored.version });
+    const last = await lease();
+    assert.equal(await run(last, (intent, connection) => {
+      assert.equal(intent.active, false);
+      assert.equal(intent.revision, "3");
+      return DatabaseService.prototype.completeIdentityOffboarding.call(
+        database, subject, last, "DISABLED", connection);
+    }), true);
+    await enroll(mine);
+    assert.deepEqual(await job(), {
+      revision: "4", state: "PENDING", attempts: 0, logout_required: false, claim_token: null, last_outcome: "DISABLED",
+    });
     return { invitationTeams: "PASS" };
   } finally {
     globalThis.fetch = fetchBefore;

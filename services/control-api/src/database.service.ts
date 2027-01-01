@@ -2,7 +2,7 @@ import type { AccessRequestInput } from "@wasalx/core/access-request";
 import { ConflictException, Injectable, NotFoundException, OnModuleDestroy } from "@nestjs/common";
 import { Pool, type PoolClient, type QueryResultRow } from "pg";
 import { metaDirectIdentityChangeEvidence,metaDirectTransitionEvidence } from "@wasalx/core/meta-direct-identity";
-import type { SignInChange } from "./identity-accounts.service.js";
+import type { IdentityIntent, IdentityOutcome, SignInChange } from "./identity-accounts.service.js";
 import { acceptCoexistence, type CoexistenceIngressInput } from "./meta-coexistence-ingress.js";
 import type { MetaRoutingEvidence } from "@wasalx/core/meta-routing";
 import { resolveMetaTestStatusRecipientLink, type MetaTestRecipientLink } from "@wasalx/core/meta-test-recipient-link";
@@ -178,13 +178,20 @@ export class DatabaseService implements OnModuleDestroy {
     const { rows } = await this.pool.query<{ id: string | null }>("SELECT app.company_sign_in_workspace($1) AS id", [domain]);
     return rows[0]?.id ?? null;
   }
-  /** Whether an identity still has an active membership in any workspace. */
-  async hasActiveMembership(subject: string) {
-    const { rows } = await this.pool.query<{ active: boolean }>(
-      "SELECT EXISTS (SELECT 1 FROM app.resolve_oidc_memberships($1)) AS active",
-      [subject],
-    );
-    return rows[0]?.active === true;
+  /** Serialize the decision and bounded provider call with membership writers.
+   * Re-check the claim after waiting, before making any remote change. */
+  async withIdentityOffboarding(subject: string, claimToken: string,
+    apply: (intent: IdentityIntent, client: PoolClient) => Promise<boolean>) {
+    return this.withTenant("", async client => {
+      await client.query("SELECT app.lock_identity_membership_writes($1)", [subject]);
+      const { rows } = await client.query<IdentityIntent>(
+        `SELECT EXISTS (SELECT 1 FROM app.resolve_oidc_memberships($1)) AS active,
+                revision::text,authority,logout_required
+           FROM identity_offboarding_jobs
+          WHERE subject=$1 AND claim_token=$2 AND state='PROCESSING'
+            AND lease_until>clock_timestamp() FOR UPDATE`, [subject, claimToken]);
+      return rows[0] ? apply(rows[0], client) : false;
+    });
   }
   async claimIdentityOffboarding(limit = 20) {
     const { rows } = await this.pool.query<{
@@ -215,12 +222,13 @@ export class DatabaseService implements OnModuleDestroy {
         RETURNING job.subject,job.user_id,job.attempts,job.max_attempts,job.claim_token`, [limit]);
     return rows;
   }
-  async completeIdentityOffboarding(subject: string, claimToken: string) {
-    const result = await this.pool.query(`UPDATE identity_offboarding_jobs SET state='SUCCEEDED', lease_until=NULL, claim_token=NULL, completed_at=now(), updated_at=now() WHERE subject=$1 AND claim_token=$2 AND state='PROCESSING' AND lease_until>now()`, [subject, claimToken]);
-    return result.rowCount === 1;
-  }
-  async cancelIdentityOffboarding(subject: string, claimToken: string) {
-    const result = await this.pool.query(`UPDATE identity_offboarding_jobs SET state='SUCCEEDED', lease_until=NULL, claim_token=NULL, completed_at=now(), last_error_code='ACTIVE_MEMBERSHIP', updated_at=now() WHERE subject=$1 AND claim_token=$2 AND state='PROCESSING' AND lease_until>now()`, [subject, claimToken]);
+  async completeIdentityOffboarding(subject: string, claimToken: string, outcome: IdentityOutcome, client: PoolClient) {
+    const result = await client.query(
+      `UPDATE identity_offboarding_jobs
+          SET state='SUCCEEDED', lease_until=NULL, claim_token=NULL, completed_at=clock_timestamp(),
+              logout_required=false, last_error_code=NULL, last_outcome=$3, updated_at=clock_timestamp()
+        WHERE subject=$1 AND claim_token=$2 AND state='PROCESSING' AND lease_until>clock_timestamp()`,
+      [subject, claimToken, outcome]);
     return result.rowCount === 1;
   }
   async failIdentityOffboarding(subject: string, claimToken: string, errorCode: string) {

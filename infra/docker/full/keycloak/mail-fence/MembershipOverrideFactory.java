@@ -1,0 +1,76 @@
+package org.wasalx.keycloak;
+
+import jakarta.persistence.LockModeType;
+import org.keycloak.Config;
+import org.keycloak.connections.jpa.JpaConnectionProvider;
+import org.keycloak.events.Event;
+import org.keycloak.events.EventListenerProvider;
+import org.keycloak.events.EventListenerProviderFactory;
+import org.keycloak.events.admin.AdminEvent;
+import org.keycloak.events.admin.OperationType;
+import org.keycloak.events.admin.ResourceType;
+import org.keycloak.models.KeycloakSession;
+import org.keycloak.models.KeycloakSessionFactory;
+import org.keycloak.models.jpa.entities.UserEntity;
+import org.keycloak.util.JsonSerialization;
+
+/**
+ * An administrator can explicitly disable an already disabled user. That write is authoritative
+ * even when Keycloak detects no enabled-state change.
+ */
+public final class MembershipOverrideFactory implements EventListenerProviderFactory {
+  static final String ID = "wasalx-membership-override";
+
+  public boolean isGlobal() {
+    return true;
+  }
+
+  public String getId() {
+    return ID;
+  }
+
+  public void init(Config.Scope config) {}
+
+  public void postInit(KeycloakSessionFactory factory) {}
+
+  public void close() {}
+
+  public EventListenerProvider create(KeycloakSession session) {
+    return new EventListenerProvider() {
+      public void close() {}
+
+      public void onEvent(Event event) {}
+
+      public void onEvent(AdminEvent event, boolean includeRepresentation) {
+        if (event.getError() != null
+            || event.getOperationType() != OperationType.UPDATE
+            || event.getResourceType() != ResourceType.USER
+            || event.getResourcePath() == null
+            || !event.getResourcePath().matches("users/[^/]+/?")) return;
+        try {
+          var body = JsonSerialization.mapper.readTree(event.getRepresentation());
+          if (!body.hasNonNull("enabled")) return;
+          var id = event.getResourcePath().split("/")[1];
+          var em = session.getProvider(JpaConnectionProvider.class).getEntityManager();
+          em.flush();
+          var row = em.find(UserEntity.class, id, LockModeType.PESSIMISTIC_WRITE);
+          if (row == null || !event.getRealmId().equals(row.getRealmId())) return;
+          // A parallel restore may have committed after the admin read. Flush
+          // even a redundant disable, and invalidate ownership in this transaction.
+          if (body.get("enabled").isBoolean() && !body.get("enabled").booleanValue())
+            em.createQuery("update UserEntity u set u.enabled=false where u.id=:id")
+                .setParameter("id", id)
+                .executeUpdate();
+          em.createNamedQuery("deleteUserAttributesByNameAndUser")
+              .setParameter("userId", id)
+              .setParameter("name", MembershipFactory.RECEIPT)
+              .executeUpdate();
+        } catch (Exception failure) {
+          // Keycloak catches listener exceptions. Never commit a partial override.
+          session.getTransactionManager().setRollbackOnly();
+          throw new IllegalStateException("Membership override could not be recorded");
+        }
+      }
+    };
+  }
+}

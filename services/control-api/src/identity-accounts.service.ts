@@ -29,7 +29,18 @@ export type SignInChange = {
   at: string;
 };
 
+export type IdentityIntent = {
+  active: boolean;
+  revision: string;
+  authority: string;
+  logout_required: boolean;
+};
+
+export type IdentityOutcome =
+  "DISABLED" | "RESTORED" | "ACTIVE" | "UNOWNED" | "MISSING";
+
 type IdentityUser = {
+  enabled?: boolean;
   id: string;
   emailVerified?: boolean;
   requiredActions?: string[];
@@ -100,7 +111,6 @@ export class IdentityAccountsService implements OnModuleDestroy {
   ): Promise<"created" | "exists" | "password_rejected"> {
     const details = {
       emailVerified: true,
-      enabled: true,
       firstName: account.firstName,
       lastName: account.lastName,
       requiredActions: ["CONFIGURE_TOTP"],
@@ -109,13 +119,12 @@ export class IdentityAccountsService implements OnModuleDestroy {
       ],
     };
     const existing = await this.find(account.email);
-    if (existing && !reserved(existing)) return "exists";
+    if (existing && (!reserved(existing) || existing.enabled !== true))
+      return "exists";
     const response = existing
-      ? await this.admin("PUT", `/users/${encodeURIComponent(existing.id)}`, {
-          ...existing,
-          ...details,
-        })
+      ? await this.admin("PUT", userPath(existing.id), details)
       : await this.admin("POST", "/users", {
+          enabled: true,
           username: account.email,
           email: account.email,
           ...details,
@@ -166,33 +175,67 @@ export class IdentityAccountsService implements OnModuleDestroy {
     await this.remove(`/sessions/${encodeURIComponent(id)}`);
   }
 
-  /** Disables an identity and revokes every session after its final workspace membership ends. */
-  async offboard(subject: string) {
-    const path = userPath(subject);
-    const found = await this.admin("GET", path);
-    if (found.status === 404) {
-      await found.body?.cancel();
-      return false;
+  /** Only the provider can compare a disable receipt and change enabled atomically. */
+  async offboard(
+    subject: string,
+    intent: IdentityIntent,
+  ): Promise<IdentityOutcome> {
+    if (intent.active) {
+      // A final loss may still owe a logout, even after a new invitation.
+      if (intent.logout_required) await this.logout(subject, true);
+      return this.reconcileMembership(subject, intent);
     }
-    if (found.status !== 200) {
-      discardBody(found);
-      throw unavailable(`offboard_read_${found.status}`);
+    try {
+      return await this.reconcileMembership(subject, intent);
+    } finally {
+      // Revocation must not depend on a successful disable response.
+      await this.logout(subject);
     }
-    const user = await boundedJson(found);
-    if (!user || typeof user !== "object")
-      throw unavailable("offboard_read_invalid");
-    const disabled = await this.admin("PUT", path, {
-      ...(user as Record<string, unknown>),
-      enabled: false,
-    });
-    await disabled.body?.cancel();
-    if (disabled.status !== 204 && disabled.status !== 404)
+  }
+
+  private async reconcileMembership(
+    subject: string,
+    { active, authority, revision }: IdentityIntent,
+  ): Promise<IdentityOutcome> {
+    const result = await this.admin(
+      "PUT",
+      `/wasalx-membership/${encodeURIComponent(subject)}`,
+      { authority, revision, active },
+    );
+    if (result.status === 404 && !active) {
+      // A rolling upgrade can still reach the previous image. A legacy
+      // disable has no ownership receipt and can never authorize a restore.
+      discardBody(result);
+      const disabled = await this.admin("PUT", userPath(subject), {
+        enabled: false,
+      });
+      discardBody(disabled);
+      if (disabled.status === 404) return "MISSING";
+      if (disabled.status === 204) return "UNOWNED";
       throw unavailable(`offboard_disable_${disabled.status}`);
-    const logout = await this.admin("POST", `${path}/logout`);
-    await logout.body?.cancel();
-    if (logout.status !== 204 && logout.status !== 404)
+    }
+    if (result.status !== 200) {
+      discardBody(result);
+      throw unavailable(`membership_reconcile_${result.status}`);
+    }
+    const receipt = (await boundedJson(result)) as {
+      revision?: unknown;
+      state?: unknown;
+    } | null;
+    if (receipt?.revision === revision) {
+      const state = receipt.state;
+      if (state === "UNOWNED" || state === "MISSING") return state;
+      if (active && (state === "RESTORED" || state === "ACTIVE")) return state;
+      if (!active && state === "DISABLED") return state;
+    }
+    throw unavailable("membership_receipt_invalid");
+  }
+
+  private async logout(subject: string, beforeRestore = false) {
+    const logout = await this.admin("POST", `${userPath(subject)}/logout`);
+    discardBody(logout);
+    if (logout.status !== 204 && (beforeRestore || logout.status !== 404))
       throw unavailable(`offboard_logout_${logout.status}`);
-    return true;
   }
 
   async removeCredential(subject: string, id: string) {
@@ -203,14 +246,8 @@ export class IdentityAccountsService implements OnModuleDestroy {
 
   async rename(subject: string, name: string) {
     const path = userPath(subject);
-    const found = await this.admin("GET", path);
-    const user = await boundedJson(found);
-    if (found.status !== 200 || !user)
-      throw unavailable(`rename_read_${found.status}`);
-    const response = await this.admin("PUT", path, {
-      ...user,
-      ...personName(name),
-    });
+    // Never replay a stale enabled flag during a concurrent offboarding.
+    const response = await this.admin("PUT", path, personName(name));
     await response.body?.cancel();
     if (response.status !== 204) throw unavailable(`rename_${response.status}`);
   }

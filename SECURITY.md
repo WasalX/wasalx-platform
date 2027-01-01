@@ -18,6 +18,12 @@ Provision a separate random 32-byte key per tenant as unpadded base64url in the 
 - **Secrets and public/private boundaries:** Prefer OIDC keyless federation over static deploy secrets and scope remaining deploy secrets to their GitHub Environment. Keep this repository strictly synthetic (no secrets, real customer/staff PII, or internal hosts/IPs).
 - **Exposure response:** On any credential leak, revoke and rotate immediately (and purge edited GitHub comment/body revisions if exposed there). Escalate real-data exposures to the owner immediately; never rewrite public git history without explicit owner approval.
 
+## Staff membership and sign-in
+
+The final active membership loss queues a Keycloak disable and session logout. A membership reactivation or accepted invitation queues reconciliation under the same identity lock. The [Keycloak extension](infra/docker/full/keycloak/mail-fence/MembershipFactory.java) accepts only the staff realm’s account provisioner with user management permission. It checks a user-bound disable receipt under a row lock and rejects stale revisions. A separate [administrator update](infra/docker/full/keycloak/mail-fence/MembershipOverrideFactory.java) to the enabled flag invalidates the receipt, even if the account was already disabled.
+
+Upgrade the foundation Keycloak image before the control API. Older images can disable and revoke sessions but cannot establish ownership. Legacy or unverified disables stay in place for administrator review. The reconciliation log records the internal user ID, outcome and attempt count. Keep the job authority and Keycloak receipt out of logs.
+
 ## Mailbox OAuth grants
 
 [Mailbox OAuth](services/control-api/src/mailbox-oauth.ts) is a server-only authorization contract for native IMAP and SMTP XOAUTH2. It has no public route or persistent store. Callers must authorize the current actor and load the tenant, mailbox, registered HTTPS redirect, client and trusted directory/account binding on both legs. Use a separate callback per provider. Never derive the binding from callback parameters, a login hint or an email address.
