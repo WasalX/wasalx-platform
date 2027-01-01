@@ -26,3 +26,4 @@ export type {
   MetaSocialSendScope,
   MetaSocialBinding,
 } from "./meta-social/index.js";
+export * from "./web-chat/index.js";
