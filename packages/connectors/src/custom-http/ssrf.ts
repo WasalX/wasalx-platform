@@ -16,7 +16,9 @@ export {
   type ProviderPingResult,
 } from "../../../core/src/custom-http-transport.js";
 import type { CustomProviderDefinition } from "../../../core/src/custom-http.js";
-import { prepareOutbound } from "../../../core/src/custom-http-mapping.js";
+import { MappingError, prepareOutbound } from "../../../core/src/custom-http-mapping.js";
+
+const formMediaType = "application/x-www-form-urlencoded";
 
 export type OutboundState = "SENT" | "FAILED" | "OUTCOME_UNKNOWN";
 export type OutboundResult = {
@@ -92,7 +94,7 @@ async function fetchOAuthToken(
       method: "POST",
       headers: {
         Authorization: `Basic ${Buffer.from(`${await secretResolver(auth.clientId)}:${await secretResolver(auth.clientSecret)}`).toString("base64")}`,
-        "content-type": "application/x-www-form-urlencoded",
+        "content-type": formMediaType,
       },
       body,
       redirect: "error",
@@ -135,6 +137,65 @@ function parseResponse(bytes: Uint8Array, response: Response): unknown {
   return text;
 }
 
+function isContentType(name?: string): boolean {
+  return name?.toLowerCase() === "content-type";
+}
+
+function requestEncoding({
+  outbound,
+  auth,
+}: CustomProviderDefinition): "form" | "json" {
+  // Neither mapped data nor headers added later by the transport may select the encoder.
+  const names = Object.keys(outbound.headers).filter(isContentType);
+  if (
+    names.length > 1 ||
+    isContentType(outbound.idempotencyHeader) ||
+    (auth.scheme === "API_KEY_HEADER" && isContentType(auth.header)) ||
+    (auth.scheme === "HMAC" &&
+      (isContentType(auth.signatureHeader) ||
+        isContentType(auth.timestampHeader)))
+  )
+    throw new MappingError("INVALID_VALUE", "outbound", "");
+  if (!names.length) return "json";
+  const type = outbound.headers[names[0]].trim().toLowerCase();
+  const [mediaType, ...parameters] = type.split(";");
+  const essence = mediaType.trim();
+  if (
+    !/^[^\s/]+\/[^\s/]+$/u.test(essence) ||
+    /[{},]/u.test(type) ||
+    essence === "multipart/form-data"
+  )
+    throw new MappingError("INVALID_VALUE", "outbound", "");
+  if (essence !== formMediaType) return "json";
+  if (
+    parameters.length > 1 ||
+    (parameters.length &&
+      !/^charset\s*=\s*(?:utf-8|"utf-8")$/u.test(parameters[0].trim()))
+  )
+    throw new MappingError("INVALID_VALUE", "outbound", "");
+  return "form";
+}
+
+function encodeForm(body: unknown): string {
+  if (!body || typeof body !== "object" || Array.isArray(body))
+    throw new MappingError("INVALID_VALUE", "outbound", "");
+  const fields = new URLSearchParams();
+  for (const [name, value] of Object.entries(body)) {
+    // URLSearchParams silently replaces unpaired surrogates, even in field names.
+    if (
+      !name.trim() ||
+      /[\p{Cc}\p{Cs}]/u.test(name) ||
+      (typeof value === "string"
+        ? /\p{Cs}/u.test(value)
+        : typeof value !== "boolean" && !Number.isFinite(value))
+    )
+      throw new MappingError("INVALID_VALUE", "outbound", "");
+    fields.append(name, String(value));
+  }
+  if (!fields.size) throw new MappingError("INVALID_VALUE", "outbound", "");
+  return fields.toString();
+}
+
 export async function executeCustomOutbound(
   definition: CustomProviderDefinition,
   canonical: unknown,
@@ -142,6 +203,7 @@ export async function executeCustomOutbound(
   secretResolver: (reference: string) => Promise<string> | string,
   options: { resolve?: ResolveDns; fetch?: typeof fetch } = {},
 ): Promise<OutboundResult> {
+  const encoding = requestEncoding(definition);
   const prepared = prepareOutbound(definition, canonical, idempotencyKey);
   const configuredUrl = validateUrl(definition.outbound.url);
   const url = validateUrl(prepared.url);
@@ -150,16 +212,10 @@ export async function executeCustomOutbound(
       "INVALID_URL",
       "rendered URL origin does not match configured origin",
     );
-  const resolve = options.resolve ?? defaultResolveDns;
-  const addresses = await resolveAndValidate(url.hostname, resolve);
-  const pinned = addresses[0];
-  if (!pinned)
-    throw new OutboundRequestError(
-      "DNS_FAILED",
-      "destination has no usable address",
-    );
   const body =
-    prepared.body === undefined ? undefined : JSON.stringify(prepared.body);
+    encoding === "form"
+      ? encodeForm(prepared.body)
+      : JSON.stringify(prepared.body);
   if (
     body !== undefined &&
     Buffer.byteLength(body) > definition.outbound.maxRequestBytes
@@ -167,6 +223,14 @@ export async function executeCustomOutbound(
     throw new OutboundRequestError(
       "REQUEST_TOO_LARGE",
       "request exceeded size limit",
+    );
+  const resolve = options.resolve ?? defaultResolveDns;
+  const addresses = await resolveAndValidate(url.hostname, resolve);
+  const pinned = addresses[0];
+  if (!pinned)
+    throw new OutboundRequestError(
+      "DNS_FAILED",
+      "destination has no usable address",
     );
   const headers: Record<string, string> = {
     ...prepared.headers,
@@ -179,10 +243,7 @@ export async function executeCustomOutbound(
     headers[auth.header] = await secretResolver(auth.key);
   if (auth.scheme === "BASIC" && auth.username && auth.password)
     headers.Authorization = `Basic ${Buffer.from(`${await secretResolver(auth.username)}:${await secretResolver(auth.password)}`).toString("base64")}`;
-  if (
-    body !== undefined &&
-    !Object.keys(headers).some((key) => key.toLowerCase() === "content-type")
-  )
+  if (body !== undefined && !Object.keys(headers).some(isContentType))
     headers["content-type"] = "application/json";
   const fetchImpl = options.fetch ?? fetch;
   if (
