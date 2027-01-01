@@ -4,6 +4,8 @@ import test from "node:test";
 import { readTenantPortalSource } from "./helpers/tenant-portal-source.mjs";
 import { englishTenantMessages } from "../lib/i18n/messages/en/tenant.ts";
 
+import { privacyExtensionDaysAvailable, privacyExtensionReason } from "../packages/core/src/operator-field-rules.ts";
+
 const originalBackend = process.env.PORTAL_DATA_BACKEND;
 const originalRole = process.env.PORTAL_FIXTURE_ROLE;
 process.env.PORTAL_DATA_BACKEND = "fixture";
@@ -106,6 +108,38 @@ test("privacy request lifecycle records correction deadlines, overdue readback, 
   const updated = await fixture.getPrivacyRequest(created.id);
   assert.equal(updated.due_day_source, "EXTENSION");
   assert.equal(Number(updated.due_days), Number(request.due_days) + 7);
+  assert.equal(updated.extensions.length, 1);
+  const [entry] = updated.extensions;
+  assert.equal(entry.previous_due_at, request.due_at);
+  assert.equal(entry.extended_due_at, extended.due_at);
+  assert.equal(entry.extension_days, 7);
+  assert.equal(entry.reason, "Awaiting the subject's written correction details");
+  const restricted = await fixture.getPrivacyRequest(created.id, false);
+  assert.deepEqual(restricted.extensions, [{ ...entry, reason: null }]);
+  const list = await fixture.getPrivacyRequests();
+  assert.equal(list.find(row => row.id === created.id).extension_count, 1);
+  assert.ok(list.every(row => !("extensions" in row)));
+  const audit = (await fixture.getDashboardData()).audit.filter(row => row.action === "privacy.request_deadline_extended");
+  assert.equal(audit.length, 1);
+  assert.equal(JSON.stringify(audit).includes(entry.reason), false);
+  await assert.rejects(fixture.extendPrivacyRequest(created.id, { extensionDays: 8, reason: entry.reason },
+    "privacy-extension-lifecycle", "Operator"), { status: 409 });
+  assert.deepEqual(await fixture.getPrivacyRequest(created.id), updated);
+});
+
+test("extension limits fail closed on invalid states, days and reasons", () => {
+  for (const state of ["FAILED_TERMINAL", "SUCCEEDED", "UNKNOWN"])
+    assert.equal(privacyExtensionDaysAvailable(state, 30), 0);
+  for (const state of ["QUEUED", "RUNNING", "FAILED_RETRYABLE", "BLOCKED_LEGAL_HOLD"]) {
+    assert.equal(privacyExtensionDaysAvailable(state, 30), 30);
+    assert.equal(privacyExtensionDaysAvailable(state, 3649), 1);
+    assert.equal(privacyExtensionDaysAvailable(state, 3650), 0);
+    assert.equal(privacyExtensionDaysAvailable(state, undefined), 0);
+  }
+  for (const value of [null, 123, "   ", "  ab ", "a🌐", "bad\u202etext", "bad\ntext", "x".repeat(501)])
+    assert.equal(privacyExtensionReason(value), null);
+  assert.equal(privacyExtensionReason("  سبب  "), "سبب");
+  assert.equal(privacyExtensionReason("x".repeat(500)), "x".repeat(500));
 });
 
 test("BFF fixture paths preserve permission checks while the control API enforces recent authentication", async () => {

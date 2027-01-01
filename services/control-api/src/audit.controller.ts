@@ -347,13 +347,17 @@ export function auditCsv(rows: AuditRow[]) {
 }
 
 function projectAuditRow(row: AuditRow): AuditRow {
+  // Earlier extension events contain private notes in append-only history.
+  const newValue = publicAuditValue(row.new_value);
+  if (row.action === "privacy.request_deadline_extended" && newValue && typeof newValue === "object")
+    Reflect.deleteProperty(newValue, "reason");
   return {
     ...row,
     actor_type: publicAuditLabel(row.actor_type),
     action: publicAuditLabel(row.action),
     target_type: publicAuditLabel(row.target_type),
     previous_value: publicAuditValue(row.previous_value),
-    new_value: publicAuditValue(row.new_value),
+    new_value: newValue,
   };
 }
 

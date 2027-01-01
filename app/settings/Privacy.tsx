@@ -12,6 +12,8 @@ import {
 import { flushSync } from "react-dom";
 import { isAbortError } from "../../lib/bot-conversations";
 import { formatNativeDateValue, formatNumber } from "../../lib/i18n/format.ts";
+import { can, isTenantRole } from "../../lib/tenant-permissions.ts";
+import { privacyExtensionDaysAvailable } from "../../packages/core/src/operator-field-rules.ts";
 import { listAccessDenied } from "../../lib/list-page.ts";
 import { createReplaceableRequestController } from "../../lib/meta-capability-request";
 import {
@@ -45,6 +47,11 @@ import {
 } from "../tenant-ui";
 import { useVisibleRefresh } from "../use-visible-refresh";
 import { Fact, SwitchRow, formatHours, formatRetention } from "./parts";
+import {
+  ExtensionHistory,
+  PrivacyExtensionDialog,
+  type PrivacyExtension,
+} from "./PrivacyDeadline";
 import styles from "./Settings.module.css";
 
 type GroupWorkspaceDefaults = {
@@ -386,7 +393,7 @@ type PrivacyRequest = {
   due_day_source?: string;
   overdue?: boolean;
   extension_count?: number;
-  extensions?: Array<{ id: string; previous_due_at: string; extended_due_at: string; extension_days: number; reason: string; created_at: string }>;
+  extensions?: PrivacyExtension[];
   completed_at: string | null;
   created_at: string;
   updated_at: string;
@@ -1508,8 +1515,12 @@ export function PrivacySettings({
       ) : null}
       {detailId ? (
         <PrivacyRequestDetail
-          key={detailId}
+          key={JSON.stringify([recoveryScope, role, detailId])}
           id={detailId}
+          canExtend={isTenantRole(role) && can(role, "privacy:correction")}
+          mutationHeaders={mutationHeaders}
+          accessDenied={accessDenied}
+          refreshList={() => void load(true)}
           close={() => setDetailId(null)}
         />
       ) : null}
@@ -3139,9 +3150,17 @@ function RequestProgress({ detail }: { detail: PrivacyRequest }) {
 
 function PrivacyRequestDetail({
   id,
+  canExtend,
+  mutationHeaders,
+  accessDenied,
+  refreshList,
   close,
 }: {
   id: string;
+  canExtend: boolean;
+  mutationHeaders: Record<string, string>;
+  accessDenied: (cause: unknown) => void;
+  refreshList: () => void;
   close: () => void;
 }) {
   const { locale, t } = useI18n();
@@ -3149,6 +3168,11 @@ function PrivacyRequestDetail({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notFound, setNotFound] = useState(false);
+  const [extending, setExtending] = useState(false);
+  const [saved, setSaved] = useState<boolean | null>(null);
+  const maxDays = canExtend && detail?.due_at && Number.isFinite(Date.parse(detail.due_at))
+    ? privacyExtensionDaysAvailable(detail.state, detail.due_days)
+    : 0;
   const loadFence = useRef(createLatestRequestFence());
   const load = useCallback(
     async (signal?: AbortSignal) => {
@@ -3168,8 +3192,14 @@ function PrivacyRequestDetail({
           setNotFound(true);
           return;
         }
+        if (response.status === 401 || response.status === 403) {
+          const message = await apiError(response);
+          if (isCurrent()) accessDenied(operatorLocalFailure(message));
+          return;
+        }
         if (!response.ok) throw operatorLocalFailure(await apiError(response));
         const next = (await response.json()) as PrivacyRequest;
+        if (next.id !== id) throw new Error("Unexpected privacy request");
         if (isCurrent()) setDetail(next);
       } catch (loadError) {
         if (isCurrent() && !isAbortError(loadError))
@@ -3183,7 +3213,7 @@ function PrivacyRequestDetail({
         if (isCurrent()) setLoading(false);
       }
     },
-    [id, t],
+    [id, t, accessDenied],
   );
   useEffect(() => {
     const fence = loadFence.current;
@@ -3237,7 +3267,7 @@ function PrivacyRequestDetail({
     "FINANCE_SOURCE_REVIEW_REQUIRED",
     "FINANCE_RETENTION_REVIEW_REQUIRED",
   ].includes(detail?.error_code ?? "");
-  return (
+  const reader = (
     <ModalDialog
       close={close}
       className="modal-backdrop"
@@ -3246,7 +3276,7 @@ function PrivacyRequestDetail({
       <div className="modal privacy-detail-dialog">
         <div className="modal-head">
           <div>
-            <h2 id="privacy-detail-title">
+            <h2 id="privacy-detail-title" tabIndex={-1}>
               {t("tenant.privacy.detail.title")}
             </h2>
           </div>
@@ -3289,6 +3319,12 @@ function PrivacyRequestDetail({
           </section>
         ) : detail ? (
           <>
+            {saved !== null ? (
+              <div className={saved ? "settings-feedback success" : "settings-feedback error"}
+                role={saved ? "status" : "alert"}>
+                <p>{t(saved ? "tenant.privacy.extension.saved" : "tenant.privacy.extension.changed")}</p>
+              </div>
+            ) : null}
             <RequestProgress detail={detail} />
             <dl className="privacy-detail-facts">
               <div>
@@ -3359,7 +3395,20 @@ function PrivacyRequestDetail({
                   )}
                 </dd>
               </div>
+              {detail.due_at ? (
+                <div>
+                  <dt>{t("tenant.privacy.extension.deadline")}</dt>
+                  <dd>
+                    <time dateTime={detail.due_at}>
+                      {exactTime(detail.due_at, locale, t("tenant.time.invalid"))}
+                    </time>
+                  </dd>
+                </div>
+              ) : null}
             </dl>
+            {detail.extensions?.length ? (
+              <ExtensionHistory entries={detail.extensions} reveal={canExtend} />
+            ) : null}
             {detail.safe_error ? (
               <div className="settings-feedback error">
                 <span aria-hidden="true">!</span>
@@ -3401,10 +3450,37 @@ function PrivacyRequestDetail({
             <button className="button secondary" onClick={close}>
               {t("tenant.privacy.action.close")}
             </button>
+            {maxDays > 0 && !loading && !error ? (
+              <Button variant="primary" onClick={() => setExtending(true)}>
+                {t("tenant.privacy.extension.action")}
+              </Button>
+            ) : null}
           </div>
         )}
       </div>
     </ModalDialog>
+  );
+  return (
+    <>
+      {reader}
+      {extending && maxDays > 0 && detail?.due_at ? (
+        <PrivacyExtensionDialog
+          id={id}
+          dueAt={detail.due_at}
+          maxDays={maxDays}
+          mutationHeaders={mutationHeaders}
+          close={() => setExtending(false)}
+          accessDenied={accessDenied}
+          reload={(confirmed) => {
+            setExtending(false);
+            setDetail(null);
+            setSaved(confirmed);
+            void load();
+            refreshList();
+          }}
+        />
+      ) : null}
+    </>
   );
 }
 
