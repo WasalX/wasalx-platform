@@ -11,7 +11,8 @@ import { withFixtureTenant } from "./meta-routing-fixture.mjs";
 
 const sender = "+12025550118";
 
-async function seed(admin, tenantId) {
+async function seed(admin, tenantId, channelType) {
+  const routeId = randomUUID();
   const channel = randomUUID();
   const adapter = randomUUID();
   const connectionId = randomUUID();
@@ -20,13 +21,9 @@ async function seed(admin, tenantId) {
   const addressId = randomUUID();
   await withFixtureTenant(admin, tenantId, async () => {
     await admin.query(
-      "INSERT INTO tenants(id,name,slug,state) VALUES ($1,'Synthetic automation',$2,'ACTIVE')",
-      [tenantId, `automation-${tenantId}`],
-    );
-    await admin.query(
       `INSERT INTO messaging_channel_types(id,tenant_id,channel_key,display_name)
-       VALUES ($1,$2,'SMS','Synthetic channel')`,
-      [channel, tenantId],
+       VALUES ($1,$2,$3,'Synthetic channel')`,
+      [channel, tenantId, channelType],
     );
     await admin.query(
       `INSERT INTO messaging_provider_adapters
@@ -51,6 +48,11 @@ async function seed(admin, tenantId) {
       [revisionId, tenantId, connectionId],
     );
     await admin.query(
+      `INSERT INTO messaging_webhook_routes(id,tenant_id,connection_id,route_token_hash,provider_path)
+       VALUES ($1::uuid,$2,$3,encode(digest($1::text,'sha256'),'hex'),'synthetic')`,
+      [routeId, tenantId, connectionId],
+    );
+    await admin.query(
       `INSERT INTO messaging_conversations
          (id,tenant_id,connection_id,channel_type_id,external_conversation_id)
        VALUES ($1,$2,$3,$4,'synthetic')`,
@@ -64,8 +66,16 @@ async function seed(admin, tenantId) {
     );
   });
   return {
-    connectionId,
-    revisionId,
+    verified: {
+      tenantId,
+      connectionId,
+      revisionId,
+      routeId,
+      routeVersion: "1",
+      connectionVersion: "2",
+      channelType,
+      provider: "synthetic",
+    },
     conversationId,
     addressId,
     adapter,
@@ -80,29 +90,31 @@ export async function verifyCanonicalAutomation({
   otherTenantId,
 }) {
   const tenantId = randomUUID();
-  const {
-    connectionId,
-    revisionId,
-    conversationId,
-    addressId,
-    adapter,
-    channel,
-  } = await seed(admin, tenantId);
+  await withFixtureTenant(admin, tenantId, () =>
+    admin.query(
+      "INSERT INTO tenants(id,name,slug,state) VALUES ($1,'Synthetic automation',$2,'ACTIVE')",
+      [tenantId, `automation-${tenantId}`],
+    ),
+  );
+  const sms = await seed(admin, tenantId, "SMS");
+  const { verified, conversationId, addressId, adapter, channel } = sms;
+  const { connectionId, revisionId, routeId } = verified;
   const binding = { tenantId, connectionId, revisionId };
-  const enqueue = createCanonicalAutomationEnqueuer(binding);
+  const enqueue = (client, ids) =>
+    createCanonicalAutomationEnqueuer(verified)(client, ids);
   const run = (action) => withFixtureTenant(worker, tenantId, action);
   const update = (sql, args = []) =>
     withFixtureTenant(admin, tenantId, () =>
       admin.query(sql, [tenantId, ...args]),
     );
-  const message = async (messageId, direction = "INBOUND") => {
+  const message = async (messageId, direction = "INBOUND", source = sms) => {
     await worker.query(
       `INSERT INTO messaging_messages
          (tenant_id,id,conversation_id,sender_address_id,external_message_id,
           direction,recipient_addresses,message_type,text_content,sent_at)
        VALUES ($1,$2::uuid,$3,$4,$2::text,$5,'[{"type":"PHONE","value":"+12025550119"}]',
          'TEXT','Synthetic content',now())`,
-      [tenantId, messageId, conversationId, addressId, direction],
+      [tenantId, messageId, source.conversationId, source.addressId, direction],
     );
   };
   const add = async (messageId = randomUUID()) => {
@@ -142,12 +154,18 @@ export async function verifyCanonicalAutomation({
   await run(() => enqueue(worker, ids));
   for (const patch of [
     { connectionId: randomUUID() },
+    { connectionVersion: "1" },
+    { routeId: randomUUID() },
+    { routeVersion: "2" },
+    { routeId: undefined, routeVersion: undefined },
+    { channelType: "SYNTHETIC" },
+    { provider: "another" },
     { revisionId: randomUUID() },
     { tenantId: otherTenantId },
   ])
     await assert.rejects(
       run(() =>
-        createCanonicalAutomationEnqueuer({ ...binding, ...patch })(
+        createCanonicalAutomationEnqueuer({ ...verified, ...patch })(
           worker,
           ids,
         ),
@@ -169,12 +187,12 @@ export async function verifyCanonicalAutomation({
   await withFixtureTenant(worker, otherTenantId, async () => {
     assert.deepEqual(
       (
-        await worker.query(
-          "SELECT app.lock_automation_channel($1,$2) AS channel",
-          [channel, adapter],
-        )
+        await worker.query("SELECT * FROM app.lock_automation_channel($1,$2)", [
+          channel,
+          adapter,
+        ])
       ).rows,
-      [{ channel: null }],
+      [],
     );
     assert.equal(
       (
@@ -197,8 +215,9 @@ export async function verifyCanonicalAutomation({
   await assert.rejects(
     withFixtureTenant(worker, otherTenantId, () =>
       worker.query(
-        "INSERT INTO messaging_automation_work(tenant_id,id,revision_id,connection_version) VALUES ($1,$2,$3,1)",
-        [otherTenantId, first, revisionId],
+        `INSERT INTO messaging_automation_work(tenant_id,id,revision_id,connection_version,route_id,route_version,identity_digest)
+         VALUES ($1,$2,$3,1,$4,1,sha256('synthetic'))`,
+        [otherTenantId, first, revisionId, routeId],
       ),
     ),
     { code: "23503" },
@@ -206,8 +225,19 @@ export async function verifyCanonicalAutomation({
   await assert.rejects(
     withFixtureTenant(worker, otherTenantId, () =>
       worker.query(
-        "INSERT INTO messaging_automation_work(tenant_id,id,revision_id,connection_version) VALUES ($1,$2,$3,1)",
-        [tenantId, first, revisionId],
+        `INSERT INTO messaging_automation_work(tenant_id,id,revision_id,connection_version,route_id,route_version,identity_digest)
+         VALUES ($1,$2,$3,1,$4,1,sha256('synthetic'))`,
+        [tenantId, first, revisionId, routeId],
+      ),
+    ),
+    { code: "42501" },
+  );
+
+  await assert.rejects(
+    run(() =>
+      worker.query(
+        "UPDATE messaging_automation_work SET route_version=2,identity_digest=sha256('changed') WHERE tenant_id=$1 AND id=$2",
+        [tenantId, first],
       ),
     ),
     { code: "42501" },
@@ -236,6 +266,15 @@ export async function verifyCanonicalAutomation({
               processNextCanonicalAutomation(sibling, tenantId, never),
             );
             assert.equal(concurrent, "idle");
+            await assert.rejects(
+              withFixtureTenant(sibling, tenantId, () =>
+                sibling.query(
+                  "SELECT id FROM messaging_webhook_routes WHERE tenant_id=$1 AND id=$2 FOR UPDATE NOWAIT",
+                  [tenantId, routeId],
+                ),
+              ),
+              { code: "55P03" },
+            );
             await write(client, work);
           },
         );
@@ -322,11 +361,48 @@ export async function verifyCanonicalAutomation({
     terminal: true,
   });
 
-  const stale = await add();
+  // Another active route on this connection cannot stand in for the admitted one.
   await update(
-    "UPDATE messaging_connections SET version=version+1 WHERE tenant_id=$1 AND id=$2",
+    `INSERT INTO messaging_webhook_routes(tenant_id,connection_id,route_token_hash,provider_path)
+     VALUES ($1,$2,encode(digest('replacement','sha256'),'hex'),'replacement')`,
     [connectionId],
   );
+  const changeRoute = async (state) => {
+    const result = await update(
+      `UPDATE messaging_webhook_routes SET state=$3,version=version+1
+       WHERE tenant_id=$1 AND id=$2 RETURNING version`,
+      [routeId, state],
+    );
+    verified.routeVersion = result.rows[0].version;
+  };
+  for (const state of ["PAUSED", "ACTIVE", "REVOKED"]) {
+    const id = await add();
+    await changeRoute(state);
+    assert.equal(await processOne(), "discarded");
+    assert.equal((await receipt(id)).state, "DISCARDED");
+    if (state !== "ACTIVE") {
+      await assert.rejects(add(), /binding unavailable/u);
+      await changeRoute("ACTIVE");
+    }
+  }
+  const unchanged = await add();
+  assert.equal(
+    await processOne(async (_, work) =>
+      assert.equal(work.messageId, unchanged),
+    ),
+    "completed",
+  );
+
+  const changeConnection = async (active, legacy = null) => {
+    const result = await update(
+      `UPDATE messaging_connections SET version=version+1,active_revision_id=$3,legacy_connection_id=$4
+       WHERE tenant_id=$1 AND id=$2 RETURNING version`,
+      [connectionId, active, legacy],
+    );
+    verified.connectionVersion = result.rows[0].version;
+  };
+  const stale = await add();
+  await changeConnection(revisionId);
   assert.equal(await processOne(), "discarded");
   assert.deepEqual(await receipt(stale), {
     state: "DISCARDED",
@@ -343,15 +419,9 @@ export async function verifyCanonicalAutomation({
     "UPDATE messaging_provider_adapters SET state='ACTIVE' WHERE tenant_id=$1 AND id=$2",
     [adapter],
   );
-  await update(
-    "UPDATE messaging_connections SET active_revision_id=NULL,version=version+1 WHERE tenant_id=$1 AND id=$2",
-    [connectionId],
-  );
+  await changeConnection(null);
   await assert.rejects(add(), /binding unavailable/u);
-  await update(
-    "UPDATE messaging_connections SET active_revision_id=$3,version=version+1 WHERE tenant_id=$1 AND id=$2",
-    [connectionId, revisionId],
-  );
+  await changeConnection(revisionId);
   const expired = await add();
   await update(
     "UPDATE messaging_messages SET retention_expires_at='-infinity' WHERE tenant_id=$1 AND id=$2",
@@ -384,15 +454,9 @@ export async function verifyCanonicalAutomation({
      VALUES ($1,$2,'Synthetic line','WAHA','GOWS','WORKING','secret://synthetic/line')`,
     [legacy],
   );
-  await update(
-    "UPDATE messaging_connections SET legacy_connection_id=$2,version=version+1 WHERE tenant_id=$1 AND id=$3",
-    [legacy, connectionId],
-  );
+  await changeConnection(revisionId, legacy);
   await assert.rejects(add(), /binding unavailable/u);
-  await update(
-    "UPDATE messaging_connections SET legacy_connection_id=NULL,version=version+1 WHERE tenant_id=$1 AND id=$2",
-    [connectionId],
-  );
+  await changeConnection(revisionId);
 
   const redacted = await add();
   await erase(admin, tenantId, redacted);
@@ -404,13 +468,23 @@ export async function verifyCanonicalAutomation({
   await erase(admin, tenantId, redacted, true);
   assert.equal(await receipt(redacted), undefined);
 
-  const pending = await add();
-  assert.equal(
-    await processOne(async () => {
-      throw new Error("synthetic private error");
-    }),
-    "retry",
-  );
+  const backoff = async () => {
+    const id = await add();
+    assert.equal(
+      await processOne(async () => {
+        throw new Error("synthetic private error");
+      }),
+      "retry",
+    );
+    await update(
+      "UPDATE messaging_automation_work SET due_at='infinity' WHERE tenant_id=$1 AND id=$2",
+      [id],
+    );
+    return id;
+  };
+  const pending = await backoff();
+  const changedChannel = await backoff();
+  const changedSender = await backoff();
   await run(() =>
     recordSmsOptOut(worker, {
       tenantId,
@@ -426,16 +500,48 @@ export async function verifyCanonicalAutomation({
   const suppressed = await add();
   assert.equal(await receipt(suppressed), undefined);
   assert.equal(await processOne(), "idle");
-  // A separate channel can use phone addresses without inheriting SMS policy.
+  const renameChannel = (key) =>
+    update(
+      "UPDATE messaging_channel_types SET channel_key=$3 WHERE tenant_id=$1 AND id=$2",
+      [channel, key],
+    );
+  await renameChannel("SYNTHETIC");
+  await due(changedChannel);
+  assert.equal(await processOne(), "discarded");
+  await renameChannel("SMS");
   await update(
-    "UPDATE messaging_channel_types SET channel_key='SYNTHETIC' WHERE tenant_id=$1 AND id=$2",
-    [channel],
+    `UPDATE messaging_participant_addresses SET address_value=$3,
+       address_sha256=encode(sha256(convert_to($3::text,'UTF8')),'hex')
+     WHERE tenant_id=$1 AND id=$2`,
+    [addressId, "+12025550117"],
   );
-  const neutral = await add();
+  await due(changedSender);
+  assert.equal(await processOne(), "discarded");
+
+  // A separate channel can use the opted-out phone without inheriting SMS policy.
+  const other = await seed(admin, tenantId, "SYNTHETIC");
+  const addNeutral = async () => {
+    const messageId = randomUUID();
+    await run(async () => {
+      await message(messageId, "INBOUND", other);
+      await createCanonicalAutomationEnqueuer(other.verified)(worker, {
+        messageId,
+        conversationId: other.conversationId,
+      });
+    });
+    return messageId;
+  };
+  const neutral = await addNeutral();
   assert.equal(
     await processOne(async (_, work) => assert.equal(work.messageId, neutral)),
     "completed",
   );
+  await addNeutral();
+  await update(
+    "UPDATE messaging_participant_addresses SET address_type='EXTERNAL_ID' WHERE tenant_id=$1 AND id=$2",
+    [other.addressId],
+  );
+  assert.equal(await processOne(), "discarded");
 }
 
 async function erase(admin, tenantId, messageId, remove = false) {
