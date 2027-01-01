@@ -149,7 +149,11 @@ Recreate Alertmanager after changing settings. The [Compose entrypoint](../../in
 
 ## Webhook SLO burn rate
 
-For `WasalXWebhookSLOBurnRateHigh`, compare the 5-minute and 1-hour error-ratio recordings with the 30-minute and 6-hour recordings. Identify whether rejection rates are isolated to one provider or affect all tenants, then inspect signature, route, and dependency errors. Restore accepted-event flow and verify both windows fall below the burn thresholds before resolving.
+Route `WasalXWebhookSLOBurnRateHigh` (`severity=critical`, `owner=platform`) to the platform team through WasalX Delivery. [Verify the configured receiver](#alert-delivery-verification). The alert fires after five minutes of sustained burn across either the 5-minute and 1-hour pair or the 30-minute and 6-hour pair.
+
+Compare the control API's `wasalx_webhook_accepted_total` and `wasalx_webhook_rejected_total` rates by `provider` and `reason`. WAHA reports the specific rejection reason once, falling back to the HTTP status class for unclassified failures. Duplicates are counted separately. Rejected-only traffic means 100% errors and accepted-only traffic means 0%. A missing ratio means no measurable traffic in that window. If traffic is expected, check the collector and scrape target before assuming recovery.
+
+Inspect signature, route and dependency errors for the affected providers. Confirm accepted events resume and neither window pair still meets the burn condition before resolving.
 
 ## Ticket operation SLO burn rate
 

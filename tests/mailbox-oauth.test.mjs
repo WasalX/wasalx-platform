@@ -5,6 +5,7 @@ import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import {
   beginMailboxOAuth,
   completeMailboxOAuth,
+  refreshMailboxOAuth,
 } from "../services/control-api/dist/mailbox-oauth.js";
 
 const google = {
@@ -474,4 +475,280 @@ test("fails closed on scoped dependency errors and oversized signing-key respons
       : fetchToken(url, init);
   assert.equal(await flow.complete(), "identity_rejected");
   assert.deepEqual(flow.grants, []);
+});
+
+const version = { grantId: "verified-mailbox-grant", generation: 7 };
+const refreshed = {
+  access_token: "synthetic-new-access",
+  token_type: "bearer",
+  expires_in: 3600,
+};
+
+function refreshFlow(
+  scope = google,
+  response = () => Response.json(refreshed),
+) {
+  const calls = [];
+  const commits = [];
+  const reads = [];
+  const stored = {
+    scope: { ...scope },
+    ...version,
+    refreshToken: "synthetic-original+/=",
+  };
+  const deps = {
+    now: () => issued,
+    loadGrant: async (binding, expected) => {
+      reads.push({ binding, expected });
+      return stored;
+    },
+    clientSecret: async (binding) => {
+      reads.push({ binding });
+      return "synthetic-client+/=";
+    },
+    fetch: async (url, init) => {
+      calls.push({ url, init });
+      return response();
+    },
+    commitRefresh: async (binding, expected, change) => {
+      commits.push({ binding, expected, change });
+      if (stored.generation !== expected.generation) return false;
+      stored.generation++;
+      return true;
+    },
+  };
+  return {
+    deps,
+    calls,
+    reads,
+    commits,
+    stored,
+    run: (expected = version) =>
+      refreshMailboxOAuth({ ...scope, extra: "private" }, expected, deps),
+  };
+}
+
+for (const scope of [google, microsoft]) {
+  test(
+    scope.provider +
+      " refreshes once under the original grant and commits only validated credentials",
+    async () => {
+      for (const replacement of [undefined, "synthetic-rotated"]) {
+        for (const permissions of [
+          undefined,
+          scope === google ? gmail : exchange,
+        ]) {
+          const flow = refreshFlow(scope, () =>
+            Response.json({
+              ...refreshed,
+              scope: permissions,
+              refresh_token: replacement,
+              id_token: replacement && "unused-identity",
+            }),
+          );
+          const { calls, commits, reads, stored } = flow;
+          assert.equal(await flow.run(), "refreshed");
+          assert.deepEqual(reads, [
+            { binding: scope, expected: version },
+            { binding: scope },
+          ]);
+          assert.equal(calls.length, 1);
+          const [{ url, init }] = calls;
+          assert.equal(
+            url,
+            scope === google
+              ? "https://oauth2.googleapis.com/token"
+              : authority + "/oauth2/v2.0/token",
+          );
+          assert.equal(init.method, "POST");
+          assert.equal(init.redirect, "error");
+          assert.equal(init.credentials, "omit");
+          assert.equal(init.cache, "no-store");
+          assert.ok(init.signal instanceof AbortSignal);
+          assert.deepEqual(Object.fromEntries(init.body), {
+            client_id: scope.clientId,
+            client_secret: "synthetic-client+/=",
+            grant_type: "refresh_token",
+            refresh_token: stored.refreshToken,
+            ...(scope === microsoft
+              ? { scope: "offline_access " + exchange }
+              : {}),
+          });
+          assert.deepEqual(commits, [
+            {
+              binding: scope,
+              expected: version,
+              change: {
+                status: "refreshed",
+                grant: {
+                  accessToken: refreshed.access_token,
+                  refreshToken: replacement ?? stored.refreshToken,
+                  expiresAt: issued + 3600000,
+                },
+              },
+            },
+          ]);
+          assert.equal(await flow.run(), "stale_grant");
+          assert.equal(calls.length, 1);
+          assert.equal(commits.length, 1);
+        }
+      }
+    },
+  );
+}
+
+test("rejects stale or malformed grants and scope mismatches before client lookup or exchange", async () => {
+  for (const key of Object.keys(google)) {
+    const flow = refreshFlow();
+    flow.stored.scope[key] = "different";
+    assert.equal(await flow.run(), "stale_grant", key);
+    assert.equal(flow.reads.length, 1);
+    assert.deepEqual(flow.calls, []);
+    assert.deepEqual(flow.commits, []);
+  }
+  for (const change of [
+    { grantId: "other" },
+    { generation: 6 },
+    { refreshToken: "" },
+    { refreshToken: "a".repeat(32769) },
+    { refreshToken: null },
+  ]) {
+    const flow = refreshFlow();
+    Object.assign(flow.stored, change);
+    assert.equal(await flow.run(), "stale_grant");
+    assert.equal(flow.reads.length, 1);
+    assert.deepEqual(flow.calls, []);
+  }
+  for (const invalid of [
+    { grantId: "" },
+    { generation: -1 },
+    { generation: 1.5 },
+    { generation: 2 ** 53 },
+  ]) {
+    const flow = refreshFlow();
+    assert.equal(await flow.run({ ...version, ...invalid }), "stale_grant");
+    assert.deepEqual(flow.reads, []);
+  }
+});
+
+test("only definite authorization failures invalidate the same generation", async () => {
+  for (const [scope, error] of [
+    [google, "invalid_grant"],
+    [microsoft, "invalid_grant"],
+    [microsoft, "interaction_required"],
+  ]) {
+    const flow = refreshFlow(scope);
+    flow.deps.fetch = async () =>
+      Response.json({ error, error_description: "private" }, { status: 400 });
+    assert.equal(await flow.run(), "reauthorization_required");
+    assert.deepEqual(flow.commits, [
+      {
+        binding: scope,
+        expected: version,
+        change: { status: "reauthorization_required" },
+      },
+    ]);
+    assert.equal(await flow.run(), "stale_grant");
+  }
+});
+
+test("concurrent grant changes defeat both rotation and revocation with the original version", async () => {
+  for (const revoked of [false, true]) {
+    const flow = refreshFlow();
+    const expected = { ...version };
+    flow.deps.fetch = async () => {
+      flow.stored.generation++;
+      expected.generation++;
+      return revoked
+        ? Response.json({ error: "invalid_grant" }, { status: 400 })
+        : Response.json({ ...refreshed, refresh_token: "rotation" });
+    };
+    assert.equal(await flow.run(expected), "stale_grant");
+    assert.deepEqual(flow.commits[0].expected, version);
+    assert.equal(flow.stored.generation, version.generation + 1);
+  }
+});
+
+test("refresh rejects invalid tokens, missing mail rights, and unsafe responses without replay or writes", async () => {
+  for (const [scope, permission] of [
+    [google, "openid"],
+    [google, gmail + " extra"],
+    [microsoft, gmail],
+    [microsoft, exchange + " extra"],
+    ...exchange.split(" ").map((p) => [microsoft, p]),
+  ]) {
+    const flow = refreshFlow(scope);
+    flow.deps.fetch = async () =>
+      Response.json({ ...refreshed, scope: permission });
+    assert.equal(await flow.run(), "exchange_failed");
+    assert.deepEqual(flow.commits, []);
+  }
+  for (const response of [
+    ...[
+      { scope: null },
+      { scope: "" },
+      { refresh_token: "" },
+      { refresh_token: null },
+      { refresh_token: "a".repeat(32769) },
+      { access_token: "bad token" },
+      { token_type: "Basic" },
+      { expires_in: 0 },
+      { expires_in: 86401 },
+      { expires_in: "3600" },
+      { error: "invalid_grant" },
+    ].map((fields) => () => Response.json({ ...refreshed, ...fields })),
+    () => Response.json({ error: "invalid_grant" }),
+    () =>
+      Response.json({ ...refreshed, error: "invalid_grant" }, { status: 400 }),
+    () => Response.json({ error: "invalid_client" }, { status: 400 }),
+    () => Response.json({ error: "invalid_grant" }, { status: 503 }),
+    () =>
+      Response.json(
+        { error: "invalid_grant", padding: "a".repeat(131072) },
+        { status: 400 },
+      ),
+    () => Response.redirect("https://example.test/"),
+    () => new Response(JSON.stringify(refreshed)),
+    () => {
+      throw new Error("private timeout after rotation");
+    },
+  ]) {
+    const flow = refreshFlow(google, response);
+    assert.equal(await flow.run(), "exchange_failed");
+    assert.equal(flow.calls.length, 1);
+    assert.deepEqual(flow.commits, []);
+  }
+  const expired = refreshFlow();
+  expired.deps.fetch = async () => {
+    expired.deps.now = () => issued + 3600000;
+    return Response.json(refreshed);
+  };
+  assert.equal(await expired.run(), "exchange_failed");
+  assert.deepEqual(expired.commits, []);
+});
+
+test("missing grants, invalid client credentials and invalid clocks stop before sending secrets", async () => {
+  for (const [key, value, outcome] of [
+    ["loadGrant", null, "stale_grant"],
+    ["clientSecret", "", "storage_failed"],
+    ["now", NaN, "exchange_failed"],
+  ]) {
+    const flow = refreshFlow();
+    flow.deps[key] = () => value;
+    assert.equal(await flow.run(), outcome);
+    assert.deepEqual(flow.calls, []);
+    assert.deepEqual(flow.commits, []);
+  }
+});
+
+test("dependency failures never leak refresh data or resubmit requests", async () => {
+  for (const key of ["loadGrant", "clientSecret", "commitRefresh"]) {
+    const flow = refreshFlow();
+    flow.deps[key] = async () => {
+      throw new Error(flow.stored.refreshToken);
+    };
+    assert.equal(await flow.run(), "storage_failed");
+    assert.equal(flow.calls.length, key === "commitRefresh" ? 1 : 0);
+    assert.deepEqual(flow.commits, []);
+  }
 });

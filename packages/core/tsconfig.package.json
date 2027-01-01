@@ -84,6 +84,7 @@
     "src/product-features.ts",
     "src/http-pool.ts",
     "src/messaging-contract.ts",
+    "src/messaging-providers.ts",
     "src/sms.ts",
     "src/platform-status.ts",
     "src/platform-settings.ts"
