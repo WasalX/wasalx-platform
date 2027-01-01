@@ -8,12 +8,19 @@ import {
 import { PermissionGuard } from "../services/control-api/dist/permission.guard.js";
 import { Reflector } from "../services/control-api/node_modules/@nestjs/core/index.js";
 import {
+  billingEnforcements,
+  normalizeBillingEnforcement,
   parseBillingPayment,
   parseBillingPlan,
   parseBillingProfile,
   parseBillingSettings,
   parseZatcaConnection,
 } from "../packages/core/src/billing.ts";
+import {
+  notificationKinds,
+  notificationText,
+} from "../packages/core/dist/notifications.js";
+import { limitLabel } from "../app/billing/presentation.ts";
 import { isProductFeature } from "../packages/core/dist/product-features.js";
 import {
   issuedDocument,
@@ -565,4 +572,56 @@ test("connecting ZATCA takes a six-digit code and one of its two services", () =
     { url: "https://example.invalid" },
   ])
     assert.throws(() => parseZatcaConnection({ ...input, ...wrong }));
+});
+
+test("quota enforcement modes, notifications, and dynamic labels work across EN and AR", async () => {
+  assert.deepEqual(billingEnforcements("PERIOD"), ["OBSERVE", "WARN"]);
+  assert.deepEqual(billingEnforcements("COUNT"), ["OBSERVE", "WARN", "BLOCK"]);
+  const parseLimit = (key, value, enforcement) =>
+    parseBillingPlan(
+      { ...planInput, limits: [{ key, value, enforcement }] },
+      isProductFeature,
+    ).limits[0];
+  for (const [key, value, mode, effective] of [
+    ["NUMBERS", 5, "OBSERVE", "OBSERVE"],
+    ["OUTBOUND_MESSAGES", 1000, "WARN", "WARN"],
+    ["MEDIA_BYTES", 1048576, "OBSERVE", "OBSERVE"],
+    ["TEAM_MEMBERS", 2, "BLOCK", "BLOCK"],
+    ["INBOUND_MESSAGES", 500, "NOTIFY", "WARN"],
+  ]) {
+    const limit = parseLimit(key, value, mode);
+    assert.deepEqual(limit, { key, value, enforcement: mode });
+    assert.equal(normalizeBillingEnforcement(limit.enforcement), effective);
+  }
+  assert.throws(() => parseLimit("NUMBERS", 1, "X"));
+
+  const params = {
+    limitKey: "OUTBOUND_MESSAGES",
+    labelEn: "Messages sent",
+    labelAr: "الرسائل المرسلة",
+    used: 80,
+    limit: 100,
+    percent: 80,
+    enforcement: "WARN",
+  };
+  for (const kind of ["billing.quota_warning", "billing.quota_reached"]) {
+    assert.equal(notificationKinds[kind].category, "billing");
+    const [en, ar] = [
+      notificationText(kind, "en", params, 1),
+      notificationText(kind, "ar", params, 1),
+    ];
+    assert.match(en.title, /Messages sent/u);
+    assert.match(ar.title, /الرسائل المرسلة/u);
+    assert.doesNotMatch(
+      en.title + en.body + ar.title + ar.body,
+      /[{}]|\u2068\u2069/u,
+    );
+  }
+
+  const t = (k) => k;
+  const custom = { key: "CUSTOM_AI", labelEn: "AI tokens", labelAr: "رموز" };
+  assert.equal(limitLabel(custom, t, "en"), "AI tokens");
+  assert.equal(limitLabel(custom, t, "ar"), "رموز");
+  assert.equal(limitLabel("NUMBERS", t, "en"), "billing.limit.numbers");
+  assert.equal(limitLabel("UNKNOWN", t, "en"), "UNKNOWN");
 });

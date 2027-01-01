@@ -204,3 +204,31 @@ export function metaTransitionTermsTextProblem(
     ? "long"
     : null;
 }
+
+export const PRIVACY_EXTENSION = {
+  minDays: 1,
+  maxDays: 30,
+  maxTotalDays: 3650,
+  minReason: 3,
+  maxReason: 500,
+} as const;
+
+export function privacyExtensionDaysAvailable(state: string, dueDays: unknown) {
+  if (
+    !["QUEUED", "RUNNING", "FAILED_RETRYABLE", "BLOCKED_LEGAL_HOLD"].includes(state) ||
+    typeof dueDays !== "number" || !Number.isSafeInteger(dueDays) || dueDays < 1
+  ) return 0;
+  return Math.max(0, Math.min(PRIVACY_EXTENSION.maxDays, PRIVACY_EXTENSION.maxTotalDays - dueDays));
+}
+
+export function privacyExtensionReason(value: unknown) {
+  if (typeof value !== "string") return null;
+  const reason = value.trim();
+  const length = Array.from(reason).length;
+  if (
+    length > PRIVACY_EXTENSION.maxReason ||
+    length < PRIVACY_EXTENSION.minReason ||
+    /[\p{Cc}\p{Cf}\p{Cs}]/u.test(reason)
+  ) return null;
+  return reason;
+}

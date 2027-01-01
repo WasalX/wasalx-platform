@@ -53,7 +53,7 @@ The control API counts requests in Redis under `wasalx:rate:*`, so its Redis ACL
 
 ## Custom provider draft ping
 
-Workspace owners and admins with `connection:write` can POST `{"url":"<outbound HTTPS URL>"}` (up to 2,048 characters) to `/v1/custom-providers/test-ping` before saving a draft. Only the origin receives a single `HEAD /` over port 443. The five-second deadline includes DNS and TLS. All addresses must be public and the connection uses one validated address. The probe omits the configured path, query, headers and credentials and never follows redirects.
+Workspace owners and admins with `connection:write` can POST `{"url":"<outbound HTTPS URL>"}` (up to 2,048 characters) to `/v1/custom-providers/test-ping` before saving a draft. Only the origin receives a single `HEAD /` over port 443. The five-second deadline includes DNS and TLS. All addresses must be public. The connection targets the first validated IP directly and keeps the provider hostname for TLS certificate verification and the HTTP `Host` header. The probe omits the configured path, query, headers and credentials and never follows redirects.
 
 HTTP 200 returns only `{status, latencyMs, code}`. `REACHABLE` means the origin replied, including 4xx and 5xx responses. It provides no assurance about credentials or message delivery. A 3xx returns `REDIRECT_BLOCKED`. Other diagnostics have null status (`INVALID_URL`, `PRIVATE_ADDRESS`, `DNS_FAILED`, `TIMEOUT`, `CONNECTION_FAILED`). The tenant audit records the same diagnostics without the URL. Malformed bodies return 400.
 
@@ -62,6 +62,12 @@ HTTP 200 returns only `{status, latencyMs, code}`. `REACHABLE` means the origin 
 The connector worker's `admitSmsWebhook` accepts the server-resolved SMS route and request ID, the original POST target, headers and raw bytes, and a tenant transaction that rolls back on any throw. Pass a trusted HTTPS public origin for Twilio. The worker expects `/webhooks/channels/{provider}/{token}` for inbound traffic and the suffix `?event=status` for Twilio delivery reports. Keep the token and complete URL out of revision JSON and logs. The worker verifies the token digest and active revision again before credential access. The shared HTTP ingress must invoke this function separately.
 
 Store the native adapter settings on the revision, omitting tenant, connection and callback URLs or paths. In the connection's versioned secret record, classic Twilio uses the Auth Token in `token`. Twilio with explicit signing settings, Vonage and Unifonic use a separate `hmacKey`. Vonage also requires `apiKey`. Vonage requires signed HMAC-SHA256 JSON callbacks. For Unifonic, use one SMS delivery report per HTTPS JSON POST with a unique `X-Unifonic-Webhook-Secret` per connection. That header authenticates the request without signing the body. Incoming Unifonic messages are disabled.
+
+## Instagram and Messenger worker bindings
+
+[The registry factory](../services/connector-worker/src/meta-social-registry.ts) takes a locked canonical route and resolves its active OAuth grant independently. Supply the grant projection with expiry in Unix seconds, the app verification secret resolver, the worker secret resolver and a transactional `authorizeAndSend`. The latter must check conversation and comment ownership, reserve each delivery ID and request hash, and reconcile uncertain sends before retry. For Messenger the grant's Page is the account itself. Only linked Instagram settings include a separate Page ID.
+
+Use `createMetaSocialVerifier` for challenge handling and signed events. It only needs the grant and app verification dependencies. After compiling the worker, run `node --test tests/meta-social-registry.test.mjs tests/meta-social-adapter.test.mjs` against simulated Graph responses.
 
 ## Background tenant sync
 
