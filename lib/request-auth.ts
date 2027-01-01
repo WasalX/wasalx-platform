@@ -56,25 +56,39 @@ export async function authenticatePortalBinaryUploadRequest(
   return authenticatePortalRequestWithContentTypes(request, permission, allowedContentTypes);
 }
 
+/** Keep the credential and the authorization decision on the same session read. */
+export async function authenticatePortalSession(request: Request, permission: Permission) {
+  if (!isControlPlaneBackend()) throw new PortalSessionError("Sign in is unavailable", 503);
+  return authorizedSession(request, permission, ["application/json"]);
+}
+
+async function authorizedSession(
+  request: Request,
+  permission: Permission | undefined,
+  allowedContentTypes: readonly string[],
+) {
+  const session = await getPortalSessionFromRequest(request);
+  if (!["GET", "HEAD", "OPTIONS"].includes(request.method))
+    enforceMutationSecurity(request, session.csrfToken, allowedContentTypes);
+  if (permission) requirePermission(session, permission);
+  enforceSitesPrivateDemoBoundary(request);
+  return session;
+}
+
 async function authenticatePortalRequestWithContentTypes(
   request: Request,
   permission: Permission | undefined,
   allowedContentTypes: readonly string[],
 ): Promise<RequestPrincipal> {
   if (isControlPlaneBackend()) {
-    const session = await getPortalSessionFromRequest(request);
-    if (!["GET", "HEAD", "OPTIONS"].includes(request.method))
-      enforceMutationSecurity(request, session.csrfToken, allowedContentTypes);
-    const principal = {
+    const session = await authorizedSession(request, permission, allowedContentTypes);
+    return {
       userId: session.userId,
       email: session.email,
       displayName: session.displayName,
       tenantId: session.tenantId,
       role: session.role,
     };
-    if (permission) requirePermission(principal, permission);
-    enforceSitesPrivateDemoBoundary(request);
-    return principal;
   }
   const userId = request.headers.get("oai-authenticated-user-id");
   const email = request.headers.get("oai-authenticated-user-email");

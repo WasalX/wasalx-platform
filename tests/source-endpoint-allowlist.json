@@ -715,6 +715,11 @@
     "reason": "Canonical Slack OAuth v2 authorization endpoint for the adapter."
   },
   {
+    "path": "lib/slack-oauth.server.ts",
+    "literal": "https://slack.com/oauth/v2/authorize",
+    "reason": "Pin Portal navigation to Slack's documented OAuth v2 authorization endpoint before issuing a redirect."
+  },
+  {
     "path": "packages/connectors/src/x/index.ts",
     "literal": "https://api.x.com/2/problems/rate-limit-exceeded",
     "reason": "X rate-limit problem type matched exactly in provider responses. This URI is never fetched."
