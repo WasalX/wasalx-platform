@@ -18,15 +18,13 @@ import {
   vonageSmsBinding,
 } from "../../../packages/connectors/src/sms/vonage-adapter.js";
 import { vonageProvider } from "../../../packages/connectors/src/sms/vonage.js";
+import type { MessagingWebhookContext } from "../../../packages/core/src/messaging-contract.js";
 import { createCanonicalAutomationEnqueuer } from "./canonical-automation.js";
 import { admitVerifiedWebhookMessage } from "./canonical-inbound.js";
 import { bindMessagingSecretResolver, type SecretResolver } from "./secrets.js";
 import { createSmsWebhookStore } from "./sms-delivery.js";
 
-type Route = Parameters<typeof createSmsWebhookStore>[1] & {
-  channelType: string;
-  requestId: string;
-};
+type Route = MessagingWebhookContext & { requestId: string };
 type Transaction = Parameters<typeof createSmsWebhookStore>[0];
 type Request = {
   method: string;
@@ -121,12 +119,28 @@ async function loadBinding(
     provider,
     secretReference,
   });
-  const { hmacKey, apiKey } = await resolve(secretReference, {
+  const twilioSettings =
+    provider === twilioProvider
+      ? twilio.safeParse(configuration).data
+      : undefined;
+  if (provider === twilioProvider && !twilioSettings) denied();
+  const credential = await resolve(secretReference, {
     kind: "exact",
     expectedReference: secretReference,
   });
-  if (!hmacKey?.trim() || /^secret:\/\//iu.test(hmacKey)) denied();
-  return { configuration, hmacKey, apiKey };
+  // Classic Twilio signs with the account Auth Token. A configured signing
+  // key must never fall back to it, even when the key is unavailable.
+  const callbackKey =
+    twilioSettings && !twilioSettings.signing
+      ? credential.token
+      : credential.hmacKey;
+  if (!callbackKey?.trim() || /^secret:\/\//iu.test(callbackKey)) denied();
+  return {
+    configuration,
+    twilioSettings,
+    callbackKey,
+    apiKey: credential.apiKey,
+  };
 }
 
 // Lock the same outbox row as the receipt store. Recheck source ownership,
@@ -228,9 +242,8 @@ export async function admitSmsWebhook(
     denied();
   const rawBody = new Uint8Array(request.rawBody);
   const headers = new Headers(request.headers);
-  const { configuration, hmacKey, apiKey } = await transaction((client) =>
-    loadBinding(client, route, token, secrets),
-  );
+  const { configuration, twilioSettings, callbackKey, apiKey } =
+    await transaction((client) => loadBinding(client, route, token, secrets));
   const scope = { tenantId, connectionId };
   const hooks = { enqueueAutomation: createCanonicalAutomationEnqueuer(route) };
   const admit: Parameters<typeof createSmsWebhookStore>[2] = (
@@ -250,7 +263,7 @@ export async function admitSmsWebhook(
   const inboundOnly = { now, authorizeSend: denied, send: denied };
   let payload: unknown = { method, requestTarget, rawBody };
   if (provider === twilioProvider) {
-    const settings = twilio.safeParse(configuration).data;
+    const settings = twilioSettings;
     if (
       !settings ||
       !URL.canParse(publicOrigin) ||
@@ -268,7 +281,10 @@ export async function admitSmsWebhook(
         },
         {
           ...inboundOnly,
-          resolveSigningKey: async (input) => ({ ...input, secret: hmacKey }),
+          resolveSigningKey: async (input) => ({
+            ...input,
+            secret: callbackKey,
+          }),
           resolveDelivery: store.resolveDelivery,
         },
       ),
@@ -286,7 +302,7 @@ export async function admitSmsWebhook(
           resolveSigningKey: async (input) => ({
             ...input,
             apiKey,
-            signatureSecret: hmacKey,
+            signatureSecret: callbackKey,
           }),
         },
       ),
@@ -310,7 +326,7 @@ export async function admitSmsWebhook(
           ...inboundOnly,
           resolveWebhookSecret: async (input) => ({
             ...input,
-            webhookSecret: hmacKey,
+            webhookSecret: callbackKey,
           }),
           persistWebhook: unifonicPersistence(
             transaction,

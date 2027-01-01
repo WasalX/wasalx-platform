@@ -7,6 +7,7 @@ import { unifonicWebhookHeader } from "../services/connector-worker/dist/package
 const publicOrigin = "https://hooks.example.invalid";
 const token = "b".repeat(43);
 const hmacKey = "synthetic-callback-key";
+const authToken = "synthetic-auth-token";
 const apiKey = "12345678";
 const now = "2026-12-20T10:30:00.000Z";
 const customer = "+12025550123";
@@ -43,14 +44,19 @@ function post(requestTarget, body, headers = {}) {
     headers: new Headers({ "content-type": "application/json", ...headers }),
   };
 }
-function twilio(fields, status = false) {
+function twilio(fields, status = false, key = authToken, signing) {
   const data = { AccountSid: accountSid, MessageSid: sid, ...fields };
   const target = path("twilio-sms") + (status ? "?event=status" : "");
-  const mac = createHmac("sha1", hmacKey).update(publicOrigin + target);
+  const mac = createHmac(signing ? "sha256" : "sha1", key).update(
+    publicOrigin + target,
+  );
   for (const key of Object.keys(data).sort()) mac.update(key + data[key]);
   return post(target, new URLSearchParams(data).toString(), {
     "content-type": "application/x-www-form-urlencoded",
     "x-twilio-signature": mac.digest("base64"),
+    ...(signing && {
+      "x-twilio-webhooks-signature-settings": `key=${signing.keyId},algorithm=${signing.algorithm}`,
+    }),
   });
 }
 const inbound = { From: customer, To: sender, Body: "مرحبا + & =" };
@@ -127,7 +133,7 @@ function fixture(provider, options = {}) {
         },
       );
       calls.push("credential");
-      return { apiKey, hmacKey };
+      return options.keys ?? { apiKey, hmacKey, token: authToken };
     },
   };
   async function transaction(run) {
@@ -198,7 +204,9 @@ function fixture(provider, options = {}) {
           return result({
             connection_id: scope.connectionId,
             conversation_id: id(7),
-            version: "7",
+            channel_key: route.channelType,
+            provider_key: provider,
+            identity_digest: Buffer.alloc(32, 2),
             allowed: true,
           });
         if (sql.includes("FROM messaging_connections c"))
@@ -237,6 +245,15 @@ function fixture(provider, options = {}) {
         }
         if (sql.includes("INSERT INTO messaging_automation_work")) {
           assert.equal(tx.messages.length, 1);
+          assert.deepEqual(args, [
+            scope.tenantId,
+            id(9),
+            scope.revisionId,
+            route.connectionVersion,
+            route.routeId,
+            route.routeVersion,
+            Buffer.alloc(32, 2),
+          ]);
           tx.effects.push("automation");
           return result();
         }
@@ -534,4 +551,33 @@ test("failed Unifonic reports remain terminal when delivery is later reported", 
   await f.submit(unifonic());
   assert.equal(f.read().delivery, "FAILED_TERMINAL");
   assert.deepEqual(f.read().effects, ["part", "project"]);
+});
+
+test("classic Twilio and dedicated signing keys never substitute for one another", async () => {
+  const signing = {
+    keyId: "webhooks_sharedkey_" + "a".repeat(26),
+    algorithm: "HMAC_SHA256",
+  };
+  const configuration = { ...config["twilio-sms"], signing };
+  const classic = fixture("twilio-sms", { keys: { token: authToken } });
+  await classic.submit(twilio(inbound));
+  assert.deepEqual(classic.read().messages, [inbound.Body]);
+  const dedicated = fixture("twilio-sms", { configuration, keys: { hmacKey } });
+  await dedicated.submit(twilio(inbound, false, hmacKey, signing));
+  assert.deepEqual(dedicated.read().messages, [inbound.Body]);
+
+  for (const [options, request] of [
+    [{ keys: { hmacKey } }, twilio(inbound, false, hmacKey)],
+    [{}, twilio(inbound, false, hmacKey)],
+    [
+      { configuration, keys: { token: authToken } },
+      twilio(inbound, false, authToken, signing),
+    ],
+    [{ configuration }, twilio(inbound, false, authToken, signing)],
+    [{ configuration }, twilio(inbound)],
+  ]) {
+    const denied = fixture("twilio-sms", options);
+    await assert.rejects(denied.submit(request));
+    assert.deepEqual(denied.calls, ["credential"]);
+  }
 });
