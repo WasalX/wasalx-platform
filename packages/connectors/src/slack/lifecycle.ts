@@ -8,7 +8,7 @@ import {
 } from "../../../core/src/custom-http-transport.js";
 import {
   cancelResponseBody,
-  fetchWithPool,
+  fetchOnceWithPool,
   readBoundedBytes,
   UTF8_FATAL_DECODER,
 } from "../../../core/src/http-pool.js";
@@ -77,17 +77,10 @@ async function requestSlack(
 ) {
   signal.throwIfAborted();
   const agent = pinnedDispatcher(address, signal);
-  // Slack documents auth.revoke as GET, but it mutates. Disable transport
-  // replay, including fetch's automatic second dispatch for HTTP 421.
-  let dispatched = false;
-  const dispatcher = agent.compose((dispatch) => (options, handler) => {
-    if (dispatched) throw new Error();
-    dispatched = true;
-    return dispatch({ ...options, idempotent: false }, handler);
-  });
   let response: Response | undefined;
   try {
-    response = await fetchWithPool(
+    // Slack's auth.revoke mutates despite using GET. Never replay it.
+    response = await fetchOnceWithPool(
       new URL(`${SLACK_API_BASE}/${method}`),
       {
         method: method === "auth.test" ? "POST" : "GET",
@@ -97,12 +90,11 @@ async function requestSlack(
           "accept-encoding": "identity",
           "content-type": "application/x-www-form-urlencoded",
         },
-        redirect: "error",
         cache: "no-store",
         credentials: "omit",
         signal,
       },
-      dispatcher,
+      agent,
       fetchImpl,
     );
     const { headers } = response;

@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test, { mock } from "node:test";
-import { Agent } from "undici";
+import {
+  Agent,
+  getGlobalDispatcher,
+  MockAgent,
+  setGlobalDispatcher,
+} from "undici";
 import * as slack from "../services/connector-worker/dist/packages/connectors/src/slack/index.js";
 
 const scope = {
@@ -383,6 +388,56 @@ test("one deadline prevents late mutations and marks a lost revoke response unce
     assert.equal(f.requests.length, stage === "auth" ? 1 : 2);
   }
 });
+
+for (const status of [421, 200]) {
+  test(`native fetch keeps Slack requests pinned and revokes once on HTTP ${status}`, async (t) => {
+    const previous = getGlobalDispatcher();
+    const custom = new Agent({ connect: { timeout: 1000 } });
+    // Keep the mock's own transport outside the prototype spy.
+    const transport = new Agent();
+    transport.dispatch = transport.dispatch.bind(transport);
+    const mockAgent = new MockAgent({ agent: transport });
+    mockAgent.disableNetConnect();
+    t.after(async () => {
+      setGlobalDispatcher(previous);
+      await Promise.all([custom.close(), mockAgent.close()]);
+    });
+    const pool = mockAgent.get("https://slack.com");
+    const json = { headers: { "content-type": "application/json" } };
+    pool
+      .intercept({ method: "POST", path: "/api/auth.test" })
+      .reply(200, identity, json);
+    const revoke = { method: "GET", path: "/api/auth.revoke" };
+    if (status === 421) pool.intercept(revoke).reply(421, "misdirected");
+    // A replay would appear to confirm revocation.
+    pool.intercept(revoke).reply(200, receipt, json);
+    const calls = [];
+    t.mock.method(Agent.prototype, "dispatch", function (options, handler) {
+      calls.push({
+        path: options.path,
+        global: this === custom,
+        idempotent: options.idempotent,
+      });
+      return mockAgent.dispatch(options, handler);
+    });
+    setGlobalDispatcher(custom);
+    const outcome = await fixture({ fetchImpl: undefined }).disconnect();
+    assert.deepEqual(calls, [
+      { path: "/api/auth.test", global: false, idempotent: false },
+      { path: "/api/auth.revoke", global: false, idempotent: false },
+    ]);
+    assert.deepEqual(
+      outcome,
+      status === 421
+        ? unknown
+        : {
+            token: "REVOKED",
+            reason: "TOKEN_REVOKED",
+            unbind: "RECONCILIATION_REQUIRED",
+          },
+    );
+  });
+}
 
 test("the transport refuses automatic replay of Slack's mutating GET", async (t) => {
   const dispatch = t.mock.method(Agent.prototype, "dispatch", () => true);
