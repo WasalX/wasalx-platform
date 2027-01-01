@@ -61,12 +61,8 @@ type Approval = ReturnType<typeof approvalChoices> & {
   expectedVersion: number;
 };
 
-function approvalHash(id: string, choices: ReturnType<typeof approvalChoices>) {
-  return requestHash({
-    action: "APPROVE",
-    requestId: id.toLowerCase(),
-    ...choices,
-  });
+function approvalHash(requestId: string, choices: ReturnType<typeof approvalChoices>) {
+  return requestHash({ action: "APPROVE", requestId, ...choices });
 }
 
 @Injectable()
@@ -77,10 +73,11 @@ export class AccessRequestLifecycleService {
   ) {}
 
   async resume(
-    id: string,
+    urlId: string,
     version: number,
     call: Omit<DecisionCall, "idempotencyKey">,
   ) {
+    const id = urlId.toLowerCase();
     const saved = await this.operations.resumeAccessRequestApproval(
       id,
       version,
@@ -91,14 +88,16 @@ export class AccessRequestLifecycleService {
       return { id, state: saved.state, version: saved.version };
     const choices = approvalChoices(saved.spec);
     const legacyTenant = saved.legacy_tenant;
+    // Before snapshots, the digest covered the exact UUID spelling in the
+    // approval URL. The operator must supply it again on the resume URL.
+    const decisionId = legacyTenant == null ? id : urlId;
     if (
       saved.state !== "APPROVING" ||
       saved.version !== version ||
       typeof saved.decision_key !== "string" ||
       !saved.decision_key ||
-      (legacyTenant == null
-        ? approvalHash(id, choices) !== saved.decision_sha256
-        : typeof legacyTenant !== "string" || !legacyTenant)
+      approvalHash(decisionId, choices) !== saved.decision_sha256 ||
+      (legacyTenant != null && (typeof legacyTenant !== "string" || !legacyTenant))
     ) {
       throw new ConflictException("The saved approval could not be verified");
     }
@@ -114,7 +113,7 @@ export class AccessRequestLifecycleService {
   }
 
   async approve(id: string, input: Approval, call: DecisionCall) {
-    return this.runApproval(id, input, call);
+    return this.runApproval(id.toLowerCase(), input, call);
   }
 
   private async runApproval(
@@ -129,8 +128,7 @@ export class AccessRequestLifecycleService {
       call.requestId,
     );
     const { expectedVersion, ...choices } = input;
-    // Legacy resume already locked and verified the original decision. Never
-    // replace its digest or start a new CREATE when the UUID spelling was lost.
+    // Legacy decisions can only replay their verified CREATE.
     const begun = legacyTenant
       ? { state: "APPROVING", version: expectedVersion }
       : await this.operations.beginAccessRequestApproval(

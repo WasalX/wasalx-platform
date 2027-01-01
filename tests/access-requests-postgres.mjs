@@ -364,7 +364,7 @@ async function verifyApprovalRecovery({ admin, app, platformUrl, provisioningUrl
   const conflict = (error) => error.getStatus() === 409;
   const forbidden = (error) => error.getStatus() === 403;
   const seed = async () => {
-    const id = randomUUID(),
+    const id = "ab" + randomUUID().slice(2),
       key = randomUUID();
     await admin.query(
       `INSERT INTO public.access_requests(id,full_name,email,organization,team_size,locale)
@@ -512,11 +512,19 @@ async function verifyApprovalRecovery({ admin, app, platformUrl, provisioningUrl
     await assert.rejects(oldCreate(legacy), conflict);
     assert.equal((await admin.query("SELECT 1 FROM public.tenants WHERE slug=$1", [legacy.choices.slug])).rowCount, 0);
 
+    const reused = await seed();
+    await oldCreate(reused);
+    await oldBegin({ ...reused, choices: { ...reused.choices, slug: "different-workspace" } });
+    await assert.rejects(lifecycle.resume(reused.id, 2, call), conflict);
+    assert.deepEqual((await admin.query(
+      "SELECT state,tenant_id FROM public.access_requests WHERE id=$1", [reused.id],
+    )).rows, [{ state: "APPROVING", tenant_id: null }]);
+
     for (const spelling of ["current", "lower", "upper", "mixed"]) {
       const item = await seed();
+      const urlId = spelling === "upper" ? item.id.toUpperCase()
+        : spelling === "mixed" ? `A${item.id.slice(1)}` : item.id;
       if (spelling !== "current") {
-        const urlId = spelling === "upper" ? item.id.toUpperCase()
-          : spelling === "mixed" ? item.id.replace(/[a-f]/u, (c) => c.toUpperCase()) : item.id;
         await oldBegin(item, urlId);
         await oldCreate(item);
       } else {
@@ -547,16 +555,17 @@ async function verifyApprovalRecovery({ admin, app, platformUrl, provisioningUrl
         conflict,
       );
       await assert.rejects(lifecycle.resume(item.id, 2, other), forbidden);
+      if (urlId !== item.id) await assert.rejects(lifecycle.resume(item.id, 2, call), conflict);
       if (spelling === "mixed") {
         const mismatched = Object.create(operations);
         mismatched.accessRequest = async (...args) => ({
           ...await operations.accessRequest(...args), email: "another@example.invalid",
         });
-        await assert.rejects(new AccessRequestLifecycleService(mismatched, provisioning).resume(item.id, 2, call), conflict);
+        await assert.rejects(new AccessRequestLifecycleService(mismatched, provisioning).resume(urlId, 2, call), conflict);
       }
       process.env.WORKSPACE_REGIONS = "different";
       const before = issued;
-      const result = await lifecycle.resume(item.id, 2, call);
+      const result = await lifecycle.resume(urlId, 2, call);
       assert.equal(result.tenant_id, tenant);
       assert.equal(issued, before);
       assert.equal(JSON.stringify(result).includes(item.key), false);

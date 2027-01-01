@@ -197,6 +197,8 @@ test("reload replays the exact CREATE receipt before checking changed defaults o
     isConfigured: () => true,
     async replayCreate(input) {
       replays.push(input);
+      if (input.requestSha256 !== replays[0].requestSha256)
+        throw Object.assign(new Error("Different CREATE payload"), { code: "23505" });
       return { tenant_id: tenant, duplicate: true };
     },
   });
@@ -226,16 +228,27 @@ test("reload replays the exact CREATE receipt before checking changed defaults o
   await assert.rejects(lifecycle.resume(id, 2, call), (error) => error.getStatus() === 409);
   assert.equal(replays.length, 1);
 
-  // Legacy UUID spelling is unavailable on reload. Only the exact committed
-  // CREATE may be linked, even when a provisioning driver is available.
-  receipt.spec = spec;
+  // A CREATE under the same key, actor and owner cannot override the approved slug.
   receipt.legacy_tenant = tenant;
   operations.beginAccessRequestApproval = () => assert.fail("legacy decisions must never restart");
-  for (const spelling of [id.toUpperCase(), `A${id.slice(1)}`]) {
+  receipt.spec = { ...spec, slug: "different-workspace" };
+  await assert.rejects(lifecycle.resume(id, 2, call), (error) => error.getStatus() === 409);
+  assert.equal(replays.length, 1);
+  receipt.spec = spec;
+  for (const spelling of [id.toUpperCase(), `A${id.slice(1)}`, id]) {
     receipt.decision_sha256 = requestHash({ action: "APPROVE", requestId: spelling, ...spec });
-    assert.deepEqual(await lifecycle.resume(id, 2, call), result);
+    if (spelling !== id)
+      await assert.rejects(lifecycle.resume(id, 2, call), (error) => error.getStatus() === 409);
+    const controller = new AccessRequestReviewController(operations, lifecycle);
+    assert.deepEqual(await controller.resume(
+      { platformOperator: operator, id: call.requestId }, spelling, { expectedVersion: 2 },
+    ), result);
     assert.equal(replays.at(-1).requestSha256, replays[0].requestSha256);
   }
+  request.email = "another@example.invalid";
+  await assert.rejects(lifecycle.resume(id, 2, call), (error) => error.getStatus() === 409);
+  assert.notEqual(replays.at(-1).requestSha256, replays[0].requestSha256);
+  request.email = "owner@example.invalid";
   for (const replay of [null, { tenant_id: id }]) {
     const missing = new TenantProvisioningService({ isConfigured: () => true, replayCreate: async () => replay });
     await assert.rejects(new AccessRequestLifecycleService(operations, missing).resume(id, 2, call),
