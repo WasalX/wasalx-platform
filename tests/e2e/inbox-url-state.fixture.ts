@@ -4,6 +4,7 @@ import { conversationPage, emptyConversationExtras } from "./conversation-page";
 import type { ConversationListInput } from "../../lib/conversations-contract";
 import type { InboxTicket } from "../../lib/inbox-contract";
 import type { Locale } from "../../lib/i18n/locales";
+import { formatNumber } from "../../lib/i18n/format";
 import { getMessages } from "../../lib/i18n/messages";
 import { createTranslator } from "../../lib/i18n/translate";
 
@@ -86,6 +87,7 @@ export function registerInboxUrlStateJourneys(
   locale: Locale,
   role: string,
   open: (page: Page, view: string) => Promise<void>,
+  expectFailure: (page: Page, path: string, status: number) => void,
 ) {
   if (role !== "supervisor") return;
   const t = createTranslator(getMessages(locale));
@@ -145,18 +147,96 @@ export function registerInboxUrlStateJourneys(
       });
   };
 
+  const all = { view: "all", limit: 50 } as const;
+  const viewCounts = (page: Page) =>
+    list(page)
+      .getByRole("group", { name: t("inboxList.view"), exact: true })
+      .locator("button span");
+
+  test("Inbox requests channel pages, scoped counts and a fresh first page on clear", async ({
+    page,
+  }) => {
+    await installInbox(page);
+    const inputs: ListInput[] = [];
+    await page.route("**" + inbox, (route) => {
+      const { operation, input } = route.request().postDataJSON();
+      if (operation !== "CONVERSATION_LIST") return route.fallback();
+      inputs.push(input);
+      if (!input.channel)
+        return route.fulfill({ json: conversationPage([base], "all-cursor") });
+      const second = Boolean(input.cursor);
+      const result = conversationPage(
+        [second ? tickets[1]! : base],
+        second ? null : "email-cursor",
+      );
+      Object.assign(result.items[0]!, {
+        kind: second ? "email" : "other",
+        channel: "EMAIL",
+      });
+      result.counts = { all: 2, waiting: 1, mine: 0 };
+      return route.fulfill({ json: result });
+    });
+    await open(page, "inbox");
+    const panel = list(page);
+    await expect(panel.locator('[data-channel="WHATSAPP"]')).toBeVisible();
+    await showFilters(page);
+    const select = panel.getByRole("combobox", {
+      name: channelText[locale]("inboxList.channel"),
+    });
+    await select.selectOption("EMAIL");
+    const email = panel.locator('[data-channel="EMAIL"]');
+    await expect(email).toHaveCount(1);
+    await expect(viewCounts(page)).toHaveText(
+      [2, 1, 0].map((value) => formatNumber(value, locale)),
+    );
+    await panel.getByRole("button", { name: t("inboxList.more") }).click();
+    await expect(email).toHaveCount(2);
+    await expect(
+      panel.getByRole("button", { name: t("inboxList.more") }),
+    ).toHaveCount(0);
+    await select.selectOption("");
+    await expect(panel.locator('[data-channel="WHATSAPP"]')).toBeVisible();
+    await expect(email).toHaveCount(0);
+    await expect(viewCounts(page)).toHaveText(
+      [1, 0, 0].map((value) => formatNumber(value, locale)),
+    );
+    expect(inputs).toEqual([
+      all,
+      { ...all, channel: "EMAIL" },
+      { ...all, channel: "EMAIL", cursor: "email-cursor" },
+      all,
+    ]);
+  });
+
   test("Inbox keeps later channel matches reachable and clears the filter", async ({
     page,
   }) => {
     await installInbox(page);
+    const inputs: ListInput[] = [];
+    let legacyFirstPage = false;
+    const result = conversationPage([tickets[1]!]);
+    Object.assign(result.items[0]!, { kind: "other", channel: "TELEGRAM" });
     await page.route("**" + inbox, (route) => {
       const { operation, input } = route.request().postDataJSON();
       if (operation !== "CONVERSATION_LIST") return route.fallback();
-      if (!input.cursor)
+      inputs.push(input);
+      if (input.channel) {
+        legacyFirstPage = true;
+        expectFailure(page, inbox, 400);
+        return route.fulfill({
+          status: 400,
+          json: { error: "Unsupported filter" },
+        });
+      }
+      if (legacyFirstPage) {
+        legacyFirstPage = false;
         return route.fulfill({ json: conversationPage([base], "next") });
+      }
+      if (!input.cursor)
+        return route.fulfill({
+          json: conversationPage([base], null, result.items),
+        });
       expect(input.cursor).toBe("next");
-      const result = conversationPage([tickets[1]!]);
-      Object.assign(result.items[0]!, { kind: "other", channel: "TELEGRAM" });
       return route.fulfill({ json: result });
     });
     await open(page, "inbox");
@@ -175,6 +255,7 @@ export function registerInboxUrlStateJourneys(
     });
     await expect(first).toHaveCount(0);
     await expect(panel.getByRole("status")).toHaveText(t("inboxList.more"));
+    await expect(viewCounts(page)).toHaveCount(0);
     await expect(
       panel.getByText(t("inboxList.noMatch"), { exact: true }),
     ).toHaveCount(0);
@@ -192,6 +273,13 @@ export function registerInboxUrlStateJourneys(
     await expect(first).toBeVisible();
     await expect(match).toBeVisible();
     await expect(page).not.toHaveURL(/filter=/u);
+    expect(inputs).toEqual([
+      all,
+      { ...all, channel: "TELEGRAM" },
+      all,
+      { ...all, cursor: "next" },
+      all,
+    ]);
   });
 
   test("Inbox filter and search persist in the URL across reload, history and a copied link", async ({

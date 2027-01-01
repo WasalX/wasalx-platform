@@ -12,28 +12,26 @@ import {
   type KeyboardEvent,
   type Ref,
 } from "react";
+import { availableInboxChannels } from "../../lib/channels-catalog";
 import {
   CONVERSATION_QUERY_LENGTH,
   DEFAULT_CONVERSATION_FILTERS,
   activeFilterCount,
-  conversationFromTicket,
   conversationKey,
-  conversationListInput,
-  conversationListUnsupported,
+  fetchConversationPage,
   filterConversationsByChannel,
   formatConversationFilters,
   openConversationRow,
   parseConversationFilters,
   reconcileConversations,
-  serverConversationFilters,
   waitFor,
   type ConversationFilters,
+  type ConversationListMode,
 } from "../../lib/conversation-list";
-import {
-  parseConversationPage,
-  type Conversation,
-  type ConversationPage,
-  type ConversationView,
+import type {
+  Conversation,
+  ConversationPage,
+  ConversationView,
 } from "../../lib/conversations-contract";
 import { formatNumber } from "../../lib/i18n/format";
 import {
@@ -73,6 +71,9 @@ type Problem = "denied" | "unavailable" | "failed";
 type Loaded = {
   /** Filters, search and workspace these rows answer. */
   context: string;
+  scope: string;
+  mode: ConversationListMode;
+  channels: ReturnType<typeof availableInboxChannels>;
   items: Conversation[];
   cursor: string | null;
   counts: ConversationPage["counts"] | null;
@@ -106,7 +107,8 @@ export function ConversationList({
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [basic, setBasic] = useState(false);
+  const workspace = loaded?.scope === scope ? loaded : null;
+  const basic = workspace?.mode === "basic";
   const [announcement, setAnnouncement] = useState("");
   const list = useRef<RowsHandle>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -117,28 +119,23 @@ export function ConversationList({
   const moreFrom = useRef<number | null>(null);
   // The open case that already had its chance to join the list.
   const joined = useRef<string | null>(null);
-  const latest = useRef<{ loaded: Loaded | null; basic: boolean }>({
-    loaded: null,
-    basic: false,
-  });
+  const latest = useRef<Loaded | null>(null);
 
   const show = filters ?? DEFAULT_CONVERSATION_FILTERS;
-  const serverFilterValue = filters
-    ? formatConversationFilters(serverConversationFilters(filters))
-    : undefined;
+  const filterValue = filters ? formatConversationFilters(filters) : undefined;
   const text = query.trim();
   const context =
-    serverFilterValue === undefined
+    filterValue === undefined
       ? null
-      : JSON.stringify([scope, serverFilterValue, text]);
+      : JSON.stringify([scope, filterValue, text]);
   const rows = loaded?.context === context ? loaded : null;
   const visibleItems = useMemo(
     () => (rows ? filterConversationsByChannel(rows.items, show.channel) : []),
     [rows, show.channel],
   );
   useLayoutEffect(() => {
-    latest.current = { loaded, basic };
-  }, [loaded, basic]);
+    latest.current = loaded;
+  }, [loaded]);
 
   useEffect(() => {
     let mounted = true;
@@ -191,61 +188,13 @@ export function ConversationList({
     );
   };
 
-  const fetchPage = useCallback(
-    async (
-      wanted: ConversationFilters,
-      search: string,
-      limit: number,
-      cursor: string | null,
-      signal?: AbortSignal,
-    ) => {
-      if (!latest.current.basic) {
-        try {
-          return parseConversationPage(
-            await execute<unknown>(
-              "CONVERSATION_LIST",
-              conversationListInput(wanted, search, limit, cursor ?? undefined),
-              signal,
-            ),
-          );
-        } catch (failure) {
-          // A server from before the shared list answers that it does not know it; its case list still works.
-          if (cursor || !conversationListUnsupported(statusOf(failure)))
-            throw failure;
-        }
-      }
-      const page = await execute<InboxPage<InboxTicket>>(
-        "LIST",
-        {
-          limit,
-          ...(search ? { query: search } : {}),
-          state: wanted.closed ? "closed" : "open",
-          ...(cursor ? { before: cursor } : {}),
-        },
-        signal,
-      );
-      if (!latest.current.basic) {
-        latest.current.basic = true;
-        setBasic(true);
-      }
-      return {
-        items: page.items.map(conversationFromTicket),
-        next_cursor: page.next_cursor,
-        counts: null,
-      };
-    },
-    [execute],
-  );
-
   const load = useCallback(
     async (kind: "open" | "more" | "refresh", signal?: AbortSignal) => {
       if (context === null || !filters) return;
       if (kind === "refresh" && running.current && running.current !== kind)
         return;
       const before =
-        latest.current.loaded?.context === context
-          ? latest.current.loaded
-          : null;
+        latest.current?.context === context ? latest.current : null;
       if (kind === "more" && !before?.cursor) return;
       const execution = fence.current.begin();
       running.current = kind;
@@ -255,21 +204,28 @@ export function ConversationList({
       try {
         let items: Conversation[] = kind === "more" ? before!.items : [];
         let cursor = kind === "more" ? before!.cursor : null;
+        let mode: ConversationListMode =
+          kind === "more" ? before!.mode : basic ? "basic" : "current";
         let counts: Loaded["counts"] = null;
         // Reload as much as is open now: nothing under the reader disappears, and nothing stale stays.
         const target = kind === "refresh" ? (before?.items.length ?? 0) : 0;
         for (let request = 0; request < REFRESH_PAGES; request++) {
-          const page = await fetchPage(
+          const page = await fetchConversationPage(
+            execute,
             filters,
             text,
             Math.min(100, Math.max(PAGE, target - items.length)),
             cursor,
+            mode,
             signal,
           );
           if (!current()) return;
           items = [...items, ...page.items];
           cursor = page.next_cursor;
-          counts ??= page.counts;
+          mode = page.mode;
+          if (request === 0)
+            counts = kind === "more" && !before?.counts ? null : page.counts;
+          else if (!page.counts) counts = null;
           if (!cursor || items.length >= target) break;
         }
         const isOpen = (item: Conversation) =>
@@ -280,7 +236,7 @@ export function ConversationList({
         if (
           selected.ticket &&
           !items.some(isOpen) &&
-          (old >= 0 || joined.current !== selected.ticket)
+          (old >= 0 || (!filters.channel && joined.current !== selected.ticket))
         ) {
           const found = await execute<InboxPage<InboxTicket>>(
             "LIST",
@@ -303,10 +259,7 @@ export function ConversationList({
         }
         joined.current = selected.ticket;
         const waiting = counts?.waiting ?? 0;
-        if (
-          !before &&
-          (text || activeFilterCount(serverConversationFilters(filters)))
-        )
+        if (!before && (text || activeFilterCount(filters)))
           setAnnouncement(
             items.length
               ? t("inboxList.found", {
@@ -322,6 +275,14 @@ export function ConversationList({
           );
         setLoaded({
           context,
+          scope,
+          mode,
+          // Keep observed preview channels selectable when a filter narrows the result.
+          channels: availableInboxChannels(
+            items,
+            null,
+            filters.channel ? workspace?.channels : undefined,
+          ),
           items: reconcileConversations(before?.items ?? [], items),
           cursor,
           counts,
@@ -338,7 +299,18 @@ export function ConversationList({
         if (kind === "more") setLoadingMore(false);
       }
     },
-    [context, execute, fetchPage, filters, locale, text, selected.ticket, t],
+    [
+      basic,
+      context,
+      execute,
+      filters,
+      locale,
+      scope,
+      text,
+      selected.ticket,
+      t,
+      workspace,
+    ],
   );
   const newestLoad = useRef(load);
   useLayoutEffect(() => {
@@ -354,7 +326,7 @@ export function ConversationList({
         setProblem(null);
         void newestLoad.current("open", controller.signal);
       },
-      latest.current.loaded ? 250 : 0,
+      latest.current ? 250 : 0,
     );
     return () => {
       window.clearTimeout(timer);
@@ -371,7 +343,7 @@ export function ConversationList({
 
   // A case opened from a link joins the list without waiting for the next refresh.
   useEffect(() => {
-    const items = latest.current.loaded?.items;
+    const items = latest.current?.items;
     if (
       selected.ticket &&
       items &&
@@ -427,7 +399,7 @@ export function ConversationList({
   );
 
   const count = (value: number | undefined) =>
-    value === undefined || show.closed || show.channel
+    value === undefined || show.closed
       ? undefined
       : value >= COUNT_LIMIT
         ? `${formatNumber(COUNT_LIMIT - 1, locale)}+`
@@ -509,6 +481,7 @@ export function ConversationList({
       {filterOpen ? (
         <ConversationFilterPanel
           basic={basic}
+          channels={workspace?.channels ?? []}
           execute={execute}
           filters={show}
           id="inbox-filters"

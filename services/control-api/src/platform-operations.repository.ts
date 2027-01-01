@@ -5,7 +5,7 @@ import type { PlatformRole } from "@wasalx/core/platform-permissions";
 import type { PlatformOperatorIdentity, PlatformOperatorPrincipal } from "./tenant-provisioning.types.js";
 import type { ProductReleaseInput } from "@wasalx/core/product-release";
 import type {MetaRoutingOperatorDto,MetaRoutingReviewResult} from '@wasalx/core/meta-routing-contract';
-import type { PlatformSecurityAuditInput } from "./audit.js";
+import { platformDenialParameters, type PlatformSecurityAuditInput } from "./audit.js";
 
 export type PublicSiteSave = {
   kind: PublicSiteKind;
@@ -56,6 +56,9 @@ export type PlatformUsageWindow = {
 @Injectable()
 export class PlatformOperationsRepository implements OnModuleDestroy {
   private readonly pool?: Pool;
+  // The guard keeps this exact array on the request. A WeakMap keeps receipts
+  // out of API responses and separates concurrent requests with the same ID.
+  private readonly resolutionReceipts = new WeakMap<string[], Buffer>();
 
   constructor() {
     const connectionString = process.env.PLATFORM_OPERATIONS_DATABASE_URL;
@@ -78,14 +81,15 @@ export class PlatformOperationsRepository implements OnModuleDestroy {
     return Boolean(this.pool);
   }
 
-  async recordPlatformSecurityAudit(input: PlatformSecurityAuditInput) {
-    await this.requiredPool().query(`INSERT INTO public.platform_operations_audit_events
-      (operator_subject,action,target_type,target_id,safe_metadata,request_id,trace_id,client_ip,user_agent,outcome,failure_code,event_source,impersonator_subject)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`, [
-      input.actorId, input.action, input.targetType ?? "security", input.targetId ?? "platform", input.newValue ?? {}, input.requestId,
-      input.metadata.traceId, input.metadata.clientIp, input.metadata.userAgent, input.metadata.outcome, input.metadata.failureCode,
-      input.metadata.eventSource, input.metadata.impersonatorSubject,
-    ]);
+  async recordPlatformSecurityAudit(input: PlatformSecurityAuditInput, roles?: string[]) {
+    const parameters = platformDenialParameters(input);
+    const subject = input.action === "operator.permission_denied" && input.actorId !== "anonymous"
+      ? input.actorId : null;
+    const receipt = subject !== null && roles ? this.resolutionReceipts.get(roles) : null;
+    await this.requiredPool().query(
+      "SELECT app.record_operator_denial($1,$2,$3,$4,$5,$6,$7)",
+      [...parameters, subject, receipt],
+    );
   }
 
   async metaManagedApprovalContext(tenantId:string,accountId:string,operator:PlatformOperatorPrincipal,requestId:string):Promise<{appId:string;phoneNumberId:string;bindingId:string;bindingRevision:number;authorityRevision:number;proofSha256:string}>{
@@ -149,11 +153,14 @@ export class PlatformOperationsRepository implements OnModuleDestroy {
   }
 
   async resolveOperatorRoles(operator: PlatformOperatorIdentity, namedOwner: boolean, requestId: string) {
-    const result = await this.requiredPool().query<{ roles: string[] }>(
-      "SELECT app.resolve_platform_operator($1,$2,$3,$4,$5) AS roles",
+    const result = await this.requiredPool().query<{ roles: string[]; receipt: Buffer }>(
+      "SELECT roles,receipt FROM app.resolve_operator_for_request($1,$2,$3,$4,$5)",
       [operator.subject, operator.email, operator.displayName, namedOwner, requestId],
     );
-    return result.rows[0]?.roles ?? [];
+    const resolution = result.rows[0];
+    if (!resolution) throw new Error("Missing operator role resolution");
+    this.resolutionReceipts.set(resolution.roles, resolution.receipt);
+    return resolution.roles;
   }
 
   async operators(cursor: string | undefined, operator: PlatformOperatorPrincipal, requestId: string) {
