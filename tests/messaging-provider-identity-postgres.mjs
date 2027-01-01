@@ -368,6 +368,18 @@ export async function verifyMessagingProviderIdentity(
         },
       },
     ]);
+    // Release both installations before the shared tenant's deletion test.
+    await own((c) => confirm(c, install, slack, bind, concurrent[0].claimId));
+    for (const [route, bot, owner] of [
+      [install, slack, concurrent[0]],
+      [resumed, telegram, reclaimed],
+    ]) {
+      const intent = unbind(owner.claimId);
+      const { claimId, status } = await attempt(route, bot, intent);
+      assert.equal(status, "STARTED");
+      const done = await own((c) => confirm(c, route, bot, intent, claimId));
+      assert.equal(done.status, "CONFIRMED");
+    }
   } finally {
     await other.end();
   }

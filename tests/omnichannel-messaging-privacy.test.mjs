@@ -29,20 +29,18 @@ const mkJob = (jt = "DELETE", st = "PARTICIPANT", sg = "DISCOVER", x = {}) => ({
   stage: sg,
   ...x,
 });
-const TABLES =
-  "messaging_channel_types,messaging_provider_adapters,messaging_connections,messaging_connection_revisions,messaging_webhook_routes,messaging_conversations,messaging_participant_addresses,messaging_messages,messaging_receipts".split(
-    ",",
-  );
-const SCOPES = "TENANT,PARTICIPANT,REFERENCE,ZAMMAD_TICKET,ZAMMAD_USER".split(
-  ",",
+const csv = (s) => s.split(",");
+const TABLES = csv(
+  "messaging_channel_types,messaging_provider_adapters,messaging_connections,messaging_connection_revisions,messaging_webhook_routes,messaging_conversations,messaging_participant_addresses,messaging_messages,messaging_receipts",
 );
+const SCOPES = csv("TENANT,PARTICIPANT,REFERENCE,ZAMMAD_TICKET,ZAMMAD_USER");
 const hasSql = (xs, s) => xs.some((q) => q.includes(s));
 const readRel = (p) => readFile(new URL(p, import.meta.url), "utf8");
 const mkClient = (fn = () => ({ rows: [], rowCount: 0 })) => {
   const calls = [];
   const query = async (sql, values = []) => {
     const nums = [...sql.matchAll(/\$(\d+)/gu)].map((m) => Number(m[1]));
-    const max = nums.length ? Math.max(...nums) : 0;
+    const max = Math.max(0, ...nums);
     assert.equal(values.length, max, `param mismatch: ${sql}`);
     for (let i = 1; i <= max; i += 1)
       assert.ok(nums.includes(i), `missing $${i}: ${sql}`);
@@ -53,13 +51,11 @@ const mkClient = (fn = () => ({ rows: [], rowCount: 0 })) => {
 };
 
 test("sanitizeExportJsonValue strips snake/camel secrets and credential strings", () => {
+  const secrets = csv(
+    "accessToken,refreshToken,clientSecret,webhookSecret,authToken,bearerToken",
+  );
   const out = sanitize({
-    accessToken: "x",
-    refreshToken: "x",
-    clientSecret: "x",
-    webhookSecret: "x",
-    authToken: "x",
-    bearerToken: "x",
+    ...Object.fromEntries(secrets.map((key) => [key, "x"])),
     body: "Hello",
     displayName: "Agent",
     token: "tok",
@@ -74,7 +70,7 @@ test("sanitizeExportJsonValue strips snake/camel secrets and credential strings"
     },
     items: [{ label: "safe", password: "pw" }, "Bearer inline", "plain"],
   });
-  const expected = {
+  assert.deepEqual(out, {
     body: "Hello",
     displayName: "Agent",
     nested: {
@@ -83,21 +79,18 @@ test("sanitizeExportJsonValue strips snake/camel secrets and credential strings"
       basic: "[redacted]",
     },
     items: [{ label: "safe" }, "[redacted]", "plain"],
-  };
-  assert.deepEqual(out, expected);
+  });
 });
 
 test("discovery enforces param parity, TENANT DELETE, holds, and ACTIVE policy", async () => {
-  for (const scope of ["PARTICIPANT", "TENANT"]) {
+  for (const scope of SCOPES) {
     const held = mkClient(() => ({ rowCount: 1 }));
     const job = mkJob("DELETE", scope);
     await assert.rejects(discover(held.client, job), PrivacyLegalHoldError);
     assert.ok(hasSql(held.sqls(), "app.messaging_privacy_hold_active"));
     assert.ok(!hasSql(held.sqls(), "INSERT INTO"));
-  }
-  for (const scope of SCOPES) {
     const ok = mkClient();
-    await discover(ok.client, mkJob("DELETE", scope));
+    await discover(ok.client, job);
     assert.equal(ok.calls.length, 2);
     if (scope === "TENANT") {
       assert.deepEqual(ok.calls[0].values, [tid]);
@@ -111,7 +104,6 @@ test("discovery enforces param parity, TENANT DELETE, holds, and ACTIVE policy",
   assert.equal(paused.calls.length, 1);
   const activePolicy = /FROM retention_policies .*state='ACTIVE'/u;
   assert.match(paused.calls[0].sql, activePolicy);
-
   const active = mkClient(() => ({ rowCount: 1 }));
   await discover(active.client, swJob);
   const inserts = active.sqls().slice(1);
@@ -121,8 +113,7 @@ test("discovery enforces param parity, TENANT DELETE, holds, and ACTIVE policy",
     assert.match(q, activePolicy);
     assert.match(q, /NOT app\.messaging_privacy_hold_active/u);
   }
-  for (const tbl of TABLES.slice(0, 5))
-    assert.ok(!inserts.some((s) => s.includes(tbl)));
+  for (const tbl of TABLES.slice(0, 5)) assert.ok(!hasSql(inserts, tbl));
 });
 
 test("export omits secrets/tokens/config, scopes config to TENANT, and wires processor", async () => {
@@ -138,7 +129,7 @@ test("export omits secrets/tokens/config, scopes config to TENANT, and wires pro
   assert.deepEqual(partOut.messages, [
     { ...message, recipient_addresses: [{ address: "a" }] },
   ]);
-  assert.ok(!part.sqls().some((s) => s.includes("messaging_connections")));
+  assert.ok(!hasSql(part.sqls(), "messaging_connections"));
   for (const scope of SCOPES.slice(2))
     await exportOmni(mkClient().client, mkJob("EXPORT", scope), ["t1"]);
 
@@ -161,14 +152,11 @@ test("export omits secrets/tokens/config, scopes config to TENANT, and wires pro
     messages: [{ id: "m1", text_content: "synthetic text" }],
     connections: [{ id: "cn1", name: "Synthetic Channel" }],
   };
-  const keys =
-    "ticketIds,messages,participantIdentities,metaDirectAliases,metaDirectIdentityEvents,metaDirectRecipients,metaBillingEvidence,metaAccountPolicies,metaAccountTransitions,metaManagedAuthority,metaFinancialEffects,metaCostAssessments,metaCostTariffs,metaCostStatements,metaCostSourceReviewStatus,metaSignupAttempts,groupWorkspaceParticipants,correlations,botConversations,botEvents,botActions".split(
-      ",",
-    );
-  const payload = {
-    ...Object.fromEntries(keys.map((k) => [k, []])),
-    omnichannelMessaging: omni,
-  };
+  const keys = csv(
+    "ticketIds,messages,participantIdentities,metaDirectAliases,metaDirectIdentityEvents,metaDirectRecipients,metaBillingEvidence,metaAccountPolicies,metaAccountTransitions,metaManagedAuthority,metaFinancialEffects,metaCostAssessments,metaCostTariffs,metaCostStatements,metaCostSourceReviewStatus,metaSignupAttempts,groupWorkspaceParticipants,correlations,botConversations,botEvents,botActions",
+  );
+  const payload = Object.fromEntries(keys.map((k) => [k, []]));
+  payload.omnichannelMessaging = omni;
   const noop = async () => {};
   const art = { id: "a1", expiresAt: "2027-01-02T00:00:00Z" };
   const repo = {
