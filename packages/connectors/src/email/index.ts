@@ -38,7 +38,7 @@ const connectionFields = {
     .refine(
       (value) =>
         /^[1-9][0-9]{0,18}$/u.test(value) &&
-        BigInt(value) <= 9223372036854775807n,
+        BigInt(value) <= BigInt("9223372036854775807"),
     ),
 };
 // Only these verified identifiers may accompany the message into storage.
