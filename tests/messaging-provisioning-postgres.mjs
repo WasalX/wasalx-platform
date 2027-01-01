@@ -1,3 +1,4 @@
+import { verifyMetaSocialSetup } from "./meta-social-setup-postgres.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Client } from "pg";
@@ -46,7 +47,11 @@ async function operator(admin, existing) {
 }
 
 const status = (code) => (error) => error.getStatus?.() === code;
-export async function verifyMessagingProvisioning(adminUrl, appUrl) {
+export async function verifyMessagingProvisioning(
+  adminUrl,
+  appUrl,
+  cleanupUrl,
+) {
   const admin = new Client({ connectionString: adminUrl });
   const previous = process.env.DATABASE_URL;
   process.env.DATABASE_URL = appUrl;
@@ -204,6 +209,15 @@ export async function verifyMessagingProvisioning(adminUrl, appUrl) {
     await assert.rejects(claim(owner, pendingX), status(409));
     await assert.rejects(stage(owner, "x"), status(409));
 
+    await verifyMetaSocialSetup({
+      db,
+      owner,
+      other,
+      stage,
+      claim,
+      admin,
+      cleanupUrl,
+    });
     const audit = await rows(
       `SELECT actor_id,new_value FROM audit_events
       WHERE target_id=$1 AND request_id=$2 AND action='messaging.connection.reserved'`,
