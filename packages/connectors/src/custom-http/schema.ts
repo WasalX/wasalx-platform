@@ -30,10 +30,18 @@ export const CANONICAL_FIELDS = [
   "receipt.timestamp",
 ] as const;
 export type CanonicalField = (typeof CANONICAL_FIELDS)[number];
-export const canonicalPath = z.string().refine((value) => {
-  const path = value.replace(/^\//, "").replaceAll("/", ".");
-  return CANONICAL_FIELDS.includes(path as CanonicalField);
-}, "target must be an allowed canonical field");
+// Field names use dots, but in a JSON Pointer a dot is part of a literal key.
+const canonicalPointers = new Set(
+  CANONICAL_FIELDS.map((field) => "/" + field.replaceAll(".", "/")),
+);
+export const canonicalPath = z
+  .string()
+  .refine(
+    (value) =>
+      canonicalPointers.has(value) ||
+      CANONICAL_FIELDS.includes(value as CanonicalField),
+    "target must be an allowed canonical field",
+  );
 
 const pointer = z
   .string()

@@ -114,3 +114,22 @@ test("runtime rejects oversize and over-deep paths even for unparsed rules", () 
     assert.throws(() => mapOutbound(definition, { text: "ok" }), MappingError);
   }
 });
+
+test("nested canonical pointers require slashes while provider keys may contain dots", () => {
+  const definition = withTargets("/provider.status");
+  definition.mappings.inbound = [
+    { source: "/provider.status", target: "/receipt/status", required: true },
+  ];
+  definition.mappings.outbound[0].source = "/receipt/status";
+  const parsed = parseCustomProviderDefinition(definition);
+  const provider = { "provider.status": "read" };
+  const canonical = { receipt: { status: "read" } };
+  assert.deepEqual(mapInbound(parsed, provider), canonical);
+  assert.deepEqual(mapOutbound(parsed, canonical), provider);
+
+  definition.mappings.inbound[0].target = "/receipt.status";
+  assert.throws(() => parseCustomProviderDefinition(definition));
+  definition.mappings.inbound = [];
+  definition.mappings.outbound[0].source = "/media.url";
+  assert.throws(() => parseCustomProviderDefinition(definition));
+});
