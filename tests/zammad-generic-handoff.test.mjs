@@ -30,40 +30,74 @@ const signingSecret = "zammad-generic-handoff-test-secret-0123456789";
 const secretRef = `secret://tenants/${tenantA}/zammad/service`;
 
 const handoffFixture = (overrides = {}) => ({
-  tenant_id: tenantA, zammad_instance_id: instanceA, zammad_ticket_id: "501", zammad_group_id: "4",
-  messaging_connection_id: neutralConnTelegram, connection_id: null,
-  messaging_conversation_record_id: neutralConvTelegram, external_conversation_id: "tg-chat-987654",
-  channel_type: "TELEGRAM", provider_key: "telegram",
-  mc_state: "WORKING", ct_state: "ACTIVE", adapter_state: "ACTIVE", conv_state: "OPEN", handoff_state: "OPEN",
+  tenant_id: tenantA,
+  zammad_instance_id: instanceA,
+  zammad_ticket_id: "501",
+  zammad_group_id: "4",
+  messaging_connection_id: neutralConnTelegram,
+  connection_id: null,
+  messaging_conversation_record_id: neutralConvTelegram,
+  external_conversation_id: "tg-chat-987654",
+  channel_type: "TELEGRAM",
+  provider_key: "telegram",
+  mc_state: "WORKING",
+  ct_state: "ACTIVE",
+  adapter_state: "ACTIVE",
+  conv_state: "OPEN",
+  handoff_state: "OPEN",
   ...overrides,
 });
 
 const wahaBindingFixture = () => ({
-  tenant_id: tenantA, connection_id: legacyWahaConn, external_group_id: "1203630001@g.us",
-  ticket_id: "42", zammad_group_id: "4",
+  tenant_id: tenantA,
+  connection_id: legacyWahaConn,
+  external_group_id: "1203630001@g.us",
+  ticket_id: "42",
+  zammad_group_id: "4",
   row: {
-    connection_id: legacyWahaConn, binding_id: legacyBindingId, group_workspace_group_id: null,
-    bot_conversation_id: null, external_chat_id: null, provider: "WAHA",
-    agent_prefix: "Support:", agent_identity_placement: "HEADER", media_enabled: true,
+    connection_id: legacyWahaConn,
+    binding_id: legacyBindingId,
+    group_workspace_group_id: null,
+    bot_conversation_id: null,
+    external_chat_id: null,
+    provider: "WAHA",
+    agent_prefix: "Support:",
+    agent_identity_placement: "HEADER",
+    media_enabled: true,
   },
 });
 
 const outboundPayload = (overrides = {}) => ({
-  tenant_id: tenantA, connection_id: neutralConnTelegram, ticket_id: 501, article_id: 901,
-  body: "Reply text", content_type: "text/plain", idempotency_key: "zammad:default:501:901",
-  internal: false, agent: { id: 17, display_name: "Support Agent" },
+  tenant_id: tenantA,
+  connection_id: neutralConnTelegram,
+  ticket_id: 501,
+  article_id: 901,
+  body: "Reply text",
+  content_type: "text/plain",
+  idempotency_key: "zammad:default:501:901",
+  internal: false,
+  agent: { id: 17, display_name: "Support Agent" },
   ...overrides,
 });
 
 async function issueToken(scope, overrides = {}) {
   const now = Math.floor(Date.now() / 1000);
   const jwt = await new SignJWT({
-    tenant_id: tenantA, instance_id: instanceA, scope,
-    zammad_user_id: "17", zammad_group_ids: ["4"], zammad_group_admin: false, ...overrides,
+    tenant_id: tenantA,
+    instance_id: instanceA,
+    scope,
+    zammad_user_id: "17",
+    zammad_group_ids: ["4"],
+    zammad_group_admin: false,
+    ...overrides,
   })
     .setProtectedHeader({ alg: "HS256", typ: "JWT" })
-    .setIssuer("wasalx-zammad").setAudience("wasalx-control").setSubject(instanceA)
-    .setIssuedAt(now).setExpirationTime(now + 120).setJti(randomUUID())
+    .setIssuer("wasalx-zammad")
+    .setAudience("wasalx-control")
+    .setSubject(instanceA)
+    .setIssuedAt(now)
+    .setExpirationTime(now + 120)
+    .setJti(randomUUID())
     .sign(new TextEncoder().encode(signingSecret));
   return `Bearer ${jwt}`;
 }
@@ -75,18 +109,28 @@ function createAuthService() {
     if (sql.includes("FROM native_membership_projections")) return [];
     assert.match(sql, /service_secret_reference/u);
     return values[1] === instanceA
-      ? [{ id: instanceA, tenant_id: tenantA, service_secret_reference: secretRef }] : [];
+      ? [
+          {
+            id: instanceA,
+            tenant_id: tenantA,
+            service_secret_reference: secretRef,
+          },
+        ]
+      : [];
   };
   return new ServiceAuthService(
     {
       rows,
-      withTenant: async (_tenant, operation) => operation({
-        query: async (sql, values = []) => ({
-          rows: sql.includes("zammad_service_assertion_jtis")
-            ? (consumed.has(values[2]) ? [] : (consumed.add(values[2]), [{ jti: values[2] }]))
-            : await rows(tenantA, sql, values),
+      withTenant: async (_tenant, operation) =>
+        operation({
+          query: async (sql, values = []) => ({
+            rows: sql.includes("zammad_service_assertion_jtis")
+              ? consumed.has(values[2])
+                ? []
+                : (consumed.add(values[2]), [{ jti: values[2] }])
+              : await rows(tenantA, sql, values),
+          }),
         }),
-      }),
     },
     {
       resolveSigningSecret: async (reference, owner) => {
@@ -99,7 +143,11 @@ function createAuthService() {
 }
 
 /** In-memory SQL fixture modeling tenant-scoped neutral handoffs, legacy WhatsApp routes, and delivery_outbox. */
-function createOutboxHarness({ neutralHandoffs = [], legacyBindings = [], legacyDirectConversations = [] } = {}) {
+function createOutboxHarness({
+  neutralHandoffs = [],
+  legacyBindings = [],
+  legacyDirectConversations = [],
+} = {}) {
   const deliveries = new Map();
   const queries = [];
   const wakes = [];
@@ -107,86 +155,161 @@ function createOutboxHarness({ neutralHandoffs = [], legacyBindings = [], legacy
   const client = {
     query: async (sql, values = []) => {
       queries.push({ sql, values });
-      if (sql.includes("pg_advisory_xact_lock")) return { rows: [], rowCount: 1 };
-      if (sql.includes("FROM ticket_event_executions execution")) return { rows: [], rowCount: 0 };
+      if (sql.includes("pg_advisory_xact_lock"))
+        return { rows: [], rowCount: 1 };
+      if (sql.includes("FROM ticket_event_executions execution"))
+        return { rows: [], rowCount: 0 };
       if (sql.includes("FROM messaging_ticket_handoffs handoff")) {
-        const [tenantId, instanceId, ticketId, connectionId, externalConvId, groupIds, groupAdmin] = values;
+        const [
+          tenantId,
+          instanceId,
+          ticketId,
+          connectionId,
+          externalConvId,
+          groupIds,
+          groupAdmin,
+        ] = values;
         const normalizedConn = String(connectionId).toLowerCase();
         const match = neutralHandoffs.find(
           (h) =>
-            h.tenant_id === tenantId && h.zammad_instance_id === instanceId && h.zammad_ticket_id === ticketId &&
+            h.tenant_id === tenantId &&
+            h.zammad_instance_id === instanceId &&
+            h.zammad_ticket_id === ticketId &&
             (h.messaging_connection_id.toLowerCase() === normalizedConn ||
               h.connection_id?.toLowerCase() === normalizedConn) &&
             h.external_conversation_id === externalConvId &&
-            h.mc_state === "WORKING" && h.ct_state === "ACTIVE" && h.adapter_state === "ACTIVE" &&
-            h.conv_state === "OPEN" && ["OPEN", "RESOLVED"].includes(h.handoff_state) &&
-            ((h.zammad_group_id !== null && groupIds.includes(h.zammad_group_id)) ||
+            h.mc_state === "WORKING" &&
+            h.ct_state === "ACTIVE" &&
+            h.adapter_state === "ACTIVE" &&
+            h.conv_state === "OPEN" &&
+            ["OPEN", "RESOLVED"].includes(h.handoff_state) &&
+            ((h.zammad_group_id !== null &&
+              groupIds.includes(h.zammad_group_id)) ||
               (h.zammad_group_id === null && groupAdmin === true)),
         );
         return {
-          rows: match ? [{
-            messaging_connection_id: match.messaging_connection_id, connection_id: match.connection_id ?? null,
-            messaging_conversation_record_id: match.messaging_conversation_record_id,
-            external_conversation_id: match.external_conversation_id,
-            channel_type: match.channel_type, provider_key: match.provider_key,
-          }] : [],
+          rows: match
+            ? [
+                {
+                  messaging_connection_id: match.messaging_connection_id,
+                  connection_id: match.connection_id ?? null,
+                  messaging_conversation_record_id:
+                    match.messaging_conversation_record_id,
+                  external_conversation_id: match.external_conversation_id,
+                  channel_type: match.channel_type,
+                  provider_key: match.provider_key,
+                },
+              ]
+            : [],
         };
       }
       if (sql.includes("JOIN group_bindings b")) {
-        const [tenantId, connectionId, groupId, , groupIds, , ticketId] = values;
+        const [tenantId, connectionId, groupId, , groupIds, , ticketId] =
+          values;
         const match = legacyBindings.find(
           (item) =>
             item.tenant_id === tenantId &&
-            item.connection_id.toLowerCase() === String(connectionId).toLowerCase() &&
-            item.external_group_id === groupId && item.ticket_id === ticketId &&
+            item.connection_id.toLowerCase() ===
+              String(connectionId).toLowerCase() &&
+            item.external_group_id === groupId &&
+            item.ticket_id === ticketId &&
             groupIds.includes(item.zammad_group_id),
         );
         return { rows: match ? [match.row] : [] };
       }
-      if (sql.includes("JOIN group_workspace_settings workspace")) return { rows: [] };
-      if (sql.includes("FROM bot_conversations conversation") && sql.includes("JOIN bot_assignments")) {
+      if (sql.includes("JOIN group_workspace_settings workspace"))
+        return { rows: [] };
+      if (
+        sql.includes("FROM bot_conversations conversation") &&
+        sql.includes("JOIN bot_assignments")
+      ) {
         const [tenantId, connectionId, chatId, ticketId] = values;
         const match = legacyDirectConversations.find(
           (item) =>
             item.tenant_id === tenantId &&
-            item.connection_id.toLowerCase() === String(connectionId).toLowerCase() &&
-            item.external_chat_id === chatId && item.ticket_id === ticketId,
+            item.connection_id.toLowerCase() ===
+              String(connectionId).toLowerCase() &&
+            item.external_chat_id === chatId &&
+            item.ticket_id === ticketId,
         );
         return { rows: match ? [match.row] : [] };
       }
-      if (sql.includes("jsonb_typeof(version.definition->'keepOpenPolicy')='object' AS enabled")) return { rows: [{ enabled: false }] };
-      if (sql.includes("app.meta_customer_window_open")) return { rows: [{ open: true }] };
-      if (sql.includes("FROM message_links") || sql.includes("FROM case_correlations") || sql.includes("SELECT reply_to_message_id FROM delivery_outbox")) return { rows: [] };
-      if (sql.includes("FROM delivery_outbox delivery LEFT JOIN delivery_media")) {
+      if (
+        sql.includes(
+          "jsonb_typeof(version.definition->'keepOpenPolicy')='object' AS enabled",
+        )
+      )
+        return { rows: [{ enabled: false }] };
+      if (sql.includes("app.meta_customer_window_open"))
+        return { rows: [{ open: true }] };
+      if (
+        sql.includes("FROM message_links") ||
+        sql.includes("FROM case_correlations") ||
+        sql.includes("SELECT reply_to_message_id FROM delivery_outbox")
+      )
+        return { rows: [] };
+      if (
+        sql.includes("FROM delivery_outbox delivery LEFT JOIN delivery_media")
+      ) {
         const existing = deliveries.get(`${values[0]}:${values[1]}`);
         return {
-          rows: existing ? [{
-            id: existing.id, state: existing.state, request_sha256: existing.request_sha256,
-            message_text: existing.message_body, participant_name: existing.agent_display_name,
-            provider_timestamp: existing.created_at, media_filename: null, media_mime_type: null, media_available: null,
-          }] : [],
+          rows: existing
+            ? [
+                {
+                  id: existing.id,
+                  state: existing.state,
+                  request_sha256: existing.request_sha256,
+                  message_text: existing.message_body,
+                  participant_name: existing.agent_display_name,
+                  provider_timestamp: existing.created_at,
+                  media_filename: null,
+                  media_mime_type: null,
+                  media_available: null,
+                },
+              ]
+            : [],
         };
       }
       if (sql.includes("INSERT INTO delivery_outbox")) {
         const row = {
-          id: `delivery-${deliveries.size + 1}`, tenant_id: values[0], connection_id: values[1],
-          group_binding_id: values[2], group_workspace_group_id: values[3], bot_conversation_id: values[4],
-          external_chat_id: values[5], zammad_ticket_id: values[6], zammad_article_id: values[7],
-          message_body: values[8], content_type: values[9], reply_to_message_id: values[10],
-          idempotency_key: values[11], request_sha256: values[12], agent_display_name: values[13],
-          direct_origin: values[18], delivery_origin: values[19],
-          channel_type: values[26], messaging_conversation_id: values[27], messaging_message_id: values[28],
-          messaging_connection_id: values[29], messaging_conversation_record_id: values[30],
-          state: "QUEUED", created_at: "2027-01-01T00:00:00.000Z",
+          id: `delivery-${deliveries.size + 1}`,
+          tenant_id: values[0],
+          connection_id: values[1],
+          group_binding_id: values[2],
+          group_workspace_group_id: values[3],
+          bot_conversation_id: values[4],
+          external_chat_id: values[5],
+          zammad_ticket_id: values[6],
+          zammad_article_id: values[7],
+          message_body: values[8],
+          content_type: values[9],
+          reply_to_message_id: values[10],
+          idempotency_key: values[11],
+          request_sha256: values[12],
+          agent_display_name: values[13],
+          direct_origin: values[18],
+          delivery_origin: values[19],
+          channel_type: values[26],
+          messaging_conversation_id: values[27],
+          messaging_message_id: values[28],
+          messaging_connection_id: values[29],
+          messaging_conversation_record_id: values[30],
+          state: "QUEUED",
+          created_at: "2027-01-01T00:00:00.000Z",
         };
         const key = `${row.tenant_id}:${row.idempotency_key}`;
         if (deliveries.has(key)) return { rows: [] };
         deliveries.set(key, row);
         return {
-          rows: [{
-            id: row.id, state: row.state, message_text: row.message_body,
-            participant_name: row.agent_display_name, provider_timestamp: row.created_at,
-          }],
+          rows: [
+            {
+              id: row.id,
+              state: row.state,
+              message_text: row.message_body,
+              participant_name: row.agent_display_name,
+              provider_timestamp: row.created_at,
+            },
+          ],
         };
       }
       throw new Error(`Unexpected SQL in test harness: ${sql}`);
@@ -194,13 +317,20 @@ function createOutboxHarness({ neutralHandoffs = [], legacyBindings = [], legacy
   };
 
   const database = {
-    rows: async (_tenant, sql) => (sql.includes("FROM zammad_instances") ? [{ id: instanceA }] : []),
+    rows: async (_tenant, sql) =>
+      sql.includes("FROM zammad_instances") ? [{ id: instanceA }] : [],
     withTenant: async (_tenant, operation) => operation(client),
   };
 
-  const controller = new ZammadInternalController(database, createAuthService(), {
-    wake: async (tenant) => { wakes.push(tenant); },
-  });
+  const controller = new ZammadInternalController(
+    database,
+    createAuthService(),
+    {
+      wake: async (tenant) => {
+        wakes.push(tenant);
+      },
+    },
+  );
   return { controller, deliveries, queries, wakes };
 }
 
@@ -209,21 +339,38 @@ test("(a) neutral non-WhatsApp handoff succeeds without WhatsApp group_id or gro
     neutralHandoffs: [
       handoffFixture(),
       handoffFixture({
-        zammad_ticket_id: "502", messaging_connection_id: neutralConnSlack,
-        messaging_conversation_record_id: neutralConvSlack, external_conversation_id: "C01234567",
-        channel_type: "SLACK", provider_key: "slack",
+        zammad_ticket_id: "502",
+        messaging_connection_id: neutralConnSlack,
+        messaging_conversation_record_id: neutralConvSlack,
+        external_conversation_id: "C01234567",
+        channel_type: "SLACK",
+        provider_key: "slack",
       }),
     ],
   });
 
-  const telegramResult = await controller.outbound(await issueToken("zammad:outbound"), outboundPayload({
-    instance_id: instanceA, channel: "TELEGRAM", conversation_id: "tg-chat-987654",
-    message_id: "tg-msg-42", body: "Hello from Zammad to Telegram", idempotency_key: "zammad:telegram:501:901",
-  }));
+  const telegramResult = await controller.outbound(
+    await issueToken("zammad:outbound"),
+    outboundPayload({
+      instance_id: instanceA,
+      channel: "TELEGRAM",
+      conversation_id: "tg-chat-987654",
+      message_id: "tg-msg-42",
+      body: "Hello from Zammad to Telegram",
+      idempotency_key: "zammad:telegram:501:901",
+    }),
+  );
   assert.equal(telegramResult.id, "delivery-1");
   assert.equal(telegramResult.state, "QUEUED");
   assert.deepEqual(wakes, [tenantA]);
-  assert.equal(queries.some((q) => q.sql.includes("JOIN group_bindings") || q.sql.includes("FROM bot_conversations")), false);
+  assert.equal(
+    queries.some(
+      (q) =>
+        q.sql.includes("JOIN group_bindings") ||
+        q.sql.includes("FROM bot_conversations"),
+    ),
+    false,
+  );
 
   const storedTelegram = deliveries.get(`${tenantA}:zammad:telegram:501:901`);
   assert.equal(storedTelegram.connection_id, null);
@@ -231,30 +378,58 @@ test("(a) neutral non-WhatsApp handoff succeeds without WhatsApp group_id or gro
   assert.equal(storedTelegram.group_workspace_group_id, null);
   assert.equal(storedTelegram.bot_conversation_id, null);
   assert.equal(storedTelegram.messaging_connection_id, neutralConnTelegram);
-  assert.equal(storedTelegram.messaging_conversation_record_id, neutralConvTelegram);
+  assert.equal(
+    storedTelegram.messaging_conversation_record_id,
+    neutralConvTelegram,
+  );
   assert.equal(storedTelegram.channel_type, "TELEGRAM");
   assert.equal(storedTelegram.messaging_conversation_id, "tg-chat-987654");
   assert.equal(storedTelegram.messaging_message_id, "tg-msg-42");
   assert.equal(storedTelegram.delivery_origin, "TICKET");
 
   // Optional message_id omitted on Slack neutral handoff.
-  const slackResult = await controller.outbound(await issueToken("zammad:outbound"), outboundPayload({
-    connection_id: neutralConnSlack, channel: "SLACK", conversation_id: "C01234567",
-    ticket_id: 502, article_id: 902, body: "Hello Slack", idempotency_key: "zammad:slack:502:902",
-  }));
+  const slackResult = await controller.outbound(
+    await issueToken("zammad:outbound"),
+    outboundPayload({
+      connection_id: neutralConnSlack,
+      channel: "SLACK",
+      conversation_id: "C01234567",
+      ticket_id: 502,
+      article_id: 902,
+      body: "Hello Slack",
+      idempotency_key: "zammad:slack:502:902",
+    }),
+  );
   assert.equal(slackResult.id, "delivery-2");
-  assert.equal(deliveries.get(`${tenantA}:zammad:slack:502:902`).messaging_message_id, null);
+  assert.equal(
+    deliveries.get(`${tenantA}:zammad:slack:502:902`).messaging_message_id,
+    null,
+  );
 
   // Neutral preflight and reply-preview work without WhatsApp group_id.
   assert.deepEqual(
-    await controller.outboundPreflight(await issueToken("zammad:outbound"), neutralConnTelegram, undefined, "501", undefined, "TELEGRAM", "tg-chat-987654"),
+    await controller.outboundPreflight(
+      await issueToken("zammad:outbound"),
+      neutralConnTelegram,
+      undefined,
+      "501",
+      undefined,
+      "TELEGRAM",
+      "tg-chat-987654",
+    ),
     { available: true, keep_open: false },
   );
   assert.deepEqual(
     await controller.replyPreview(await issueToken("zammad:outbound"), {
-      tenant_id: tenantA, connection_id: neutralConnTelegram, channel: "TELEGRAM",
-      conversation_id: "tg-chat-987654", ticket_id: 501, body: "Preview neutral reply",
-      content_type: "text/plain", has_attachments: false, agent: { id: 17, display_name: "Support Agent" },
+      tenant_id: tenantA,
+      connection_id: neutralConnTelegram,
+      channel: "TELEGRAM",
+      conversation_id: "tg-chat-987654",
+      ticket_id: 501,
+      body: "Preview neutral reply",
+      content_type: "text/plain",
+      has_attachments: false,
+      agent: { id: 17, display_name: "Support Agent" },
     }),
     { text: "Preview neutral reply", replyToMessageId: null },
   );
@@ -264,17 +439,27 @@ test("(b) invalid inputs, cross-tenant/ticket mismatches, and channel/provider m
   const { controller, deliveries, queries, wakes } = createOutboxHarness({
     neutralHandoffs: [
       handoffFixture({
-        messaging_connection_id: neutralConnSlack, messaging_conversation_record_id: neutralConvSlack,
-        external_conversation_id: "C01234567", channel_type: "SLACK", provider_key: "slack",
+        messaging_connection_id: neutralConnSlack,
+        messaging_conversation_record_id: neutralConvSlack,
+        external_conversation_id: "C01234567",
+        channel_type: "SLACK",
+        provider_key: "slack",
       }),
       handoffFixture({
-        tenant_id: tenantB, zammad_instance_id: instanceB, messaging_connection_id: foreignConnB,
-        messaging_conversation_record_id: "42000000-0000-4000-8000-000000000002", external_conversation_id: "tg-foreign-1",
+        tenant_id: tenantB,
+        zammad_instance_id: instanceB,
+        messaging_connection_id: foreignConnB,
+        messaging_conversation_record_id:
+          "42000000-0000-4000-8000-000000000002",
+        external_conversation_id: "tg-foreign-1",
       }),
     ],
     legacyBindings: [wahaBindingFixture()],
   });
-  const base = outboundPayload({ connection_id: neutralConnSlack, idempotency_key: "zammad:invalid:1" });
+  const base = outboundPayload({
+    connection_id: neutralConnSlack,
+    idempotency_key: "zammad:invalid:1",
+  });
 
   for (const invalidPayload of [
     { ...base },
@@ -286,54 +471,109 @@ test("(b) invalid inputs, cross-tenant/ticket mismatches, and channel/provider m
     { ...base, channel: "SLACK", conversation_id: "  C01234567  " },
     { ...base, channel: "SLACK", conversation_id: "C012\n345" },
     { ...base, channel: "SLACK", conversation_id: "C01234567", message_id: "" },
-    { ...base, channel: "SLACK", conversation_id: "C01234567", group_id: "DIFFERENT" },
+    {
+      ...base,
+      channel: "SLACK",
+      conversation_id: "C01234567",
+      group_id: "DIFFERENT",
+    },
   ]) {
-    await assert.rejects(async () => controller.outbound(await issueToken("zammad:outbound"), invalidPayload), BadRequestException);
+    await assert.rejects(
+      async () =>
+        controller.outbound(
+          await issueToken("zammad:outbound"),
+          invalidPayload,
+        ),
+      BadRequestException,
+    );
   }
 
   // Tenant/instance mismatch -> 401.
   await assert.rejects(
-    async () => controller.outbound(await issueToken("zammad:outbound"), { ...base, tenant_id: tenantB, channel: "TELEGRAM", conversation_id: "tg-foreign-1" }),
+    async () =>
+      controller.outbound(await issueToken("zammad:outbound"), {
+        ...base,
+        tenant_id: tenantB,
+        channel: "TELEGRAM",
+        conversation_id: "tg-foreign-1",
+      }),
     UnauthorizedException,
   );
   await assert.rejects(
-    async () => controller.outbound(await issueToken("zammad:outbound"), { ...base, instance_id: instanceB, channel: "SLACK", conversation_id: "C01234567" }),
+    async () =>
+      controller.outbound(await issueToken("zammad:outbound"), {
+        ...base,
+        instance_id: instanceB,
+        channel: "SLACK",
+        conversation_id: "C01234567",
+      }),
     UnauthorizedException,
   );
 
   // Cross-tenant connection, unbound ticket, and unauthorized Zammad group -> 404.
   await assert.rejects(
-    async () => controller.outbound(await issueToken("zammad:outbound"), { ...base, connection_id: foreignConnB, channel: "TELEGRAM", conversation_id: "tg-foreign-1" }),
+    async () =>
+      controller.outbound(await issueToken("zammad:outbound"), {
+        ...base,
+        connection_id: foreignConnB,
+        channel: "TELEGRAM",
+        conversation_id: "tg-foreign-1",
+      }),
     NotFoundException,
   );
   await assert.rejects(
-    async () => controller.outbound(await issueToken("zammad:outbound"), { ...base, ticket_id: 999, channel: "SLACK", conversation_id: "C01234567" }),
+    async () =>
+      controller.outbound(await issueToken("zammad:outbound"), {
+        ...base,
+        ticket_id: 999,
+        channel: "SLACK",
+        conversation_id: "C01234567",
+      }),
     NotFoundException,
   );
   await assert.rejects(
-    async () => controller.outbound(
-      await issueToken("zammad:outbound", { zammad_group_ids: ["99"], zammad_group_admin: false }),
-      { ...base, channel: "SLACK", conversation_id: "C01234567" },
-    ),
+    async () =>
+      controller.outbound(
+        await issueToken("zammad:outbound", {
+          zammad_group_ids: ["99"],
+          zammad_group_admin: false,
+        }),
+        { ...base, channel: "SLACK", conversation_id: "C01234567" },
+      ),
     NotFoundException,
   );
 
   // Channel mismatch against bound Slack connection -> 400.
   await assert.rejects(
-    async () => controller.outbound(await issueToken("zammad:outbound"), { ...base, channel: "TELEGRAM", conversation_id: "C01234567" }),
-    (error) => error instanceof BadRequestException && /Channel does not match/u.test(error.message),
+    async () =>
+      controller.outbound(await issueToken("zammad:outbound"), {
+        ...base,
+        channel: "TELEGRAM",
+        conversation_id: "C01234567",
+      }),
+    (error) =>
+      error instanceof BadRequestException &&
+      /Channel does not match/u.test(error.message),
   );
 
   // Legacy WAHA connection called with non-WhatsApp channel never routes to WhatsApp.
   const before = queries.length;
   await assert.rejects(
-    async () => controller.outbound(await issueToken("zammad:outbound"), {
-      ...base, connection_id: legacyWahaConn, group_id: "1203630001@g.us",
-      channel: "TELEGRAM", conversation_id: "1203630001@g.us", ticket_id: 42,
-    }),
+    async () =>
+      controller.outbound(await issueToken("zammad:outbound"), {
+        ...base,
+        connection_id: legacyWahaConn,
+        group_id: "1203630001@g.us",
+        channel: "TELEGRAM",
+        conversation_id: "1203630001@g.us",
+        ticket_id: 42,
+      }),
     NotFoundException,
   );
-  assert.equal(queries.slice(before).some((q) => q.sql.includes("JOIN group_bindings")), false);
+  assert.equal(
+    queries.slice(before).some((q) => q.sql.includes("JOIN group_bindings")),
+    false,
+  );
   assert.equal(deliveries.size, 0);
   assert.equal(wakes.length, 0);
 });
@@ -345,13 +585,23 @@ test("(c) idempotent retries return existing delivery while conflicting payloads
   });
 
   const genericBody = outboundPayload({
-    channel: "TELEGRAM", conversation_id: "tg-chat-987654", message_id: "tg-msg-1",
-    body: "Original neutral reply", idempotency_key: "zammad:generic:501:901",
+    channel: "TELEGRAM",
+    conversation_id: "tg-chat-987654",
+    message_id: "tg-msg-1",
+    body: "Original neutral reply",
+    idempotency_key: "zammad:generic:501:901",
   });
-  const firstGeneric = await controller.outbound(await issueToken("zammad:outbound"), genericBody);
-  const replayGeneric = await controller.outbound(await issueToken("zammad:outbound"), {
-    ...genericBody, connection_id: neutralConnTelegram.toUpperCase(),
-  });
+  const firstGeneric = await controller.outbound(
+    await issueToken("zammad:outbound"),
+    genericBody,
+  );
+  const replayGeneric = await controller.outbound(
+    await issueToken("zammad:outbound"),
+    {
+      ...genericBody,
+      connection_id: neutralConnTelegram.toUpperCase(),
+    },
+  );
   assert.equal(replayGeneric.id, firstGeneric.id);
   assert.equal(deliveries.size, 1);
 
@@ -360,31 +610,62 @@ test("(c) idempotent retries return existing delivery while conflicting payloads
     { ...genericBody, body: "Mutated body" },
   ]) {
     await assert.rejects(
-      async () => controller.outbound(await issueToken("zammad:outbound"), conflicting),
-      (error) => error instanceof ConflictException && error.getStatus() === 409,
+      async () =>
+        controller.outbound(await issueToken("zammad:outbound"), conflicting),
+      (error) =>
+        error instanceof ConflictException && error.getStatus() === 409,
     );
   }
 
   const legacyBody = outboundPayload({
-    connection_id: legacyWahaConn, group_id: "1203630001@g.us", ticket_id: 42, article_id: 9,
-    body: "Legacy WAHA reply", idempotency_key: "zammad:legacy:42:9",
+    connection_id: legacyWahaConn,
+    group_id: "1203630001@g.us",
+    ticket_id: 42,
+    article_id: 9,
+    body: "Legacy WAHA reply",
+    idempotency_key: "zammad:legacy:42:9",
   });
-  const expectedLegacySha = createHash("sha256").update(JSON.stringify({
-    connectionId: legacyWahaConn, groupId: "1203630001@g.us", ticketId: "42", body: "Legacy WAHA reply",
-    contentType: "text/plain", replyToMessageId: null, agentId: "17", agentDisplayName: "Support Agent",
-    articleId: "9", idempotencyKey: "zammad:legacy:42:9", attachments: [],
-  })).digest("hex");
+  const expectedLegacySha = createHash("sha256")
+    .update(
+      JSON.stringify({
+        connectionId: legacyWahaConn,
+        groupId: "1203630001@g.us",
+        ticketId: "42",
+        body: "Legacy WAHA reply",
+        contentType: "text/plain",
+        replyToMessageId: null,
+        agentId: "17",
+        agentDisplayName: "Support Agent",
+        articleId: "9",
+        idempotencyKey: "zammad:legacy:42:9",
+        attachments: [],
+      }),
+    )
+    .digest("hex");
 
-  const firstLegacy = await controller.outbound(await issueToken("zammad:outbound"), legacyBody);
-  assert.equal(deliveries.get(`${tenantA}:zammad:legacy:42:9`).request_sha256, expectedLegacySha);
-  const replayLegacy = await controller.outbound(await issueToken("zammad:outbound"), legacyBody);
+  const firstLegacy = await controller.outbound(
+    await issueToken("zammad:outbound"),
+    legacyBody,
+  );
+  assert.equal(
+    deliveries.get(`${tenantA}:zammad:legacy:42:9`).request_sha256,
+    expectedLegacySha,
+  );
+  const replayLegacy = await controller.outbound(
+    await issueToken("zammad:outbound"),
+    legacyBody,
+  );
   assert.equal(replayLegacy.id, firstLegacy.id);
   assert.equal(deliveries.size, 2);
 
   await assert.rejects(
-    async () => controller.outbound(await issueToken("zammad:outbound"), {
-      ...legacyBody, channel: "WHATSAPP", conversation_id: "1203630001@g.us", message_id: "wamid.1",
-    }),
+    async () =>
+      controller.outbound(await issueToken("zammad:outbound"), {
+        ...legacyBody,
+        channel: "WHATSAPP",
+        conversation_id: "1203630001@g.us",
+        message_id: "wamid.1",
+      }),
     (error) => error instanceof ConflictException && error.getStatus() === 409,
   );
 });
@@ -392,41 +673,75 @@ test("(c) idempotent retries return existing delivery while conflicting payloads
 test("(d) legacy WAHA group, dual-field WhatsApp group, and Meta direct conversations continue working", async () => {
   const { controller, deliveries, wakes } = createOutboxHarness({
     legacyBindings: [wahaBindingFixture()],
-    legacyDirectConversations: [{
-      tenant_id: tenantA, connection_id: legacyMetaConn, external_chat_id: "15558880100", ticket_id: "77",
-      row: {
-        connection_id: legacyMetaConn, binding_id: null, group_workspace_group_id: null,
-        bot_conversation_id: legacyBotConvId, external_chat_id: "15558880100", provider: "META",
-        agent_prefix: "Agent:", agent_identity_placement: "FOOTER", media_enabled: true,
+    legacyDirectConversations: [
+      {
+        tenant_id: tenantA,
+        connection_id: legacyMetaConn,
+        external_chat_id: "15558880100",
+        ticket_id: "77",
+        row: {
+          connection_id: legacyMetaConn,
+          binding_id: null,
+          group_workspace_group_id: null,
+          bot_conversation_id: legacyBotConvId,
+          external_chat_id: "15558880100",
+          provider: "META",
+          agent_prefix: "Agent:",
+          agent_identity_placement: "FOOTER",
+          media_enabled: true,
+        },
       },
-    }],
+    ],
   });
 
-  await controller.outbound(await issueToken("zammad:outbound"), outboundPayload({
-    connection_id: legacyWahaConn, group_id: "1203630001@g.us", ticket_id: 42, article_id: 10,
-    body: "WAHA group reply", idempotency_key: "zammad:waha:42:10",
-  }));
+  await controller.outbound(
+    await issueToken("zammad:outbound"),
+    outboundPayload({
+      connection_id: legacyWahaConn,
+      group_id: "1203630001@g.us",
+      ticket_id: 42,
+      article_id: 10,
+      body: "WAHA group reply",
+      idempotency_key: "zammad:waha:42:10",
+    }),
+  );
   const wahaRow = deliveries.get(`${tenantA}:zammad:waha:42:10`);
   assert.equal(wahaRow.connection_id, legacyWahaConn);
   assert.equal(wahaRow.group_binding_id, legacyBindingId);
   assert.equal(wahaRow.channel_type, null);
   assert.equal(wahaRow.messaging_connection_id, null);
 
-  await controller.outbound(await issueToken("zammad:outbound"), outboundPayload({
-    connection_id: legacyWahaConn, group_id: "1203630001@g.us", channel: "WHATSAPP",
-    conversation_id: "1203630001@g.us", message_id: "wamid.group.1", ticket_id: 42, article_id: 11,
-    body: "WAHA dual-field reply", idempotency_key: "zammad:waha-dual:42:11",
-  }));
+  await controller.outbound(
+    await issueToken("zammad:outbound"),
+    outboundPayload({
+      connection_id: legacyWahaConn,
+      group_id: "1203630001@g.us",
+      channel: "WHATSAPP",
+      conversation_id: "1203630001@g.us",
+      message_id: "wamid.group.1",
+      ticket_id: 42,
+      article_id: 11,
+      body: "WAHA dual-field reply",
+      idempotency_key: "zammad:waha-dual:42:11",
+    }),
+  );
   const dualRow = deliveries.get(`${tenantA}:zammad:waha-dual:42:11`);
   assert.equal(dualRow.group_binding_id, legacyBindingId);
   assert.equal(dualRow.channel_type, "WHATSAPP");
   assert.equal(dualRow.messaging_conversation_id, "1203630001@g.us");
   assert.equal(dualRow.messaging_message_id, "wamid.group.1");
 
-  await controller.outbound(await issueToken("zammad:outbound"), outboundPayload({
-    connection_id: legacyMetaConn, group_id: "15558880100", ticket_id: 77, article_id: 21,
-    body: "Meta direct reply", idempotency_key: "zammad:meta-direct:77:21",
-  }));
+  await controller.outbound(
+    await issueToken("zammad:outbound"),
+    outboundPayload({
+      connection_id: legacyMetaConn,
+      group_id: "15558880100",
+      ticket_id: 77,
+      article_id: 21,
+      body: "Meta direct reply",
+      idempotency_key: "zammad:meta-direct:77:21",
+    }),
+  );
   const metaRow = deliveries.get(`${tenantA}:zammad:meta-direct:77:21`);
   assert.equal(metaRow.bot_conversation_id, legacyBotConvId);
   assert.equal(metaRow.direct_origin, "HUMAN");
@@ -435,13 +750,27 @@ test("(d) legacy WAHA group, dual-field WhatsApp group, and Meta direct conversa
 
 test("(e) timestamp migration and review sidecar enforce RLS, composite tenant FKs, and matching checksum", async () => {
   const migrationFile = "20270101001800_zammad_generic_handoff.sql";
-  const sqlBytes = await readFile(new URL(`../services/control-api/migrations/${migrationFile}`, import.meta.url));
+  const sqlBytes = await readFile(
+    new URL(
+      `../services/control-api/migrations/${migrationFile}`,
+      import.meta.url,
+    ),
+  );
   const sql = sqlBytes.toString("utf8");
-  const sidecarRaw = await readFile(new URL(`../scripts/release/migration-reviews/${migrationFile}.json`, import.meta.url), "utf8");
+  const sidecarRaw = await readFile(
+    new URL(
+      `../scripts/release/migration-reviews/${migrationFile}.json`,
+      import.meta.url,
+    ),
+    "utf8",
+  );
   const review = parseMigrationReview(sidecarRaw, migrationFile);
   assert.equal(review.file, migrationFile);
   assert.equal(review.destructive, false);
-  assert.equal(review.sha256, createHash("sha256").update(sqlBytes).digest("hex"));
+  assert.equal(
+    review.sha256,
+    createHash("sha256").update(sqlBytes).digest("hex"),
+  );
 
   for (const pattern of [
     /CREATE TABLE public\.messaging_ticket_handoffs/u,
