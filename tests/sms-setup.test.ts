@@ -263,11 +263,13 @@ test("bad receipts and a workspace switch cannot pass the activation boundary", 
   assert.equal(attempts, 0);
 });
 
-test("only exact, active, newer receipts for this connection can confirm activation", async () => {
+test("only the committed version for this connection can confirm activation", async () => {
   const parsed = valid(twilio, { accountSid });
   for (const response of [
     { ...active, token },
     { ...active, version: 1 },
+    { ...active, version: 2 },
+    { ...active, version: 4 },
     { ...active, state: "PROVISIONING" },
     { ...active, connectionId: crypto.randomUUID() },
     null,

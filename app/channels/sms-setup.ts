@@ -56,7 +56,8 @@ export function confirmed(stage: Receipt, result: unknown) {
   return z
     .strictObject({
       connectionId: z.literal(stage.connectionId),
-      version: z.int().gt(stage.version),
+      // Reservation and activation each advance the connection once.
+      version: z.literal(stage.version + 2),
       state: z.literal("ACTIVE"),
     })
     .safeParse(result).success;
