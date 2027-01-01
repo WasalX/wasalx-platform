@@ -24,7 +24,7 @@ How to set up, run and test WasalX locally. Release checks run in [CI](../DELIVE
 - The Playwright runner import-closure test requires `node` on your PATH. The corresponding-source pin test requires `/bin/bash` on POSIX systems and Git Bash installed under `ProgramFiles` on Windows.
 - The isolated application E2E fixture server sends `Connection: close` on each HTTP response so Playwright pass-through requests cannot reuse sockets as the server expires them. Team pass-through failures still log the client socket and matching server events.
 - Unit tests that assert on the source of a compact stylesheet read it through the [canonical CSS helper](../tests/helpers/css-source.mjs), so the assertions hold before and after Prettier formats it. Write those assertions in the helper's compact form, such as `.tabs{position:relative}`, with one top-level rule or at-rule per line.
-- Browser journeys wait for the state under test. Use the [shared readiness helper](../tests/helpers/browser-readiness.mjs) for keyboard activation, bounding boxes and axe audits; import axe only through axeOnReady. Call axeOnReady without selectors for a full-page audit. Measurements and audits wait for fonts and finite animations, and cancel looping animations to their base style for the rest of the page's life; an animation runs again only when its element remounts or its animation changes. Pair file-chooser keyboard activation with the listener and verify focus on the intended input. For a reload or captured request, wait for the operation's settled UI state or its matching request before navigating or reading recorded data. After a tab switch, navigation or reload that mounts a panel, wait for that panel's own read to render before changing mocked route state. The [hosted Unit guard](../tests/browser-readiness.test.mjs) checks every test and script that audits, measures or presses keys, wrappers included; a unit test pins each file-selection token, and type-only axe imports and re-exports are allowed. Activate a control with Enter, Space or `" "`, or a key computed at run time, through pressWhenReady, never a bare `locator.press(key)` or `page.press(selector, key)`. Frozen release drivers cannot import the helper; they focus as before, wait with Playwright's own checks on the same locator (`click({ trial: true })` on the same locator immediately before `locator.press`, as a statement or the previous `.then` step, and `scrollIntoViewIfNeeded()` right before `boundingBox()`), and take those reads after any screenshot so release evidence is unchanged. The guard enforces both waits, and a wait does not excuse a press or read deferred into a callback.
+- Browser journeys wait for the state under test. Use the [shared readiness helper](../tests/helpers/browser-readiness.mjs) for keyboard activation, bounding boxes and axe audits; import axe only through axeOnReady. Call axeOnReady without selectors for a full-page audit. In Storybook the helper also waits for the current render to finish its add-on hooks before Playwright starts axe. Measurements and audits wait for fonts and finite animations, and cancel looping animations to their base style for the rest of the page's life; an animation runs again only when its element remounts or its animation changes. Pair file-chooser keyboard activation with the listener and verify focus on the intended input. For a reload or captured request, wait for the operation's settled UI state or its matching request before navigating or reading recorded data. After a tab switch, navigation or reload that mounts a panel, wait for that panel's own read to render before changing mocked route state. The [hosted Unit guard](../tests/browser-readiness.test.mjs) checks every test and script that audits, measures or presses keys, wrappers included; a unit test pins each file-selection token, and type-only axe imports and re-exports are allowed. Activate a control with Enter, Space or `" "`, or a key computed at run time, through pressWhenReady, never a bare `locator.press(key)` or `page.press(selector, key)`. Frozen release drivers cannot import the helper; they focus as before, wait with Playwright's own checks on the same locator (`click({ trial: true })` on the same locator immediately before `locator.press`, as a statement or the previous `.then` step, and `scrollIntoViewIfNeeded()` right before `boundingBox()`), and take those reads after any screenshot so release evidence is unchanged. The guard enforces both waits, and a wait does not excuse a press or read deferred into a callback.
 - After building the services and portal, run the full [signed tenant suite](../tests/multitenant-e2e.test.mjs) with `node --test --test-concurrency=1 tests/multitenant-e2e.test.mjs`. The OIDC session journeys and signed route journeys run sequentially. They share one pair of disposable containers. Each uses a separate PostgreSQL database, Redis database, identity provider, API, portal and browser. Both seed a second owner in Beta so role changes preserve an active owner. Node reports fixture startup and journey times separately. File duration includes the final container teardown.
 - In signed portal integration tests, scope primary-view controls to the [hydrated workspace](../tests/e2e/tenant-view-ready.ts) and sidebar controls to the mounted shell. On the platform console, scope content to the visible main and sidebar landmarks, and locate tenant names by their cell role. Find overlays by their visible dialog role so dialogs outside the primary workspace remain reachable.
 - Hosted Chromium uses synthetic fixtures to check forced-colors rendering, 390 px Arabic Meta forms, and Team loading at 390 px and 820 px. Keep the capture manifest's producer files, titles and projects aligned with the hosted shards when moving or renaming a screenshot journey.
@@ -33,6 +33,14 @@ How to set up, run and test WasalX locally. Release checks run in [CI](../DELIVE
 - The Zammad mobile compatibility journey waits for the Ticket actions sheet to finish opening before clicking Ticket info. It checks that the sheet closes and the ticket information route commits before opening the WasalX operations tab.
 - The Zammad mobile Groups ticket-navigation diagnostic records trusted input delivery, Vue Router outcomes, and failed browser resource types and status codes. Find it in `native-mobile-public-failure.json` on failure and in the browser job log on success.
 - Run the mounted Zammad sidebar harness separately from the root suite. Use the Node.js version pinned in the [CI workflow](../.github/workflows/ci.yml). Run `pnpm run zammad:fetch` from the repository root. In `.zammad-addon/tests/zammad-sidebar-component`, run `pnpm install --frozen-lockfile` so Corepack reads the add-on's pin. Return to the repository root and run `node --test tests/zammad-sidebar-component-harness.test.mjs`.
+
+## Workspace provider rollback replay
+
+Run provider migrations before starting the new worker. The migration identity must be able to create the non-login `wasalx_provider_rollback_reader` role and transfer function ownership to it, or use an equivalent pre-provisioned role with that name. Keep role membership separate from `wasalx_workspace_provider_runtime`. The provider records migration checksums and recognizes the legacy removal constraint and rollback index on upgrade.
+
+Only `workspace_provider.due_rollback_tenants(integer)` discovers work across tenants. It returns up to 25 tenant IDs, one per due operation. Claims, payload validation, fencing and audit writes run under transaction-local tenant context. A newer fence supersedes outstanding work. An expired final attempt becomes `FAILED` on the next scan, and replay never reopens a terminal operation.
+
+Run `pnpm run test:workspace-provider` for focused checks. The PostgreSQL `sharedCore` scenario exercises the migration upgrade, forced RLS, competing claims, stale leases and terminal audit records using synthetic fixtures.
 
 ## Web chat session storage
 
@@ -45,6 +53,33 @@ Its `signingKeyFor(scope, reference)` callback must resolve only the connector's
 server-derived visitor key reference for that binding. Use `revokeSession` with the same
 scoped token digest and origin for logout. Session access ends on expiry, revocation
 or a connection version change. The PostgreSQL scenario is `webChatSessions`.
+
+## Native SMS credential staging
+
+The server-only [SMS handoff](../packages/connectors/src/sms/staging.ts) has no HTTP route or activation caller.
+After the shared name and provider stage, supply `connectionId`, its `expectedVersion`, `provider`,
+`configuration` and write-only `credentials`. All senders use canonical E.164. Twilio and Vonage
+accept optional `additionalOptOutKeywords`. Never log the request or accept URLs, aliases, route tokens
+or verification flags from the form.
+
+| Provider | Configuration in addition to sender | Write-only fields |
+| --- | --- | --- |
+| `twilio-sms` | `accountSid`, optional `signing` with `keyId` and `algorithm` | `token`, plus `hmacKey` exactly when signing is configured |
+| `vonage-sms` | `signedWebhooks` must be `HMAC_SHA256` | Eight-character `apiKey`, `token`, `hmacKey` |
+| `unifonic-sms` | `accountId` and registered `senderId` | AppSid in `token`, dedicated report header secret in `hmacKey` |
+
+Bind `reserve` to `reserveMessagingConnection` with the authenticated actor and request.
+The trusted verifier must independently authenticate the account with those credentials and confirm
+the reserved sender and callback mode. Unifonic supports delivery reports only. Leave setup disabled
+where verification is unavailable. Twilio additionally needs the shared issuer to preissue a token
+and digest for the exact reservation. Pass the new reservation version to `stageMessagingCredentials`
+with one primary record. Only the provisioning receipt (connection ID, provider, channel, state and
+version) is serializable. Keep the stage ID, revision settings and optional route digest server-side.
+
+Before enabling traffic, the shared lifecycle must recheck ownership and verification, atomically
+adopt the exact primary reference for the revision and bind the same route digest. Never substitute
+a freshly issued Twilio token. Require the worker to compare the stored token with the locked
+active route before sending. Treat an uncertain write as pending cleanup and do not replay it.
 
 ## Request limits
 
@@ -62,6 +97,14 @@ The control API counts requests in Redis under `wasalx:rate:*`, so its Redis ACL
 - **Public callers:** an internet address with `RATE_LIMIT_PUBLIC_FAILURES_PER_MINUTE` (120) rejected requests is blocked for the rest of the minute. Accepted requests, such as signed webhooks, do not count. Private addresses are exempt.
 
 `TRUSTED_PROXY_HOPS` (1) is the number of proxies in front of the API. Set these through `apiRateLimits` in the Helm values.
+
+## Stage a messaging connection
+
+Portal callers use `stageMessagingConnection(input, mutationHeaders)` from `app/channels/messaging-stage-client.ts`. It sends one JSON POST to `/api/messaging/connections/stage` with the session CSRF header. The Portal authenticates the workspace and forwards the request to `POST /v1/messaging/connections/stage`. The control API requires a tenant bearer token, `x-wasalx-tenant-id`, active membership with `connection:write` and recent MFA.
+
+Send `{"provider":"slack","name":"Support"}` or another provider from [the shared setup schema](../packages/core/src/messaging-providers.ts). Only `custom_http` requires and accepts `channelType`, for example `{"provider":"custom_http","channelType":"SMS","name":"Alerts"}`. Query parameters and extra fields, including identity, permissions, credentials and references, are rejected.
+
+HTTP 201 returns only `{"connectionId":"<uuid>","version":1}`. Each successful POST creates a new `PROVISIONING` connection and records `messaging.connection.staged`. Do not automatically retry after an uncertain response. A 403 with `REAUTHENTICATION_REQUIRED` requires fresh authentication. A 409 indicates a setup conflict. Staging does not reserve credentials, contact a provider, publish a route or activate delivery.
 
 ## Custom provider request bodies
 
@@ -112,11 +155,27 @@ as the worker registry's `slackSigning` dependency. It reads a single
 Keep the bot token on the locked connection revision. Loading registrations
 does not activate dispatch or expose a setup endpoint.
 
+## Internal Instagram and Messenger setup
+
+After one-use state consumption, the server's `reserve(attempt)` calls `reserveMessagingConnection` with the authenticated principal, request ID, provider, connection ID and expected version. Pass its receipt and the frozen attempt to [reserveMetaSocialSetup(deps, attempt, receipt)](../services/control-api/src/meta-social-setup.ts). Supply the tenant database, actor, request ID, registered app secret lookup, provisioning and credential services. The returned reservation implements [the OAuth callback contract](../services/control-api/src/meta-social-oauth-callback.ts). Public setup stays disabled.
+
+The single `STAGED` receipt commits before the OAuth credential write. PostgreSQL sets the write deadline to one minute before the receipt expires to allow for clock skew. Supply `storeMessagingCredential(reference, payload, writeBefore)` with the deadline as a UTC ISO string. The sidecar must enforce it on `/v1/store-staged`. Keep the owned `meta/rotations` reference. Never fall back to `/v1/store` or retry an uncertain write. An unacknowledged stage stays eligible for cleanup at expiry.
+
+A committed claim serializes subscription changes across both providers for an app and Page. Instagram Login and Page-linked Instagram compete for the same app and Instagram account. Messenger can share a Page with one linked Instagram connection in the same workspace after adoption. Before a Page POST the setup commits `WRITING`. Only a confirmed success restores `CLAIMED`. Timeout, crash and expiry retain exclusive ownership until positive reconciliation. Never replay or release an uncertain write based on a timer or a single read. Abort never unsubscribes the Page.
+
+Supply [createMetaSocialActivation(issueRoute)](../services/control-api/src/meta-social-activation.ts) as `activate(client, receipt, binding, settings)`. It publishes the active revision, exact reference and verified binding under the held connection and claim locks. The route issuer must use the same SQL client. The [active-grant loader](../services/connector-worker/src/meta-social-grants.ts) verifies ownership and expiry independently. State storage, verified disconnect and dispatch remain separate.
+
 ## Instagram and Messenger worker bindings
 
 [The registry factory](../services/connector-worker/src/meta-social-registry.ts) takes a locked canonical route and resolves its active OAuth grant independently. Supply the grant projection with expiry in Unix seconds, the app verification secret resolver, the worker secret resolver and a transactional `authorizeAndSend`. The latter must check conversation and comment ownership, reserve each delivery ID and request hash, and reconcile uncertain sends before retry. For Messenger the grant's Page is the account itself. Only linked Instagram settings include a separate Page ID.
 
 Use `createMetaSocialVerifier` for challenge handling and signed events. It only needs the grant and app verification dependencies. After compiling the worker, run `node --test tests/meta-social-registry.test.mjs tests/meta-social-adapter.test.mjs` against simulated Graph responses.
+
+## Native SMS outbox
+
+Pass the locked canonical scope and `{ client, job, route }` to [createSmsRegistryFactory](../services/connector-worker/src/sms-registry.ts)'s returned function once per delivery. Keep the tenant transaction and STOP lock through settlement. The job includes the delivery ID, lease and attempt number. Only the send callback may query the client. The route includes the delivery ID, source row UUID and external ID. Settings and the secret reference stay in the scope. Never reuse a registry or replay uncertain submissions. This factory is not installed in the dispatcher yet.
+
+Use [native SMS settings](../services/connector-worker/src/sms-binding.ts) without tenant, connection or callback fields. The shared `zammadHandoff.groupId` stays outside carrier settings. The only credential lookup is the active revision's exact secret record. Store the Twilio Auth Token, Vonage API secret or Unifonic AppSid in `token`, the Vonage key in `apiKey`, and separate callback signing secrets in `hmacKey`. For Twilio, provisioning must supply the issued `routeToken` securely in that record and update it on rotation. The worker checks its SHA-256 digest against the locked active route and builds the status callback from the trusted HTTPS public origin. Keep tokens and URLs out of revision JSON and logs.
 
 ## Background tenant sync
 
