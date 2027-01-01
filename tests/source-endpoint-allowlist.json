@@ -446,6 +446,11 @@
   },
   {
     "path": "scripts/validate-infra.sh",
+    "literal": "https://github.com/prometheus/blackbox_exporter/releases/download/v",
+    "reason": "Public release and checksum manifest for the pinned loopback TLS probe test."
+  },
+  {
+    "path": "scripts/validate-infra.sh",
     "literal": "https://github.com/prometheus/prometheus/releases/download/v",
     "reason": "Public release download used by the pinned infrastructure validation toolchain."
   },
@@ -700,9 +705,9 @@
     "reason": "Unifonic's fixed HTTPS endpoint for native single SMS form submissions."
   },
   {
-    "path": "packages/connectors/src/slack/index.ts",
+    "path": "packages/connectors/src/slack/oauth.ts",
     "literal": "https://slack.com/api",
-    "reason": "Canonical Slack Web API default endpoint for the adapter."
+    "reason": "Canonical Slack Web API base shared by OAuth, lifecycle, media and the adapter."
   },
   {
     "path": "packages/connectors/src/slack/oauth.ts",

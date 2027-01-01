@@ -2,11 +2,14 @@ import { randomUUID } from "node:crypto";
 import { isUUID } from "class-validator";
 import {
   cancelResponseBody,
+  fetchOnceWithPool,
   fetchWithPool,
   getSharedOutboundHttpPool,
   readBoundedBytes,
   UTF8_FATAL_DECODER,
 } from "@wasalx/core/http-pool";
+import { MetaSocialRegistration } from "@wasalx/core/meta-social-apps";
+import { isMetaSocialId } from "@wasalx/core/meta-social-setup";
 import { metaId, object } from "@wasalx/core/meta-signup";
 import {
   isMetaCredentialSecretReference as owned,
@@ -14,14 +17,11 @@ import {
 } from "./connection-secret-reference.js";
 import * as meta from "./meta-social-oauth.config.js";
 
-export type MetaSocialOAuthConfig = meta.SocialMode & {
-  tenantId: string;
-  connectionId: string;
-  appId: string;
-  graphVersion: string;
-  portalOrigin: string;
-  callbackPath: string;
-};
+export type MetaSocialOAuthConfig = meta.SocialMode &
+  MetaSocialRegistration & {
+    tenantId: string;
+    connectionId: string;
+  };
 type Credential = { accessToken: string };
 export type MetaSocialSecrets = {
   appSecret(): Promise<string>;
@@ -72,7 +72,7 @@ function credential(value: unknown) {
   return value;
 }
 function id(value: unknown, expected?: string) {
-  check(metaId(value) && value[0] !== "0", "ACCOUNT");
+  check(isMetaSocialId(value), "ACCOUNT");
   check(expected === undefined || expected === value, "ACCOUNT");
   return value;
 }
@@ -128,14 +128,10 @@ export class MetaSocialOAuthClient {
 
   constructor(config: MetaSocialOAuthConfig, secrets: MetaSocialSecrets) {
     const mode = meta.protocol(config);
-    const { tenantId, connectionId, appId } = config;
+    const { tenantId, connectionId } = config;
     const { portalOrigin, callbackPath, graphVersion } = config;
     check(mode && isUUID(tenantId) && isUUID(connectionId), "CONFIG");
-    check(metaId(appId) && appId[0] !== "0", "CONFIG");
-    check(matches(graphVersion, /^v[1-9]\d{0,2}\.\d{1,3}$/u), "CONFIG");
-    check(matches(callbackPath, /^(?:\/[A-Za-z0-9_-]+)+\/?$/u), "CONFIG");
-    check(matches(portalOrigin, /^https:\/\//u), "CONFIG");
-    check(URL.parse(portalOrigin)?.origin === portalOrigin, "CONFIG");
+    check(MetaSocialRegistration.safeParse(config).success, "CONFIG");
     this.#config = { ...config };
     this.#secrets = secrets;
     this.#redirect = portalOrigin + callbackPath;
@@ -442,7 +438,12 @@ async function request(
       redirect: "error",
       cache: "no-store",
     };
-    const response = await fetchWithPool(url, init, pool);
+    // Meta also uses GET for single-use codes, token exchanges and refreshes.
+    const send =
+      body || "code" in query || "grant_type" in query
+        ? fetchOnceWithPool
+        : fetchWithPool;
+    const response = await send(url, init, pool);
     if (!response.ok) cancelResponseBody(response);
     check(response.ok, "PROVIDER");
     const invalid = () => new MetaSocialOAuthError("PROVIDER");

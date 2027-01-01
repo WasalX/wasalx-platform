@@ -39,6 +39,8 @@ Two Storybook checks cover the new screens in English and Arabic with synthetic 
 
 The [provider ping stories](../app/design-system/ProviderPing.stories.tsx) simulate an HTTPS server response, including a server error that still proves reachability. The [English and Arabic checks](../tests/visual/design-system.spec.ts) also cover delayed replies after a URL edit, blocked redirects and retry guidance. The [portal tests](../tests/provider-ping-portal.test.mjs) verify that only the origin reaches the authenticated control API. A successful check says nothing about credentials or delivery.
 
+The [provider review stories](../app/design-system/ProviderReview.stories.tsx) hold publication locally so the [English and Arabic checks](../tests/visual/provider-review.ts) can exercise keyboard submission, duplicate prevention, conflict and failure recovery. The review shows only the server origin, checks inbound signing independently of outbound authentication, and distinguishes publication from activation. The shell supplies the validated draft and current origin check and owns publication.
+
 Storybook exercises inbox replies and group messages through a generic synthetic operator in `synthetic inbox operators complete browser journeys` and `synthetic groups operators complete browser journeys`. The signed-in platform checks run in the platform operator CI job. [Storybook spec](../tests/visual/inbox-synthetic.spec.ts "synthetic ${surface} operators complete browser journeys") · [CI jobs](../DELIVERY.md#checks)
 
 Tenant administrator shards also save design captures of the Meta cost period fields, usage table and statement breakdown. They cover desktop and 390 px, light and dark, in English and Arabic, and are listed in the [capture manifest](../tests/e2e/journey-captures.mjs). The capture test holds the Data services chunk until Meta costs renders, then waits for the Data services row before scrolling. The usage frame requires each row's amount, and the statements frame the published statement and adjustment amounts, to be wholly on screen, so a phone table that scrolls an amount sideways fails. At 390 px the Clients table must not scroll sideways. [Meta cost captures](../tests/e2e/meta-cost-captures.fixture.ts)
@@ -139,6 +141,8 @@ Registry writes carry `expectedVersion` in the JSON body. Status writes omit it 
 
 PostgreSQL integration verifies platform operator retries for provisioning, support access, metering and Meta routing reviews. See the [operator UUID replay fixture](../tests/operator-uuid-replay-postgres.mjs) for canonical and legacy receipts.
 
+The [messaging setup scenario](../tests/messaging-provisioning-postgres.mjs) stages and reserves X connections under recent MFA and checks tenant, operator and version binding. The tenant catalog advertises OAuth 2.0 with no messaging grants. Reservation leaves the connection in `PROVISIONING` without a credential, revision or webhook. The [adapter checks](../tests/messaging-provisioning.test.mjs) verify that [X capabilities](x-adapter.md) reflect the approved account’s scopes and subscriptions. A setup snapshot cannot satisfy dispatch equality with that account’s runtime projection.
+
 PostgreSQL integration also checks the audit filters, people list and paging for one tenant beside another, and that the operators' log lists each operator change once, leaves out member activity and is refused to the application role. Storybook runs the operators' log in English and Arabic at 1440 and 390 px: filters, older activity, export and accessibility. [Audit log fixture](../tests/audit-log-postgres.mjs) · [Operator log](../tests/visual/design-system.spec.ts "the operators' audit log filters, pages and exports in ${locale} at ${width}px")
 
 The [policy resolver scenario](../tests/policy-resolver-postgres.mjs) checks that direct reads expose only the current workspace’s policy heads and versions. The resolver merges active system and plan defaults for that workspace. The [foreign key check](../tests/support/tenant-foreign-keys.mjs) verifies that each tenant key matches its parent tenant or has the specific trigger guards required for global policies and notices.
@@ -212,6 +216,14 @@ Both surfaces recheck eligibility before returning a link. Successful reads and 
 The [signed portal integration test](../tests/multitenant-e2e.test.mjs) uses a disposable provider stub, verifying that the original invite link returns `200` before reset, `410` after the real portal reset rotates it, and `200` for the replacement link. The [managed-group invite fixture](../tests/e2e/group-invite.fixture.ts) also registers a standalone `tenant_owner` tablet journey on owner shard 3/3 in English and Arabic to cover synchronized capability denial, concealed obtain, focus-selected manual copy, clipboard copy, reset cancellation and same-key reconciliation, recipient-page old-link `410` invalidation, and session clearing on untraced pages. [Meta Groups API reference](https://developers.facebook.com/documentation/business-messaging/whatsapp/groups/reference#get-and-reset-group-invite-link)
 
 ### Platform status and first-workspace activation
+
+In Platform → Settings, only operators with `settings:manage` can manage status.
+In English and Arabic at desktop and 390 px, check that a component update keeps
+its key, resolving an incident sends its version, and a conflict requires reloading.
+Enter maintenance times in UTC and choose the IANA display zone. Verify the audience
+before publishing and confirm it stays locked on edit. Cancelling must send no write.
+Reload to check end, auto-clear and acknowledgement settings. Global notices disappear
+from Home and `/status` at the earlier of the end time and auto-clear time.
 
 Open `/status` in English and Arabic and confirm component states, active incidents,
 maintenance windows, and global notices use the selected language. Check the same page

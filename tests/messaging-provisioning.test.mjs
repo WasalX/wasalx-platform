@@ -17,6 +17,10 @@ import { TELEGRAM_CHANNEL_CAPABILITIES } from "../services/connector-worker/dist
 import { INSTAGRAM_CHANNEL_CAPABILITIES } from "../services/connector-worker/dist/packages/connectors/src/instagram/index.js";
 import { MESSENGER_CHANNEL_CAPABILITIES } from "../services/connector-worker/dist/packages/connectors/src/messenger/index.js";
 import { TIKTOK_CHANNEL_CAPABILITIES } from "../services/connector-worker/dist/packages/connectors/src/tiktok/index.js";
+import {
+  createXAdapter,
+  xChannelCapabilities,
+} from "../services/connector-worker/dist/packages/connectors/src/x/index.js";
 
 const now = 1_800_000_000;
 const owner = {
@@ -65,6 +69,78 @@ test("only complete server snapshots are shared with the actual adapters", () =>
   }
 });
 
+test("X setup grants nothing and only the validated adapter projects account access", () => {
+  const { channelType, capabilities: setup } = messagingProviderDescriptor({
+    provider: "x",
+  });
+  assert.equal(channelType, "X");
+  assert.deepEqual(ChannelCapabilitiesSchema.parse(setup), setup);
+  assert.deepEqual(setup.authModes, ["OAUTH2"]);
+  assert.equal(setup.choices, "NONE");
+  assert.equal(Object.values(setup).includes(true), false);
+  assert.ok(Object.isFrozen(setup) && Object.isFrozen(setup.authModes));
+
+  const binding = {
+    tenantId: owner.tenantId,
+    connectionId: claim.connectionId,
+    accountId: "10",
+    signing: { kind: "oauth2", secret: "synthetic fixture" },
+  };
+  const restricted = {
+    mode: "approved",
+    meteredApproved: true,
+    subscriptionVerified: true,
+    scopes: ["tweet.read", "users.read"],
+  };
+  const approved = {
+    ...restricted,
+    scopes: [
+      ...restricted.scopes,
+      "dm.read",
+      "dm.write",
+      "tweet.write",
+      "media",
+    ],
+  };
+  const posts = { publicComments: true, publicCommentReplies: true };
+  for (const [access, grants] of [
+    [restricted, { publicComments: true }],
+    [approved, { direct: true, media: true, ...posts }],
+    [
+      { ...approved, subscribedEventTypes: ["dm.received"] },
+      { direct: true, media: true },
+    ],
+    [
+      { ...approved, subscribedEventTypes: ["post.mention.create"] },
+      { media: true, ...posts },
+    ],
+    [
+      { ...approved, subscribedEventTypes: ["post.reply.create"] },
+      { media: true, ...posts },
+    ],
+    [
+      { mode: "simulation" },
+      { media: true, direct: true, publicComments: true },
+    ],
+  ]) {
+    const input = { ...binding, access };
+    const actual = createXAdapter(input).capabilities;
+    assert.deepEqual(actual, { ...setup, text: true, ...grants });
+    assert.deepEqual(actual, xChannelCapabilities(input));
+    assert.ok(Object.isFrozen(actual) && Object.isFrozen(actual.authModes));
+  }
+  for (const access of [
+    { ...approved, meteredApproved: false },
+    { ...approved, subscriptionVerified: false },
+    { ...restricted, subscribedEventTypes: ["dm.received"] },
+    { mode: "simulation", scopes: approved.scopes },
+  ]) {
+    assert.throws(() => xChannelCapabilities({ ...binding, access }), {
+      code: "X_ACCESS_DENIED",
+    });
+  }
+});
+
 test("reject scope overrides, unknown or legacy providers and malformed IDs before SQL", async () => {
   const invalid = [
     ...["waha", "meta", "Slack", "constructor", "__proto__", "custom_http"].map(
@@ -80,6 +156,16 @@ test("reject scope overrides, unknown or legacy providers and malformed IDs befo
     { permissions: ["connection:write"] },
     { providerConnectionId: "spoof" },
     { providerAdapterId: claim.connectionId },
+    ...[
+      { channelType: "X" },
+      { scopes: ["dm.read", "dm.write"] },
+      { subscribedEventTypes: ["dm.received"] },
+      { access: { mode: "simulation" } },
+      { meteredApproved: true },
+      { subscriptionVerified: true },
+      { capabilities: { direct: true } },
+      { capabilitySnapshot: { text: true } },
+    ].map((override) => ({ provider: "x", ...override })),
   ];
   const invalidStage = (change) =>
     stage({}, owner, "test", { ...body, ...change });
@@ -101,9 +187,10 @@ test("reject scope overrides, unknown or legacy providers and malformed IDs befo
     await assert.rejects(invalidClaim({ expectedVersion }), status(400));
 });
 
-function fixture(t, current = owner.role) {
+function fixture(t, current = owner.role, membership = "membership") {
   t.mock.timers.enable({ apis: ["Date"], now: now * 1000 });
   const writes = [];
+  const authorization = [];
   const catalog = {
     channel_id: "channel",
     channel_version: "1",
@@ -117,8 +204,15 @@ function fixture(t, current = owner.role) {
         async query(sql, args) {
           if (sql.includes("lock_current_operator_principal")) {
             const { userId, subject, email, role } = owner;
-            assert.deepEqual(args, [userId, subject, email, role, tenant]);
-            return { rows: [{ role: current, id: "membership" }] };
+            assert.doesNotMatch(sql, /tenant_memberships/u);
+            assert.deepEqual(args, [userId, subject, email, role]);
+            authorization.push("lock");
+            return { rows: [{ role: current }] };
+          }
+          if (sql.includes("FROM tenant_memberships")) {
+            assert.deepEqual(args, [tenant, owner.userId, owner.role]);
+            authorization.push("membership");
+            return { rows: membership ? [{ id: membership }] : [] };
           }
           if (sql.includes("privileged_reauth_minutes"))
             return { rows: [{ privileged_reauth_minutes: 5 }] };
@@ -133,8 +227,36 @@ function fixture(t, current = owner.role) {
       });
     },
   };
-  return { db, writes };
+  return { db, writes, authorization };
 }
+
+test("X staging writes only the setup snapshot and reserves an unactivated connection", async (t) => {
+  const { db, writes } = fixture(t);
+  const staged = await stage(db, owner, "test", { ...body, provider: "x" });
+  const context = await reserve(db, owner, "test", {
+    provider: "x",
+    connectionId: staged.connectionId,
+    expectedVersion: staged.version,
+  });
+  const catalog = writes.find(({ sql }) =>
+    sql.includes("INSERT INTO messaging_provider_adapters"),
+  );
+  assert.deepEqual(catalog.args, [
+    owner.tenantId,
+    "X",
+    "x",
+    providerCapabilities.x,
+  ]);
+  assert.deepEqual(context, {
+    provider: "x",
+    channelType: "X",
+    connectionId: staged.connectionId,
+    actorId: owner.userId,
+    tenantId: owner.tenantId,
+    state: "PROVISIONING",
+    version: 2,
+  });
+});
 
 test("both operations enforce the live role and recent authoritative MFA", async (t) => {
   const { db, writes } = fixture(t);
@@ -155,9 +277,18 @@ test("both operations enforce the live role and recent authoritative MFA", async
 });
 
 test("membership changed since sign-in", async (t) => {
-  const { db, writes } = fixture(t, "agent");
+  const { db, writes, authorization } = fixture(t, "agent");
   await assert.rejects(stage(db, owner, "test", body), status(403));
   await assert.rejects(reserve(db, owner, "test", claim), status(403));
+  assert.deepEqual(authorization, ["lock", "lock"]);
+  assert.deepEqual(writes, []);
+});
+
+test("stage and reserve require a membership read after locking the principal", async (t) => {
+  const { db, writes, authorization } = fixture(t, owner.role, null);
+  await assert.rejects(stage(db, owner, "test", body), status(403));
+  await assert.rejects(reserve(db, owner, "test", claim), status(403));
+  assert.deepEqual(authorization, ["lock", "membership", "lock", "membership"]);
   assert.deepEqual(writes, []);
 });
 
