@@ -2,8 +2,10 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { ProviderError } from "../types.js";
 
-export const DAY = 86_400,
-  WEEK = 7 * DAY;
+export {
+  socialDaySeconds as DAY,
+  socialWeekSeconds as WEEK,
+} from "../../../core/src/messaging-providers.js";
 export const account = z.string().regex(/^\d{1,64}$/u);
 export const mid = z.string().min(1).max(512).regex(/^\S+$/u);
 export const hash = (...values: unknown[]) =>

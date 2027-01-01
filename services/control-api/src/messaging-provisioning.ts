@@ -1,0 +1,235 @@
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+} from "@nestjs/common";
+import {
+  messagingProviderDescriptor,
+  ReserveMessagingConnection,
+  StageMessagingConnection,
+} from "@wasalx/core/messaging-providers";
+import { createHash, randomUUID } from "node:crypto";
+import type { PoolClient } from "pg";
+import { appendAudit } from "./audit.js";
+import type { DatabaseService } from "./database.service.js";
+import { requirePrivilegedAuthentication } from "./privileged-auth.js";
+import { can, isTenantRole } from "./rbac.js";
+import type { Principal } from "./types.js";
+
+type Database = Pick<DatabaseService, "withTenant">;
+type Descriptor = ReturnType<typeof messagingProviderDescriptor>;
+type Catalog = {
+  channel_id: string;
+  channel_version: string;
+  adapter_id: string;
+  adapter_version: string;
+};
+
+function conflict() {
+  return new ConflictException("Messaging setup changed or is unavailable");
+}
+
+async function authorize(
+  client: PoolClient,
+  actor: Principal,
+  requestId: string,
+) {
+  const current = await client.query<{ role: string | null; id: string }>(
+    `SELECT app.lock_current_operator_principal($1,$2,$3,$4) AS role, id
+       FROM tenant_memberships WHERE tenant_id=$5 AND user_id=$1`,
+    [actor.userId, actor.subject, actor.email, actor.role, actor.tenantId],
+  );
+  const membership = current.rows[0];
+  if (membership?.role !== actor.role) throw new ForbiddenException();
+  await requirePrivilegedAuthentication(
+    client,
+    actor,
+    "setting up messaging connections",
+  );
+  await client.query(
+    "SELECT set_config('app.actor_id',$1,true),set_config('app.request_id',$2,true)",
+    [actor.userId, requestId],
+  );
+  return membership.id;
+}
+
+async function lockCatalog(
+  client: PoolClient,
+  tenantId: string,
+  descriptor: Descriptor,
+  create: boolean,
+) {
+  const { channelType, provider, capabilities } = descriptor;
+  const args = [tenantId, channelType, provider, capabilities];
+  if (create) {
+    await client.query(
+      `INSERT INTO messaging_channel_types(tenant_id, channel_key, display_name)
+       VALUES ($1,$2,$2) ON CONFLICT (tenant_id,channel_key) DO NOTHING`,
+      [tenantId, channelType],
+    );
+    await client.query(
+      `INSERT INTO messaging_provider_adapters
+         (tenant_id, channel_type_id, provider_key, display_name, capability_snapshot)
+       SELECT tenant_id,id,$3,$3,$4 FROM messaging_channel_types
+        WHERE tenant_id=$1 AND channel_key=$2 AND state='ACTIVE'
+       ON CONFLICT (tenant_id,channel_type_id,provider_key) DO NOTHING`,
+      args,
+    );
+  }
+  // Compare JSONB before parsing. Applying defaults to a partial stored snapshot
+  // would silently approve it after a provider policy change.
+  const catalog = await client.query<Catalog>(
+    `SELECT t.id AS channel_id,t.version AS channel_version,
+            a.id AS adapter_id,a.version AS adapter_version
+       FROM messaging_provider_adapters a
+       JOIN messaging_channel_types t ON t.tenant_id=a.tenant_id AND t.id=a.channel_type_id
+      WHERE t.tenant_id=$1 AND t.channel_key=$2 AND a.provider_key=$3
+        AND a.state='ACTIVE' AND t.state='ACTIVE'
+        AND t.default_capabilities='{}'::jsonb
+        AND a.capability_snapshot=$4 AND a.configuration_schema='{}'::jsonb
+      FOR SHARE OF t,a`,
+    args,
+  );
+  if (!catalog.rows[0]) throw conflict();
+  return catalog.rows[0];
+}
+
+type Stage = ReturnType<typeof StageMessagingConnection.parse>;
+type Reservation = ReturnType<typeof ReserveMessagingConnection.parse>;
+
+async function provision(
+  db: Database,
+  actor: Principal,
+  requestId: string,
+  input: Stage | Reservation,
+) {
+  if (!isTenantRole(actor?.role) || !can(actor.role, "connection:write"))
+    throw new ForbiddenException();
+  const { tenantId, userId } = actor;
+  const descriptor = messagingProviderDescriptor({
+    provider: input.provider,
+    channelType: input.channelType,
+  });
+  const { provider, channelType, capabilities } = descriptor;
+  const initial = "name" in input;
+  const connectionId = initial ? randomUUID() : input.connectionId;
+  const version = initial ? 1 : input.expectedVersion;
+  try {
+    return await db.withTenant(tenantId, async (client) => {
+      const membershipId = await authorize(client, actor, requestId);
+      const catalog = await lockCatalog(client, tenantId, descriptor, initial);
+      // A stage is bound to this membership incarnation and exact server policy.
+      // The digest is not a credential. Advancing the version consumes it once.
+      const binding = createHash("sha256")
+        .update(
+          JSON.stringify([
+            tenantId,
+            userId,
+            membershipId,
+            actor.role,
+            connectionId,
+            version,
+            provider,
+            channelType,
+            catalog.channel_id,
+            catalog.channel_version,
+            catalog.adapter_id,
+            catalog.adapter_version,
+            capabilities,
+          ]),
+        )
+        .digest("hex");
+      const args = [
+        tenantId,
+        connectionId,
+        catalog.channel_id,
+        catalog.adapter_id,
+        binding,
+      ];
+      if (!initial) {
+        // Wait for child FK locks before taking the READ COMMITTED snapshot
+        // used by both NOT EXISTS checks. Hold the parent until commit.
+        const locked = await client.query(
+          `SELECT id FROM messaging_connections
+            WHERE tenant_id=$1 AND id=$2 AND channel_type_id=$3 AND provider_adapter_id=$4
+              AND provisioning_binding_sha256=$5 AND version=$6
+              AND state='PROVISIONING' AND secret_reference IS NULL
+              AND legacy_connection_id IS NULL AND provider_connection_id IS NULL
+              AND active_revision_id IS NULL FOR UPDATE`,
+          [...args, version],
+        );
+        if (locked.rowCount !== 1) throw conflict();
+      }
+      const row = initial
+        ? await client.query<{ version: string }>(
+            `INSERT INTO messaging_connections
+             (tenant_id,id,channel_type_id,provider_adapter_id,provisioning_binding_sha256,name,version)
+           VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING version`,
+            [...args, input.name, version],
+          )
+        : await client.query<{ version: string }>(
+            `UPDATE messaging_connections c SET version=version+1,updated_at=now()
+            WHERE tenant_id=$1 AND id=$2
+              AND NOT EXISTS (SELECT FROM messaging_connection_revisions
+                              WHERE tenant_id=$1 AND connection_id=c.id)
+              AND NOT EXISTS (SELECT FROM messaging_webhook_routes
+                              WHERE tenant_id=$1 AND connection_id=c.id)
+           RETURNING version`,
+            [tenantId, connectionId],
+          );
+      if (!row.rows[0]) throw conflict();
+      const receipt = {
+        connectionId,
+        provider,
+        channelType,
+        state: "PROVISIONING" as const,
+        version: Number(row.rows[0].version),
+      };
+      await appendAudit(client, actor, {
+        action: initial
+          ? "messaging.connection.staged"
+          : "messaging.connection.reserved",
+        targetType: "messaging_connection",
+        targetId: connectionId,
+        requestId,
+        newValue: receipt,
+      });
+      return receipt;
+    });
+  } catch (error) {
+    if (
+      error &&
+      typeof error === "object" &&
+      "code" in error &&
+      error.code === "55P03"
+    )
+      throw conflict();
+    throw error;
+  }
+}
+
+/** Allocate a real ID before the provider can issue a connection-scoped credential. */
+export async function stageMessagingConnection(
+  db: Database,
+  actor: Principal,
+  requestId: string,
+  input: unknown,
+) {
+  const parsed = StageMessagingConnection.safeParse(input);
+  if (!parsed.success) throw new BadRequestException("Invalid messaging setup");
+  return provision(db, actor, requestId, parsed.data);
+}
+
+/** Internal handoff only. No credential write, webhook or activation is authorized here. */
+export async function reserveMessagingConnection(
+  db: Database,
+  actor: Principal,
+  requestId: string,
+  input: unknown,
+) {
+  const parsed = ReserveMessagingConnection.safeParse(input);
+  if (!parsed.success)
+    throw new BadRequestException("Invalid messaging reservation");
+  const receipt = await provision(db, actor, requestId, parsed.data);
+  return { ...receipt, tenantId: actor.tenantId, actorId: actor.userId };
+}
