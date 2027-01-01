@@ -890,6 +890,7 @@ export class PrivacyRepository {
               SET state=CASE WHEN delivery.state IN ('SENT','DELIVERED','READ','FAILED_TERMINAL','PRIVACY_CANCELLED')
                     THEN delivery.state ELSE 'PRIVACY_CANCELLED' END,
                   group_binding_id=NULL,group_workspace_group_id=NULL,bot_conversation_id=NULL,ticket_event_execution_id=NULL,
+                  messaging_conversation_record_id=NULL,channel_type=NULL,messaging_conversation_id=NULL,messaging_message_id=NULL,
                   zammad_ticket_id=NULL,zammad_article_id=NULL,message_body='',content_type='text/plain',
                   mentions='{}'::text[],reply_to_message_id=NULL,external_chat_id=NULL,bot_content=NULL,
                   meta_direct_recipient=CASE WHEN delivery.meta_direct_recipient IS NULL THEN NULL
