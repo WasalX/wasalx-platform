@@ -2,7 +2,7 @@ import {
   customHttpPresets,
   type CustomHttpPresetName,
 } from "./custom-http/presets.js";
-import type { CustomProviderDefinition } from "./custom-http/schema.js";
+import type { CustomProviderDefinition } from "../../core/src/custom-http.js";
 
 type SmsPresetIdentity = Readonly<CustomProviderDefinition["identity"]>;
 
