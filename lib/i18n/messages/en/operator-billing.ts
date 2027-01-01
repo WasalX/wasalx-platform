@@ -82,8 +82,6 @@ export const englishOperatorBillingMessages = {
   "operatorBilling.plan.limitsHelp": "Leave a limit empty for no limit.",
   "operatorBilling.plan.gigabytes": "{name} (GB)",
   "operatorBilling.plan.enforcement": "When {name} is reached",
-  "operatorBilling.plan.NOTIFY": "Show it only",
-  "operatorBilling.plan.BLOCK": "Stop adding more",
   "operatorBilling.plan.features": "Features",
   "operatorBilling.plan.featuresHelp":
     "A plan can turn a feature on or off for its organizations. A workspace's own setting under Settings still wins.",

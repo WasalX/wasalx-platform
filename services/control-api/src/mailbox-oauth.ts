@@ -3,6 +3,8 @@ import { isDeepStrictEqual } from "node:util";
 import { createLocalJWKSet, jwtVerify } from "jose";
 import {
   cancelResponseBody,
+  fetchOnceWithPool,
+  getSharedOutboundHttpPool,
   readBoundedBytes,
   UTF8_FATAL_DECODER,
 } from "@wasalx/core/http-pool";
@@ -195,6 +197,11 @@ function configuration(binding: MailboxOAuthScope) {
   throw new Error();
 }
 
+export {
+  configuration as mailboxOAuthConfiguration,
+  opaque as mailboxOAuthOpaque,
+};
+
 export async function beginMailboxOAuth(
   binding: MailboxOAuthScope,
   deps: Pick<MailboxOAuthDependencies, "now" | "issue">,
@@ -241,7 +248,7 @@ async function requestJson(
   signal: AbortSignal,
   body?: URLSearchParams,
 ): Promise<Record<string, unknown>> {
-  const response = await fetchImpl(url, {
+  const init: RequestInit = {
     method: body ? "POST" : "GET",
     body,
     signal,
@@ -249,10 +256,21 @@ async function requestJson(
     credentials: "omit",
     cache: "no-store",
     headers: { accept: "application/json" },
-  });
+  };
+  signal.throwIfAborted();
+  // Native fetch can replay form POSTs on HTTP 421. Only key reads are safe to repeat.
+  const response = await (body
+    ? fetchOnceWithPool(
+        url,
+        init,
+        getSharedOutboundHttpPool("mailbox-oauth"),
+        fetchImpl,
+      )
+    : fetchImpl(url, init));
   const refreshError =
     response.status === 400 && body?.get("grant_type") === "refresh_token";
   if (
+    signal.aborted ||
     (response.status !== 200 && !refreshError) ||
     response.redirected ||
     !/^application\/json(?:\s*;|$)/iu.test(
@@ -263,6 +281,7 @@ async function requestJson(
     throw new Error();
   }
   const bytes = await readBoundedBytes(response, 128 * 1024, () => new Error());
+  signal.throwIfAborted();
   const data: unknown = JSON.parse(UTF8_FATAL_DECODER.decode(bytes));
   if (!data || typeof data !== "object" || Array.isArray(data))
     throw new Error();

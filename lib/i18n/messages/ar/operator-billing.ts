@@ -80,8 +80,6 @@ export const arabicOperatorBillingMessages = {
   "operatorBilling.plan.limitsHelp": "اترك الحد فارغًا ليكون بلا حد.",
   "operatorBilling.plan.gigabytes": "{name} (غيغابايت)",
   "operatorBilling.plan.enforcement": "عند بلوغ حد {name}",
-  "operatorBilling.plan.NOTIFY": "إظهاره فقط",
-  "operatorBilling.plan.BLOCK": "منع الإضافة",
   "operatorBilling.plan.features": "الميزات",
   "operatorBilling.plan.featuresHelp":
     "يمكن للباقة تشغيل ميزة لمؤسساتها أو إيقافها. ويبقى إعداد مساحة العمل نفسها في الإعدادات هو الغالب.",
