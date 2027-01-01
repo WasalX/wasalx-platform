@@ -287,11 +287,18 @@ export async function verifyWorkspaceClosure({
        SELECT tenant_id,actor_id,instance_id,binding_digest,repeat('a',43),date_trunc('second',now()),date_trunc('second',now())+interval '5 minutes','synthetic' FROM seeded`,
       [tenantId, userId],
     );
+    await asTenant(
+      tenantId,
+      `INSERT INTO mailbox_oauth_slots(tenant_id,instance_id,mailbox_id,retain_until)
+       SELECT tenant_id,id,'42',now()+interval '1 day' FROM zammad_instances WHERE tenant_id=$1`,
+      [tenantId],
+    );
     const credentials = () =>
       asTenant(
         tenantId,
         `SELECT 1 FROM mailbox_oauth_grants WHERE tenant_id=$1
-         UNION ALL SELECT 1 FROM mailbox_oauth_attempts WHERE tenant_id=$1`,
+         UNION ALL SELECT 1 FROM mailbox_oauth_attempts WHERE tenant_id=$1
+         UNION ALL SELECT 1 FROM mailbox_oauth_slots WHERE tenant_id=$1`,
         [tenantId],
       );
     const [hold] = await asTenant(
@@ -332,7 +339,7 @@ export async function verifyWorkspaceClosure({
     assert.equal((await groupDetails(other)).length, 1);
     assert.deepEqual(await groupNotes(tenantId), []);
     assert.equal((await groupNotes(other)).length, 3);
-    assert.equal((await credentials()).length, 2);
+    assert.equal((await credentials()).length, 3);
     assert.equal(await advance(), 1);
     assert.equal((await closureOf(tenantId)).state, "STOPPING");
     assert.deepEqual(await credentials(), []);

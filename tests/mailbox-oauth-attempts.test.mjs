@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { mailboxOAuthAttempts } from "../services/control-api/dist/mailbox-oauth-attempts.js";
 import { mailboxOAuthConfiguration } from "../services/control-api/dist/mailbox-oauth.js";
-import { mailboxOAuthGrants } from "../services/control-api/dist/mailbox-oauth-grants.js";
+import {
+  mailboxOAuthGrants,
+  mailboxOAuthSlot,
+} from "../services/control-api/dist/mailbox-oauth-grants.js";
 import {
   assertRedacted,
   mailboxGrant,
@@ -29,6 +32,8 @@ const state = {
   verifier: "v".repeat(43),
 };
 const instanceId = "30000000-0000-4000-8000-000000000001";
+const membershipId = "40000000-0000-4000-8000-000000000001";
+const slotVersion = "50000000-0000-4000-8000-000000000001";
 const key = Buffer.alloc(32, 12).toString("base64url");
 
 function fixture(t) {
@@ -43,6 +48,10 @@ function fixture(t) {
     },
     requestId: "attempt-test",
     replaces: null,
+    membershipId,
+    membershipVersion: "3",
+    slotVersion,
+    currentVersion: slotVersion,
     retentionDays: 30,
     retentionMs: 86400000,
     actor: {
@@ -50,7 +59,7 @@ function fixture(t) {
       instance_id: instanceId,
       native_user_id: "123",
       revision: "7",
-      membership_id: "member",
+      membership_id: membershipId,
       version: "3",
     },
     target: {
@@ -78,6 +87,14 @@ function fixture(t) {
           query: async (sql, values) => {
             if (sql.includes("FROM native_membership_projections"))
               return { rows: [{ ...f.actor }] };
+            if (sql.includes("UPDATE mailbox_oauth_slots")) {
+              const [tenant, instance, mailbox, expected] = values;
+              assert.deepEqual(
+                [tenant, instance, mailbox],
+                [scope.tenantId, instanceId, scope.mailboxId],
+              );
+              return { rowCount: Number(expected === f.currentVersion) };
+            }
             if (sql.includes("mailbox_oauth_grants")) {
               f.writes.push(values);
               const [, , , , grantId, , sealed_grant, expires_at] = f.writes[0];
@@ -362,6 +379,7 @@ test("authorization is rechecked around external I/O and errors never propagate 
   };
   await assert.rejects(save(), error);
   options.resolveTarget = original;
+  actor.version = "3";
   await assert.rejects(
     store().saveGrant(scope, { ...grant, accessToken: "" }),
     error,
@@ -445,3 +463,106 @@ test("audit contention cannot release tokens past retention or claim expiry", as
   assert.equal(await store().loadGrant(scope, version), null);
   assert.equal(options.audits.length, 4);
 });
+
+test("slot snapshot exposes only the exact grant and membership pins and fresh retention", async (t) => {
+  const { target } = grantFixture(t);
+  const row = {
+    connection_operation_days: 19,
+    membership_id: membershipId,
+    membership_version: "9007199254740993",
+    grant_id: null,
+    generation: null,
+    slot_version: slotVersion,
+    sealed_grant: "private",
+  };
+  const read = (change) =>
+    mailboxOAuthSlot(
+      {
+        async rows(tenant, _sql, params) {
+          assert.equal(tenant, scope.tenantId);
+          assert.deepEqual(params, [
+            tenant,
+            instanceId,
+            scope.mailboxId,
+            scope.actorId,
+          ]);
+          return change === null ? [] : [{ ...row, ...change }];
+        },
+      },
+      target,
+    );
+  const empty = {
+    retentionDays: 19,
+    membershipId,
+    membershipVersion: row.membership_version,
+    slotVersion,
+    replaces: null,
+  };
+  assert.deepEqual(await read(), empty);
+  assert.deepEqual(await read({ grant_id: instanceId, generation: 8 }), {
+    ...empty,
+    replaces: { grantId: instanceId, generation: 8 },
+  });
+  for (const invalid of [
+    null,
+    { connection_operation_days: null },
+    { connection_operation_days: 3651 },
+    { membership_id: "" },
+    { membership_version: 1 },
+    { membership_version: "0" },
+    { slot_version: null },
+    { grant_id: instanceId },
+    { generation: 1 },
+    { grant_id: instanceId, generation: 0 },
+  ])
+    await assert.rejects(read(invalid), error);
+});
+
+for (const provider of ["google_workspace", "microsoft_365"]) {
+  test(
+    provider +
+      " refuses stale or missing redirect pins even when the native revision is unchanged",
+    async (t) => {
+      const { options, persisted, actor, store } = grantFixture(t);
+      const binding =
+        provider === "google_workspace"
+          ? scope
+          : {
+              ...scope,
+              provider,
+              directoryId: instanceId,
+              accountId: membershipId,
+              clientId: slotVersion,
+            };
+      options.target = { ...options.target, scope: binding };
+      for (const pins of [
+        { slotVersion: instanceId },
+        { membershipId: undefined },
+        { membershipVersion: undefined },
+        { slotVersion: undefined },
+        { membershipId: instanceId },
+        { membershipVersion: "2" },
+      ]) {
+        await assert.rejects(
+          mailboxOAuthGrants({ ...options, ...pins }).saveGrant(binding, grant),
+          error,
+        );
+      }
+      const stale = store();
+      actor.role = "agent";
+      await assert.rejects(stale.saveGrant(binding, grant), error);
+      actor.role = "tenant_owner";
+      actor.version = "4";
+      options.membershipVersion = "4";
+      await assert.rejects(stale.saveGrant(binding, grant), error);
+      const oldSlot = store();
+      options.currentVersion = instanceId;
+      options.slotVersion = instanceId;
+      await assert.rejects(oldSlot.saveGrant(binding, grant), error);
+      assert.deepEqual(persisted, []);
+      assert.deepEqual(options.audits, []);
+      await store().saveGrant(binding, grant);
+      assert.equal(persisted.length, 1);
+    },
+  );
+}
