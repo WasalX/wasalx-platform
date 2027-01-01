@@ -24,12 +24,20 @@ function unavailable(retryable = false): never {
   );
 }
 
-// Bind only inside the dispatcher's READ COMMITTED transaction. Its route
-// already holds FOR SHARE on the conversation: never upgrade that lock or
-// wait behind an ingress writer that needs to update the conversation.
+// The dispatcher verifies the pinned route and holds FOR SHARE on the
+// conversation in this READ COMMITTED transaction. Never upgrade that lock
+// or wait behind an ingress writer that needs to update the conversation.
 export function createWebChatPublisher(
-  client: PoolClient,
   binding: Binding,
+  {
+    client,
+    job,
+    route,
+  }: {
+    client: PoolClient;
+    job: Readonly<{ id: string; lease: string; attempts: number }>;
+    route: Readonly<{ sourceRecordId: string; sourceId: string }>;
+  },
 ): WebChatConfig["publish"] {
   const { tenantId, connectionId, revisionId, connectionVersion, signal } =
     binding;
@@ -45,7 +53,12 @@ export function createWebChatPublisher(
       reply.direction !== "OUTBOUND" ||
       !reply.text?.trim() ||
       reply.mediaAttachments ||
+      reply.id !== job.id ||
       reply.id !== reply.externalId ||
+      !z.uuid().safeParse(route.sourceRecordId).success ||
+      !route.sourceId ||
+      (reply.replyToExternalId !== undefined &&
+        reply.replyToExternalId !== route.sourceId) ||
       !z.uuid().safeParse(reply.id).success ||
       reply.sender.type !== "EXTERNAL_ID" ||
       reply.sender.value !== connectionId ||
@@ -60,21 +73,17 @@ export function createWebChatPublisher(
       body: string;
       content_type: string;
       locked: boolean;
-      source_id: string;
     }>(
-      `SELECT d.message_body AS body,d.content_type,b.route->>'sourceId' AS source_id,
+      `SELECT d.message_body AS body,d.content_type,
               pg_try_advisory_xact_lock(hashtextextended($8,0)) AS locked
          FROM delivery_outbox d
-         CROSS JOIN LATERAL app.lock_canonical_delivery_route(d) b
         WHERE app.current_tenant_id()=$1 AND d.tenant_id=$1 AND d.id=$2
           AND current_setting('transaction_isolation')='read committed'
-          AND d.state='SENDING' AND d.lease_id IS NOT NULL AND d.lease_expires_at>clock_timestamp()
-          AND d.external_message_id IS NULL AND d.canonical_route_digest=b.binding
-          AND d.channel_type='WEB_CHAT' AND b.route->>'provider'='web-chat'
-          AND d.messaging_connection_id=$3 AND b.route->>'revisionId'=$4
-          AND b.route->>'connectionVersion'=$5 AND d.messaging_conversation_id=$6
+          AND d.state='SENDING' AND d.lease_id=$4 AND d.attempts=$5 AND d.lease_expires_at>clock_timestamp()
+          AND d.external_message_id IS NULL AND d.content_redacted_at IS NULL
+          AND d.channel_type='WEB_CHAT' AND d.delivery_origin='TICKET'
+          AND d.messaging_connection_id=$3 AND d.messaging_conversation_id=$6
           AND d.reply_to_message_id IS NOT DISTINCT FROM $7::text
-          AND ($7 IS NULL OR b.route->>'sourceId'=$7)
           AND d.content_type IN ('text/plain','text/html') AND d.batch_id IS NULL
           AND app.lock_current_active_tenant_for_event_admission()
           AND pg_try_advisory_xact_lock_shared(hashtextextended('privacy:'||app.current_tenant_id()::text,0))
@@ -87,8 +96,8 @@ export function createWebChatPublisher(
         tenantId,
         reply.id,
         connectionId,
-        revisionId,
-        connectionVersion,
+        job.lease,
+        job.attempts,
         reply.conversationId,
         reply.replyToExternalId ?? null,
         JSON.stringify([tenantId, connectionId, reply.conversationId]),
@@ -97,7 +106,7 @@ export function createWebChatPublisher(
     const row = delivery.rows[0];
     if (
       delivery.rows.length !== 1 ||
-      !row?.source_id ||
+      !row ||
       signal.aborted ||
       renderOutboundText({ text: row.body, contentType: row.content_type }) !==
         reply.text
@@ -110,16 +119,20 @@ export function createWebChatPublisher(
     const externalId = scopedId(scope, "reply", reply.id);
     const result = await client.query<{ external_message_id: string }>(
       `WITH authorized AS MATERIALIZED (
-         SELECT v.id AS conversation,sender.id AS sender,
+         SELECT v.id AS conversation,sender.id AS sender,m.sent_at AS source_time,
                 jsonb_build_object('webChat',jsonb_build_object('sessionId',s.id,'visibility','PUBLIC')) AS marker,
                 least(s.expires_at,v.retention_expires_at,m.retention_expires_at,
                       visitor.retention_expires_at,sender.retention_expires_at) AS deadline,
                 d.lease_expires_at
            FROM delivery_outbox d
            JOIN messaging_conversations v ON v.tenant_id=d.tenant_id AND v.id=d.messaging_conversation_record_id
-             AND v.legacy_whatsapp_group_id IS NULL
+             AND v.connection_id=d.messaging_connection_id AND v.external_conversation_id=d.messaging_conversation_id
+             AND v.state='OPEN' AND v.legacy_whatsapp_group_id IS NULL
+           JOIN messaging_ticket_handoffs h ON h.tenant_id=v.tenant_id AND h.messaging_connection_id=v.connection_id
+             AND h.messaging_conversation_id=v.id AND h.channel_type_id=v.channel_type_id
+             AND h.zammad_ticket_id=d.zammad_ticket_id AND h.state IN ('OPEN','RESOLVED')
            JOIN messaging_messages m ON m.tenant_id=v.tenant_id AND m.conversation_id=v.id
-             AND digest(m.external_message_id,'sha256')=digest($10::text,'sha256')
+             AND m.id=$11 AND d.messaging_message_id IN (m.id::text,m.external_message_id)
              AND m.external_message_id=$10 AND m.direction='INBOUND'
              AND m.message_type IN ('TEXT','MEDIA') AND m.legacy_normalized_message_id IS NULL
              AND m.redacted_at IS NULL AND m.recipient_addresses=$3::jsonb
@@ -132,14 +145,18 @@ export function createWebChatPublisher(
              AND sender.address_value=v.connection_id::text
              AND sender.address_sha256=encode(sha256(convert_to(v.connection_id::text,'UTF8')),'hex')
            CROSS JOIN LATERAL app.lock_web_chat_reply_session(
-             (m.content#>>'{webChat,sessionId}')::uuid,v.connection_id,$5,$6,$4,m.sent_at) s
+             CASE WHEN m.content#>>'{webChat,sessionId}' ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+               THEN (m.content#>>'{webChat,sessionId}')::uuid END,
+             v.connection_id,$5,$6,$4,m.sent_at) s
           WHERE d.tenant_id=$1 AND d.id=$2
             AND NOT EXISTS (SELECT FROM privacy_jobs j WHERE j.tenant_id=$1
               AND j.job_type='DELETE' AND j.state IN ('QUEUED','RUNNING','FAILED_RETRYABLE'))
             AND NOT EXISTS (SELECT FROM privacy_job_targets p WHERE p.tenant_id=$1
-              AND p.target_type='MESSAGING_PARTICIPANT_ADDRESS' AND p.target_id=sender.id::text
+              AND (p.target_type,p.target_id) IN (('MESSAGING_CONVERSATION',v.id::text),
+                ('MESSAGING_MESSAGE',m.id::text),('MESSAGING_PARTICIPANT_ADDRESS',visitor.id::text),
+                ('MESSAGING_PARTICIPANT_ADDRESS',sender.id::text))
               AND p.state IN ('PENDING','EXTERNAL_COMPLETE','COMPLETE'))
-          FOR SHARE OF sender
+          FOR SHARE OF v,h,m,visitor,sender
        ), ready AS MATERIALIZED (
          SELECT a.*,greatest(clock_timestamp(),(
            SELECT m.sent_at+interval '1 microsecond' FROM messaging_messages m
@@ -164,6 +181,7 @@ export function createWebChatPublisher(
         WHERE p.direction='OUTBOUND' AND p.message_type='TEXT' AND p.sender_address_id=r.sender
           AND p.recipient_addresses=$8::jsonb AND p.text_content=$9 AND p.content=r.marker
           AND p.legacy_normalized_message_id IS NULL AND p.redacted_at IS NULL
+          AND p.sent_at>=r.source_time AND p.sent_at<r.deadline
           AND p.retention_expires_at<=r.deadline AND p.retention_expires_at>clock_timestamp()
           AND r.lease_expires_at>clock_timestamp()
           AND NOT EXISTS (SELECT FROM privacy_job_targets t WHERE t.tenant_id=$1
@@ -179,7 +197,8 @@ export function createWebChatPublisher(
         externalId,
         JSON.stringify(reply.recipients),
         reply.text,
-        row.source_id,
+        route.sourceId,
+        route.sourceRecordId,
       ],
     );
     if (

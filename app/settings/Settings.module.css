@@ -214,6 +214,7 @@
   justify-content: flex-end;
   gap: var(--wx-space-2);
 }
+
 .end > input {
   padding-inline: var(--wx-space-2);
 }
@@ -221,6 +222,7 @@
 .card a:global(.wx-button) {
   text-decoration: none;
 }
+
 .save {
   display: flex;
   flex-wrap: wrap;
@@ -415,4 +417,14 @@
 
 .card :has(> :global(.privacy-readback)) {
   line-height: var(--wx-line-height-default);
+}
+
+.extension + .extension {
+  border-block-start: 1px solid var(--border);
+}
+
+.extension > p {
+  margin: 0;
+  padding: 0 var(--wx-space-3) var(--wx-space-3);
+  overflow-wrap: anywhere;
 }

@@ -45,8 +45,10 @@ Serve bytes only after reauthorization. Do not expose object keys or signed URLs
 
 ## Reply publication
 
-Bind `publish: createWebChatPublisher(client, scope)` in the trusted registry
-factory using the dispatcher's tenant transaction and active revision. Keep
+Bind `publish: createWebChatPublisher(scope, {client, job, route})` in the
+trusted registry factory after the dispatcher has locked and verified the
+pinned route. Use its tenant transaction, active revision, leased job
+(`id`, `lease`, `attempts`) and resolved source (`sourceRecordId`, `sourceId`). Keep
 the transaction open through attempt settlement. The callback returns the
 stored provider ID, including on an exact replay. The adapter replaces the
 delivery placeholder only after validating that receipt.

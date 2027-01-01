@@ -1,7 +1,8 @@
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHmac, hkdfSync, randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
   cancelResponseBody,
+  fetchOnceWithPool,
   fetchWithPool,
   getSharedOutboundHttpPool,
   readBoundedBytes,
@@ -14,6 +15,7 @@ import {
 import { secretReference } from "../custom-http/schema.js";
 import { ProviderError } from "../types.js";
 
+export const SLACK_API_BASE = "https://slack.com/api";
 const AUTHORIZE_URL = "https://slack.com/oauth/v2/authorize";
 const TTL_MS = 10 * 60_000;
 const stateSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/u);
@@ -152,6 +154,7 @@ export type SlackOAuthDependencies = {
 
 const grantSchema = z.object({
   ok: z.literal(true),
+  error: z.never().optional(),
   token_type: z.literal("bot"),
   access_token: z
     .string()
@@ -176,36 +179,110 @@ const grantSchema = z.object({
 });
 const authTest = z.object({
   ok: z.literal(true),
+  error: z.never().optional(),
+  app_id: appId.optional(),
   team_id: teamId,
   user_id: botUserId,
   bot_id: z.string().regex(/^B[A-Z0-9]{1,63}$/u),
   is_enterprise_install: z.literal(false).optional(),
 });
 
+export { identity as SlackIdentitySchema, authTest as SlackAuthTestSchema };
+export const SlackBotTokenSchema = grantSchema.shape.access_token;
+
+export const SlackBotCredentialSchema = z.strictObject({
+  accessToken: SlackBotTokenSchema,
+});
+export const SlackReservedInstallationSchema = contextSchema
+  .pick({ tenantId: true, connectionId: true })
+  .extend({ ...identity.shape, secretReference: z.string().max(512) })
+  .refine((binding) => {
+    const prefix = referencePrefix(binding);
+    return (
+      binding.secretReference.startsWith(prefix) &&
+      z
+        .uuidv4()
+        .lowercase()
+        .safeParse(binding.secretReference.slice(prefix.length)).success
+    );
+  });
+
+function referencePrefix(
+  scope: Pick<SlackInstallContext, "tenantId" | "connectionId">,
+) {
+  return `secret://${scope.tenantId}/connections/${scope.connectionId}/slack/`;
+}
+
+// auth.test normally omits app_id. The app binding comes from the verified
+// OAuth grant, keyed to this workspace and bot user, never a caller's hint.
+export function matchesSlackIdentity(
+  expected: Identity,
+  result: z.infer<typeof authTest>,
+) {
+  return (
+    result.team_id === expected.teamId &&
+    result.user_id === expected.botUserId &&
+    (result.app_id === undefined || result.app_id === expected.appId)
+  );
+}
+
+type AttemptBinding = SlackInstallContext &
+  Omit<z.output<typeof registration>, "clientSecretReference">;
+
+// Bind only validated registration fields. The verifier has no access to the
+// installer, its secret resolver or the exchange credentials.
+function bindAttempts({
+  appId,
+  clientId,
+  redirectUri,
+  scopes,
+  clientSecretReference,
+}: z.output<typeof registration>) {
+  return (input: SlackInstallContext, state: string): Attempt => {
+    const parsed = contextSchema.safeParse(input);
+    if (
+      !parsed.success ||
+      (parsed.data.previous && parsed.data.previous.appId !== appId)
+    )
+      throw failure("STATE");
+    // State supplies the entropy. Using the exact reference as the salt binds
+    // its version without resolving the credential before exchange.
+    const key = hkdfSync(
+      "sha256",
+      state,
+      clientSecretReference,
+      "slack-oauth-v2",
+      32,
+    );
+    const { tenantId, actorId, connectionId, previous } = parsed.data;
+    const binding: AttemptBinding = {
+      tenantId,
+      actorId,
+      connectionId,
+      previous,
+      appId,
+      clientId,
+      redirectUri,
+      scopes,
+    };
+    const stateHash = createHmac("sha256", Buffer.from(key))
+      .update(JSON.stringify(binding))
+      .digest("hex");
+    return { ...parsed.data, stateHash };
+  };
+}
+
 export class SlackOAuthV2 {
   readonly #app: z.output<typeof registration>;
+  readonly #attempt: ReturnType<typeof bindAttempts>;
   readonly #deps: SlackOAuthDependencies;
 
   constructor(app: SlackAppRegistration, dependencies: SlackOAuthDependencies) {
     const parsed = registration.safeParse(app);
     if (!parsed.success) throw failure("CONFIG");
     this.#app = parsed.data;
+    this.#attempt = bindAttempts(parsed.data);
     this.#deps = dependencies;
-  }
-
-  #attempt(input: SlackInstallContext, state: string): Attempt {
-    const parsed = contextSchema.safeParse(input);
-    if (
-      !parsed.success ||
-      (parsed.data.previous && parsed.data.previous.appId !== this.#app.appId)
-    )
-      throw failure("STATE");
-    // Bind every server-derived property, including the previous installation
-    // and exact registered redirect. A configuration change invalidates old flows.
-    const stateHash = createHash("sha256")
-      .update(JSON.stringify(["slack-oauth-v2", parsed.data, this.#app, state]))
-      .digest("hex");
-    return { ...parsed.data, stateHash };
   }
 
   #now() {
@@ -282,7 +359,7 @@ export class SlackOAuthV2 {
       throw failure("IDENTITY");
     await this.#verify(workspace, grant.access_token);
     try {
-      const reference = `secret://${attempt.tenantId}/connections/${attempt.connectionId}/slack/${randomUUID()}`;
+      const reference = referencePrefix(attempt) + randomUUID();
       const reserved = await this.#deps.reserve(attempt, {
         ...workspace,
         secretReference: reference,
@@ -343,11 +420,7 @@ export class SlackOAuthV2 {
           new URLSearchParams(),
         ),
       );
-      if (
-        result.team_id !== workspace.teamId ||
-        result.user_id !== workspace.botUserId
-      )
-        throw failure("IDENTITY");
+      if (!matchesSlackIdentity(workspace, result)) throw failure("IDENTITY");
     } catch {
       throw failure("IDENTITY");
     }
@@ -359,9 +432,11 @@ export class SlackOAuthV2 {
     authorization: () => string | Promise<string>,
     body: URLSearchParams,
   ): Promise<unknown> {
-    const endpoint = new URL(`/api/${method}`, AUTHORIZE_URL);
+    const endpoint = new URL(`${SLACK_API_BASE}/${method}`);
     await assertPublicProviderEndpoint(endpoint, this.#deps.resolveDns);
-    const response = await fetchWithPool(
+    const request =
+      method === "oauth.v2.access" ? fetchOnceWithPool : fetchWithPool;
+    const response = await request(
       endpoint,
       {
         method: "POST",

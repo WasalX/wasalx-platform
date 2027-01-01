@@ -18,6 +18,8 @@ const binding = {
 };
 const recipient = { type: "EXTERNAL_ID", value: "verified:" + "a".repeat(64) };
 const id = randomUUID();
+const job = { id, lease: randomUUID(), attempts: 1 };
+const source = { sourceRecordId: randomUUID(), sourceId: "inbound-id" };
 const message = {
   id,
   externalId: id,
@@ -37,7 +39,6 @@ const delivery = {
   body: "<b>مرحبا &amp; hello</b>",
   content_type: "text/html",
   locked: true,
-  source_id: "inbound-id",
 };
 const receipt = { external_message_id: scopedId(scope, "reply", id) };
 
@@ -57,7 +58,10 @@ function fixture({
       return { rows: stored };
     },
   };
-  const publish = createWebChatPublisher(client, { ...binding, signal });
+  const publish = createWebChatPublisher(
+    { ...binding, signal },
+    { client, job, route: source },
+  );
   const registry = new MessagingAdapterRegistry();
   registry.registerCanonicalAdapter(
     createWebChatAdapter({
@@ -85,8 +89,8 @@ test("the registry returns only the scoped provider identity read back from stor
     scope.tenantId,
     id,
     scope.connectionId,
-    binding.revisionId,
-    binding.connectionVersion,
+    job.lease,
+    job.attempts,
     message.conversationId,
     null,
     JSON.stringify([
@@ -105,7 +109,8 @@ test("the registry returns only the scoped provider identity read back from stor
     result.externalId,
     JSON.stringify([recipient]),
     message.text,
-    delivery.source_id,
+    source.sourceId,
+    source.sourceRecordId,
   ]);
   for (const { sql } of calls) {
     assert.ok(!sql.includes(recipient.value));
@@ -126,7 +131,9 @@ test("the publisher rejects substituted requests before writing", async () => {
     assert.equal(calls.length, 0);
   }
   for (const patch of [
+    { id: source.sourceRecordId, externalId: source.sourceRecordId },
     { externalId: "forged" },
+    { replyToExternalId: "other" },
     { conversationId: "unknown" },
     { recipients: [] },
     { type: "MEDIA" },

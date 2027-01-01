@@ -13,7 +13,9 @@ export async function verifyWebChatPublisher(admin, worker, otherTenant) {
     adapter = randomUUID(),
     conversation = randomUUID(),
     instance = randomUUID();
-  const sourceRecord = randomUUID();
+  const sourceRecord = randomUUID(),
+    unboundRecord = randomUUID(),
+    invalidRecord = randomUUID();
   const session = randomUUID(),
     source = randomUUID();
   const visitor = { type: "EXTERNAL_ID", value: "verified:" + "b".repeat(64) };
@@ -28,16 +30,38 @@ export async function verifyWebChatPublisher(admin, worker, otherTenant) {
     allowAnonymous: false,
   };
   const capabilities = webChatProvider().capabilities;
+  // Exercise the ten-field snapshot still accepted by the outbox on upgrade.
+  const snapshot = Object.fromEntries(
+    [
+      "text",
+      "media",
+      "location",
+      "choices",
+      "templates",
+      "flows",
+      "reactions",
+      "groups",
+      "direct",
+      "customerServiceWindowSeconds",
+    ].map((key) => [key, capabilities[key]]),
+  );
+  const contexts = new Map();
 
-  async function enqueue(sourceId = source) {
-    const id = randomUUID();
+  async function enqueue(original = source, sourceRecordId = sourceRecord) {
+    const id = randomUUID(),
+      lease = randomUUID();
+    const route = {
+      sourceRecordId,
+      sourceId: original === sourceRecord ? source : original,
+    };
+    contexts.set(id, { job: { id, lease, attempts: 1 }, route });
     await admin.query(
       `INSERT INTO delivery_outbox
         (tenant_id,id,zammad_ticket_id,zammad_article_id,message_body,content_type,idempotency_key,state,
          channel_type,messaging_connection_id,messaging_conversation_record_id,messaging_conversation_id,
-         messaging_message_id,lease_id,lease_expires_at,attempts)
+         messaging_message_id,lease_id,lease_expires_at,attempts,request_sha256,messaging_capability_snapshot)
        VALUES ($1,$2,'23','45',$3,'text/plain',$4,'SENDING','WEB_CHAT',$5,$6,$7,$8,
-               gen_random_uuid(),clock_timestamp()+interval '5 minutes',1)`,
+               $9,clock_timestamp()+interval '5 minutes',1,repeat('a',64),$10)`,
       [
         tenantId,
         id,
@@ -46,7 +70,9 @@ export async function verifyWebChatPublisher(admin, worker, otherTenant) {
         connectionId,
         conversation,
         conversationId,
-        sourceId,
+        original,
+        lease,
+        snapshot,
       ],
     );
     await admin.query(
@@ -67,7 +93,7 @@ export async function verifyWebChatPublisher(admin, worker, otherTenant) {
     };
   }
 
-  const { connectionVersion, first, second, unbound } = await asAdmin(
+  const { connectionVersion, first, second, unbound, invalid } = await asAdmin(
     async () => {
       await admin.query(
         "INSERT INTO tenants(id,name,slug,state) VALUES($1,'Chat',$2,'ACTIVE')",
@@ -153,9 +179,10 @@ export async function verifyWebChatPublisher(admin, worker, otherTenant) {
           ],
         );
       }
-      for (const [id, content] of [
-        [source, { webChat: { sessionId: session } }],
-        ["unbound", {}],
+      for (const [id, record, content] of [
+        [source, sourceRecord, { webChat: { sessionId: session } }],
+        ["unbound", unboundRecord, {}],
+        ["invalid", invalidRecord, { webChat: { sessionId: "invalid" } }],
       ]) {
         await admin.query(
           `INSERT INTO messaging_messages(id,tenant_id,conversation_id,external_message_id,direction,
@@ -168,7 +195,7 @@ export async function verifyWebChatPublisher(admin, worker, otherTenant) {
             visitorId,
             JSON.stringify([sender]),
             content,
-            id === source ? sourceRecord : randomUUID(),
+            record,
           ],
         );
       }
@@ -183,7 +210,8 @@ export async function verifyWebChatPublisher(admin, worker, otherTenant) {
         connectionVersion: version,
         first: await enqueue(),
         second: await enqueue(sourceRecord),
-        unbound: await enqueue("unbound"),
+        unbound: await enqueue("unbound", unboundRecord),
+        invalid: await enqueue("invalid", invalidRecord),
       };
     },
   );
@@ -194,8 +222,11 @@ export async function verifyWebChatPublisher(admin, worker, otherTenant) {
     connectionVersion,
     signal: new AbortController().signal,
   };
-  const publish = (reply, patch = {}) =>
-    createWebChatPublisher(worker, { ...binding, ...patch })(scope, reply);
+  const publish = (reply, patch = {}, context = contexts.get(reply.id)) =>
+    createWebChatPublisher(
+      { ...binding, ...patch },
+      { client: worker, ...context },
+    )(scope, reply);
   const replies = () =>
     asAdmin(
       async () =>
@@ -214,6 +245,16 @@ export async function verifyWebChatPublisher(admin, worker, otherTenant) {
         ).rows,
     );
 
+  const lockSession = () =>
+    worker.query(
+      "SELECT id FROM app.lock_web_chat_reply_session($1,$2,$3,$4,$5,clock_timestamp())",
+      [session, connectionId, revisionId, connectionVersion, visitor.value],
+    );
+  assert.deepEqual((await asWorker(lockSession)).rows, [{ id: session }]);
+  assert.deepEqual(
+    (await withFixtureTenant(worker, otherTenant, lockSession)).rows,
+    [],
+  );
   await assert.rejects(
     withFixtureTenant(worker, otherTenant, () => publish(first)),
     /unavailable/,
@@ -224,7 +265,17 @@ export async function verifyWebChatPublisher(admin, worker, otherTenant) {
       { connectionVersion: "999" },
     ])
       await assert.rejects(publish(first, patch), /unavailable/);
+    const { job, route } = contexts.get(first.id);
+    for (const context of [
+      { job: { ...job, lease: randomUUID() }, route },
+      { job: { ...job, attempts: 2 }, route },
+      { job, route: { ...route, sourceRecordId: unboundRecord } },
+      { job, route: { ...route, sourceId: "unbound" } },
+      { job, route: contexts.get(unbound.id).route },
+    ])
+      await assert.rejects(publish(first, {}, context), /unavailable/);
     await assert.rejects(publish(unbound), /unavailable/);
+    await assert.rejects(publish(invalid), /unavailable/);
     await assert.rejects(
       publish({ ...first, replyToExternalId: "other" }),
       /unavailable/,
@@ -253,6 +304,16 @@ export async function verifyWebChatPublisher(admin, worker, otherTenant) {
     asWorker(async () => {
       assert.equal(await publish(first), expected);
       assert.deepEqual(await replies(), []);
+      // Revocation needs this row lock until the attempt settles.
+      await assert.rejects(
+        asAdmin(() =>
+          admin.query(
+            "SELECT id FROM web_chat_sessions WHERE id=$1 FOR UPDATE NOWAIT",
+            [session],
+          ),
+        ),
+        { code: "55P03" },
+      );
       throw new Error("lost attempt");
     }),
     /lost attempt/,

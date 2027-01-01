@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test, { mock } from "node:test";
+import { mockPoolDispatcher } from "./helpers/x-mock-dispatcher.mjs";
 import { MessagingAdapterRegistry } from "../services/connector-worker/dist/packages/connectors/src/messaging-adapter-registry.js";
 import { createTelegramAdapter } from "../services/connector-worker/dist/packages/connectors/src/telegram/index.js";
+import {
+  bindMessagingSecretResolver,
+  SidecarSecretResolver,
+} from "../services/connector-worker/dist/services/connector-worker/src/secrets.js";
 
 const context = { tenantId: "tenant-a", connectionId: "conn-a" };
 const token = "123:fixture-token";
@@ -95,6 +100,50 @@ test("canonical factory binds the exact staged bot credential", async () => {
   assert(await adapter.verifyWebhook(raw, headers));
   assert.equal((await adapter.sendCanonicalMessage(outbound)).externalId, "13");
   assert.equal(calls.length, 1);
+});
+
+test("Telegram can read only the worker's reserved credential for this operation", async (t) => {
+  const tenantId = "00000000-0000-4000-8000-000000000001";
+  const connectionId = "00000000-0000-4000-8000-000000000002";
+  const revisionId = "00000000-0000-4000-8000-000000000003";
+  const prefix = `secret://${tenantId}/connections/${connectionId}/telegram/`;
+  const secretReference = prefix + "00000000-0000-4000-8000-000000000004";
+  const reads = [];
+  t.mock.method(globalThis, "fetch", async (_, init) => {
+    reads.push(JSON.parse(init.body));
+    return Response.json({ accessToken: token, hmacKey: secret });
+  });
+  const resolver = new SidecarSecretResolver(
+    "https://sidecar.example",
+    "fixture",
+    true,
+    [],
+    { now: () => 0 },
+  );
+  const resolveRoutingCredential = bindMessagingSecretResolver(resolver, {
+    tenantId,
+    connectionId,
+    revisionId,
+    provider: "telegram",
+    secretReference,
+  });
+  const adapter = (ref) =>
+    createTelegramAdapter(
+      { tenantId, connectionId, botId: "123", secretReference: ref },
+      { resolveRoutingCredential },
+    );
+  assert.equal(
+    await adapter(secretReference).verifyWebhook(update, headers),
+    true,
+  );
+  await assert.rejects(
+    adapter(prefix + "00000000-0000-4000-8000-000000000005").verifyWebhook(
+      update,
+      headers,
+    ),
+    { code: "TELEGRAM_CREDENTIAL_CONTEXT_INVALID", retryable: false },
+  );
+  assert.deepEqual(reads, [{ reference: secretReference }]);
 });
 
 test("Telegram registry exposes only implemented capabilities and authenticates the exact update", async () => {
@@ -324,6 +373,23 @@ test("unsupported or unsafe requests never reach Telegram", async () => {
   }
   assert.equal(calls.length, 0);
 });
+
+for (const status of [200, 421]) {
+  test(`native fetch dispatches a Telegram message once on HTTP ${status}`, async (t) => {
+    const { calls, reply } = mockPoolDispatcher(
+      t,
+      "telegram-api",
+      "https://api.telegram.org",
+    );
+    const path = `/bot${token}/sendMessage`;
+    reply(path, status, { ok: true, result: { message_id: 13 } });
+    const sent = register({ fetchImpl: fetch }).send();
+    if (status === 421)
+      await assert.rejects(sent, { retryable: false, outcomeKnown: false });
+    else assert.equal((await sent).externalId, "13");
+    assert.deepEqual(calls, [["POST", path]]);
+  });
+}
 
 test("endpoint restrictions precede secret lookup and transport errors never disclose credentials or trigger retries", async () => {
   const baseUrl = "https://example.test";

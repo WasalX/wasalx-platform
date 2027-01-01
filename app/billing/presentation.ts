@@ -1,7 +1,11 @@
 import type {
+  BillingAccount,
+  BillingEffectiveEnforcement,
   BillingInterval,
   BillingInvoice,
+  BillingLimit,
   BillingPlan,
+  BillingThresholdState,
 } from "../../packages/core/src/billing.ts";
 import {
   formatBytes,
@@ -55,9 +59,40 @@ const LIMIT_LABELS: Record<string, string> = {
   INBOUND_MESSAGES: "billing.limit.received",
   MEDIA_BYTES: "billing.limit.media",
 };
-/** A limit added to the database shows its key until it has a name here. */
-export const limitLabel = (key: string, t: TenantTranslator) =>
-  LIMIT_LABELS[key] ? t(LIMIT_LABELS[key]) : key;
+export function limitLabel(
+  limit: string | Omit<BillingLimit, "value" | "enforcement">,
+  t: TenantTranslator,
+  locale?: Locale,
+) {
+  const { key, labelEn, labelAr } =
+    typeof limit === "string" ? { key: limit } : limit;
+  const label = locale === "ar" ? labelAr : labelEn;
+  return label?.trim() || (LIMIT_LABELS[key] ? t(LIMIT_LABELS[key]) : key);
+}
+
+/** Older overviews lack the server's threshold and whole percentage. */
+export function usageProgress(item: BillingAccount["usage"][number]): {
+  state: BillingThresholdState;
+  percent: number | null;
+} {
+  const { used, limit, enforcement } = item;
+  if (limit === null) return { state: "OK", percent: null };
+  const percent =
+    limit === 0 ? null : item.percentUsed ?? Math.floor((used * 100) / limit);
+  const state =
+    item.thresholdState ??
+    (used >= limit
+      ? enforcement === "BLOCK"
+        ? "BLOCKED"
+        : "REACHED"
+      : used * 100 >= limit * 80
+        ? "WARNING"
+        : "OK");
+  return { state, percent };
+}
+
+export const enforcementHue = (mode: BillingEffectiveEnforcement): Hue =>
+  mode === "BLOCK" ? "coral" : mode === "WARN" ? "amber" : "gray";
 
 export const limitValue = (key: string, value: number, locale: Locale) =>
   key.endsWith("_BYTES")

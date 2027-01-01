@@ -43,6 +43,16 @@ const postgresCoreScenarios = [
   "nativeRouting",
   "nativeMembership",
 ];
+// A test helper can run inside a larger registered scenario. Select its
+// parent even when no migration or database source file changed.
+const postgresTestScenarios = [
+  ["tests/direct-keep-open-postgres.mjs", "sharedCore"],
+  ["tests/meta-number-release-postgres.mjs", "metaNumberRelease"],
+  ["tests/meta-primary-delivery-postgres.mjs", "metaNumberRelease"],
+  ["tests/platform-settings-postgres.mjs", "platformSettings"],
+  ["tests/platform-status-postgres.mjs", "platformStatus"],
+  ["tests/workspace-closure-postgres.mjs", "workspaceClosure"],
+];
 const postgresScenarioHints = [
   [/routing/iu, ["nativeRouting", "clientRouting"]],
   [/membership/iu, ["nativeMembership"]],
@@ -335,7 +345,8 @@ function dependencyGraph(present, cwd, deleted = new Set()) {
       if (
         !statSync(path).isFile() ||
         !within ||
-        (within === ".." || within.startsWith(".." + sep)) ||
+        within === ".." ||
+        within.startsWith(".." + sep) ||
         isAbsolute(within)
       )
         throw new Error(`non-file dependency (${file})`);
@@ -809,6 +820,14 @@ export function postgresScenarioSelection(changes = []) {
     typeof entry === "string" ? entry : entry?.file,
   );
   const relevant = files.filter((file) => typeof file === "string");
+  const scenarios = new Set(affectedDatabaseScenarios(relevant));
+  const changed = new Set(relevant);
+  for (const [file, scenario] of postgresTestScenarios)
+    if (changed.has(file)) scenarios.add(scenario);
+  return [...scenarios];
+}
+
+function affectedDatabaseScenarios(relevant) {
   if (
     !relevant.some(
       (file) =>
@@ -818,23 +837,25 @@ export function postgresScenarioSelection(changes = []) {
     )
   )
     return [];
-  // Migration files and shared database/RLS primitives can affect every
-  // tenant boundary. Run a small, deterministic core set in that case.
-  if (relevant.some((file) => postgresMigrationPath.test(file)))
-    return [...postgresCoreScenarios];
+  // Migrations and unrecognised inputs require the core set, but other
+  // changes in the same diff can still require additional scenarios.
+  let needsCore = false;
   const selected = new Set();
   for (const file of relevant) {
+    if (postgresMigrationPath.test(file)) {
+      needsCore = true;
+      continue;
+    }
     let matched = false;
     for (const [pattern, scenarios] of postgresScenarioHints) {
       if (!pattern.test(file)) continue;
       matched = true;
       for (const scenario of scenarios) selected.add(scenario);
     }
-    // An unrecognised control-api database edit is unsafe to narrow. The core
-    // set remains the fail-closed fallback for new repository/RLS surfaces.
-    if (!matched) return [...postgresCoreScenarios];
+    if (!matched) needsCore = true;
   }
-  return selected.size ? [...selected].sort() : [...postgresCoreScenarios];
+  const hints = [...selected].sort();
+  return needsCore ? [...new Set([...postgresCoreScenarios, ...hints])] : hints;
 }
 
 export function shouldRunDevInstall(changes = [], full = false) {
@@ -1110,6 +1131,15 @@ export function createSelectionPlanner(tracked, cwd) {
     return inputs.get(key);
   };
   const plan = (changes) => {
+    // Full PR checks don't include the scheduled PostgreSQL shards. Keep
+    // affected scenarios even when a new migration or sidecar forces full CI.
+    const postgresScenarios = postgresScenarioSelection(changes);
+    const fullPlan = (reason) => ({
+      ...full(reason),
+      ...(postgresScenarios.length
+        ? { integration: true, postgresScenarios }
+        : {}),
+    });
     for (const { status, file } of changes) {
       const graphed =
         status === "M" ||
@@ -1120,14 +1150,20 @@ export function createSelectionPlanner(tracked, cwd) {
           postgresMigrationPath.test(file) ||
           controlApiDatabasePath.test(file));
       if (fullInput.test(file) || (!graphed && !dedicatedLane)) {
-        return full(`shared or structural input changed (${file})`);
+        return fullPlan(`shared or structural input changed (${file})`);
       }
     }
     const deleted = changes
       .filter(({ status }) => status === "D")
       .map(({ file }) => file)
       .sort();
-    const { jobInputs, checkInputs } = load(deleted);
+    let graphInputs;
+    try {
+      graphInputs = load(deleted);
+    } catch (error) {
+      return fullPlan(`selection unavailable (${error.code ?? error.message})`);
+    }
+    const { jobInputs, checkInputs } = graphInputs;
     const files = changes.map(({ file }) => file);
     const selects = (inputs) => files.some((file) => inputs.has(file));
     const unmapped = files.find(
@@ -1139,8 +1175,7 @@ export function createSelectionPlanner(tracked, cwd) {
         !checkInputs.has(file) &&
         !jobInputs.some(([, inputs]) => inputs.has(file)),
     );
-    if (unmapped) return full(`unmapped input (${unmapped})`);
-    const postgresScenarios = postgresScenarioSelection(changes);
+    if (unmapped) return fullPlan(`unmapped input (${unmapped})`);
     return {
       full: false,
       // The checks matrix guards path names, so every added or deleted path runs it.
@@ -1181,7 +1216,17 @@ export function planSelection(event, base, cwd = process.cwd()) {
   if (event !== "pull_request") return full(`full suite for ${event}`);
   try {
     const { changes, tracked } = readPrDiff(cwd, base);
-    return createSelectionPlanner(tracked, cwd)(changes);
+    const plan = createSelectionPlanner(tracked, cwd)(changes);
+    const provisioning =
+      /^(?:services\/control-api\/src\/messaging-provisioning\.ts|packages\/core\/src\/messaging-providers\.ts|tests\/messaging-provisioning[.-]|services\/control-api\/migrations\/\d+_messaging_provisioning\.sql$)/u;
+    if (!changes.some(({ file }) => provisioning.test(file))) return plan;
+    const scenarios =
+      plan.postgresScenarios ?? postgresScenarioSelection(changes);
+    return {
+      ...plan,
+      integration: true,
+      postgresScenarios: [...scenarios, "messagingProvisioning"],
+    };
   } catch (error) {
     return full(`selection unavailable (${error.code ?? error.message})`);
   }

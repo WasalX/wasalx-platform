@@ -31,7 +31,7 @@ export const englishChannelLabels = {
   "channels.type.MESSENGER": "Messenger",
   "channels.type.X": "X",
   "channels.type.TIKTOK": tiktok,
-  "channels.type.WEBCHAT": "Web Chat",
+  "channels.type.WEB_CHAT": "Web Chat",
   "channels.type.SMS": "SMS",
   "channels.type.CUSTOM_HTTP": "Custom HTTP",
   "channels.type.OTHER": "Other channel",

@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
 import { Pool, type PoolClient } from "pg";
+import { safePrivacyFailureCode, type PrivacyFailureReason } from "./privacy-failure-code.js";
 import { compareTicketIds, exportPartTickets, exportRows, type ExportCursors, type ExportPart } from "./privacy-export-parts.js";
 import { discoverCoexistencePrivacy, finalizeCoexistencePrivacy, exportCoexistencePrivacy } from "./meta-coexistence-privacy.js";
 import { discoverMetaRoutingPrivacy,finalizeMetaRoutingPrivacy,exportMetaRoutingPrivacy } from "./meta-routing-privacy.js";
+import { exportWebChatSessions, finalizeWebChatSessions } from "./web-chat-session-privacy.js";
 
 export type PrivacyJob = {
   id: string;
@@ -51,6 +53,7 @@ const PRIVACY_WORK_COUNTERS = [
   "metaSignupAttempts",
   "groupWorkspaceParticipants",
   "groupNotes",
+  "webChatSessions",
   "mediaObjects",
   "exportArtifacts",
   "exportObjects",
@@ -101,6 +104,13 @@ const APPLICABLE_MESSAGE_HOLD_SQL = `EXISTS (
 )`;
 
 const APPLICABLE_DELIVERY_HOLD_SQL = `(
+  (delivery.channel_type='SMS' AND EXISTS (
+    SELECT 1 FROM sms_submissions sms WHERE sms.tenant_id=delivery.tenant_id AND sms.id=delivery.id
+      AND (app.messaging_privacy_hold_active(sms.tenant_id,'MESSAGING_MESSAGE',sms.source_id)
+        OR EXISTS (SELECT 1 FROM privacy_legal_holds h WHERE h.tenant_id=sms.tenant_id
+          AND h.state='ACTIVE' AND h.scope_type='PARTICIPANT' AND (h.expires_at IS NULL OR h.expires_at>now())
+          AND sms.recipient_binding=app.sms_recipient_binding(sms.id,h.scope_value)))
+  )) OR
   (delivery.zammad_ticket_id IS NOT NULL
     AND app.has_applicable_privacy_hold('ZAMMAD_TICKET',delivery.zammad_ticket_id))
   OR EXISTS (
@@ -151,8 +161,24 @@ const TARGETED_DELIVERY_SQL = `EXISTS (
      AND target.target_id=delivery.id::text
 )`;
 
+// A participant or expired source can match without a ticket target. Use
+// the same scope at discovery, before finalization, and for erasure.
+const SMS_SCOPE_SQL = `EXISTS (
+  SELECT 1 FROM privacy_jobs j JOIN messaging_messages m ON m.tenant_id=j.tenant_id
+    JOIN messaging_conversations v ON v.tenant_id=m.tenant_id AND v.id=m.conversation_id
+    LEFT JOIN messaging_participant_addresses a ON a.tenant_id=m.tenant_id AND a.id=m.sender_address_id
+  WHERE j.tenant_id=s.tenant_id AND j.id=$2 AND m.id=s.source_id
+    AND ((j.job_type='DELETE' AND (j.scope_type='TENANT' OR (j.scope_type='PARTICIPANT'
+      AND s.recipient_binding=app.sms_recipient_binding(s.id,j.scope_value))))
+      OR (j.job_type='RETENTION_SWEEP' AND least(m.retention_expires_at,v.retention_expires_at,
+        a.retention_expires_at)<=j.created_at))
+)`;
+
 // Shared deliveries remain retained, but their unresolved outcomes still fence ticket deletion.
 const RELATED_DELIVERY_SQL = `(${TARGETED_DELIVERY_SQL} OR EXISTS (
+  SELECT 1 FROM sms_submissions s WHERE s.tenant_id=delivery.tenant_id AND s.id=delivery.id
+    AND ${SMS_SCOPE_SQL} AND NOT ${APPLICABLE_DELIVERY_HOLD_SQL}
+) OR EXISTS (
   SELECT 1 FROM privacy_job_targets target
    WHERE target.tenant_id=delivery.tenant_id AND target.job_id=$2
      AND target.target_type='ZAMMAD_TICKET'
@@ -199,7 +225,8 @@ const NON_TARGET_DELIVERY_REFERENCE_SQL = `(
   )
 )`;
 
-// Earlier parts wait for the last one; the closing then sets the real date.
+// Earlier parts wait for the last one. The database sets the grace deadline
+// or caps late writes under the tenant privacy lock taken by persistArtifact.
 const EXPORT_PART_TTL_HOURS = 90 * 24;
 const PRIVACY_TARGET_BATCH_SIZE = 100;
 
@@ -563,6 +590,17 @@ export class PrivacyRepository {
               ORDER BY created_at,id`,
             identityParameters, tooLarge("many participant identities"))
         : [];
+      const smsDeliveries = await rows("smsDeliveries", ["delivery_id","attempt_number","position"],
+        `SELECT s.id AS delivery_id,t.attempt_number,s.provider,s.created_at,s.outcome,s.error_codes,
+           p.position,p.external_id,p.status,p.received_at
+         FROM sms_submissions s JOIN delivery_outbox delivery ON delivery.tenant_id=s.tenant_id AND delivery.id=s.id
+         JOIN delivery_attempts t ON t.tenant_id=s.tenant_id AND t.id=s.attempt_id AND t.delivery_id=s.id
+         LEFT JOIN sms_delivery_parts p ON p.tenant_id=s.tenant_id AND p.attempt_id=s.attempt_id
+         WHERE s.tenant_id=$1 AND delivery.content_redacted_at IS NULL
+           AND ($2='TENANT' OR ($2='PARTICIPANT' AND s.recipient_binding=app.sms_recipient_binding(s.id,$3))
+             OR ($2 NOT IN ('TENANT','PARTICIPANT') AND delivery.zammad_ticket_id=ANY($4::text[])))
+         ORDER BY s.id,t.attempt_number,p.position`, [job.tenantId,job.scopeType,job.scopeValue,ticketIds],
+        tooLarge("many SMS delivery parts"));
       const smsSuppressions = job.scopeType === "TENANT" || job.scopeType === "PARTICIPANT"
         ? await rows("smsSuppressions", ["id"],
             `SELECT id,true AS opted_out,observed_at FROM sms_suppressions
@@ -684,7 +722,8 @@ export class PrivacyRepository {
       if(!finance)throw new PrivacyRepositoryError("FINANCE_EXPORT_UNAVAILABLE","Financial privacy export is unavailable",false);
       const {metaCostStatements,metaCostSourceReviewStatus}=finance;
       const metaSignupAttempts = (firstPart ? await this.signupPrivacy(client,job,leaseId,"export") : []) as Array<Record<string,unknown>>;
-      return { ...(job.exportPart?{nextCursors}:{}), ...(smsSuppressions.length?{smsSuppressions}:{}), ...(whatsappMarketingPreferences.length?{whatsappMarketingPreferences}:{}), ...(groupDetails.length?{groupDetails}:{}), ...(groupNotes.length?{groupNotes}:{}), metaSignupAttempts, metaCostStatements, metaCostSourceReviewStatus, metaCostAssessments, metaCostTariffs, ticketIds, messages, participantIdentities, metaDirectAliases, metaDirectIdentityEvents, metaDirectRecipients, metaCoexistence, metaRouting, metaBillingEvidence, metaAccountPolicies, metaAccountTransitions, metaManagedAuthority, metaFinancialEffects, groupWorkspaceParticipants, correlations, botConversations, botEvents, botActions };
+      const webChatSessions = await exportWebChatSessions(job, rows, tooLarge("many web chat sessions"));
+      return { ...(webChatSessions.length ? { webChatSessions } : {}), ...(job.exportPart?{nextCursors}:{}), ...(smsDeliveries.length?{smsDeliveries}:{}), ...(smsSuppressions.length?{smsSuppressions}:{}), ...(whatsappMarketingPreferences.length?{whatsappMarketingPreferences}:{}), ...(groupDetails.length?{groupDetails}:{}), ...(groupNotes.length?{groupNotes}:{}), metaSignupAttempts, metaCostStatements, metaCostSourceReviewStatus, metaCostAssessments, metaCostTariffs, ticketIds, messages, participantIdentities, metaDirectAliases, metaDirectIdentityEvents, metaDirectRecipients, metaCoexistence, metaRouting, metaBillingEvidence, metaAccountPolicies, metaAccountTransitions, metaManagedAuthority, metaFinancialEffects, groupWorkspaceParticipants, correlations, botConversations, botEvents, botActions };
     });
   }
 
@@ -818,6 +857,16 @@ export class PrivacyRepository {
             AND lease_id=$3 AND fencing_token=$4 AND lease_expires_at>=clock_timestamp()
           RETURNING id`,[job.tenantId,job.id,leaseId,job.fencingToken]);
       if (local.rowCount !== 1) throw new Error("Privacy job lease or local stage was lost");
+      if (job.jobType === "RETENTION_SWEEP") await client.query("SELECT app.purge_expired_sms_nonces()");
+      // Remove parts before the canonical route is detached. Shared ticket content
+      // can outlive one participant's delivery evidence. Never broaden its scope.
+      if (job.jobType === "DELETE" || job.jobType === "RETENTION_SWEEP") {
+        await client.query(`DELETE FROM sms_submissions s USING delivery_outbox delivery
+          WHERE s.tenant_id=$1 AND s.tenant_id=delivery.tenant_id AND s.id=delivery.id
+            AND NOT ${APPLICABLE_DELIVERY_HOLD_SQL}
+            AND ((${TARGETED_DELIVERY_SQL} AND NOT ${NON_TARGET_DELIVERY_REFERENCE_SQL}) OR ${SMS_SCOPE_SQL})`,
+          [job.tenantId,job.id]);
+      }
       const metaSignupAttempts = targetCounts.META_SIGNUP_METADATA
         ? Number(await this.signupPrivacy(client,job,leaseId,"redact")) : 0;
       // Forward-seal only still-present ordinary completion evidence before
@@ -1214,7 +1263,9 @@ export class PrivacyRepository {
         [job.tenantId, job.id],
       );
       await this.assertLease(client, job, leaseId);
+      const webChatSessions = await finalizeWebChatSessions(client, job);
       const summary = {
+        ...(webChatSessions ? { webChatSessions } : {}),
         ...financeSummary,
         ...(smsSuppressionsMinimized ? { smsSuppressionsMinimized } : {}),
         zammadTickets: ticketCount,
@@ -1241,7 +1292,7 @@ export class PrivacyRepository {
           [job.id,leaseId,job.fencingToken,JSON.stringify({...summary,...targetCounts})],
         )).rows[0]?.completed===true;
         if(!completed)throw new Error("Privacy job lease was lost during finalization");
-        if(shouldAuditPrivacySuccess(job,{...summary,...targetCounts}))await this.audit(client,job,"privacy.job_succeeded",{...summary,...targetCounts});
+        if(shouldAuditPrivacySuccess(job,{...summary,...targetCounts}))await this.audit(client,job,{...summary,...targetCounts});
       return summary;
     });
   }
@@ -1260,7 +1311,7 @@ export class PrivacyRepository {
         )
       ).rows[0]?.completed === true;
       if (completed && job.exportPart) await client.query("SELECT app.continue_export_parts($1)", [job.requestId]);
-      if (completed && shouldAuditPrivacySuccess(job, summary)) await this.audit(client, job, "privacy.job_succeeded", summary);
+      if (completed && shouldAuditPrivacySuccess(job, summary)) await this.audit(client, job, summary);
       return completed;
     });
   }
@@ -1276,13 +1327,14 @@ export class PrivacyRepository {
 
   async fail(job: PrivacyJob, leaseId: string, failure: { retryable: boolean; code: string; safeError: string; retryAt?: string; legalHold?: boolean }) {
     return this.tenant(job.tenantId, async (client) => {
+      const code = safePrivacyFailureCode(failure.code);
       const failed = (
         await client.query<{ failed: boolean }>(
           "SELECT app.fail_privacy_job($1,$2,$3,$4,$5,$6,$7,$8) AS failed",
-          [job.id, leaseId, job.fencingToken, failure.retryable, failure.code, failure.safeError, failure.retryAt ?? null, failure.legalHold ?? false],
+          [job.id, leaseId, job.fencingToken, failure.retryable, code, failure.safeError, failure.retryAt ?? null, failure.legalHold ?? false],
         )
       ).rows[0]?.failed === true;
-      if (failed) await this.audit(client, job, "privacy.job_failed", { code: failure.code, retryable: failure.retryable, legal_hold: failure.legalHold ?? false });
+      if (failed) await this.audit(client, job, { retryable: failure.retryable, legal_hold: failure.legalHold ?? false }, code);
       return failed;
     });
   }
@@ -2117,12 +2169,19 @@ export class PrivacyRepository {
     if (row.rowCount !== 1) throw new Error("Privacy job lease was lost");
   }
 
-  private async audit(client: PoolClient, job: PrivacyJob, action: string, value: Record<string, unknown>) {
+  private async audit(client: PoolClient, job: PrivacyJob, value: Record<string, unknown>, failureCode: string | null = null) {
+    const failed = failureCode !== null;
+    const requestId = `privacy:${job.id}:${job.fencingToken}`;
     await client.query(
       `INSERT INTO audit_events
-         (tenant_id,actor_type,actor_id,action,target_type,target_id,new_value,request_id)
-       VALUES ($1,'SYSTEM','privacy-worker',$2,'privacy_job',$3,$4,$5)`,
-      [job.tenantId, action, job.id, value, `privacy:${job.id}:${job.fencingToken}`],
+         (tenant_id,actor_type,actor_id,action,target_type,target_id,new_value,request_id,
+          trace_id,outcome,failure_code,event_source)
+       VALUES ($1,'SYSTEM','privacy-worker',$2,'privacy_job',$3,$4,$5,$5,$6,$7,'connector_worker')`,
+      [
+        job.tenantId, failed ? "privacy.job_failed" : "privacy.job_succeeded", job.id,
+        failed ? { ...value, code: failureCode } : value,
+        requestId, failed ? "FAILED" : "SUCCESS", failureCode,
+      ],
     );
   }
 
@@ -2145,7 +2204,7 @@ export class PrivacyRepository {
 }
 
 export class PrivacyRepositoryError extends Error {
-  constructor(readonly code: string, message: string, readonly retryable: boolean) {
+  constructor(readonly code: PrivacyFailureReason, message: string, readonly retryable: boolean) {
     super(message);
     this.name = "PrivacyRepositoryError";
   }

@@ -10,6 +10,8 @@ pnpm run test:e2e
 
 The runner builds and starts the portal with synthetic fixtures and drives the five tenant roles in English and Arabic. It writes one Playwright JSON report per locale and role to `output/playwright/application/<locale>/results/<role>/report.json`. An English-only run uses `application-en` in place of `application`. Check the exit status and the results from that run.
 
+In CI, each tenant owner shard lists its weighted Playwright selection first. Two isolated fixture workers share that selection by case count, keeping each spec together and matching the exact project and test titles. The runner verifies their combined results against the original selection before publishing a passing shard report for the capture checks.
+
 These results are simulated-provider evidence. For a change, verify the affected journey and its outcome in the running app. For a fix, record the failing case before the change and the passing case after it, then rerun it on `main` after merge.
 
 For tenant workspace journeys, `waitForTenantView` waits for the access-verified, hydrated shell and the requested primary view to commit, then returns the active workspace locator. Scope primary-view controls to that locator so hidden streaming copies under `body` cannot match. For a locator defined before or shared across navigations, `tenantWorkspace` gives the same scope without waiting. Role queries skip the hidden copy; ID, CSS, label and text queries do not. Use role and accessible name where available. Sections that load independently expose their own loading and enabled states.
@@ -36,6 +38,8 @@ Audit, Meta usage, and Meta statement CSV downloads begin with one UTF-8 byte-or
 Two Storybook checks cover the new screens in English and Arabic with synthetic answers: [new conversation](../tests/new-conversation-browser.mjs) (an approved WhatsApp message, an email or phone case, and an unknown result) and [conversation settings](../tests/conversation-setup-browser.mjs) (tags and fields, saved replies and customer rating). They prove the screens only, not the help desk or the provider.
 
 The [provider ping stories](../app/design-system/ProviderPing.stories.tsx) simulate an HTTPS server response, including a server error that still proves reachability. The [English and Arabic checks](../tests/visual/design-system.spec.ts) also cover delayed replies after a URL edit, blocked redirects and retry guidance. The [portal tests](../tests/provider-ping-portal.test.mjs) verify that only the origin reaches the authenticated control API. A successful check says nothing about credentials or delivery.
+
+The [provider review stories](../app/design-system/ProviderReview.stories.tsx) hold publication locally so the [English and Arabic checks](../tests/visual/provider-review.ts) can exercise keyboard submission, duplicate prevention, conflict and failure recovery. The review shows only the server origin, checks inbound signing independently of outbound authentication, and distinguishes publication from activation. The shell supplies the validated draft and current origin check and owns publication.
 
 Storybook exercises inbox replies and group messages through a generic synthetic operator in `synthetic inbox operators complete browser journeys` and `synthetic groups operators complete browser journeys`. The signed-in platform checks run in the platform operator CI job. [Storybook spec](../tests/visual/inbox-synthetic.spec.ts "synthetic ${surface} operators complete browser journeys") · [CI jobs](../DELIVERY.md#checks)
 
@@ -129,7 +133,11 @@ Storybook runs the operators' console with mocked answers in English and Arabic,
 
 The public pages journey (run once, in the `agent` job, English and Arabic, desktop and 390 px) opens help, service status, request access, terms and privacy from the footer in both themes, and checks field errors, a failed send and the confirmation in the request form. By default the fixture backend has no services to check, so `/status` must show every service as unchecked, and the legal pages must show the default text with its date and no gap. [Public pages](../tests/e2e/public-pages.spec.ts)
 
-The [support oversight checks](../tests/support-oversight-postgres.mjs) verify the global status allowlist, audit attribution, database role separation, requester-only cancellation and phone redaction. The [signed support journey](../tests/support/slice-three-support.fixture.mjs) opens another operator’s request in English and Arabic at desktop and phone widths. It refreshes after approval without fetching a workspace overview or offering cancellation, then exercises the requester’s own flow.
+The [support oversight checks](../tests/support-oversight-postgres.mjs) verify the global status allowlist, audit attribution, database role separation, requester-only cancellation and phone redaction. The [signed support journey](../tests/support/slice-three-support.fixture.mjs) opens another operator’s request in English and Arabic at desktop and phone widths. It matches the visible request reference and exact detail ID, then follows that row into the active queue after approval alongside other requests for the same workspace. It checks that no workspace overview is fetched or cancellation offered, then exercises the requester’s own flow. Each subtest closes its own remaining live requests even after an assertion failure.
+
+The [signed console journey](../tests/e2e/platform-operations.spec.ts) loads the settings registry in English and Arabic, submits a mismatched version, and verifies the refreshed value before saving again.
+The [proxy tests](../tests/platform-management-proxy.test.mjs) check that only operators with `settings:manage` can read or update the registry and status records. The operator snapshot includes tenant IDs and targeted notice text, so `platform:read` alone cannot open it.
+Registry writes carry `expectedVersion` in the JSON body. Status writes omit it on creation and send it as a positive integer in the query on edits. The [registry](../tests/platform-settings-postgres.mjs) and [status](../tests/platform-status-postgres.mjs) database scenarios check the returned fields and stale-write conflicts.
 
 PostgreSQL integration verifies platform operator retries for provisioning, support access, metering and Meta routing reviews. See the [operator UUID replay fixture](../tests/operator-uuid-replay-postgres.mjs) for canonical and legacy receipts.
 
@@ -206,6 +214,14 @@ Both surfaces recheck eligibility before returning a link. Successful reads and 
 The [signed portal integration test](../tests/multitenant-e2e.test.mjs) uses a disposable provider stub, verifying that the original invite link returns `200` before reset, `410` after the real portal reset rotates it, and `200` for the replacement link. The [managed-group invite fixture](../tests/e2e/group-invite.fixture.ts) also registers a standalone `tenant_owner` tablet journey on owner shard 3/3 in English and Arabic to cover synchronized capability denial, concealed obtain, focus-selected manual copy, clipboard copy, reset cancellation and same-key reconciliation, recipient-page old-link `410` invalidation, and session clearing on untraced pages. [Meta Groups API reference](https://developers.facebook.com/documentation/business-messaging/whatsapp/groups/reference#get-and-reset-group-invite-link)
 
 ### Platform status and first-workspace activation
+
+In Platform → Settings, only operators with `settings:manage` can manage status.
+In English and Arabic at desktop and 390 px, check that a component update keeps
+its key, resolving an incident sends its version, and a conflict requires reloading.
+Enter maintenance times in UTC and choose the IANA display zone. Verify the audience
+before publishing and confirm it stays locked on edit. Cancelling must send no write.
+Reload to check end, auto-clear and acknowledgement settings. Global notices disappear
+from Home and `/status` at the earlier of the end time and auto-clear time.
 
 Open `/status` in English and Arabic and confirm component states, active incidents,
 maintenance windows, and global notices use the selected language. Check the same page

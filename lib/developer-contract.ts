@@ -1,6 +1,7 @@
 import type {
   ApiKeyScope,
   WebhookEventType,
+  WebhookDeliveryState,
 } from "../packages/core/src/developer-api.ts";
 
 export type ApiKeyRow = {
@@ -37,6 +38,15 @@ export type WebhookRow = {
   state: "ACTIVE" | "PAUSED";
   version: number;
   consecutive_failures: number;
+  failure_threshold: number;
+  circuit_cooldown_seconds: number;
+  circuit_state: "CLOSED" | "OPEN" | "HALF_OPEN";
+  circuit_opened_at: string | null;
+  circuit_retry_at: string | null;
+  delivered_count: number | string;
+  failed_count: number | string;
+  dlq_count: number | string;
+  last_duration_ms: number | null;
   last_success_at: string | null;
   last_failure_at: string | null;
   created_at: string;
@@ -48,7 +58,9 @@ export type WebhookDeliveryRow = {
   event_id: string;
   event_type: string;
   payload: unknown;
-  state: "PENDING" | "SENDING" | "SUCCEEDED" | "FAILED";
+  state: WebhookDeliveryState;
+  dead_lettered_at: string | null;
+  dead_letter_reason: string | null;
   attempts: number;
   available_at: string;
   response_status: number | null;
@@ -69,7 +81,7 @@ const ROUTES: readonly (readonly [DeveloperMethod, RegExp])[] = [
   ["DELETE", new RegExp(`^(?:api-keys|webhooks)/${ID}$`, "u")],
   ["PATCH", new RegExp(`^webhooks/${ID}$`, "u")],
   ["GET", new RegExp(`^webhooks/${ID}/deliveries$`, "u")],
-  ["POST", new RegExp(`^webhooks/${ID}/(?:secret|test)$`, "u")],
+  ["POST", new RegExp(`^webhooks/${ID}/(?:secret|test|circuit/reset|deliveries/replay)$`, "u")],
   ["POST", new RegExp(`^webhooks/${ID}/deliveries/${ID}/resend$`, "u")],
 ];
 

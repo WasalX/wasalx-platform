@@ -200,6 +200,10 @@
       "types": "./dist/delivery.d.ts",
       "default": "./dist/delivery.js"
     },
+    "./direct-rating": {
+      "types": "./dist/direct-rating.d.ts",
+      "default": "./dist/direct-rating.js"
+    },
     "./direct-delivery-guards": {
       "types": "./dist/direct-delivery-guards.d.ts",
       "default": "./dist/direct-delivery-guards.js"
@@ -292,9 +296,17 @@
       "types": "./dist/http-pool.d.ts",
       "default": "./dist/http-pool.js"
     },
+    "./web-chat-session": {
+      "types": "./dist/web-chat-session.d.ts",
+      "default": "./dist/web-chat-session.js"
+    },
     "./messaging-contract": {
       "types": "./dist/messaging-contract.d.ts",
       "default": "./dist/messaging-contract.js"
+    },
+    "./messaging-providers": {
+      "types": "./dist/messaging-providers.d.ts",
+      "default": "./dist/messaging-providers.js"
     },
     "./sms": {
       "types": "./dist/sms.d.ts",

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { Agent, MockAgent } from "undici";
 import { MessagingAdapterRegistry } from "../services/connector-worker/dist/packages/connectors/src/messaging-adapter-registry.js";
 import { ProviderError } from "../services/connector-worker/dist/packages/connectors/src/types.js";
 import { maximumMediaBytes } from "../services/connector-worker/dist/packages/core/src/media.js";
@@ -135,6 +136,40 @@ test("Slack registry reserves the exact view length and stages raw bytes without
   }
   assert.equal(raw.init.dispatcher.destroyed, true);
 });
+
+for (const status of [200, 421]) {
+  test(`native fetch dispatches the pinned Slack upload once on HTTP ${status}`, async (t) => {
+    // The upload owns a fresh DNS-pinned agent. Keep the mock's own agent
+    // independent of the spy below native fetch.
+    const internal = new Agent();
+    internal.dispatch = internal.dispatch.bind(internal);
+    const agent = new MockAgent({ agent: internal });
+    agent.disableNetConnect();
+    t.after(() => agent.close());
+    const { origin, pathname } = new URL(uploadUrl);
+    agent
+      .get(origin)
+      .intercept({ method: "POST", path: pathname })
+      .reply(status, "OK - 4")
+      .persist();
+    const dispatch = t.mock.method(
+      Agent.prototype,
+      "dispatch",
+      (options, handler) => agent.dispatch(options, handler),
+    );
+    const { adapter } = fixture({
+      fetchImpl: (url, init) =>
+        url.hostname === "slack.com" ? Response.json(ticket) : fetch(url, init),
+    });
+    if (status === 421) await refused(adapter, message());
+    else
+      assert.deepEqual(await adapter.prepareMedia(message()), {
+        providerMediaId: ticket.file_id,
+      });
+    agent.assertNoPendingInterceptors();
+    assert.equal(dispatch.mock.callCount(), 1);
+  });
+}
 
 test("Slack accepts the documented HTTP 200 without a receipt body", async () => {
   const { adapter } = fixture({
