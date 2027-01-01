@@ -3,8 +3,15 @@ import { createHash, randomUUID } from "node:crypto";
 import { channelCapabilitiesForProvider } from "../services/connector-worker/dist/packages/core/src/messaging-contract.js";
 import { InboundRepository } from "../services/connector-worker/dist/services/connector-worker/src/inbound-repository.js";
 import { smsSendingAllowed } from "../services/connector-worker/dist/services/connector-worker/src/sms-suppression.js";
-import { admitVerifiedWebhookMessage } from "../services/connector-worker/dist/services/connector-worker/src/canonical-inbound.js";
-import { persistCanonicalMessage } from "../services/connector-worker/dist/packages/core/src/canonical-message-persistence.js";
+import { TelegramAdapter } from "../services/connector-worker/dist/packages/connectors/src/telegram/index.js";
+import {
+  admitAudienceWebhook,
+  admitVerifiedWebhookMessage,
+} from "../services/connector-worker/dist/services/connector-worker/src/canonical-inbound.js";
+import {
+  hasVerifiedDirectAudience,
+  persistCanonicalMessage,
+} from "../services/connector-worker/dist/packages/core/src/canonical-message-persistence.js";
 
 // Reuse the direct worker fixture's assigned WAHA line, transaction and role savepoints.
 export async function verifyCanonicalMessagePersistence(client, fixture) {
@@ -290,6 +297,170 @@ export async function verifyCanonicalMessagePersistence(client, fixture) {
     metadata: { token: "private" },
     mediaAttachments: [{ ...asset, url: "https://example.invalid/private" }],
   };
+  await trial(async () => {
+    const channelType = "TELEGRAM";
+    const installation = { botId: "123" };
+    const bot = await bind("telegram", null, await makeChannel(channelType), {
+      installation,
+    });
+    const [version] = await read(
+      `UPDATE messaging_connections SET provider_connection_id='123',version=version+1
+       WHERE id=$1 RETURNING version AS "connectionVersion"`,
+      [bot.connectionId],
+    );
+    const [webhook] = await read(
+      `INSERT INTO messaging_webhook_routes(tenant_id,connection_id,route_token_hash,provider_path)
+       VALUES ($1,$2::uuid,encode(digest($2::uuid::text,'sha256'),'hex'),'telegram')
+       RETURNING id AS "routeId", version AS "routeVersion"`,
+      [tenantId, bot.connectionId],
+    );
+    const route = {
+      ...bot,
+      ...version,
+      ...webhook,
+      channelType,
+      requestId: randomUUID(),
+    };
+    const key = "s".repeat(43);
+    const headers = new Headers({ "X-Telegram-Bot-Api-Secret-Token": key });
+    const resolve = async ({ tenantId, connectionId, configuration }) => {
+      deepEqual(configuration, { installation });
+      const scope = { tenantId, connectionId };
+      return new TelegramAdapter({
+        canonicalContext: scope,
+        connectionContextFor: () => scope,
+        credentialsFor: () => ({
+          ...scope,
+          botToken: "secret://bot",
+          webhookSecretToken: "secret://key",
+        }),
+        resolveSecret: () => key,
+      });
+    };
+    const from = { id: 45 };
+    const chat = { ...from, type: "private" };
+    const item = {
+      message_id: 12,
+      date: 1700000000,
+      chat,
+      from,
+      text: "Hello",
+    };
+    const wire = (message = item, update_id = 99) =>
+      Buffer.from(JSON.stringify({ message, update_id }));
+    const submit = (body = wire(), change = {}) =>
+      worker(() =>
+        admitAudienceWebhook(
+          client,
+          { ...route, ...change },
+          body,
+          headers,
+          resolve,
+        ),
+      );
+    const verifier = await resolve({
+      ...route,
+      configuration: { installation },
+    });
+    const [{ message: plain }] = await verifier.normalizeWebhookEvents(
+      wire(),
+      headers,
+    );
+    plain.metadata = { audience: "DIRECT", direct: true };
+    const unverified = (body) =>
+      worker(() => persistCanonicalMessage(client, route, body));
+    await trial(async () => {
+      const ids = await unverified(plain);
+      await checkRows(
+        "SELECT inbound_source FROM messaging_messages WHERE id=$1",
+        [ids.messageId],
+        [{ inbound_source: null }],
+      );
+      await rejects(submit(), /identity conflict/);
+      await rejects(
+        submit(wire({ ...item, message_id: 13 }, 100)),
+        /audience conflict/,
+      );
+    });
+    const [first] = await submit();
+    const source = { ...route, ...first, sender: "45", recipient: "45" };
+    const eligible = (change = {}) =>
+      worker(() => hasVerifiedDirectAudience(client, { ...source, ...change }));
+    equal(await eligible(), true);
+    await checkRows(
+      "SELECT inbound_source,content FROM messaging_messages WHERE id=$1",
+      [first.messageId],
+      [{ inbound_source: "TELEGRAM_PRIVATE", content: {} }],
+    );
+    deepEqual(await submit(), [{ ...first, inserted: false }]);
+    for (const change of [
+      { sender: "46" },
+      { recipient: "46" },
+      { tenantId: foreignTenantId },
+      { revisionId: meta.revisionId },
+      { connectionId: meta.connectionId },
+      { messageId: randomUUID() },
+      { conversationId: randomUUID() },
+      { provider: "slack", channelType: "SLACK" },
+    ])
+      equal(await eligible(change), false);
+    await rejects(submit(wire(), { routeVersion: "2" }), /route unavailable/);
+    await rejects(
+      submit(wire({ ...item, text: "changed" })),
+      /identity conflict/,
+    );
+    await rejects(submit(wire(item, 100)), /identity conflict/);
+    const group = { ...item, chat: { id: -45, type: "group" } };
+    await rejects(submit(wire(group)), { code: "23505" });
+    const [publicRow] = await submit(wire(group, 101));
+    equal(await eligible({ ...publicRow, recipient: "-45" }), false);
+    await rejects(
+      asWorker(
+        "UPDATE messaging_messages SET inbound_source='TELEGRAM_PRIVATE' WHERE id=$1",
+        [publicRow.messageId],
+      ),
+      { code: "23514" },
+    );
+    await rejects(unverified(plain), /identity conflict/);
+    await rejects(
+      unverified({ ...plain, externalId: "13" }),
+      /audience conflict/,
+    );
+    await trial(async () => {
+      await read(
+        "UPDATE messaging_messages SET retention_expires_at=now() WHERE id=$1",
+        [first.messageId],
+      );
+      equal(await eligible(), false);
+      await rejects(submit(), /identity conflict/);
+    });
+    const job = randomUUID();
+    await read(
+      `INSERT INTO privacy_jobs(id,tenant_id,job_type,scope_type,scope_value,disposition,idempotency_key,
+       state,stage,attempts,lease_id,lease_expires_at,fencing_token)
+      VALUES ($1::uuid,$2,'DELETE','PARTICIPANT','45','DELETE_TICKETS',$1::text,
+       'RUNNING','DISCOVER',1,gen_random_uuid(),clock_timestamp()+interval '10 minutes',1)`,
+      [job, tenantId],
+    );
+    await read(
+      `INSERT INTO privacy_job_targets(tenant_id,job_id,target_type,target_id,target_sha256,state)
+      VALUES ($1,$2,'MESSAGING_MESSAGE',$3,encode(digest($3::text,'sha256'),'hex'),'PENDING')`,
+      [tenantId, job, first.messageId],
+    );
+    await read("UPDATE privacy_jobs SET stage='LOCAL' WHERE id=$1", [job]);
+    equal(await eligible(), false);
+    await asWorker(
+      `UPDATE messaging_messages SET text_content=NULL,content='{"redacted":true}',redacted_at=now()
+        WHERE id=$1`,
+      [first.messageId],
+    );
+    await checkRows(
+      `SELECT num_nonnulls(inbound_source,inbound_revision_id,inbound_binding_sha256,inbound_event_sha256) AS remaining
+      FROM messaging_messages WHERE id=$1`,
+      [first.messageId],
+      [{ remaining: 0 }],
+    );
+  });
   await trial(async () => {
     const sender = "+15550101001";
     const sms = await bind("synthetic", null, await makeChannel("SMS"), {

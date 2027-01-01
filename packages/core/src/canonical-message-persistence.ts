@@ -1,3 +1,10 @@
+import {
+  inboundEvidence,
+  providerSources,
+  type AudienceBinding,
+  type AudienceSource,
+} from "./canonical-audience.ts";
+export { hasVerifiedDirectAudience } from "./canonical-audience.ts";
 import type { TicketEventTransaction as Transaction } from "./ticket-event-runtime.js";
 import {
   CanonicalConversationSchema,
@@ -44,6 +51,29 @@ export async function persistCanonicalMessage(
   return persist(client, binding, parsed.data, thread.data);
 }
 
+/** Only server-bound normalizers may supply evidence. Plain canonical inputs,
+ * including conversation.kind and provider metadata, cannot opt in. */
+export async function persistAuthenticatedMessages(
+  client: Transaction,
+  binding: AudienceBinding,
+  normalize: () => Promise<
+    readonly { message: CanonicalMessage; source: AudienceSource }[]
+  >,
+) {
+  const batch = await normalize();
+  const results = [];
+  for (const { message, source } of batch) {
+    const parsed = CanonicalMessageSchema.safeParse(message);
+    if (!parsed.success) throw new Error("Invalid authenticated message");
+    const audience = inboundEvidence(binding, parsed.data, source);
+    const m = parsed.data;
+    results.push(
+      await persist(client, binding, m, undefined, undefined, audience),
+    );
+  }
+  return results;
+}
+
 /** The worker validates opaque legacy identifiers without canonical trimming. */
 export function persistLegacyProjection(
   client: Transaction,
@@ -60,6 +90,7 @@ async function persist(
   message: CanonicalMessage,
   conversation?: CanonicalConversation,
   legacy?: LegacySource,
+  audience?: ReturnType<typeof inboundEvidence>,
 ) {
   const { tenantId, connectionId, channelType, provider } = binding;
   if (
@@ -78,6 +109,9 @@ async function persist(
     message.externalId,
     legacy,
   );
+
+  if (audience && scope.provider_connection_id !== audience.account)
+    throw new Error("Canonical account mismatch");
 
   // Persist only allowlisted references. Never copy provider JSON, transport URLs or credentials.
   const content = {
@@ -108,7 +142,11 @@ async function persist(
     // Only adapters assigning local receipt times may ignore timestamp drift.
     !legacy && binding.timestampSource === "SERVER_RECEIPT",
     // A visitor ACK requires proof that the original content matches.
-    channelType !== "WEB_CHAT",
+    channelType !== "WEB_CHAT" && !audience,
+    audience?.source,
+    audience?.revisionId,
+    audience?.binding,
+    audience?.event,
   ];
   const existing = (
     await client.query<{
@@ -120,6 +158,12 @@ async function persist(
     SELECT m.id,m.conversation_id,
       (v.channel_type_id=$5 AND v.legacy_whatsapp_group_id IS NOT DISTINCT FROM $6::uuid
        AND m.legacy_normalized_message_id IS NOT DISTINCT FROM $7::uuid
+       AND m.inbound_source IS NOT DISTINCT FROM $18::text
+       AND m.inbound_revision_id IS NOT DISTINCT FROM $19::uuid
+       AND m.inbound_binding_sha256 IS NOT DISTINCT FROM $20::bytea
+       AND m.inbound_event_sha256 IS NOT DISTINCT FROM $21::bytea
+       AND ($18 IS NULL OR (v.state='OPEN' AND coalesce(least(v.retention_expires_at,
+         s.retention_expires_at,m.retention_expires_at),'infinity'::timestamptz)>clock_timestamp()))
        AND m.direction=$8 AND s.address_type=$9 AND s.address_value=$10
        AND m.recipient_addresses=$11::jsonb AND m.message_type=$12 AND ($16::boolean OR m.sent_at=$13)
        AND CASE WHEN m.redacted_at IS NOT NULL THEN $17::boolean
@@ -143,6 +187,33 @@ async function persist(
     };
   }
 
+  // The conversation lock serializes admissions. Check the indexed timeline
+  // head in both directions so an unknown source cannot join a verified chat.
+  if (!legacy && message.direction === "INBOUND" && providerSources(binding)) {
+    const previous = await client.query<{ matches: boolean }>(
+      `SELECT m.inbound_source IS NOT DISTINCT FROM $4::text
+          AND ($4 IS NULL OR (m.recipient_addresses=$5::jsonb AND
+            (NOT $6::boolean OR (s.address_type='EXTERNAL_ID' AND s.address_value=$7)))) AS matches
+       FROM messaging_conversations v
+       JOIN messaging_messages m ON m.tenant_id=v.tenant_id AND m.conversation_id=v.id
+       LEFT JOIN messaging_participant_addresses s ON s.tenant_id=m.tenant_id
+         AND s.conversation_id=v.id AND s.id=m.sender_address_id
+       WHERE v.tenant_id=$1 AND v.connection_id=$2 AND v.external_conversation_id=$3
+         AND m.direction='INBOUND'
+       ORDER BY m.sent_at DESC,m.id DESC LIMIT 1`,
+      [
+        tenantId,
+        connectionId,
+        external,
+        audience?.source,
+        recipients,
+        audience?.direct,
+        message.sender.value,
+      ],
+    );
+    if (previous.rows.length && !previous.rows[0].matches)
+      throw new Error("Canonical audience conflict");
+  }
   const thread = (
     await client.query<{ id: string }>(
       `
@@ -203,8 +274,9 @@ async function persist(
     )
     INSERT INTO messaging_messages
       (tenant_id,conversation_id,legacy_normalized_message_id,external_message_id,direction,
-       sender_address_id,recipient_addresses,message_type,sent_at,text_content,content,received_at,retention_expires_at)
-    SELECT $1,$2,$4,$5,$6,id,$9::jsonb,$10,$11,$12,$13,$14,$15
+       sender_address_id,recipient_addresses,message_type,sent_at,text_content,content,received_at,retention_expires_at,
+       inbound_source,inbound_revision_id,inbound_binding_sha256,inbound_event_sha256)
+    SELECT $1,$2,$4,$5,$6,id,$9::jsonb,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19
     FROM available WHERE address_type=$7 AND address_value=$8
       AND (SELECT count(*) FROM available)=(SELECT count(*) FROM requested)
     RETURNING id`,
@@ -224,6 +296,10 @@ async function persist(
         content,
         scope.received_at,
         scope.expires,
+        audience?.source,
+        audience?.revisionId,
+        audience?.binding,
+        audience?.event,
       ],
     )
   ).rows[0];
@@ -254,11 +330,12 @@ async function resolveScope(
   const scope = (
     await client.query<{
       channel_type_id: string;
+      provider_connection_id: string | null;
       group_id: string | null;
       expires: Date | null;
       received_at: Date;
     }>(
-      `SELECT c.channel_type_id,g.id AS group_id,
+      `SELECT c.channel_type_id,c.provider_connection_id,g.id AS group_id,
         n.provider_timestamp+make_interval(days=>w.retention_days) AS expires,
         COALESCE(e.received_at,transaction_timestamp()) AS received_at
       FROM messaging_connections c
