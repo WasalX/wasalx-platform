@@ -7,6 +7,7 @@ import {
   ProviderError,
 } from "../services/connector-worker/dist/packages/connectors/src/index.js";
 import { customHttpPresets } from "../services/connector-worker/dist/packages/connectors/src/custom-http/index.js";
+import { unifonicEndpoint } from "../services/connector-worker/dist/packages/connectors/src/sms/unifonic.js";
 
 const scope = { tenantId: "t1", connectionId: "c1", revisionId: "r1" };
 const denied = { name: "ProviderError", code: "CUSTOM_HTTP_UNAVAILABLE" };
@@ -192,6 +193,77 @@ test("registration cannot expose receive capabilities without independent inboun
   });
   assert.equal(await adapter.verifyWebhook(body, new Headers()), false);
   assert.equal(await adapter.verifyWebhook(body, headers(body)), true);
+});
+
+async function assertUnavailableBeforeIO(definition) {
+  const registry = new MessagingAdapterRegistry();
+  const calls = [];
+  const overrides = {
+    resolveSecret: async () => calls.push("secret"),
+    transport: {
+      resolve: async () => calls.push("DNS"),
+      fetch: async () => calls.push("network"),
+    },
+  };
+  await assert.rejects(
+    fixture(definition, overrides, scope, {}, registry),
+    denied,
+  );
+  assert.deepEqual(registry.list(), []);
+  assert.deepEqual(calls, []);
+}
+
+test("signed generic SMS cannot register without recipient-bound suppression", async () => {
+  await assertUnavailableBeforeIO({ ...bearer, channelKind: "SMS" });
+});
+
+const smsPresets = Object.values(customHttpPresets).filter(
+  (preset) => preset.channelKind === "SMS",
+);
+for (const preset of smsPresets) {
+  test(`${preset.identity.id} stays unavailable even with inbound signing`, async () => {
+    await assertUnavailableBeforeIO(preset);
+    await assertUnavailableBeforeIO({ ...preset, inbound: bearer.inbound });
+  });
+
+  test(`${preset.identity.id} cannot register as chat at a different host`, async () => {
+    await assertUnavailableBeforeIO({ ...bearer, identity: preset.identity });
+  });
+}
+
+for (const url of [
+  ...smsPresets.map((preset) => preset.outbound.url),
+  unifonicEndpoint,
+]) {
+  const { hostname } = new URL(url);
+  test(`a renamed chat cannot target ${hostname} through a different path`, async () => {
+    const destination = `https://${hostname.toUpperCase()}.:443/other`;
+    await assertUnavailableBeforeIO({
+      ...bearer,
+      outbound: { ...bearer.outbound, url: destination },
+    });
+    await assertUnavailableBeforeIO({
+      ...bearer,
+      auth: {
+        scheme: "OAUTH2_CLIENT_CREDENTIALS",
+        tokenUrl: destination,
+        clientId: "secret://test/client",
+        clientSecret: "secret://test/key",
+      },
+    });
+  });
+}
+
+test("signed chat can send when a carrier name is only part of another host", async () => {
+  const { hostname } = new URL(unifonicEndpoint);
+  const url = `https://${hostname}.example.invalid/chat`;
+  const { adapter, calls } = await fixture({
+    ...bearer,
+    outbound: { ...bearer.outbound, url },
+  });
+  assert.deepEqual(await adapter.sendCanonicalMessage(outbound), outbound);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0].href, url);
 });
 
 test("receipts use configured nested pointers and reject invalid statuses before claiming the event", async () => {

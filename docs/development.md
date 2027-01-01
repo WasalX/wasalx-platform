@@ -108,6 +108,8 @@ HTTP 201 returns only `{"connectionId":"<uuid>","version":1}`. Each successful P
 
 ## Custom provider request bodies
 
+You can edit and preview SMS presets. The generic adapter rejects SMS channels, native SMS provider IDs, and native carrier hosts in outbound and OAuth token URLs, even for signed revisions. Use the [native SMS outbox](#native-sms-outbox) for sender binding and recipient-specific STOP checks.
+
 Outbound requests use JSON by default. To send a form, set one static `Content-Type` header in `outbound.headers` to `application/x-www-form-urlencoded` with an optional `charset=utf-8`. Header names and media types are case-insensitive. Templates, authentication and idempotency headers cannot set the content type.
 
 The mapping preview shows the rendered fields. For forms, supply a nonempty flat object with nonblank field names and string, boolean or finite number values. Use an empty string for a blank value. The connector URL-encodes the fields once, checks `maxRequestBytes` against the encoded bytes before any network call and passes that same string to the signing transport.
