@@ -665,9 +665,9 @@
     "reason": "Canonical Telegram Bot API default endpoint for the adapter."
   },
   {
-    "path": "packages/connectors/src/tiktok/index.ts",
-    "literal": "https://business-api.tiktok.com/open_api/v1.3/business/message/send/",
-    "reason": "Pin TikTok Business Messaging sends to the documented v1.3 endpoint so the delegated access token cannot be sent to a configurable host."
+    "path": "packages/connectors/src/tiktok/transport.ts",
+    "literal": "https://business-api.tiktok.com/open_api/v1.3/business/message/",
+    "reason": "Pin TikTok Business Messaging requests to the documented v1.3 base so the delegated access token cannot be sent to a configurable host."
   },
   {
     "path": "services/control-api/src/zatca-xml.ts",
