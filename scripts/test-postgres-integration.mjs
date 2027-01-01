@@ -101,6 +101,7 @@ import {seedNotionOAuthUpgrade,verifyNotionOAuthUpgrade} from "../tests/notion-o
 import { verifyOperatorUuidReplays } from "../tests/operator-uuid-replay-postgres.mjs";
 import { verifyPlatformSettings } from "../tests/platform-settings-postgres.mjs";
 import { verifyPlatformStatus } from "../tests/platform-status-postgres.mjs";
+import { verifyMessagingConnections } from "../tests/messaging-connections-postgres.mjs";
 import { verifyOmnichannelMessagingPrivacy } from "../tests/omnichannel-messaging-privacy-postgres.mjs";
 import { verifyClientRoutingPostgres } from "../tests/client-routing-postgres.mjs";
 import { verifyDeveloperAccess } from "../tests/developer-access-postgres.mjs";
@@ -6573,6 +6574,7 @@ if (shouldRun("workspaceClosure")) {
       PLATFORM_OPERATIONS_DATABASE_URL:platformOperationsUrl.toString(),
     })],
     ["platformStatus",()=>verifyPlatformStatus(adminUrl,appUrl)],
+    ["messagingConnections",()=>verifyMessagingConnections(adminUrl,appUrl)],
     ["omnichannelMessagingPrivacy",()=>verifyOmnichannelMessagingPrivacy(adminUrl,appUrl)],
     ["productReleases",()=>verifyProductReleases(adminUrl,appUrl,platformOperationsUrl.toString())],
     ["qualificationFixtures", () => verifyQualificationFixtures(adminUrl, appUrl)],

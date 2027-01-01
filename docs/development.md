@@ -34,6 +34,16 @@ How to set up, run and test WasalX locally. Release checks run in [CI](../DELIVE
 - The Zammad mobile Groups ticket-navigation diagnostic records trusted input delivery, Vue Router outcomes, and failed browser resource types and status codes. Find it in `native-mobile-public-failure.json` on failure and in the browser job log on success.
 - Run the mounted Zammad sidebar harness separately from the root suite. Use the Node.js version pinned in the [CI workflow](../.github/workflows/ci.yml). Run `pnpm run zammad:fetch` from the repository root. In `.zammad-addon/tests/zammad-sidebar-component`, run `pnpm install --frozen-lockfile` so Corepack reads the add-on's pin. Return to the repository root and run `node --test tests/zammad-sidebar-component-harness.test.mjs`.
 
+## Messaging connection mappings
+
+The control API maps an existing working WAHA or Meta connection in the current workspace. A mapping records the active provider session and the server's capability snapshot. It leaves the original connection, webhook and delivery path unchanged.
+
+- `POST /v1/messaging/connections` accepts `provider` (`waha` or `meta`), `legacyConnectionId` and an empty `configuration` object. The server binds the existing WAHA webhook or Meta connection credential by reference. The response contains `id`, `revisionId`, `version` and `state`.
+- `POST /v1/messaging/connections/:id/activate` accepts the returned `revisionId` and `expectedVersion` set to the returned version. Activation promotes the first draft once, after rechecking the session, credential ownership, adapter and capabilities. An active revision cannot be replaced. A working mapping creates no new webhook route and sends no messages.
+- Both writes require `connection:write` and recent multi-factor authentication. After a conflict, use `GET /v1/messaging/connections` with `connection:read` to check the mapping and version. The response contains `items` and `next_cursor`. Pass `cursor` and `limit` for subsequent pages.
+
+The [connection catalog](../packages/core/src/messaging-connection.ts) accepts only providers with a supported binding. The [PostgreSQL scenario](../tests/messaging-connections-postgres.mjs) covers tenant isolation and concurrent activation.
+
 ## Request limits
 
 The invitation mailer uses separate bounded claim budgets for invitations and

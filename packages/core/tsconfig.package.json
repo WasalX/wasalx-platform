@@ -82,6 +82,7 @@
     "src/product-features.ts",
     "src/http-pool.ts",
     "src/messaging-contract.ts",
+    "src/messaging-connection.ts",
     "src/platform-settings.ts"
   ],
   "exclude": [
