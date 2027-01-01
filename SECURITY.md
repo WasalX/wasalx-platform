@@ -45,6 +45,16 @@ For refresh, the broker must hold a cross-replica mailbox lock from grant lookup
 
 Persist only the state digest alongside its five-minute server record. Protect the PKCE verifier as a secret and atomically consume the scoped record once, including on denial. Recheck ownership and permissions when storing the grant. Keep tokens in scoped secret storage. Exclude callback query strings, provider responses, account details and state records from logs and browser responses. Only the provider redirect and a fixed outcome may leave this contract.
 
+### Mailbox OAuth enrollment
+
+[MailboxOAuthEnrollment](services/control-api/src/mailbox-oauth-enrollment.ts) is an optional control API provider. Leave it unregistered until the Portal start and callback routes, protected attempt and grant stores, and native access broker are installed and verified together. Without it the workspace omits `oauth_providers` and denies OAuth creation. Password administration remains available.
+
+On each signed `MAILBOX_LIST` page the add-on may supply `can_create: true` and a top-level `oauth_providers` array containing a unique subset of `google_workspace` and `microsoft_365`. Require current native administrator privileges, both approved provider transports and broker support. Enforce these conditions again on native creation. An existing mailbox's `oauth_provider`, address or server name cannot grant enrollment.
+
+Provision `secret://tenants/{tenantId}/mailbox-oauth/registrations/{provider}` through the same audited manager as the target records below. Its single string field `value` holds compact JSON with exactly `schema` (1), `approved` (true), `revision` (new UUID per change), `tenantId`, `instanceId`, `provider`, `clientId` and `redirectUri`. Issue this approval only after verifying the installed client, callback and key provisioning. Remove it before decommissioning or replacing the registration. List and create check the exact HTTPS callback and read only this metadata. Only provider IDs reach the browser.
+
+OAuth `MAILBOX_CREATE` accepts only `operation_id` and `config` with `email`, `name`, `team_id` and `oauth_provider`. It requires a current operator session, write access and recent MFA. A fresh signed list checks readiness for the same applied native membership. The inactive draft still needs separate mailbox approval before authorization. Removing an enrollment registration does not revoke a mailbox grant.
+
 ### Interactive mailbox targets
 
 Create [mailboxOAuthTargets](services/control-api/src/mailbox-oauth-target.ts) once per authenticated start or callback request. Resolve the mailbox ID before invoking the OAuth contract. Supply the same resolver to the attempt and grant stores and its `clientSecret` to the exchange. On callback recover the mailbox selection from protected server state and match the route provider. Never return a target to the browser.

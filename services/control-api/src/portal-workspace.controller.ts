@@ -1,10 +1,11 @@
-import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Header, NotFoundException, Post, Req, ServiceUnavailableException, StreamableFile } from "@nestjs/common";
+import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Header, NotFoundException, Optional, Post, Req, ServiceUnavailableException, StreamableFile } from "@nestjs/common";
 import { createHash, createHmac } from "node:crypto";
 import { Readable } from "node:stream";
 import { MediaUploadAdmission, WORKSPACE_INLINE_MEDIA_TYPES } from "@wasalx/core/media";
 import { readWorkspaceUpload, validateWorkspaceUpload, WORKSPACE_UPLOAD_TYPE } from "./workspace-binary.js";
 import { appendAudit, appendOperationAudit } from "./audit.js";
 import { addGroupNote, withGroupNotes } from "./group-notes.js";
+import { MailboxOAuthEnrollment, mailboxEnrollmentProvider, mailboxListPage, mailboxListProviders } from "./mailbox-oauth-enrollment.js";
 import { isNativeMailboxLookupId, isNativeOAuthMailbox, managedTeamVersion, type NativeMailboxLookupId } from "./mailbox-oauth-target.js";
 import { requireFeature } from "./feature.guard.js";
 import { DatabaseService } from "./database.service.js";
@@ -59,7 +60,8 @@ export function validateWorkspaceRequest(value: unknown): WorkspaceRequest {
 
 @Controller("v1/inbox")
 export class PortalWorkspaceController {
-  constructor(private readonly database: DatabaseService, private readonly secrets: ZammadServiceSecretService) {}
+  constructor(private readonly database: DatabaseService, private readonly secrets: ZammadServiceSecretService,
+    @Optional() private readonly enrollment?: MailboxOAuthEnrollment) {}
 
   @Post()
   @Header("Cache-Control", "private, no-store")
@@ -127,8 +129,20 @@ export class PortalWorkspaceController {
         client => requirePrivilegedAuthentication(client, request.principal, "changing support teams"));
     }
     if (body.operation.startsWith("MAILBOX_")) {
-      if (writesWorkspace(body)) await this.requireMailboxWrite(request.principal);
-      else if (!can(request.principal.role, "settings:read")) throw new ForbiddenException("Customer email administration is unavailable");
+      if (writesWorkspace(body)) {
+        await this.requireMailboxWrite(request.principal);
+        const provider = mailboxEnrollmentProvider(body.operation, body.input);
+        if (provider) {
+          const unavailable = () => new ForbiddenException("Mailbox enrollment is unavailable");
+          if (!this.enrollment) throw unavailable();
+          // Never rely on an earlier browser list. Pin both signed calls to the
+          // same applied membership and recheck MFA after the readiness reads.
+          mailboxActor = await this.actor(request.principal, true);
+          const page = await this.run(request, { operation: "MAILBOX_LIST", input: {} }, mailboxActor);
+          if (!mailboxListProviders(page).includes(provider)) throw unavailable();
+          await this.requireMailboxWrite(request.principal);
+        }
+      } else if (!can(request.principal.role, "settings:read")) throw new ForbiddenException("Customer email administration is unavailable");
     }
     if (changesWorkspaceSetup(body)) {
       if (!can(request.principal.role, "settings:write")) throw new ForbiddenException("Workspace settings are unavailable");
@@ -229,15 +243,27 @@ export class PortalWorkspaceController {
         throw new ServiceUnavailableException({ code: "WORKSPACE_OUTCOME_UNKNOWN", message: "Check the setup operation before trying again." });
       }
     }
+    if (body.operation === "MAILBOX_LIST")
+      result = await mailboxListPage(result, request.principal, actor.instance_id, this.enrollment);
+    const offersEnrollment = body.operation === "MAILBOX_LIST" && mailboxListProviders(result).length > 0;
     let current: SetupActor;
-    try { current = identity ? await this.identityActor(request.principal) : await this.actor(request.principal, !!mailboxActor); }
+    try { current = identity ? await this.identityActor(request.principal) : await this.actor(request.principal, !!mailboxActor || offersEnrollment); }
     catch (error) {
       if (writesWorkspace(body)) throw new ServiceUnavailableException({ code: "WORKSPACE_OUTCOME_UNKNOWN", message: "Check the operation before trying again." });
-      throw error;
+      if (!offersEnrollment || mailboxActor || !(error instanceof ForbiddenException)) throw error;
+      // An operator with a pending native reassignment may still have ordinary list access.
+      current = await this.actor(request.principal);
+      result = await mailboxListPage(result, request.principal, actor.instance_id);
     }
     if (current.instance_id !== actor.instance_id || current.native_user_id !== expectedNativeId || String(current.revision) !== String(actor.revision))
       if (writesWorkspace(body)) throw new ServiceUnavailableException({ code: "WORKSPACE_OUTCOME_UNKNOWN", message: "Check the operation before trying again." });
       else throw new ForbiddenException("Workspace access changed");
+    if (mailboxActor && body.operation === "MAILBOX_CREATE") {
+      const receipt = result as { state?: unknown; mailbox_id?: unknown } | null;
+      if (receipt?.state !== "APPLIED" || !isNativeMailboxLookupId(receipt.mailbox_id))
+        throw new ServiceUnavailableException({ code: "WORKSPACE_OUTCOME_UNKNOWN", message: "Check the operation before trying again." });
+      result = { state: receipt.state, mailbox_id: receipt.mailbox_id };
+    }
     if (identity && writesWorkspace(body)) await this.database.withTenant(request.principal.tenantId, client =>
       appendAudit(client, request.principal, { action: "team.service_access_changed", targetType: "zammad_instance", targetId: actor.instance_id,
         requestId: String(request.id), newValue: { operation: body.operation, request_id: body.input.request_id, state: (result as { state?: string }).state } }));
