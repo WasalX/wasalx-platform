@@ -355,16 +355,40 @@ test("ambiguous, reserved or malformed recovery results never trigger allocation
   }
 });
 
-test("the client accepts only HTTP 200 for explicit recovery and never falls back to stage", async (t) => {
-  const fetch = t.mock.method(globalThis, "fetch", async () =>
-    Response.json(receipt, { status: 201 }),
-  );
-  await assert.rejects(
-    recoverMessagingConnectionStage(attempt, mutationHeaders),
-    {
-      status: 502,
-    },
-  );
-  assert.equal(fetch.mock.callCount(), 1);
-  assert.equal(fetch.mock.calls[0].arguments[0], recoverPath);
-});
+for (const [send, endpoint, status] of [
+  [stageMessagingConnection, path, 201],
+  [recoverMessagingConnectionStage, recoverPath, 200],
+]) {
+  test(`${endpoint} treats unreadable success as unknown without replaying`, async (t) => {
+    const headers = { "content-type": "application/json" };
+    const ok = (body) => new Response(body, { status, headers });
+    for (const response of [
+      ok(null),
+      ok(""),
+      ok("null"),
+      ok(
+        new ReadableStream({
+          pull(controller) {
+            controller.error(new Error("private"));
+          },
+        }),
+      ),
+      ok('{"connectionId":"private'),
+      ok("x".repeat(512 * 1024)),
+      new Response("not JSON", { status }),
+      Response.json(receipt, { status: status === 200 ? 201 : 200 }),
+      new Response(null, { status: 400, headers }),
+    ]) {
+      const fetch = t.mock.method(globalThis, "fetch", async () => response);
+      await assert.rejects(
+        send(attempt, mutationHeaders),
+        response.ok
+          ? { status: 502, message: "Invalid messaging receipt" }
+          : { code: "VALIDATION_ERROR" },
+      );
+      assert.equal(fetch.mock.callCount(), 1);
+      assert.equal(fetch.mock.calls[0].arguments[0], endpoint);
+      fetch.mock.restore();
+    }
+  });
+}

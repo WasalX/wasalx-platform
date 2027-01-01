@@ -32,7 +32,6 @@ async function send(
   if (!body.success)
     throw Object.assign(new Error("Invalid messaging setup"), { status: 400 });
 
-  // A successful POST allocates a new connection, so never retry an unknown outcome.
   const response = await fetch(`/api${contract.path}`, {
     method: "POST",
     headers: { ...mutationHeaders, "content-type": "application/json" },
@@ -42,8 +41,9 @@ async function send(
     signal: AbortSignal.timeout(15_000),
   });
   if (!response.ok) throw await operatorResponseFailure(response, "");
+  // A 2xx may have committed even if the body reader throws a validation error.
   const receipt = MessagingStageReceipt.safeParse(
-    await readBoundedJson(response),
+    await readBoundedJson(response).catch(() => null),
   );
   if (response.status !== contract.status || !receipt.success)
     throw Object.assign(new Error("Invalid messaging receipt"), {
