@@ -87,6 +87,7 @@ import { verifyTenantIsolation } from "../tests/tenant-isolation-postgres.mjs";
 import { verifyDatabaseScale } from "../tests/database-scale-postgres.mjs";
 import { verifyListPaging } from "../tests/list-paging-postgres.mjs";
 import { verifyDeliveryClaimScale } from "../tests/delivery-claim-scale-postgres.mjs";
+import { rehearseDeliveryCapabilityUpgrade, verifyDeliveryCapabilities } from "../tests/delivery-capabilities-postgres.mjs";
 import { verifyDueWorkDiscovery } from "../tests/due-work-discovery-postgres.mjs";
 import { verifyInboundClaimOrder } from "../tests/inbound-claim-order-postgres.mjs";
 import { verifyPrivacyTargetLookup } from "../tests/privacy-target-lookup-postgres.mjs";
@@ -627,8 +628,16 @@ try{
     await migrate(protectedPrefix);
     await verifyDunningUpgrade(admin, await readFile(
       new URL("20270101043551_billing_dunning_progress.sql", controlMigrationsUrl), "utf8"));
+    const capabilityMigration = "20270101024400_delivery_channel_capabilities.sql";
+    // The later-dated access preparation must run atomically with 0296.
+    const preparation = "20270101030953_prepare_access_request_states.sql";
+    for (const file of migrationFiles.filter(file => (file >= lifecycle && file < capabilityMigration) || file === preparation)) {
+      await writeFile(resolve(protectedPrefix, file), await readFile(new URL(file, controlMigrationsUrl)));
+    }
     await verifyAccessRequestUpgrade(admin, await readFile(new URL(lifecycle, controlMigrationsUrl), "utf8"),
-      () => migrate(controlMigrationsPath));
+      () => migrate(protectedPrefix));
+    await rehearseDeliveryCapabilityUpgrade(admin, await readFile(new URL(capabilityMigration, controlMigrationsUrl), "utf8"));
+    await migrate(controlMigrationsPath);
     await verifyHealthUpgrade(appUrl);
     assert.deepEqual(
       (await admin.query("SELECT * FROM public.platform_metering_operator_requests WHERE id = $1", [legacyReceipt.id])).rows,
@@ -924,6 +933,7 @@ try{
     false,
     "wasalx_app cannot update notice acknowledgements directly",
   );
+  await verifyDeliveryCapabilities(app);
   const tenantNoticeId="18000000-0000-4000-8000-000000000001";
   const otherTenantNoticeId="18000000-0000-4000-8000-000000000002";
   const globalNoticeId="18000000-0000-4000-8000-000000000003";
