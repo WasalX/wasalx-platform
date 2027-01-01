@@ -92,7 +92,7 @@ export class WebhookIngressController implements OnModuleInit{
     if(!/^[a-z][a-z0-9_-]{0,63}$/u.test(provider)||!/^[A-Za-z0-9_-]{32,256}$/u.test(token))
       throw new NotFoundException("Webhook route was not found");
     const neutral=await this.database.resolveMessagingWebhookRoute(provider,await sha256Hex(token));
-    if(!neutral||!neutral.legacy_connection_id||neutral.provider!==provider.toUpperCase()||!neutral.legacy_route_key||!neutral.hmac_secret_reference)
+    if(!neutral||(neutral.provider!=="WAHA"&&neutral.provider!=="META")||!neutral.legacy_connection_id||neutral.provider!==provider.toUpperCase()||!neutral.legacy_route_key||!neutral.hmac_secret_reference)
       throw new NotFoundException("Webhook route was not found");
     const route:WebhookRoute={tenant_id:neutral.tenant_id,connection_id:neutral.legacy_connection_id,provider:neutral.provider,hmac_secret_reference:neutral.hmac_secret_reference};
     if(neutral.provider==="WAHA")return this.admitNeutralWaha(neutral,route,request,body);

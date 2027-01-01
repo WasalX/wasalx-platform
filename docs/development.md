@@ -42,10 +42,30 @@ Only `workspace_provider.due_rollback_tenants(integer)` discovers work across te
 
 Run `pnpm run test:workspace-provider` for focused checks. The PostgreSQL `sharedCore` scenario exercises the migration upgrade, forced RLS, competing claims, stale leases and terminal audit records using synthetic fixtures.
 
+## Website session exchange
+
+The embedding site sends JSON to `POST /v1/web-chat/widgets/:widgetId/sessions`
+with credentials omitted. Supply `{requestId, visitor: {name, email?}, proof?}`.
+Use a UUID for request correlation, 1–128 characters for the name and at most
+254 for an email. Contact fields are unverified session context. Only the
+[website proof](../packages/connectors/src/web-chat/README.md) establishes
+a verified identity. A replayed proof is denied. An anonymous exchange creates
+a fresh identity. Keep the returned `{token, expiresAt}` in memory and use Unix
+seconds for expiry. Never put the proof or bearer in a URL.
+
+A widget ID is a public identifier of 1–128 ASCII letters, digits, hyphens
+or underscores. Its SHA-256 digest locates a unique active messaging route.
+The connection must be working, have no legacy binding and use the exact
+visitor key reference. Both preflight and exchange require an exact HTTPS
+origin from the active revision. Neither creates or enables a connection.
+
 ## Web chat session storage
 
-Construct `createWebChatSessionStore(db, { tenantId, connectionId, revisionId, requestId, traceId })`
-from the server-resolved binding. Use the active `WEB_CHAT` / `web-chat` revision's
+Resolve the widget with `resolveWebChatBinding(db, widgetId, origin)` and reject
+a missing binding. Pass the entire result to
+`createWebChatSessionStore(db, { ...binding, requestId, traceId, visitor })`
+so the storage transaction can check the same route and connection versions.
+Use the active `WEB_CHAT` / `web-chat` revision's
 `configuration` for `allowedOrigins`, `allowAnonymous` and optional `sessionTtlSeconds`.
 Pass that object as `configuration` alongside the `WebChatSessionStore` callbacks
 from `@wasalx/core/web-chat-session`. The connector verifies proofs before storage.
@@ -94,6 +114,7 @@ The control API counts requests in Redis under `wasalx:rate:*`, so its Redis ACL
 - **Members:** `RATE_LIMIT_MEMBER_PER_MINUTE` (1,200) requests for each member of a workspace, and for each API key unless the key has its own limit. A rotated key counts toward the workspace limit while it remains usable. Revoking the old key ends that overlap immediately and leaves its successor active. Zero-grace rotation works at the limit.
 - **Invitation email:** `RATE_LIMIT_INVITATIONS_PER_HOUR` (200) invitations and resends for each workspace.
 - **Custom provider pings** share `RATE_LIMIT_PROVIDER_PINGS_PER_MINUTE` (10, range 1–60) across workspace administrators.
+- **Web chat:** `RATE_LIMIT_WEB_CHAT_PER_MINUTE` (60) counts session exchanges and preflights per client network. A Redis outage denies the request.
 - **Public callers:** an internet address with `RATE_LIMIT_PUBLIC_FAILURES_PER_MINUTE` (120) rejected requests is blocked for the rest of the minute. Accepted requests, such as signed webhooks, do not count. Private addresses are exempt.
 
 `TRUSTED_PROXY_HOPS` (1) is the number of proxies in front of the API. Set these through `apiRateLimits` in the Helm values.

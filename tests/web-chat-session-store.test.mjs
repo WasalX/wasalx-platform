@@ -82,7 +82,15 @@ test("active revision policy fails closed on bad configuration, anonymous access
           work({
             query: async () => {
               queries++;
-              return { rows: [{ version: "1", configuration }] };
+              return {
+                rows: [
+                  {
+                    revisionId: binding.revisionId,
+                    connectionVersion: "1",
+                    configuration,
+                  },
+                ],
+              };
             },
           }),
       },

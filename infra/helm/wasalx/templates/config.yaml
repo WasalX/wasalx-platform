@@ -146,6 +146,7 @@ data:
   RATE_LIMIT_MEMBER_PER_MINUTE: {{ .Values.apiRateLimits.memberPerMinute | quote }}
   RATE_LIMIT_PROVIDER_PINGS_PER_MINUTE: {{ .Values.apiRateLimits.providerPingsPerMinute | quote }}
   RATE_LIMIT_INVITATIONS_PER_HOUR: {{ .Values.apiRateLimits.invitationsPerHour | quote }}
+  RATE_LIMIT_WEB_CHAT_PER_MINUTE: {{ .Values.apiRateLimits.webChatPerMinute | quote }}
   RATE_LIMIT_PUBLIC_FAILURES_PER_MINUTE: {{ .Values.apiRateLimits.publicFailuresPerMinute | quote }}
 {{- if .Values.provisioner.enabled }}
   PROVISIONING_DRIVER_URL: {{ printf "http://wasalx-tenant-provisioner:%v" .Values.provisioner.port | quote }}

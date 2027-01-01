@@ -281,6 +281,10 @@ test("public requests receive an explicit outage response instead of bypassing t
 
 test("invalid limit settings stop startup", () => {
   assert.throws(
+    () => service({ RATE_LIMIT_WEB_CHAT_PER_MINUTE: "0" }, memoryRedis()),
+    /RATE_LIMIT_WEB_CHAT_PER_MINUTE/u,
+  );
+  assert.throws(
     () => service({ RATE_LIMIT_MEMBER_PER_MINUTE: "0" }, memoryRedis()),
     /RATE_LIMIT_MEMBER_PER_MINUTE/u,
   );

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { Client } from "pg";
 import { DatabaseService } from "../services/control-api/dist/database.service.js";
+import { resolveWebChatBinding } from "../services/control-api/dist/web-chat-binding.js";
 import { createWebChatSessionStore } from "../services/control-api/dist/web-chat-session-store.js";
 import { exportRows } from "../services/connector-worker/dist/services/connector-worker/src/privacy-export-parts.js";
 import {
@@ -34,8 +35,14 @@ async function fixture(admin) {
   );
   await admin.query(
     `INSERT INTO messaging_connections(id,tenant_id,channel_type_id,provider_adapter_id,name,secret_reference)
-     VALUES ($1,$2,$3,$4,'Chat','secret://synthetic/web-chat')`,
-    [connectionId, tenantId, channel, adapter],
+     VALUES ($1,$2,$3,$4,'Chat',$5)`,
+    [
+      connectionId,
+      tenantId,
+      channel,
+      adapter,
+      `secret://${tenantId}/connections/${connectionId}/web-chat/visitor-hmac`,
+    ],
   );
   await admin.query(
     `INSERT INTO messaging_connection_revisions
@@ -61,6 +68,67 @@ async function fixture(admin) {
   };
 }
 
+async function verifyWidget(admin, db, binding, other) {
+  const { tenantId, connectionId, revisionId } = binding;
+  const id = randomUUID();
+  const route = (scope) =>
+    admin.query(
+      `INSERT INTO messaging_webhook_routes(tenant_id,connection_id,route_token_hash,provider_path)
+     VALUES ($1,$2,$3,'web-chat')`,
+      [scope.tenantId, scope.connectionId, hash(id)],
+    );
+  const resolve = () => resolveWebChatBinding(db, id, origin);
+  await route(binding);
+  const first = await resolve();
+  assert.equal(first.tenantId, tenantId);
+  assert.equal(first.connectionId, connectionId);
+  assert.equal(first.revisionId, revisionId);
+  assert.equal(await resolveWebChatBinding(db, id, origin + "/"), null);
+
+  await route(other);
+  assert.equal(
+    await resolve(),
+    null,
+    "a public ID cannot choose between tenants",
+  );
+  await admin.query(
+    "UPDATE messaging_webhook_routes SET state='PAUSED',version=version+1 WHERE tenant_id=$1",
+    [other.tenantId],
+  );
+  assert.deepEqual(await resolve(), first);
+  for (const state of ["SUSPENDED", "ACTIVE"]) {
+    await admin.query("UPDATE tenants SET state=$2 WHERE id=$1", [
+      tenantId,
+      state,
+    ]);
+    assert.deepEqual(await resolve(), state === "ACTIVE" ? first : null);
+  }
+  for (const reference of [
+    `secret://${other.tenantId}/connections/${connectionId}/web-chat/visitor-hmac`,
+    first.secretReference,
+  ]) {
+    await admin.query(
+      "UPDATE messaging_connections SET secret_reference=$2,version=version+1 WHERE id=$1",
+      [connectionId, reference],
+    );
+    assert.equal(Boolean(await resolve()), reference === first.secretReference);
+  }
+
+  const previous = await resolve();
+  for (const state of ["PAUSED", "ACTIVE"]) {
+    await admin.query(
+      "UPDATE messaging_webhook_routes SET state=$2,version=version+1 WHERE tenant_id=$1",
+      [tenantId, state],
+    );
+    assert.equal(Boolean(await resolve()), state === "ACTIVE");
+  }
+  const visitor = {
+    name: "Synthetic contact",
+    email: "synthetic@example.invalid",
+  };
+  return { route: (await resolve()).route, visitor, previous: previous.route };
+}
+
 export async function verifyWebChatSessions(adminUrl, appUrl, workerConfig) {
   const admin = new Client({ connectionString: adminUrl });
   const worker = new Client(workerConfig);
@@ -75,8 +143,17 @@ export async function verifyWebChatSessions(adminUrl, appUrl, workerConfig) {
     const binding = await fixture(admin),
       other = await fixture(admin);
     const { tenantId, connectionId } = binding;
-    const store = createWebChatSessionStore(db, binding);
-    const second = createWebChatSessionStore(replica, binding);
+    const { previous: stale, ...widget } = await verifyWidget(
+      admin,
+      db,
+      binding,
+      other,
+    );
+    const store = createWebChatSessionStore(db, { ...binding, ...widget });
+    const second = createWebChatSessionStore(replica, {
+      ...binding,
+      ...widget,
+    });
     const key = { tenantId, connectionId, origin, tokenHash: hash("first") };
     const issuedAt = (
       await admin.query(
@@ -90,6 +167,12 @@ export async function verifyWebChatSessions(adminUrl, appUrl, workerConfig) {
       visitorAddress: "verified:" + hash("visitor"),
     };
     const claim = { nonceHash: hash("proof"), expiresAt: issuedAt + 240 };
+    const staleStore = createWebChatSessionStore(db, {
+      ...binding,
+      ...widget,
+      route: stale,
+    });
+    assert.equal(await staleStore.createSession(session, claim), false);
     const tokens = [key.tokenHash, hash("second")];
     const outcomes = await Promise.all(
       [store, second].map((instance, index) =>
@@ -227,6 +310,8 @@ export async function verifyWebChatSessions(adminUrl, appUrl, workerConfig) {
     );
     for (const value of [
       ...tokens,
+      widget.visitor.name,
+      widget.visitor.email,
       origin,
       hash(origin),
       claim.nonceHash,
@@ -250,8 +335,12 @@ export async function verifyWebChatSessions(adminUrl, appUrl, workerConfig) {
     assert.equal(exported.length, 2);
     for (const row of exported) {
       assert.equal(row.visitor_address, session.visitorAddress);
+      assert.equal(row.contact_name, widget.visitor.name);
+      assert.equal(row.contact_email, widget.visitor.email);
       assert.deepEqual(Object.keys(row).sort(), [
         "connection_id",
+        "contact_email",
+        "contact_name",
         "expires_at",
         "id",
         "issued_at",
@@ -344,6 +433,11 @@ export async function verifyWebChatSessions(adminUrl, appUrl, workerConfig) {
       assert.equal(await second.findSession(anonKey), null);
       assert.equal(
         await store.createSession({ ...anon, tokenHash: hash(state) }),
+        false,
+      );
+      const current = createWebChatSessionStore(db, binding);
+      assert.equal(
+        await current.createSession({ ...anon, tokenHash: hash(state) }),
         state === "WORKING",
       );
     }

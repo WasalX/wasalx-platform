@@ -31,6 +31,7 @@ FROM dependencies AS build
 COPY services/control-api ./services/control-api
 COPY packages/observability ./packages/observability
 COPY packages/core ./packages/core
+COPY packages/connectors/src ./packages/connectors/src
 COPY lib/domain.ts lib/literal-matcher.ts ./lib/
 COPY release/crd-contract.json ./release/crd-contract.json
 COPY tsconfig.json ./tsconfig.json
