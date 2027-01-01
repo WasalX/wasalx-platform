@@ -50,7 +50,16 @@ test("only a configured provider with an authorized submitter can start setup", 
     assert.equal(render(invalid, submit), "");
   }
   assert.equal(render([direct]), "");
-  assert.match(render([linked], submit), /<form /);
+  assert.equal(render([direct], true), "");
+  for (const [mode, fields] of [
+    [direct, 2],
+    [linked, 3],
+  ]) {
+    const form = render([mode], submit);
+    assert.match(form, /<form /);
+    assert.equal(form.match(/<input /gu)?.length, fields);
+    assert.doesNotMatch(form, /type="(?:hidden|password)"|<select /u);
+  }
   assert.deepEqual(
     availableModes("instagram", [linked, messenger, direct, linked]),
     [direct, linked],
