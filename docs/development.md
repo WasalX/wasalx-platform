@@ -42,29 +42,17 @@ Only `workspace_provider.due_rollback_tenants(integer)` discovers work across te
 
 Run `pnpm run test:workspace-provider` for focused checks. The PostgreSQL `sharedCore` scenario exercises the migration upgrade, forced RLS, competing claims, stale leases and terminal audit records using synthetic fixtures.
 
-## Website session exchange
-
-The embedding site sends JSON to `POST /v1/web-chat/widgets/:widgetId/sessions`
-with credentials omitted. Supply `{requestId, visitor: {name, email?}, proof?}`.
-Use a UUID for request correlation, 1–128 characters for the name and at most
-254 for an email. Contact fields are unverified session context. Only the
-[website proof](../packages/connectors/src/web-chat/README.md) establishes
-a verified identity. A replayed proof is denied. An anonymous exchange creates
-a fresh identity. Keep the returned `{token, expiresAt}` in memory and use Unix
-seconds for expiry. Never put the proof or bearer in a URL.
-
-A widget ID is a public identifier of 1–128 ASCII letters, digits, hyphens
-or underscores. Its SHA-256 digest locates a unique active messaging route.
-The route must match the working, non-legacy connection’s active revision
-and version. Both preflight and exchange require an exact HTTPS
-origin from the active revision. Neither creates or enables a connection.
-
 ## Web chat session storage
 
-Resolve the widget with `resolveWebChatBinding(db, widgetId, origin)` and reject
-a missing binding. Pass the entire result to
-`createWebChatSessionStore(db, { ...binding, requestId, traceId, visitor })`
-so the storage transaction can check the same route and connection versions.
+Send JSON `{requestId, visitor: {name, email?}, proof?}` to `POST /v1/web-chat/widgets/:widgetId/sessions` with credentials omitted.
+Supply a UUID for correlation, a name of 1–128 characters and an optional email of up to 254 characters.
+Contact details are unverified. Only a single-use [website proof](../packages/connectors/src/web-chat/README.md) verifies identity.
+Anonymous exchanges create fresh identities. Keep `{token, expiresAt}` in memory (Unix seconds). Never put proofs or bearers in URLs.
+
+The public widget ID (1–128 ASCII letters, digits, hyphens or underscores) hashes to a unique active route.
+Both preflight and exchange require the exact HTTPS origin and working non-legacy connection’s active revision and version.
+Reject a missing `resolveWebChatBinding(db, widgetId, origin)` result. Pass the full binding to
+`createWebChatSessionStore(db, { ...binding, requestId, traceId, visitor })` for transaction-time revalidation.
 Use the active `WEB_CHAT` / `web-chat` revision's
 `configuration` for `allowedOrigins`, `allowAnonymous` and optional `sessionTtlSeconds`.
 Pass that object as `configuration` alongside the `WebChatSessionStore` callbacks

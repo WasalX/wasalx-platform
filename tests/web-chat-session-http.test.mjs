@@ -24,26 +24,37 @@ import {
   WebChatSessionsController,
 } from "../services/control-api/dist/web-chat-sessions.controller.js";
 
-const tenantId = "10000000-0000-4000-8000-000000000001";
-const connectionId = "10000000-0000-4000-8000-000000000002";
+const id = (n) => `10000000-0000-4000-8000-00000000000${n}`;
+const tenantId = id(1),
+  connectionId = id(2);
 const origin = "https://site.example.invalid";
 const widgetId = "public-widget";
 const url = `/v1/web-chat/widgets/${widgetId}/sessions`;
 const key = "synthetic-visitor-hmac-key-32-bytes";
-const revisionId = "10000000-0000-4000-8000-000000000004";
-const version = "10000000-0000-4000-8000-000000000005";
+const revisionId = id(4);
+const version = id(5);
 const prefix = `secret://${tenantId}/connections/${connectionId}/web-chat/`;
 const reference = prefix + version;
 const scope = { tenantId, connectionId };
+const provider = "web-chat",
+  channelType = "WEB_CHAT";
+const identity = { ...scope, provider, channelType };
+const rotated = {
+  routeId: "other",
+  routeVersion: "4",
+  connectionVersion: "5",
+  revisionId: version,
+};
+const bindingIds = [tenantId, connectionId, revisionId];
 const owner = messagingSecretOwner({
   ...scope,
   revisionId,
-  provider: "web-chat",
+  provider,
   secretReference: reference,
 });
 const hash = (v) => createHash("sha256").update(v).digest("hex");
 const body = {
-  requestId: "10000000-0000-4000-8000-000000000003",
+  requestId: id(3),
   visitor: { name: "اسم", email: "visitor@example.invalid" },
 };
 const now = 1800000000;
@@ -75,12 +86,7 @@ async function fixture(t) {
     revisionId,
   };
   const state = {
-    route: {
-      ...scope,
-      ...versions,
-      channelType: "WEB_CHAT",
-      provider: "web-chat",
-    },
+    route: { ...identity, ...versions },
     row: {
       ...versions,
       secretReference: reference,
@@ -190,18 +196,15 @@ test("preflight uses only the bound origin and JSON POST, with portal CORS uncha
   assert.equal(allowed.headers["access-control-allow-origin"], origin);
   assert.equal(allowed.headers["access-control-allow-methods"], "POST");
   assert.equal(allowed.headers["access-control-allow-headers"], "Content-Type");
-  for (const headers of [
-    { ...preflight, origin: "https://portal.example.invalid" },
-    { ...preflight, origin: origin + "/" },
-    { ...preflight, origin: "null" },
-    { ...preflight, origin: [origin, origin] },
-    { ...preflight, "access-control-request-method": "GET" },
-    {
-      ...preflight,
-      "access-control-request-headers": "content-type, authorization",
-    },
+  for (const override of [
+    { origin: "https://portal.example.invalid" },
+    { origin: origin + "/" },
+    { origin: "null" },
+    { origin: [origin, origin] },
+    { "access-control-request-method": "GET" },
+    { "access-control-request-headers": "content-type, authorization" },
   ]) {
-    const denied = await options(headers);
+    const denied = await options({ ...preflight, ...override });
     safe(denied);
     assert.equal(denied.headers["access-control-allow-origin"], undefined);
   }
@@ -219,35 +222,28 @@ test("anonymous exchange scopes the locator and stores contact separately from i
   assert.match(token, /^[0-9a-f]{64}$/u);
   assert.deepEqual(response.json(), { token, expiresAt: now + 600 });
   assert.deepEqual(state.lookups, [["web-chat", hash(widgetId)]]);
-  const lookup = [
-    tenantId,
-    connectionId,
-    hash(widgetId),
-    "web-chat",
-    "WEB_CHAT",
-  ];
-  assert.deepEqual(state.reads, Array(2).fill([tenantId, ...lookup]));
+  const params = [hash(widgetId), provider, channelType];
+  const read = [tenantId, tenantId, connectionId, ...params];
+  assert.deepEqual(state.reads, [read, read]);
   assert.deepEqual(state.rates, [
     ["web-chat:network:127.0.0.1", 20, 60, "strict"],
   ]);
   assert.deepEqual(state.keys, []);
   const [session] = state.sessions;
+  const digests = [hash(origin), hash(token)];
+  const contact = [body.visitor.name, body.visitor.email];
   assert.match(session[6], /^anonymous:[0-9a-f]{64}$/u);
   assert.deepEqual(session, [
-    tenantId,
-    connectionId,
-    revisionId,
-    hash(origin),
-    hash(token),
+    ...bindingIds,
+    ...digests,
     "3",
     session[6],
     now,
     now + 600,
-    body.visitor.name,
-    body.visitor.email,
+    ...contact,
   ]);
   assert.equal(state.audits[0][8], body.requestId);
-  for (const value of [token, body.visitor.name, body.visitor.email])
+  for (const value of [token, ...contact])
     assert.ok(!JSON.stringify(state.audits).includes(value));
 });
 
@@ -276,11 +272,8 @@ test("only the adapter alias can request the locked revision's primary credentia
   const resolve = webChatSigningKeyFor(binding, secrets);
   for (const ref of [reference, alias + "/other", prefix + revisionId])
     assert.equal(await resolve(scope, ref), null);
-  for (const mismatch of [
-    { tenantId: connectionId },
-    { connectionId: tenantId },
-  ])
-    assert.equal(await resolve({ ...scope, ...mismatch }, alias), null);
+  for (const field of Object.keys(scope))
+    assert.equal(await resolve({ ...scope, [field]: id(6) }, alias), null);
   for (const mismatch of [
     { revisionId: version },
     { secretOwner: { ...owner } },
@@ -297,18 +290,19 @@ test("only the adapter alias can request the locked revision's primary credentia
 test("deny mismatched routes and credentials before any key or session access", async (t) => {
   const { state, inject } = await fixture(t);
   const { route, row } = state;
-  for (state.route of [
-    null,
-    { ...route, provider: "waha" },
-    { ...route, channelType: "WHATSAPP" },
-    { ...route, tenantId: connectionId },
-    { ...route, connectionId: tenantId },
-    { ...route, revisionId: version },
-    { ...route, routeVersion: "3" },
-    { ...route, routeId: "another" },
-    { ...route, connectionVersion: "4" },
-  ])
+  state.route = null;
+  safe(await inject({ payload: signed() }));
+  const mismatches = {
+    tenantId: id(6),
+    connectionId: id(6),
+    provider: "waha",
+    channelType: "WHATSAPP",
+    ...rotated,
+  };
+  for (const [field, value] of Object.entries(mismatches)) {
+    state.route = { ...route, [field]: value };
     safe(await inject({ payload: signed() }));
+  }
   state.route = route;
   for (const secretReference of [
     null,
@@ -342,16 +336,11 @@ test("a disabled, invalid or changed binding cannot create a session", async (t)
     safe(await inject());
   }
   assert.equal(state.keys.length, 0);
-  for (const change of [
-    { routeVersion: "4" },
-    { routeId: "other" },
-    { connectionVersion: "5" },
-    { revisionId: version },
-    { secretReference: prefix + revisionId },
-  ]) {
+  const changes = { ...rotated, secretReference: prefix + revisionId };
+  for (const [field, value] of Object.entries(changes)) {
     state.row = row;
     state.onResolve = () => {
-      state.row = { ...row, ...change };
+      state.row = { ...row, [field]: value };
     };
     safe(await inject({ payload: signed() }));
   }

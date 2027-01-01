@@ -4,6 +4,7 @@ import { Client } from "pg";
 import { DatabaseService } from "../services/control-api/dist/database.service.js";
 import {
   issueMessagingWebhookRoute as issue,
+  revokeMessagingWebhookRoute as revoke,
   rotateMessagingWebhookRoute as rotate,
 } from "../services/control-api/dist/messaging-webhook-routes.js";
 import { resolveWebChatBinding } from "../services/control-api/dist/web-chat-binding.js";
@@ -37,16 +38,11 @@ async function fixture(admin) {
      VALUES ($1,$2,$3,'web-chat','Chat','{}')`,
     [adapter, tenantId, channel],
   );
+  const reference = `secret://${tenantId}/connections/${connectionId}/web-chat/${randomUUID()}`;
   await admin.query(
     `INSERT INTO messaging_connections(id,tenant_id,channel_type_id,provider_adapter_id,name,secret_reference)
      VALUES ($1,$2,$3,$4,'Chat',$5)`,
-    [
-      connectionId,
-      tenantId,
-      channel,
-      adapter,
-      `secret://${tenantId}/connections/${connectionId}/web-chat/${randomUUID()}`,
-    ],
+    [connectionId, tenantId, channel, adapter, reference],
   );
   await admin.query(
     `INSERT INTO messaging_connection_revisions
@@ -76,7 +72,7 @@ async function fixture(admin) {
 async function verifyWidget(admin, db, binding, other) {
   const { tenantId, connectionId, revisionId } = binding;
   const run = (work) => db.withTenant(tenantId, work);
-  const resolve = (id) => resolveWebChatBinding(db, id, origin);
+  const resolve = (id, site = origin) => resolveWebChatBinding(db, id, site);
   const route = { ...binding, channelType: "WEB_CHAT", provider: "web-chat" };
   const issued = await run((client) => issue(client, route));
   const first = await resolve(issued.routeToken);
@@ -84,10 +80,7 @@ async function verifyWidget(admin, db, binding, other) {
   assert.equal(first.connectionId, connectionId);
   assert.equal(first.revisionId, revisionId);
   assert.equal(first.route.routeId, issued.context.routeId);
-  assert.equal(
-    await resolveWebChatBinding(db, issued.routeToken, origin + "/"),
-    null,
-  );
+  assert.equal(await resolve(issued.routeToken, origin + "/"), null);
   for (const state of ["SUSPENDED", "ACTIVE"]) {
     await admin.query("UPDATE tenants SET state=$2 WHERE id=$1", [
       tenantId,
@@ -119,26 +112,27 @@ async function verifyWidget(admin, db, binding, other) {
     null,
     "a paused collision stays ambiguous",
   );
-  const replace = async (reference) => {
-    const { rows } = await admin.query(
-      "UPDATE messaging_connections SET secret_reference=$2,version=version+1 WHERE id=$1 RETURNING version",
-      [connectionId, reference],
-    );
-    const updated = { ...route, connectionVersion: rows[0].version };
-    return run((client) => issue(client, updated));
-  };
+  const replace = (prior, reference) =>
+    run(async (client) => {
+      await revoke(client, prior.context);
+      const { rows } = await client.query(
+        "UPDATE messaging_connections SET secret_reference=$2,version=version+1 WHERE id=$1 RETURNING version",
+        [connectionId, reference],
+      );
+      return issue(client, { ...route, connectionVersion: rows[0].version });
+    });
   const primary = first.secretOwner.secretReference;
-  const foreign = await replace(primary.replace(tenantId, other.tenantId));
+  const foreign = await replace(
+    rotated,
+    primary.replace(tenantId, other.tenantId),
+  );
   assert.equal(await resolve(foreign.routeToken), null);
-  const restored = await replace(primary);
+  const restored = await replace(foreign, primary);
   assert.equal(await resolve(foreign.routeToken), null);
   const current = await resolve(restored.routeToken);
   assert.equal(current.secretOwner.secretReference, primary);
-  const visitor = {
-    name: "Synthetic contact",
-    email: "synthetic@example.invalid",
-  };
-  return { ...current, visitor, previous: first.route };
+  const visitor = { name: "Synthetic contact", email: "chat@example.invalid" };
+  return { ...binding, ...current, visitor, previous: first.route };
 }
 
 export async function verifyWebChatSessions(adminUrl, appUrl, workerConfig) {
@@ -155,17 +149,9 @@ export async function verifyWebChatSessions(adminUrl, appUrl, workerConfig) {
     const binding = await fixture(admin),
       other = await fixture(admin);
     const { tenantId, connectionId } = binding;
-    const { previous: stale, ...widget } = await verifyWidget(
-      admin,
-      db,
-      binding,
-      other,
-    );
-    const store = createWebChatSessionStore(db, { ...binding, ...widget });
-    const second = createWebChatSessionStore(replica, {
-      ...binding,
-      ...widget,
-    });
+    const widget = await verifyWidget(admin, db, binding, other);
+    const store = createWebChatSessionStore(db, widget);
+    const second = createWebChatSessionStore(replica, widget);
     const key = { tenantId, connectionId, origin, tokenHash: hash("first") };
     const issuedAt = (
       await admin.query(
@@ -180,9 +166,8 @@ export async function verifyWebChatSessions(adminUrl, appUrl, workerConfig) {
     };
     const claim = { nonceHash: hash("proof"), expiresAt: issuedAt + 240 };
     const staleStore = createWebChatSessionStore(db, {
-      ...binding,
       ...widget,
-      route: stale,
+      route: widget.previous,
     });
     assert.equal(await staleStore.createSession(session, claim), false);
     const tokens = [key.tokenHash, hash("second")];

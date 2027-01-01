@@ -1,15 +1,4 @@
-import {
-  Controller,
-  ForbiddenException,
-  HttpCode,
-  Options,
-  Param,
-  Post,
-  Req,
-  Res,
-  ServiceUnavailableException,
-  SetMetadata,
-} from "@nestjs/common";
+import * as nest from "@nestjs/common";
 import { RouteConfig, type FastifyAdapter } from "@nestjs/platform-fastify";
 import { createWebChatAdapter } from "#web-chat";
 import type { FastifyReply, FastifyRequest } from "fastify";
@@ -62,13 +51,13 @@ export function registerWebChatSessionHttp(adapter: FastifyAdapter) {
 }
 
 function denied(): never {
-  throw new ForbiddenException("Web chat unavailable");
+  throw new nest.ForbiddenException("Web chat unavailable");
 }
 
-@Controller(path)
+@nest.Controller(path)
 export class WebChatSessionsController {
   constructor(
-    private readonly database: DatabaseService,
+    private readonly db: DatabaseService,
     private readonly secrets: WebhookSecretService,
     private readonly limits: RateLimitService,
   ) {}
@@ -98,11 +87,7 @@ export class WebChatSessionsController {
         60,
         "strict",
       );
-      const binding = await resolveWebChatBinding(
-        this.database,
-        widgetId,
-        origin,
-      );
+      const binding = await resolveWebChatBinding(this.db, widgetId, origin);
       if (!binding) denied();
       reply.header("access-control-allow-origin", origin);
       return { binding, origin };
@@ -114,19 +99,19 @@ export class WebChatSessionsController {
         reply.header("retry-after", String(error.retryAfterSeconds));
         throw error;
       }
-      if (error instanceof ForbiddenException) throw error;
-      throw new ServiceUnavailableException("Web chat unavailable");
+      if (error instanceof nest.ForbiddenException) throw error;
+      throw new nest.ServiceUnavailableException("Web chat unavailable");
     }
   }
 
-  @Options()
+  @nest.Options()
   @RouteConfig({ cors: false })
-  @SetMetadata(PUBLIC_ROUTE, true)
-  @HttpCode(204)
+  @nest.SetMetadata(PUBLIC_ROUTE, true)
+  @nest.HttpCode(204)
   async preflight(
-    @Param("widgetId") widgetId: string,
-    @Req() request: FastifyRequest,
-    @Res({ passthrough: true }) reply: FastifyReply,
+    @nest.Param("widgetId") widgetId: string,
+    @nest.Req() request: FastifyRequest,
+    @nest.Res({ passthrough: true }) reply: FastifyReply,
   ) {
     const headers = request.headers;
     if (
@@ -144,36 +129,31 @@ export class WebChatSessionsController {
     reply.header("access-control-allow-headers", "Content-Type");
   }
 
-  @Post()
+  @nest.Post()
   @RouteConfig({ cors: false })
-  @SetMetadata(PUBLIC_ROUTE, true)
-  @HttpCode(200)
+  @nest.SetMetadata(PUBLIC_ROUTE, true)
+  @nest.HttpCode(200)
   async open(
-    @Param("widgetId") widgetId: string,
-    @Req() request: FastifyRequest,
-    @Res({ passthrough: true }) reply: FastifyReply,
+    @nest.Param("widgetId") widgetId: string,
+    @nest.Req() request: FastifyRequest,
+    @nest.Res({ passthrough: true }) reply: FastifyReply,
   ) {
-    if (
-      !/^application\/json(?:;\s*charset=utf-8)?$/iu.test(
-        request.headers["content-type"] ?? "",
-      )
-    )
-      denied();
+    const mime = request.headers["content-type"] ?? "";
+    if (!/^application\/json(?:;\s*charset=utf-8)?$/iu.test(mime)) denied();
     const input = exchange.safeParse(request.body);
     if (!input.success) denied();
     const { requestId, visitor, proof } = input.data;
     const { binding, origin } = await this.binding(widgetId, request, reply);
-    const { tenantId, connectionId, configuration } = binding;
-    const store = createWebChatSessionStore(this.database, {
+    const store = createWebChatSessionStore(this.db, {
       ...binding,
       requestId,
       traceId: String(request.id),
       visitor,
     });
     const adapter = createWebChatAdapter({
-      tenantId,
-      connectionId,
-      configuration,
+      tenantId: binding.tenantId,
+      connectionId: binding.connectionId,
+      configuration: binding.configuration,
       ...store,
       signingKeyFor: webChatSigningKeyFor(binding, this.secrets),
       resolveMedia: async () => denied(),

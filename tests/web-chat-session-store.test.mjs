@@ -66,6 +66,9 @@ test("active revision policy fails closed on bad configuration, anonymous access
     allowAnonymous: true,
     sessionTtlSeconds: 100,
   };
+  const { tenantId, connectionId, revisionId } = binding;
+  const secretReference = `secret://${tenantId}/connections/${connectionId}/web-chat/10000000-0000-4000-8000-000000000004`;
+  const row = { revisionId, secretReference, connectionVersion: "1" };
   for (const configuration of [
     {},
     { ...policy, allowedOrigins: ["https://another.invalid"] },
@@ -82,16 +85,7 @@ test("active revision policy fails closed on bad configuration, anonymous access
           work({
             query: async () => {
               queries++;
-              return {
-                rows: [
-                  {
-                    revisionId: binding.revisionId,
-                    secretReference: `secret://${binding.tenantId}/connections/${binding.connectionId}/web-chat/10000000-0000-4000-8000-000000000004`,
-                    connectionVersion: "1",
-                    configuration,
-                  },
-                ],
-              };
+              return { rows: [{ ...row, configuration }] };
             },
           }),
       },

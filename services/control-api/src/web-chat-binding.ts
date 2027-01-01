@@ -25,21 +25,14 @@ export async function resolveWebChatBinding(
   origin: string,
 ) {
   if (!webChatIdentifier.safeParse(widgetId).success) return null;
-  const routeHash = await sha256Hex(widgetId);
-  const route = await db.resolveActiveMessagingWebhookRoute(
-    provider,
-    routeHash,
-  );
-  if (
-    !route ||
-    route.provider !== provider ||
-    route.channelType !== channelType
-  )
+  const hash = await sha256Hex(widgetId);
+  const route = await db.resolveActiveMessagingWebhookRoute(provider, hash);
+  if (route?.provider !== provider || route.channelType !== channelType)
     return null;
 
   const { tenantId, connectionId } = route;
   const active = await db.withTenant(tenantId, (client) =>
-    lockWebChatBinding(client, { tenantId, connectionId }, origin, routeHash),
+    lockWebChatBinding(client, { tenantId, connectionId }, origin, hash),
   );
   if (
     !active?.routeId ||
@@ -53,7 +46,7 @@ export async function resolveWebChatBinding(
   const { routeId, routeVersion, connectionVersion, ...binding } = active;
   return {
     ...binding,
-    route: { routeHash, routeId, routeVersion, connectionVersion },
+    route: { routeHash: hash, routeId, routeVersion, connectionVersion },
   };
 }
 
@@ -65,6 +58,7 @@ export async function lockWebChatBinding(
   origin: string,
   routeHash?: string,
 ) {
+  const { tenantId, connectionId } = scope;
   const { rows } = await client.query<{
     routeId: string | null;
     routeVersion: string | null;
@@ -73,7 +67,7 @@ export async function lockWebChatBinding(
     secretReference: string;
     configuration: unknown;
   }>(
-    `SELECT w.id AS "routeId", w.version AS "routeVersion", c.version AS "connectionVersion",
+    `SELECT w.id AS "routeId", w.version::text AS "routeVersion", c.version::text AS "connectionVersion",
             r.id AS "revisionId", r.configuration, c.secret_reference AS "secretReference"
        FROM messaging_connections c
        LEFT JOIN LATERAL (
@@ -98,13 +92,7 @@ export async function lockWebChatBinding(
         AND a.provider_key=$4 AND a.state='ACTIVE'
         AND app.lock_current_active_tenant_for_event_admission()
       FOR SHARE OF c,r,t,a`,
-    [
-      scope.tenantId,
-      scope.connectionId,
-      routeHash ?? null,
-      provider,
-      channelType,
-    ],
+    [tenantId, connectionId, routeHash ?? null, provider, channelType],
   );
   const row = rows[0];
   if (rows.length !== 1 || !row) return null;
