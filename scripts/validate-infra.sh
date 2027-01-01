@@ -391,6 +391,32 @@ expect_production_lint_failure empty-egress --set-json 'workerAllowedEgressCidrs
   --values "$PRODUCTION_VALUES_FILE" \
   --values infra/helm/wasalx/ci/managed-waha-values.yaml
 "$HELM" template wasalx infra/helm/wasalx --set observability.prometheusRule.enabled=true > "$TOOLS_DIR/rendered.yaml"
+# Verify the backup target against the producer in both rule formats. The
+# release namespace deliberately differs from the monitoring namespace.
+"$HELM" template wasalx infra/helm/wasalx --values "$PRODUCTION_VALUES_FILE" \
+  "${assisted_alpha_backup_values[@]}" --namespace "$scoped_namespace" > "$TOOLS_DIR/rendered-assisted-backup.yaml"
+ruby -ryaml - "$TOOLS_DIR" "$scoped_namespace" <<'RUBY'
+directory, namespace = ARGV
+%w[rendered rendered-assisted-alpha rendered-secret-adapter-scoped rendered-assisted-backup].each do |name|
+  resources = YAML.load_stream(File.read(File.join(directory, "#{name}.yaml"))).compact
+  cron = resources.find { |item| item["kind"] == "CronJob" && item.dig("metadata", "name") == "wasalx-control-backup" }
+  rules = resources.find { |item| item["kind"] == "PrometheusRule" }&.fetch("spec")
+  rules ||= YAML.safe_load(resources.find { |item| item.dig("metadata", "name") == "wasalx-prometheus-rules" }.dig("data", "wasalx.yaml"))
+  runtime = rules.fetch("groups").find { |group| group["name"] == "wasalx-runtime-alerts" }.fetch("rules")
+  targets = runtime.select { |rule| rule["record"] == "wasalx:control_backup:expected" }
+  if %w[rendered rendered-assisted-alpha].include?(name)
+    abort "#{name}: unexpected control backup" if cron || !targets.empty?
+    next
+  end
+  container = cron.dig("spec", "jobTemplate", "spec", "template", "spec", "containers", 0)
+  abort "#{name}: backup must run the verified image entrypoint" unless !container.key?("command") && container["args"] == ["control-backup"]
+  labels = { "namespace" => namespace, "cronjob" => cron.dig("metadata", "name") }
+  first_use = runtime.index { |rule| rule.fetch("expr").include?("wasalx:control_backup:expected") }
+  abort "#{name}: evaluate backup target before its consumers" unless first_use && targets.first && runtime.index(targets.first) < first_use
+  abort "#{name}: missing or incorrect control backup target" unless targets.size == 1 && targets.first.fetch("labels") == labels && targets.first.fetch("expr") == "vector(1)"
+end
+puts "Verified configured and disabled control backup targets in both rule formats"
+RUBY
 ruby -e '
 require "uri"
 require "yaml"
