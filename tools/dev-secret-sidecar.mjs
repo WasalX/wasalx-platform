@@ -70,13 +70,14 @@ export async function developmentHandler(environment, { now = Date.now, sync = s
   const seed = parseStore(environment.DEV_SECRET_STORE_JSON ?? "{}");
   let store = await loadOrCreateStore(storePath, encryptionKey, seed);
   let mutationTail = Promise.resolve();
-  // After rename the new file is visible even if directory sync fails.
-  // Never acknowledge an absent delete against the previous in-memory map.
-  let needsSync = false;
+  // A prior process may have renamed the file without syncing its directory.
+  // Require durable recovery before serving even an already-absent delete.
+  let needsSync = true;
   const flush = async () => {
     await sync(dirname(storePath));
     needsSync = false;
   };
+  await flush();
 
   const mutate = (operation, afterPersist, beforeRename) => {
     const pending = mutationTail.then(async () => {
@@ -194,7 +195,6 @@ async function loadOrCreateStore(path, key, seed) {
   } catch (error) {
     if (error?.code !== "ENOENT") throw new SecretStoreError();
     await persistStore(path, key, seed);
-    await syncDirectory(dirname(path));
     return cloneStore(seed);
   }
 }

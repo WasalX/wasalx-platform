@@ -217,8 +217,10 @@ test("development rechecks an admitted write queued behind another file commit",
     release = Promise.withResolvers(),
     admitted = Promise.withResolvers();
   let time = deadline - 1;
+  let blockCommit = false;
   const { call } = await development(t, {
     async sync() {
+      if (!blockCommit) return;
       syncing.resolve();
       await release.promise;
     },
@@ -227,6 +229,7 @@ test("development rechecks an admitted write queued behind another file commit",
       return time;
     },
   });
+  blockCommit = true;
   const first = call("/v1/store", { ...stage, reference: "secret://other" });
   await syncing.promise;
   const second = call("/v1/store-staged", stage);
@@ -249,17 +252,42 @@ test("development rejects expiry after writing the temporary file and before ren
 });
 
 test("development cleanup handles an uncertain rename and failed directory sync", async (t) => {
-  let fail = true;
+  let fail = false;
   const { call, restart } = await development(t, {
     async sync() {
       if (fail) throw new Error("sync failed");
     },
   });
+  fail = true;
   assert.equal((await call("/v1/store-staged", stage)).status, 503);
   assert.equal((await call("/v1/resolve")).status, 503);
   assert.equal((await call("/v1/delete")).status, 503);
   fail = false;
   assert.deepEqual(await call("/v1/delete"), { status: 204 });
+  assert.equal((await (await restart())("/v1/resolve")).status, 404);
+});
+
+test("development refuses recovery after an unsynced delete until directory sync succeeds", async (t) => {
+  let failing = false;
+  const attempts = [];
+  const { call, directory, restart } = await development(t, {
+    async sync(path) {
+      attempts.push(path);
+      if (failing) throw new Error("directory sync unavailable");
+    },
+  });
+  assert.equal((await call("/v1/store-staged", stage)).status, 204);
+  failing = true;
+  assert.equal((await call("/v1/delete")).status, 503);
+  assert.equal((await call("/v1/delete")).status, 503);
+  attempts.length = 0;
+  await assert.rejects(restart(), /directory sync unavailable/);
+  assert.deepEqual(attempts, [directory]);
+  failing = false;
+  const recovered = await restart();
+  assert.deepEqual(attempts, [directory, directory]);
+  assert.equal((await recovered("/v1/delete")).status, 204);
+  assert.equal((await recovered("/v1/resolve")).status, 404);
   assert.equal((await (await restart())("/v1/resolve")).status, 404);
 });
 
