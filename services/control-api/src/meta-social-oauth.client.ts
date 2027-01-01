@@ -9,7 +9,10 @@ import {
   UTF8_FATAL_DECODER,
 } from "@wasalx/core/http-pool";
 import { MetaSocialRegistration } from "@wasalx/core/meta-social-apps";
-import { isMetaSocialId } from "@wasalx/core/meta-social-setup";
+import {
+  isMetaSocialId,
+  metaSocialLoginEndpoint,
+} from "@wasalx/core/meta-social-setup";
 import { metaId, object } from "@wasalx/core/meta-signup";
 import {
   isMetaCredentialSecretReference as owned,
@@ -27,6 +30,7 @@ export type MetaSocialSecrets = {
   appSecret(): Promise<string>;
   storeMetaCredential(ref: string, value: Credential): Promise<void>;
   resolveToken(ref: string): Promise<string>;
+  withPageWrite?(post: () => Promise<void>): Promise<void>;
 };
 type Target = { accountId: string; pageId?: string };
 export type MetaSocialBinding = meta.SocialMode &
@@ -140,9 +144,7 @@ export class MetaSocialOAuthClient {
     this.#fields = mode.fields.split(",");
     const direct = config.authMode === "INSTAGRAM_LOGIN";
     this.#graph = (direct ? meta.igGraph : meta.pageGraph) + "/" + graphVersion;
-    this.#login = direct
-      ? meta.igLogin
-      : `${meta.pageLogin}/${graphVersion}/dialog/oauth`;
+    this.#login = metaSocialLoginEndpoint(config, graphVersion);
   }
 
   authorizationUrl(state: string) {
@@ -369,8 +371,13 @@ export class MetaSocialOAuthClient {
     const union = new Set([...fields, ...this.#fields]);
     const subscribed_fields = [...union].join(",");
     const body = new URLSearchParams({ subscribed_fields });
-    const result = await request(url, {}, token, body);
-    check(result.success === true, "SUBSCRIPTION");
+    const post = async () => {
+      const result = await request(url, {}, token, body);
+      check(result.success === true, "SUBSCRIPTION");
+    };
+    if (pageId && this.#secrets.withPageWrite)
+      await this.#secrets.withPageWrite(post);
+    else await post();
     return { subscribed: true, expiresAt };
   }
 }

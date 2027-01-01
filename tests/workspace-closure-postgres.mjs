@@ -277,6 +277,23 @@ export async function verifyWorkspaceClosure({
       "SELECT user_id AS id FROM tenant_memberships WHERE tenant_id=$1",
       [tenantId],
     );
+    await asTenant(
+      tenantId,
+      `WITH seeded AS (
+       INSERT INTO mailbox_oauth_grants(tenant_id,actor_id,instance_id,mailbox_id,grant_id,generation,binding_digest,sealed_grant,expires_at,retain_until)
+       SELECT tenant_id,$2,id,'42',gen_random_uuid(),1,sha256(id::text::bytea),'synthetic',now()+interval '1 hour',now()+interval '1 day'
+       FROM zammad_instances WHERE tenant_id=$1 RETURNING tenant_id,actor_id,instance_id,binding_digest)
+       INSERT INTO mailbox_oauth_attempts(tenant_id,actor_id,instance_id,binding_digest,state_digest,issued_at,expires_at,sealed_state)
+       SELECT tenant_id,actor_id,instance_id,binding_digest,repeat('a',43),date_trunc('second',now()),date_trunc('second',now())+interval '5 minutes','synthetic' FROM seeded`,
+      [tenantId, userId],
+    );
+    const credentials = () =>
+      asTenant(
+        tenantId,
+        `SELECT 1 FROM mailbox_oauth_grants WHERE tenant_id=$1
+         UNION ALL SELECT 1 FROM mailbox_oauth_attempts WHERE tenant_id=$1`,
+        [tenantId],
+      );
     const [hold] = await asTenant(
       tenantId,
       `INSERT INTO privacy_legal_holds (tenant_id,scope_type,scope_value,scope_sha256,reason,created_by)
@@ -315,8 +332,10 @@ export async function verifyWorkspaceClosure({
     assert.equal((await groupDetails(other)).length, 1);
     assert.deepEqual(await groupNotes(tenantId), []);
     assert.equal((await groupNotes(other)).length, 3);
+    assert.equal((await credentials()).length, 2);
     assert.equal(await advance(), 1);
     assert.equal((await closureOf(tenantId)).state, "STOPPING");
+    assert.deepEqual(await credentials(), []);
 
     const lease = randomUUID();
     const tasks = (
@@ -372,6 +391,7 @@ export async function verifyWorkspaceClosure({
     const blocked = await closureOf(tenantId);
     assert.equal(blocked.deletion_state, "SUCCEEDED");
     assert.equal(blocked.state, "STORAGE_REMOVAL_BLOCKED");
+    assert.deepEqual(await credentials(), []);
     assert.equal(blocked.attention, "STORAGE_REMOVAL_BLOCKED");
     assert.equal(blocked.storage_removal, false);
     assert.equal(blocked.closed_at, null);

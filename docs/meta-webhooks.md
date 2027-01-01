@@ -85,7 +85,43 @@ to the sidecar resolver and use `metaSocialWebhookResolver` only after verifying
 the active grant against the route. Reload both snapshots together when config
 changes. A changed app ID or Graph version requires a fresh OAuth binding.
 
+### Portal OAuth integration
+
+[Server handlers](../lib/meta-social-oauth.server.ts) expose no routes. Wire
+them only after the authenticated control endpoints and rollout gate exist.
+Both legs require HTTPS, the same Portal login and `connection:write`.
+
+- Pass a CSRF-protected JSON POST to `startMetaSocialPortalOAuth(request, start)`.
+  Supply `{ connectionId, expectedVersion, selection }` with the stage receipt's
+  `version` as `expectedVersion` and the validated `MetaSocialSetupSelection`.
+  `start({ tenantId, userId }, setup)` returns the control-issued authorization
+  URL string. Navigate to the returned JSON `authorizeUrl` on success.
+- Pass the registered GET to `completeMetaSocialPortalOAuth(request, complete)`.
+  `complete({ tenantId, userId }, setup, callback)` receives the original setup
+  and a `URLSearchParams`. Preserve all ordered pairs, including duplicates and
+  errors, in the authenticated POST body to Control. Resolve only on successful
+  activation and throw on any other outcome. The browser returns to Connections.
+- Verify the expected actor against the current session in the transport.
+  Control must reauthorize the connection and version, rebuild the registration
+  and verify the selection before atomically consuming the bound digest, even
+  for denials. The ten-minute sealed cookie recovers context only. Never log
+  URLs, cookies, bodies or upstream diagnostics, including at ingress.
+
 ## Instagram and Messenger grant publication
+
+Bind [`createMetaSocialOAuthControl`](../services/control-api/src/meta-social-oauth-control.ts)
+to the authenticated Control principal and request ID on each leg. Pass the
+Portal actor for comparison and the original `{ connectionId, expectedVersion,
+selection }` to both methods. Only an unreserved version 1 stage is eligible.
+`start` returns the authorization URL. Pass every callback pair to `complete`
+as `URLSearchParams`, including repeated fields and provider errors. It
+consumes state before reservation or exchange and returns no registration.
+
+Supply the current in-memory app snapshot, shared `recordAttempt` and
+`issueMessagingWebhookRoute` SQL helpers, and a trusted server-side
+`onCommitted` handler. Keep the one-time registration out of responses and
+logs. A failed handoff after commit requires route recovery. Never retry the
+OAuth code or undo the published grant. An uncertain commit releases no token.
 
 After OAuth verification, the account claim owner passes the reserved connection,
 verified binding and adapter settings to `createMetaSocialActivation(issueRoute)`
