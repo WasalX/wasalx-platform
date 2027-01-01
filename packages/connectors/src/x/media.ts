@@ -37,7 +37,7 @@ const target = z.strictObject({
     z.strictObject({ kind: z.literal("mention-to-dm"), postId: xId }),
   ]),
 });
-const grant = z.strictObject({
+export const xMediaGrant = z.strictObject({
   owner,
   target,
   mode: z.literal("approved"),
@@ -90,7 +90,7 @@ const pending = receipt.extend({
 });
 const ready = receipt.extend({ state: z.literal("ready") });
 
-export type XMediaGrant = z.input<typeof grant>;
+export type XMediaGrant = z.input<typeof xMediaGrant>;
 export type XMediaAsset = {
   owner: z.infer<typeof owner>;
   record: Pick<MediaRecord, keyof z.infer<typeof record>>;
@@ -127,7 +127,7 @@ function validate<T>(schema: z.ZodType<T>, value: unknown): T {
 // Both sides come from server reads: current dispatch approval and the
 // independently resolved asset link plus its CLEAN MediaService record.
 function authorize(input: XMediaGrant, source: XMediaAsset) {
-  const { owner, target, scopes, timeoutMs } = validate(grant, input);
+  const { owner, target, scopes, timeoutMs } = validate(xMediaGrant, input);
   const { record, owner: link, durationMs } = validate(asset, source);
   const { accountId, tenantId, connectionId } = owner;
   const { peerId, route } = target;

@@ -2,6 +2,7 @@ import {
   channelCapabilitiesForProvider,
   type ChannelCapabilities,
 } from "../packages/core/src/messaging-contract.ts";
+import { SMS_PROVIDER_IDS } from "../packages/core/src/sms.ts";
 import type { Hue } from "../app/design-system/kit";
 import type { IconName } from "../app/MarketingIcon";
 import { channelState } from "./channel-state.ts";
@@ -49,6 +50,8 @@ function adapter(
 }
 
 // Providers without published capabilities are previews, never offered as ready.
+const webChat = adapter("WEB_CHAT", "globe", "teal", undefined, "webchat");
+const sms = adapter("SMS", "phone", "amber");
 export const CHANNEL_CATALOG = [
   adapter(
     "WHATSAPP",
@@ -80,8 +83,8 @@ export const CHANNEL_CATALOG = [
     "tiktok",
     "channels.catalog.entry.tiktokBusiness",
   ),
-  adapter("WEBCHAT", "globe", "teal"),
-  adapter("SMS", "phone", "amber"),
+  webChat,
+  sms,
   adapter("CUSTOM_HTTP", "plugin", "lime", ["text", "direct"]),
 ] as const;
 
@@ -91,6 +94,11 @@ const byProvider = new Map(
 const byChannel = new Map<string, ReturnType<typeof adapter>>();
 for (const entry of CHANNEL_CATALOG)
   if (!byChannel.has(entry.channel)) byChannel.set(entry.channel, entry);
+
+// Keep existing catalog rows and saved links while using native channel IDs in filters.
+byChannel.set("WEBCHAT", webChat);
+byProvider.set("web-chat", webChat);
+for (const id of Object.values(SMS_PROVIDER_IDS)) byProvider.set(id, sms);
 
 export type CatalogFilter = "all" | "connected" | "available";
 export type CatalogStatus =
@@ -139,9 +147,9 @@ export function filterCatalogSummaries(
 }
 
 export function normalizeChannelType(value: string) {
-  return CHANNEL_TOKEN.test(value)
-    ? value.replaceAll("-", "_").toUpperCase()
-    : null;
+  if (!CHANNEL_TOKEN.test(value)) return null;
+  const token = value.replaceAll("-", "_").toUpperCase();
+  return byChannel.get(token)?.channel ?? token;
 }
 
 type Source = Pick<
