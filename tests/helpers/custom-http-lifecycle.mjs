@@ -3,6 +3,7 @@ import { providerCapabilities } from "../../packages/core/dist/messaging-provide
 export const expectedCapabilities = (receipts) => ({
   ...providerCapabilities.custom_http,
   text: true,
+  media: false,
   direct: true,
   readReceipts: receipts,
   deliveryReceipts: receipts,
@@ -23,7 +24,7 @@ export const provider = (signed = true, auth = { ...bearer }) => ({
   definition: {
     identity: { id: "synthetic", name: "Synthetic" },
     channelKind: "CHAT",
-    capabilities: { receipts: true },
+    capabilities: { receipts: true, media: true },
     auth,
     outbound: {
       method: "POST",

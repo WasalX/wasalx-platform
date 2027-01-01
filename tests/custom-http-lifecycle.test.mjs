@@ -27,7 +27,7 @@ test("persisted revisions require a version even with a valid adapter binding", 
   assert.equal(parse(binding).schemaVersion, 1);
 });
 
-test("capabilities match the complete adapter projection including receipt policy", () => {
+test("capability snapshot preserves receipt policy and excludes unrendered media", () => {
   for (const receipts of [true, false]) {
     const { definition } = parse(provider());
     definition.capabilities.receipts = receipts;
