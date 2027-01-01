@@ -33,6 +33,10 @@ const owner = {
   authenticationMethods: ["mfa"],
 };
 const body = { provider: "slack", name: "Synthetic setup" };
+const attempt = {
+  ...body,
+  operationId: "a0000000-0000-4000-8000-000000000001",
+};
 const claim = {
   provider: "slack",
   connectionId: "30000000-0000-4000-8000-000000000003",
@@ -132,11 +136,26 @@ function fixture(t, current = owner.role, membership = "membership") {
             authorization.push("membership");
             return { rows: membership ? [{ id: membership }] : [] };
           }
-          if (sql.includes("privileged_reauth_minutes"))
+          if (sql.startsWith("SELECT privileged_reauth_minutes"))
             return { rows: [{ privileged_reauth_minutes: 5 }] };
           if (sql.includes("FOR SHARE OF t,a")) return { rows: [catalog] };
           if (/INSERT INTO|UPDATE messaging|FOR UPDATE/u.test(sql))
             writes.push({ sql, args });
+          if (sql.includes("stage_operation_sha256=$2")) {
+            const rows = writes
+              .filter(
+                (row) =>
+                  row.sql.includes("INSERT INTO messaging_connections") &&
+                  row.args[7] === args[1],
+              )
+              .map(({ args }) => ({
+                id: args[1],
+                provisioning_binding_sha256: args[4],
+              }));
+            return { rowCount: rows.length, rows };
+          }
+          if (sql.includes("stage_recover_until>clock_timestamp()"))
+            return { rowCount: 1 };
           if (sql.includes("FOR UPDATE")) return { rowCount: 1 };
           if (sql.includes("RETURNING version"))
             return { rows: [{ version: sql.includes("INSERT") ? "1" : "2" }] };
@@ -337,4 +356,101 @@ test("the setup context starts the Slack installer without a credential or activ
     JSON.stringify(context),
     /secret|configuration|capability|Synthetic/iu,
   );
+});
+
+test("recovery authenticates again and audits only the original unconsumed receipt", async (t) => {
+  const { db, writes, authorization } = fixture(t);
+  const controller = new MessagingStageController(db);
+  const request = { principal: owner, id: "stage" };
+  const receipt = await controller.stage(request, attempt);
+  const insert = writes.find((row) =>
+    row.sql.includes("INSERT INTO messaging_connections"),
+  );
+  assert.match(insert.args[7], /^[a-f0-9]{64}$/u);
+  assert.notEqual(receipt.connectionId, attempt.operationId);
+  const before = writes.length;
+  assert.deepEqual(
+    await controller.recover({ ...request, id: "recover" }, attempt),
+    receipt,
+  );
+  assert.deepEqual(authorization, ["lock", "membership", "lock", "membership"]);
+  const [lookup, audit] = writes.slice(before);
+  assert.equal(writes.length - before, 2);
+  assert.match(lookup.sql, /FOR UPDATE/u);
+  assert.equal(lookup.args[1], insert.args[7]);
+  assert.equal(audit.args[2], "messaging.connection.stage_recovered");
+  assert.equal(audit.args[4], receipt.connectionId);
+  assert.equal(audit.args[7], "recover");
+  assert.doesNotMatch(
+    JSON.stringify(audit.args),
+    /Synthetic|secret|[a-f0-9]{64}/iu,
+  );
+  assert.ok(!JSON.stringify(writes).includes(attempt.operationId));
+  await assert.rejects(
+    controller.recover(request, {
+      ...attempt,
+      operationId: claim.connectionId,
+    }),
+    status(409),
+  );
+});
+
+test("an ambiguous lookup cannot return even a matching first row", async (t) => {
+  const { db, writes } = fixture(t);
+  const controller = new MessagingStageController(db);
+  const request = { principal: owner, id: "ambiguous" };
+  await controller.stage(request, attempt);
+  // Simulate a corrupt duplicate result despite the database uniqueness fence.
+  writes.push(
+    writes.find((row) => row.sql.includes("INSERT INTO messaging_connections")),
+  );
+  const before = writes.length;
+  await assert.rejects(controller.recover(request, attempt), status(409));
+  assert.equal(writes.length, before + 1);
+  assert.match(writes.at(-1).sql, /FOR UPDATE/u);
+});
+
+test("only authorized tenant writers with recent MFA can request an exact stage lookup", async (t) => {
+  const { db, writes } = fixture(t);
+  const controller = new MessagingStageController(db);
+  const handler = controller.recover;
+  assert.equal(Reflect.getMetadata("method", handler), RequestMethod.POST);
+  assert.equal(Reflect.getMetadata("path", handler), "stage/recover");
+  assert.equal(Reflect.getMetadata("__httpCode__", handler), 200);
+  assert.equal(
+    Reflect.getMetadata("wasalx:permission", handler),
+    "connection:write",
+  );
+  const request = { principal: owner, id: "recover" };
+  for (const invalid of [
+    body,
+    { ...attempt, operationId: "id" },
+    { ...attempt, actorId: owner.userId },
+    { ...attempt, tenantId: owner.tenantId },
+    { ...attempt, membershipId: "other" },
+    { ...attempt, expectedVersion: 2 },
+    { ...attempt, connectionId: claim.connectionId },
+    { ...attempt, recover: true },
+  ])
+    await assert.rejects(controller.recover(request, invalid), status(400));
+  await assert.rejects(
+    controller.recover(
+      { ...request, query: { id: claim.connectionId } },
+      attempt,
+    ),
+    status(400),
+  );
+  for (const change of [
+    { role: "agent" },
+    { authenticatedAt: now - 301 },
+    { authenticationMethods: ["pwd"] },
+  ])
+    await assert.rejects(
+      controller.recover(
+        { ...request, principal: { ...owner, ...change } },
+        attempt,
+      ),
+      status(403),
+    );
+  assert.deepEqual(writes, []);
 });

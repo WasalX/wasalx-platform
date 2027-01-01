@@ -5,6 +5,7 @@ import {
 } from "@nestjs/common";
 import {
   messagingProviderDescriptor,
+  RecoverMessagingConnectionStage,
   ReserveMessagingConnection,
   StageMessagingConnection,
 } from "@wasalx/core/messaging-providers";
@@ -105,11 +106,46 @@ async function lockCatalog(
 type Stage = ReturnType<typeof StageMessagingConnection.parse>;
 type Reservation = ReturnType<typeof ReserveMessagingConnection.parse>;
 
+type Recovery = ReturnType<typeof RecoverMessagingConnectionStage.parse> & {
+  recover: true;
+};
+
+const unconsumed = `state='PROVISIONING' AND secret_reference IS NULL
+                    AND legacy_connection_id IS NULL AND provider_connection_id IS NULL
+                    AND active_revision_id IS NULL`;
+
+const noChildren = `NOT EXISTS (SELECT FROM messaging_connection_revisions
+                                WHERE tenant_id=$1 AND connection_id=$2)
+                    AND NOT EXISTS (SELECT FROM messaging_webhook_routes
+                                WHERE tenant_id=$1 AND connection_id=$2)`;
+
+async function lockAttempt(
+  client: PoolClient,
+  tenantId: string,
+  catalog: Catalog,
+  operation: string | null,
+  name: string,
+) {
+  if (!operation) throw conflict();
+  const result = await client.query<{
+    id: string;
+    provisioning_binding_sha256: string;
+  }>(
+    `SELECT id,provisioning_binding_sha256 FROM messaging_connections
+      WHERE tenant_id=$1 AND stage_operation_sha256=$2
+        AND channel_type_id=$3 AND provider_adapter_id=$4 AND name=$5
+        AND version=1 AND ${unconsumed} FOR UPDATE`,
+    [tenantId, operation, catalog.channel_id, catalog.adapter_id, name],
+  );
+  if (result.rowCount !== 1 || !result.rows[0]) throw conflict();
+  return result.rows[0];
+}
+
 async function provision(
   db: Database,
   actor: Principal,
   requestId: string,
-  input: Stage | Reservation,
+  input: Stage | Reservation | Recovery,
 ) {
   if (!isTenantRole(actor?.role) || !can(actor.role, "connection:write"))
     throw new ForbiddenException();
@@ -120,12 +156,31 @@ async function provision(
   });
   const { provider, channelType, capabilities } = descriptor;
   const initial = "name" in input;
-  const connectionId = initial ? randomUUID() : input.connectionId;
+  const recovery = "recover" in input;
+  const operation =
+    initial && input.operationId
+      ? createHash("sha256")
+          .update(JSON.stringify([tenantId, input.operationId]))
+          .digest("hex")
+      : null;
   const version = initial ? 1 : input.expectedVersion;
   try {
     return await db.withTenant(tenantId, async (client) => {
       const membershipId = await authorize(client, actor, requestId);
-      const catalog = await lockCatalog(client, tenantId, descriptor, initial);
+      const catalog = await lockCatalog(
+        client,
+        tenantId,
+        descriptor,
+        initial && !recovery,
+      );
+      const attempt = recovery
+        ? await lockAttempt(client, tenantId, catalog, operation, input.name)
+        : undefined;
+      const connectionId = attempt
+        ? attempt.id
+        : initial
+          ? randomUUID()
+          : input.connectionId;
       // A stage is bound to this membership incarnation and exact server policy.
       // The digest is not a credential. Advancing the version consumes it once.
       const binding = createHash("sha256")
@@ -147,6 +202,41 @@ async function provision(
           ]),
         )
         .digest("hex");
+      async function auditedReceipt(action: string, currentVersion: number) {
+        const receipt = {
+          connectionId,
+          version: currentVersion,
+          provider,
+          channelType,
+          state: "PROVISIONING" as const,
+        };
+        await appendAudit(client, actor, {
+          action,
+          targetType: "messaging_connection",
+          targetId: connectionId,
+          requestId,
+          newValue: receipt,
+        });
+        return receipt;
+      }
+
+      if (recovery) {
+        if (attempt?.provisioning_binding_sha256 !== binding) throw conflict();
+        await requirePrivilegedAuthentication(
+          client,
+          actor,
+          "recovering a messaging setup",
+        );
+        // Recheck expiry and children in a fresh snapshot after all FK waits.
+        const clean = await client.query(
+          `SELECT 1 FROM messaging_connections
+            WHERE tenant_id=$1 AND id=$2 AND stage_recover_until>clock_timestamp()
+              AND ${noChildren}`,
+          [tenantId, connectionId],
+        );
+        if (clean.rowCount !== 1) throw conflict();
+        return auditedReceipt("messaging.connection.stage_recovered", version);
+      }
       const args = [
         tenantId,
         connectionId,
@@ -161,9 +251,7 @@ async function provision(
           `SELECT id FROM messaging_connections
             WHERE tenant_id=$1 AND id=$2 AND channel_type_id=$3 AND provider_adapter_id=$4
               AND provisioning_binding_sha256=$5 AND version=$6
-              AND state='PROVISIONING' AND secret_reference IS NULL
-              AND legacy_connection_id IS NULL AND provider_connection_id IS NULL
-              AND active_revision_id IS NULL FOR UPDATE`,
+              AND ${unconsumed} FOR UPDATE`,
           [...args, version],
         );
         if (locked.rowCount !== 1) throw conflict();
@@ -171,38 +259,30 @@ async function provision(
       const row = initial
         ? await client.query<{ version: string }>(
             `INSERT INTO messaging_connections
-             (tenant_id,id,channel_type_id,provider_adapter_id,provisioning_binding_sha256,name,version)
-           VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING version`,
-            [...args, input.name, version],
+             (tenant_id,id,channel_type_id,provider_adapter_id,provisioning_binding_sha256,name,version,
+              stage_operation_sha256,stage_recover_until)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,
+             CASE WHEN $8::text IS NOT NULL THEN now() + (
+               SELECT make_interval(mins => privileged_reauth_minutes)
+                 FROM tenant_settings WHERE tenant_id=$1) END)
+           ON CONFLICT (tenant_id,stage_operation_sha256)
+             WHERE stage_operation_sha256 IS NOT NULL DO NOTHING RETURNING version`,
+            [...args, input.name, version, operation],
           )
         : await client.query<{ version: string }>(
             `UPDATE messaging_connections c SET version=version+1,updated_at=now()
             WHERE tenant_id=$1 AND id=$2
-              AND NOT EXISTS (SELECT FROM messaging_connection_revisions
-                              WHERE tenant_id=$1 AND connection_id=c.id)
-              AND NOT EXISTS (SELECT FROM messaging_webhook_routes
-                              WHERE tenant_id=$1 AND connection_id=c.id)
+              AND ${noChildren}
            RETURNING version`,
             [tenantId, connectionId],
           );
       if (!row.rows[0]) throw conflict();
-      const receipt = {
-        connectionId,
-        provider,
-        channelType,
-        state: "PROVISIONING" as const,
-        version: Number(row.rows[0].version),
-      };
-      await appendAudit(client, actor, {
-        action: initial
+      return auditedReceipt(
+        initial
           ? "messaging.connection.staged"
           : "messaging.connection.reserved",
-        targetType: "messaging_connection",
-        targetId: connectionId,
-        requestId,
-        newValue: receipt,
-      });
-      return receipt;
+        Number(row.rows[0].version),
+      );
     });
   } catch (error) {
     if (
@@ -226,6 +306,22 @@ export async function stageMessagingConnection(
   const parsed = StageMessagingConnection.safeParse(input);
   if (!parsed.success) throw new BadRequestException("Invalid messaging setup");
   return provision(db, actor, requestId, parsed.data);
+}
+
+/** Explicit receipt lookup only. A miss must never allocate a replacement. */
+export async function recoverMessagingConnectionStage(
+  db: Database,
+  actor: Principal,
+  requestId: string,
+  input: unknown,
+) {
+  const parsed = RecoverMessagingConnectionStage.safeParse(input);
+  if (!parsed.success) throw new BadRequestException("Invalid messaging setup");
+  const { connectionId, version } = await provision(db, actor, requestId, {
+    ...parsed.data,
+    recover: true,
+  });
+  return { connectionId, version };
 }
 
 /** Internal handoff only. No credential write, webhook or activation is authorized here. */

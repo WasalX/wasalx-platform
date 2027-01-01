@@ -40,11 +40,14 @@ const hooks = registerHooks({
 after(() => hooks.deregister());
 const { POST } =
   await import("../app/api/messaging/connections/stage/route.ts");
-const { stageMessagingConnection } =
+const { POST: recoverPost } =
+  await import("../app/api/messaging/connections/stage/recover/route.ts");
+const { stageMessagingConnection, recoverMessagingConnectionStage } =
   await import("../app/channels/messaging-stage-client.ts");
 const origin = "https://portal.example.test";
 const base = "https://control.example.test";
 const path = "/api/messaging/connections/stage";
+const recoverPath = path + "/recover";
 const admin = {
   tenantId: "workspace",
   userId: "operator",
@@ -53,6 +56,10 @@ const admin = {
   accessToken: "synthetic",
 };
 const input = { provider: "slack", name: "Synthetic setup" };
+const attempt = {
+  ...input,
+  operationId: "a0000000-0000-4000-8000-000000000001",
+};
 const receipt = {
   connectionId: "30000000-0000-4000-8000-000000000003",
   version: 1,
@@ -74,12 +81,13 @@ beforeEach((t) => {
   calls = [];
   upstream = () => Response.json(receipt, { status: 201 });
   t.mock.method(globalThis, "fetch", async (endpoint, init) => {
-    if (endpoint === path) {
+    if (endpoint === path || endpoint === recoverPath) {
       assert.equal(init.method, "POST");
       assert.equal(init.redirect, "error");
       assert.ok(init.signal instanceof AbortSignal);
-      return POST(
-        new Request(origin + path, {
+      const handler = endpoint === path ? POST : recoverPost;
+      return handler(
+        new Request(origin + endpoint, {
           ...init,
           headers: {
             origin,
@@ -100,9 +108,15 @@ beforeEach((t) => {
   });
 });
 
-async function invoke(status, value = input, headers = {}, suffix = "") {
-  const response = await POST(
-    new Request(origin + path + suffix, {
+async function invoke(
+  status,
+  value = input,
+  headers = {},
+  suffix = "",
+  handler = POST,
+) {
+  const response = await handler(
+    new Request(origin + (handler === POST ? path : recoverPath) + suffix, {
       method: "POST",
       headers: {
         origin,
@@ -260,5 +274,82 @@ test("the client falls back to HTTP status for malformed error bodies", async (t
     });
     assert.equal(fetch.mock.callCount(), 1);
     fetch.mock.restore();
+  }
+});
+
+test("explicit recovery after a lost response posts the original attempt once, without staging again", async () => {
+  upstream = () => {
+    throw new Error("response lost");
+  };
+  await assert.rejects(stageMessagingConnection(attempt, mutationHeaders), {
+    code: "SERVICE_UNAVAILABLE",
+  });
+  assert.equal(calls.length, 1);
+  upstream = () => Response.json(receipt);
+  assert.deepEqual(
+    await recoverMessagingConnectionStage(attempt, mutationHeaders),
+    receipt,
+  );
+  assert.deepEqual(
+    calls.map(({ endpoint }) => endpoint),
+    [
+      base + "/v1/messaging/connections/stage",
+      base + "/v1/messaging/connections/stage/recover",
+    ],
+  );
+  for (const { init } of calls) {
+    assert.equal(init.method, "POST");
+    assert.deepEqual(JSON.parse(init.body), attempt);
+    assert.equal(init.headers.get("authorization"), "Bearer synthetic");
+    assert.equal(init.headers.get("x-wasalx-tenant-id"), admin.tenantId);
+    assert.equal(init.cache, "no-store");
+  }
+});
+
+test("recovery rejects spoofing, missing attempt IDs and changed sessions before forwarding", async () => {
+  await assert.rejects(
+    recoverMessagingConnectionStage(input, mutationHeaders),
+    { status: 400 },
+  );
+  for (const value of [
+    input,
+    { ...attempt, operationId: "invalid" },
+    { ...attempt, operationId: attempt.operationId.toUpperCase() },
+    { ...attempt, tenantId: "other" },
+    { ...attempt, membershipId: "other" },
+    { ...attempt, actorId: "other" },
+    { ...attempt, connectionId: receipt.connectionId },
+    { ...attempt, secretReference: "secret://private" },
+  ])
+    await invoke(400, value, {}, "", recoverPost);
+  await invoke(400, attempt, {}, "?actor=other", recoverPost);
+  await invoke(403, attempt, { "x-wasalx-csrf": "" }, "", recoverPost);
+  globalThis.stageSessions.bridge = { ...admin, userId: "changed" };
+  await invoke(403, attempt, {}, "", recoverPost);
+  assert.deepEqual(calls, []);
+});
+
+test("ambiguous, reserved or malformed recovery results never trigger allocation or leak detail", async () => {
+  for (const [status, data, code] of [
+    [201, receipt, "SERVICE_UNAVAILABLE"],
+    [200, { ...receipt, version: 2 }, "SERVICE_UNAVAILABLE"],
+    [
+      200,
+      { ...receipt, secretReference: "secret://private" },
+      "SERVICE_UNAVAILABLE",
+    ],
+    [409, { ...receipt, message: "private" }, "CONFLICT"],
+    [403, { code: "REAUTHENTICATION_REQUIRED" }, "REAUTHENTICATION_REQUIRED"],
+  ]) {
+    upstream = () => Response.json(data, { status });
+    await assert.rejects(
+      recoverMessagingConnectionStage(attempt, mutationHeaders),
+      { code },
+    );
+    assert.equal(calls.length, 1);
+    assert.equal(
+      calls.pop().endpoint,
+      base + "/v1/messaging/connections/stage/recover",
+    );
   }
 });

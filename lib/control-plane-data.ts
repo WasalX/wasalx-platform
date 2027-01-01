@@ -5,7 +5,7 @@ import { LISTED_PROBLEMS, dashboardCovers, scopeDashboard, type DashboardScope }
 import { LIST_CURSOR_HEADER, type ListPage } from "../packages/core/src/list-page.ts";
 import type { AlertPreference, StoredAlertPage } from "./notifications.ts";
 import type { ProductRelease } from "../packages/core/src/product-release.ts";
-import type { MessagingStageInput } from "../packages/core/src/messaging-providers.ts";
+import type { MessagingStageInput, MessagingStageAction } from "../packages/core/src/messaging-providers.ts";
 import { listPagePath, type ListQuery } from "./list-page.ts";
 import type { DeveloperMethod } from "./developer-contract.ts";
 import {metaTariffQueryString,type MetaTariffQuery,type MetaTariffPage,type MetaPolicySelection} from '../packages/core/src/meta-billing-policy-contract';
@@ -106,14 +106,17 @@ async function matchingPortalSession(expected: SessionIdentity) {
 export async function requestMessagingStage(
   expected: SessionIdentity,
   input: MessagingStageInput,
+  action: MessagingStageAction = "stage",
 ) {
   const session = await matchingPortalSession(expected);
+  const { messagingStageRequests } = await import("../packages/core/src/messaging-providers.ts");
+  const contract = messagingStageRequests[action];
   return call<unknown>(
     session,
-    "/v1/messaging/connections/stage",
+    `/v1${contract.path}`,
     { method: "POST", body: JSON.stringify(input) },
     (_headers, status) => {
-      if (status !== 201)
+      if (status !== contract.status)
         throw new ControlPlaneError("Unexpected messaging stage status", 502);
     },
   );

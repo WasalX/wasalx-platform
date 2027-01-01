@@ -129,7 +129,31 @@ const name = z
       value === value.trim() &&
       !/[\p{Cc}\p{Cf}\p{Cs}]|secret:\/\//iu.test(value),
   );
-export const StageMessagingConnection = selection.safeExtend({ name });
+const operationId = z.uuidv4().lowercase();
+export const StageMessagingConnection = selection.safeExtend({
+  name,
+  operationId: operationId.optional(),
+});
+export const RecoverMessagingConnectionStage =
+  StageMessagingConnection.safeExtend({ operationId });
+export type MessagingStageRecoveryInput = z.input<
+  typeof RecoverMessagingConnectionStage
+>;
+
+export const messagingStageRequests = {
+  stage: {
+    path: "/messaging/connections/stage",
+    status: 201,
+    schema: StageMessagingConnection,
+  },
+  recover: {
+    path: "/messaging/connections/stage/recover",
+    status: 200,
+    schema: RecoverMessagingConnectionStage,
+  },
+} as const;
+export type MessagingStageAction = keyof typeof messagingStageRequests;
+
 export type MessagingStageInput = z.input<typeof StageMessagingConnection>;
 export const ReserveMessagingConnection = selection.safeExtend({
   connectionId: z.uuid().lowercase(),
@@ -139,7 +163,7 @@ export const ReserveMessagingConnection = selection.safeExtend({
 // The public receipt carries only the two values needed for a later handoff.
 export const MessagingStageReceipt = z.strictObject({
   connectionId: ReserveMessagingConnection.shape.connectionId,
-  version: ReserveMessagingConnection.shape.expectedVersion,
+  version: z.literal(1),
 });
 
 export function messagingProviderDescriptor(input: z.infer<typeof selection>) {

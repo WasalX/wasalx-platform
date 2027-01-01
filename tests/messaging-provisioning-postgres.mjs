@@ -4,6 +4,7 @@ import { Client } from "pg";
 import { providerCapabilities } from "../packages/core/dist/messaging-providers.js";
 import { DatabaseService } from "../services/control-api/dist/database.service.js";
 import {
+  recoverMessagingConnectionStage,
   stageMessagingConnection,
   reserveMessagingConnection,
 } from "../services/control-api/dist/messaging-provisioning.js";
@@ -171,7 +172,123 @@ export async function verifyMessagingProvisioning(adminUrl, appUrl) {
       { actor_id: owner.userId, new_value: { ...one, version: 2 } },
     ]);
 
-    const obsolete = await stage(peer);
+    const recover = (actor, operationId, extra = {}) =>
+      recoverMessagingConnectionStage(db, actor, randomUUID(), {
+        provider: "slack",
+        name: "Synthetic setup",
+        operationId,
+        ...extra,
+      });
+    const operationId = randomUUID();
+    await assert.rejects(recover(owner, operationId), status(409));
+    const concurrent = await Promise.allSettled([
+      stage(owner, "slack", { operationId }),
+      stage(owner, "slack", { operationId }),
+    ]);
+    const original = concurrent.find(
+      (result) => result.status === "fulfilled",
+    ).value;
+    assert.equal(
+      concurrent
+        .find((result) => result.status === "rejected")
+        .reason.getStatus(),
+      409,
+    );
+    const receipt = { connectionId: original.connectionId, version: 1 };
+    const newer = await stage(owner, "slack", { operationId: randomUUID() });
+    assert.notEqual(newer.connectionId, receipt.connectionId);
+    for (const actor of [other, peer])
+      await assert.rejects(recover(actor, operationId), status(409));
+    await assert.rejects(recover(unverified, operationId), status(403));
+    await assert.rejects(
+      recover({ ...owner, subject: peer.subject }, operationId),
+      status(403),
+    );
+    for (const change of [{ name: "Other" }, { provider: "telegram" }]) {
+      await assert.rejects(recover(owner, operationId, change), status(409));
+      await assert.rejects(
+        stage(owner, "slack", { operationId, ...change }),
+        status(409),
+      );
+    }
+    await assert.rejects(stage(peer, "slack", { operationId }), status(409));
+    const independent = await stage(other, "slack", { operationId });
+    assert.deepEqual(await recover(other, operationId), {
+      connectionId: independent.connectionId,
+      version: 1,
+    });
+    assert.deepEqual(await recover(owner, operationId), receipt);
+    assert.deepEqual(await recover(owner, operationId), receipt);
+    assert.deepEqual(
+      await rows(
+        `SELECT c.version,c.secret_reference,c.stage_recover_until-c.created_at =
+               make_interval(mins => s.privileged_reauth_minutes) AS bounded,
+              (SELECT count(*) FROM audit_events WHERE target_id=c.id::text
+                 AND action='messaging.connection.staged') AS staged
+         FROM messaging_connections c JOIN tenant_settings s USING(tenant_id) WHERE c.id=$1`,
+        [receipt.connectionId],
+      ),
+      [{ version: "1", secret_reference: null, bounded: true, staged: "1" }],
+    );
+    const recoveredAudit = await rows(
+      "SELECT new_value FROM audit_events WHERE target_id=$1 AND action='messaging.connection.stage_recovered'",
+      [receipt.connectionId],
+    );
+    assert.deepEqual(recoveredAudit, [
+      { new_value: original },
+      { new_value: original },
+    ]);
+    assert.equal((await claim(owner, original)).version, 2);
+    await assert.rejects(recover(owner, operationId), status(409));
+    await assert.rejects(stage(owner, "slack", { operationId }), status(409));
+
+    // Seed a past deadline without touching a committed row or advancing its version.
+    const expiredId = randomUUID();
+    await db.withTenant(owner.tenantId, async (client) => {
+      await client.query("SAVEPOINT fresh_stage");
+      const fresh = await stageMessagingConnection(
+        { withTenant: (_, work) => work(client) },
+        owner,
+        requestId,
+        { provider: "slack", name: "Synthetic setup", operationId: expiredId },
+      );
+      const {
+        rows: [row],
+      } = await client.query(
+        `SELECT channel_type_id,provider_adapter_id,provisioning_binding_sha256,stage_operation_sha256
+         FROM messaging_connections WHERE id=$1`,
+        [fresh.connectionId],
+      );
+      await client.query("ROLLBACK TO fresh_stage");
+      await client.query(
+        `INSERT INTO messaging_connections
+           (tenant_id,id,channel_type_id,provider_adapter_id,provisioning_binding_sha256,
+            stage_operation_sha256,name,created_at,stage_recover_until)
+         VALUES ($1,$2,$3,$4,$5,$6,'Synthetic setup',now()-interval '2 hours',now()-interval '1 hour')`,
+        [
+          owner.tenantId,
+          fresh.connectionId,
+          row.channel_type_id,
+          row.provider_adapter_id,
+          row.provisioning_binding_sha256,
+          row.stage_operation_sha256,
+        ],
+      );
+    });
+    await assert.rejects(recover(owner, expiredId), status(409));
+    await assert.rejects(
+      stage(owner, "slack", { operationId: expiredId }),
+      status(409),
+    );
+
+    const obsoleteId = randomUUID();
+    const obsolete = await stage(peer, "slack", { operationId: obsoleteId });
+    assert.deepEqual(await recover(peer, obsoleteId), {
+      connectionId: obsolete.connectionId,
+      version: 1,
+    });
+    const sameRole = await operator(admin, owner.tenantId);
+    await assert.rejects(recover(sameRole, obsoleteId), status(409));
     let reservation;
     await withFixtureTenant(admin, peer.tenantId, async () => {
       // Pause the principal's first FOR SHARE after the outer snapshot starts.
@@ -214,6 +331,11 @@ export async function verifyMessagingProvisioning(adminUrl, appUrl) {
       ),
       [{ version: "1", reserved: false }],
     );
+    await assert.rejects(recover(peer, obsoleteId), status(409));
+    await assert.rejects(
+      stage(peer, "slack", { operationId: obsoleteId }),
+      status(409),
+    );
     const replacement = await stage(peer);
     assert.deepEqual(await claim(peer, replacement), {
       ...replacement,
@@ -229,42 +351,66 @@ export async function verifyMessagingProvisioning(adminUrl, appUrl) {
         (tenant_id,connection_id,route_token_hash,provider_path,state)
         VALUES ($1,$2,repeat('b',64),'slack','PAUSED')`,
     ]) {
-      const staged = await stage(owner);
-      let pending;
-      await withFixtureTenant(admin, owner.tenantId, async () => {
-        await admin.query(insert, [owner.tenantId, staged.connectionId]);
-        pending = Promise.allSettled([claim(owner, staged)]);
-        await pollFor(
-          async () => {
-            await admin.query("SELECT pg_stat_clear_snapshot()");
-            const wait = await admin.query(
-              `SELECT FROM pg_stat_activity WHERE datname=current_database()
+      for (const operation of ["reserve", "recover"]) {
+        const childAttempt = randomUUID();
+        const staged = await stage(owner, "slack", {
+          operationId: childAttempt,
+        });
+        let pending;
+        await withFixtureTenant(admin, owner.tenantId, async () => {
+          await admin.query(insert, [owner.tenantId, staged.connectionId]);
+          pending = Promise.allSettled([
+            operation === "reserve"
+              ? claim(owner, staged)
+              : recover(owner, childAttempt),
+          ]);
+          await pollFor(
+            async () => {
+              await admin.query("SELECT pg_stat_clear_snapshot()");
+              const wait = await admin.query(
+                `SELECT FROM pg_stat_activity WHERE datname=current_database()
                 AND pg_backend_pid()=ANY(pg_blocking_pids(pid))
                 AND wait_event_type='Lock' AND query LIKE '%FROM messaging_connections%'`,
-            );
-            return wait.rowCount === 1;
-          },
-          "Reservation must wait for the child insert",
-          10_000,
-          25,
-        );
-      });
-      const [result] = await pending;
-      assert.equal(result.status, "rejected");
-      assert.equal(result.reason.getStatus(), 409);
-      const sql = "SELECT version,state FROM messaging_connections WHERE id=$1";
-      assert.deepEqual(await rows(sql, [staged.connectionId]), [
-        { version: "1", state: "PROVISIONING" },
-      ]);
+              );
+              return wait.rowCount === 1;
+            },
+            `${operation} must wait for the child insert`,
+            10_000,
+            25,
+          );
+        });
+        const [result] = await pending;
+        assert.equal(result.status, "rejected");
+        assert.equal(result.reason.getStatus(), 409);
+        const sql =
+          "SELECT version,state FROM messaging_connections WHERE id=$1";
+        assert.deepEqual(await rows(sql, [staged.connectionId]), [
+          { version: "1", state: "PROVISIONING" },
+        ]);
+      }
     }
 
     const sms = { channelType: "SMS" };
     const voice = { channelType: "VOICE" };
-    const custom = await stage(owner, "custom_http", sms);
+    const customId = randomUUID();
+    const custom = await stage(owner, "custom_http", {
+      ...sms,
+      operationId: customId,
+    });
     await stage(owner, "custom_http", voice);
+    await assert.rejects(
+      recover(owner, customId, { provider: "custom_http", ...voice }),
+      status(409),
+    );
+    assert.deepEqual(
+      await recover(owner, customId, { provider: "custom_http", ...sms }),
+      { connectionId: custom.connectionId, version: 1 },
+    );
     await assert.rejects(claim(owner, custom, voice), status(409));
     assert.equal((await claim(owner, custom, sms)).version, 2);
 
+    const policyId = randomUUID();
+    await stage(owner, "slack", { operationId: policyId });
     for (const change of [
       "capability_snapshot=capability_snapshot-'threads'",
       "capability_snapshot=capability_snapshot||'{\"groups\":false}'",
@@ -274,6 +420,7 @@ export async function verifyMessagingProvisioning(adminUrl, appUrl) {
       await rows(
         `UPDATE messaging_provider_adapters SET ${change} WHERE provider_key='slack'`,
       );
+      await assert.rejects(recover(owner, policyId), status(409));
       await assert.rejects(claim(owner, two), status(409));
       await assert.rejects(stage(owner), status(409));
       await rows(
@@ -285,13 +432,14 @@ export async function verifyMessagingProvisioning(adminUrl, appUrl) {
       "UPDATE messaging_provider_adapters SET version=version+1 WHERE provider_key='slack'",
     );
     await assert.rejects(claim(owner, two), status(409));
+    await assert.rejects(recover(owner, policyId), status(409));
     const fresh = await stage(owner);
     await rows(
       "UPDATE messaging_channel_types SET state='RETIRED' WHERE channel_key='SLACK'",
     );
     await assert.rejects(claim(owner, fresh), status(409));
     await assert.rejects(stage(owner), status(409));
-    return { reserved: 5 };
+    return { reserved: 6 };
   } finally {
     await Promise.all([db.onModuleDestroy(), admin.end()]);
   }

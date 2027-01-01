@@ -71,6 +71,14 @@ Send `{"provider":"slack","name":"Support"}` or another provider from [the share
 
 HTTP 201 returns only `{"connectionId":"<uuid>","version":1}`. Each successful POST creates a new `PROVISIONING` connection and records `messaging.connection.staged`. Do not automatically retry after an uncertain response. A 403 with `REAUTHENTICATION_REQUIRED` requires fresh authentication. A 409 indicates a setup conflict. Staging does not reserve credentials, contact a provider, publish a route or activate delivery.
 
+### Recover a lost stage response
+
+Generate a fresh lowercase UUIDv4 with `crypto.randomUUID()` before staging and include it as `operationId`. Keep the exact input in memory, scoped to this operator and workspace. A repeated stage with that ID conflicts while the connection exists, including after reservation or expiry. Callers that omit the ID retain the original create-only behavior.
+
+If the response is lost, offer an explicit `recoverMessagingConnectionStage(originalInput, mutationHeaders)` action. It sends the same JSON once to `POST /api/messaging/connections/stage/recover` and the Portal forwards to `POST /v1/messaging/connections/stage/recover`. HTTP 200 returns only the original `{connectionId, version: 1}`. Recovery leaves the stage available for reservation and records `messaging.connection.stage_recovered`.
+
+The deadline is fixed at creation using the workspace’s privileged reauthentication window. Recovery requires current write access and recent MFA, the same operator, membership and role, unchanged name and provider policy, and an unreserved stage without revisions or routes. A 409 gives no evidence that creation failed. Never restage automatically, search by name or substitute a newer connection. Discard pending input on workspace or account changes.
+
 ## Custom provider request bodies
 
 Outbound requests use JSON by default. To send a form, set one static `Content-Type` header in `outbound.headers` to `application/x-www-form-urlencoded` with an optional `charset=utf-8`. Header names and media types are case-insensitive. Templates, authentication and idempotency headers cannot set the content type.
