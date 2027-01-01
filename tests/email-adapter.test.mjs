@@ -42,6 +42,7 @@ const native = {
   connectionId,
   conversationId,
   instanceState: "WORKING",
+  connectionState: "WORKING",
   handoffState: "OPEN",
   teamActive: true,
   mailbox: { id: "17", active: true, email: mailboxEmail, team_id: "5" },
@@ -259,6 +260,7 @@ test("every native tenant, instance, handoff, mailbox, team, ticket and article 
     { conversationId: "other" },
     { conversationId: conversationId + " " },
     { instanceState: "DISABLED" },
+    { connectionState: "PAUSED" },
     { handoffState: "RESOLVED" },
     { teamActive: false },
     ...[
@@ -396,6 +398,7 @@ test("no success for a pending, unrelated, private or mismatched native delivery
     native,
     { ...sent, tenantId: other },
     { ...sent, instanceId: other },
+    { ...sent, connectionState: "REVOKED" },
     { ...sent, teamActive: false },
     ...[
       { sender: "System" },

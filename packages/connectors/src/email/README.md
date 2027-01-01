@@ -8,7 +8,8 @@ stay in Zammad. The connector has no transport, token store or public webhook.
 
 1. Authenticate the service scope and bind the request body with
    `ServiceAuthService.verify`. Resolve the active tenant, working instance,
-   existing open email handoff and active team mailbox server-side.
+   working messaging connection, open email handoff and active team mailbox
+   server-side.
    Use the external conversation ID. A new mailbox or ticket without a mapping
    cannot enter this path.
 2. Supply an authenticated, read-only `readArticle` that checks the current

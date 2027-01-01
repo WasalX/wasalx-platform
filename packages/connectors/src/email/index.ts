@@ -74,6 +74,7 @@ const evidenceSchema = z.strictObject({
   instanceId: z.uuid(),
   instanceState: z.literal("WORKING"),
   connectionId: z.uuid(),
+  connectionState: z.literal("WORKING"),
   conversationId: bindingSchema.shape.conversationId,
   handoffState: z.literal("OPEN"),
   teamActive: z.literal(true),
