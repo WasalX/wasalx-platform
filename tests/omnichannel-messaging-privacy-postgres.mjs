@@ -306,7 +306,6 @@ async function verifyWorkerLifecycle(admin, workerConfig) {
   };
   const [a, b] = [await seed("a"), await seed("b")];
   const past = "2000-01-01T00:00:00Z";
-  const future = "infinity";
   const addConv = async (base, ext, st = "OPEN", cl = null, exp = null) => {
     const id = randomUUID();
     await q(CONV_SQL, [id, base.t, base.cn, base.ch, ext, st, cl, exp]);
@@ -366,7 +365,7 @@ async function verifyWorkerLifecycle(admin, workerConfig) {
   try {
     const cSh = await addConv(a, "conv-shared");
     const cSo = await addConv(a, "conv-solo-ref");
-    const cRed = await addConv(a, "conv-redact", "OPEN", null, future);
+    const cRed = await addConv(a, "conv-redact", "OPEN", null, "infinity");
     const cPrg = await addConv(a, "conv-purge", "CLOSED", past, past);
     const cHld = await addConv(a, "conv-held", "CLOSED", past, past);
     const cFgn = await addConv(b, "conv-foreign");
@@ -418,9 +417,8 @@ async function verifyWorkerLifecycle(admin, workerConfig) {
     eq((await q(rSel, [red.msgId])).rows[0].redacted_at, null);
     await setPolicy("ACTIVE");
 
-    const late = await run("RETENTION_SWEEP", "TENANT", a.t, a.t, () =>
-      setPolicy("PAUSED"),
-    );
+    const pause = () => setPolicy("PAUSED");
+    const late = await run("RETENTION_SWEEP", "TENANT", a.t, a.t, pause);
     eq(late.messagingMessagesRedacted, 0);
     eq(late.messagingConversations, 0);
     await setPolicy("ACTIVE");
@@ -462,8 +460,8 @@ async function verifyWorkerLifecycle(admin, workerConfig) {
     noLeaks(JSON.stringify(audits), leaks, "audit");
     // Proves delivery_outbox redaction clears messaging_conversation_record_id before conversation delete.
     const dSql =
-      "INSERT INTO delivery_outbox(tenant_id,messaging_connection_id,messaging_conversation_record_id,channel_type,messaging_conversation_id,zammad_ticket_id,zammad_article_id,message_body,content_type,idempotency_key,state,delivery_origin) VALUES ($1,$2,$3,'SYNTHETIC_CHANNEL','conv-foreign','9001','9002','handoff','text/plain',$4,'SENT','TICKET')";
-    await q(dSql, [b.t, b.cn, cFgn, `omni-handoff-${randomUUID()}`]);
+      "INSERT INTO delivery_outbox(tenant_id,messaging_connection_id,messaging_conversation_record_id,channel_type,messaging_conversation_id,zammad_ticket_id,zammad_article_id,message_body,content_type,idempotency_key,state,delivery_origin) VALUES ($1,$2,$3,'SYNTHETIC_CHANNEL','conv-foreign','9001','9002','handoff','text/plain',gen_random_uuid()::text,'SENT','TICKET') RETURNING *";
+    const original = await q(dSql, [b.t, b.cn, cFgn]);
     const scoped = await mkJob("DELETE", "REFERENCE", "conv-foreign", b.t);
     const targets = await repo.discover(scoped, scoped.leaseId);
     eq(targets.MESSAGING_CONVERSATION, 1);
@@ -473,6 +471,8 @@ async function verifyWorkerLifecycle(admin, workerConfig) {
       retryable: false,
     });
     eq(await cnt("messaging_messages", "id", fgn.msgId), 1);
+    const deliveries = "SELECT * FROM delivery_outbox WHERE tenant_id=$1";
+    assert.deepEqual((await q(deliveries, [b.t])).rows, original.rows);
     const pending =
       "SELECT state FROM privacy_job_targets WHERE job_id=$1 AND target_type='MESSAGING_CONVERSATION'";
     eq((await q(pending, [scoped.id])).rows[0].state, "PENDING");
