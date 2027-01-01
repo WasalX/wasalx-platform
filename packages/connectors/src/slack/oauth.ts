@@ -2,6 +2,7 @@ import { createHmac, hkdfSync, randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
   cancelResponseBody,
+  fetchOnceWithPool,
   fetchWithPool,
   getSharedOutboundHttpPool,
   readBoundedBytes,
@@ -397,7 +398,9 @@ export class SlackOAuthV2 {
   ): Promise<unknown> {
     const endpoint = new URL(`/api/${method}`, AUTHORIZE_URL);
     await assertPublicProviderEndpoint(endpoint, this.#deps.resolveDns);
-    const response = await fetchWithPool(
+    const request =
+      method === "oauth.v2.access" ? fetchOnceWithPool : fetchWithPool;
+    const response = await request(
       endpoint,
       {
         method: "POST",
