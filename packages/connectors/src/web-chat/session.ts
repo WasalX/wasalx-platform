@@ -5,33 +5,21 @@ import {
   timingSafeEqual,
 } from "node:crypto";
 import { z } from "zod";
+import {
+  WEB_CHAT_PROOF_MAX_SECONDS,
+  webChatDigest,
+  webChatEpochSeconds as seconds,
+  webChatIdentifier as identifier,
+  webChatSession as sessionSchema,
+  webChatSessionPolicy as configurationSchema,
+  type WebChatSessionStore,
+} from "../../../core/src/web-chat-session.js";
 import type { ConnectorConnectionContext } from "../slack/index.js";
 
-export const identifier = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/u);
-export const visitorAddress = z
-  .string()
-  .regex(/^(verified|anonymous):[a-f0-9]{64}$/u);
-const digest = z.string().regex(/^[a-f0-9]{64}$/u);
-const seconds = z.int().positive();
-const scopeSchema = z.strictObject({
-  tenantId: identifier,
-  connectionId: identifier,
-});
-const originSchema = z
-  .string()
-  .max(2048)
-  .refine(
-    (value) =>
-      /^https:\/\/[a-z0-9.[\]:-]+$/u.test(value) &&
-      URL.canParse(value) &&
-      new URL(value).origin === value,
-  );
-
-export const configurationSchema = z.strictObject({
-  allowedOrigins: z.array(originSchema).min(1).max(256),
-  allowAnonymous: z.boolean(),
-  sessionTtlSeconds: seconds.max(86400).default(1800),
-});
+export type { WebChatSession } from "../../../core/src/web-chat-session.js";
+export { configurationSchema, identifier };
+export const { visitorAddress } = sessionSchema.shape;
+const scopeSchema = sessionSchema.pick({ tenantId: true, connectionId: true });
 
 export function visitorKeyReference(context: ConnectorConnectionContext) {
   const { tenantId, connectionId } = scopeSchema.parse(context);
@@ -43,22 +31,10 @@ const proofSchema = z.strictObject({
   issuedAt: seconds,
   expiresAt: seconds,
   nonce: z.string().regex(/^[A-Za-z0-9_-]{22,128}$/u),
-  signature: digest,
+  signature: webChatDigest,
 });
 const requestSchema = z.strictObject({ proof: proofSchema.optional() });
-const sessionSchema = scopeSchema.extend({
-  tokenHash: digest,
-  origin: originSchema,
-  visitorAddress,
-  issuedAt: seconds,
-  expiresAt: seconds,
-});
 
-export type WebChatSession = z.infer<typeof sessionSchema>;
-type SessionKey = Pick<
-  WebChatSession,
-  "tenantId" | "connectionId" | "tokenHash" | "origin"
->;
 export type WebChatSessionConfig = ConnectorConnectionContext & {
   configuration: z.input<typeof configurationSchema>;
   now?: () => number; // Unix milliseconds
@@ -66,15 +42,7 @@ export type WebChatSessionConfig = ConnectorConnectionContext & {
     scope: ConnectorConnectionContext,
     reference: string,
   ): Promise<Uint8Array | null>;
-  /** In one transaction, reject expired or previously claimed nonces, retain
-   * the claim through proof expiry and insert the session. Return true only
-   * upon commit. Revoking a session must not release the nonce early. */
-  createSession(
-    session: WebChatSession,
-    claim?: { nonceHash: string; expiresAt: number },
-  ): Promise<boolean>;
-  findSession(key: SessionKey): Promise<WebChatSession | null>;
-};
+} & WebChatSessionStore;
 
 function sha256(input: string) {
   return createHash("sha256").update(input).digest("hex");
@@ -136,7 +104,7 @@ export function createSessions(config: WebChatSessionConfig) {
       if (
         issuedAt > current ||
         expiresAt <= current ||
-        expiresAt - issuedAt > 300
+        expiresAt - issuedAt > WEB_CHAT_PROOF_MAX_SECONDS
       )
         denied();
       const key = await signingKeyFor(scope, visitorKeyReference(scope));
