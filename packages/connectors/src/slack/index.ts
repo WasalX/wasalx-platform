@@ -337,9 +337,9 @@ export class SlackAdapter
     let body;
     try {
       const json =
-        typeof rawBody === "string"
-          ? rawBody
-          : UTF8_FATAL_DECODER.decode(rawBody);
+        rawBody instanceof Uint8Array
+          ? UTF8_FATAL_DECODER.decode(rawBody)
+          : rawBody;
       body = record(JSON.parse(json));
     } catch {
       throw invalidWebhook("Invalid Slack JSON");
@@ -374,15 +374,11 @@ export class SlackAdapter
   ): Promise<CanonicalMessagingEvent[]> {
     const body = await this.verifiedBody(payload, headers);
     const challenge = slackUrlVerificationChallenge(body);
-    if (challenge)
-      return [
-        {
-          type: "EVENT",
-          eventType: "url_verification",
-          eventId: "url_verification",
-          metadata: { challenge },
-        },
-      ];
+    if (challenge) {
+      const eventType = "url_verification";
+      const metadata = { challenge };
+      return [{ type: "EVENT", eventType, eventId: eventType, metadata }];
+    }
     return slackEvents(body, this.installation());
   }
 
@@ -536,25 +532,11 @@ export class SlackAdapter
           false,
           "SLACK_MEDIA_UNPREPARED",
         );
-      if (this.config.installation) {
-        if (input.choices) invalidSend();
-        const file = {
-          providerMediaId: input.media.providerMediaId,
-          fileName: input.media.filename,
-        };
-        const externalMessageId = await this.completeFile(
-          binding,
-          channel,
-          file,
-          input.text,
-          input.replyToMessageId,
-        );
-        return { externalMessageId, state: "SENT" };
-      }
-      // Unbound legacy callers retain their original request contract.
-      body.files = [
-        { id: input.media.providerMediaId, name: input.media.filename },
-      ];
+      if (input.choices) invalidSend();
+      const file = { ...input.media, fileName: input.media.filename };
+      const { text, replyToMessageId: thread } = input;
+      const id = await this.completeFile(binding, channel, file, text, thread);
+      return { externalMessageId: id, state: "SENT" };
     }
     const externalMessageId = await this.post(binding, body);
     return { externalMessageId, state: "SENT" };
@@ -564,12 +546,13 @@ export class SlackAdapter
     binding: SlackCredentialBinding,
     body: Record<string, unknown>,
   ) {
-    const result = await this.api<{
-      ts?: unknown;
-      channel?: unknown;
-      message?: { ts?: unknown };
-    }>("chat.postMessage", body, true, binding);
-    const ts = result.ts ?? result.message?.ts;
+    const result = await this.api<Record<string, unknown>>(
+      "chat.postMessage",
+      body,
+      true,
+      binding,
+    );
+    const ts = result.ts ?? record(result.message)?.ts;
     if (
       !isTimestamp(ts) ||
       (result.channel !== undefined && result.channel !== body.channel)
@@ -581,37 +564,39 @@ export class SlackAdapter
   private async completeFile(
     binding: SlackCredentialBinding,
     channel: string,
-    {
-      providerMediaId: id,
-      fileName: title,
-    }: { providerMediaId?: string; fileName?: string },
+    upload: { providerMediaId?: string; fileName?: string },
     text?: string,
     thread?: string,
   ) {
+    const { providerMediaId: id, fileName: title } = upload;
     if (!slackId(id, fileId) || (thread && !isTimestamp(thread))) invalidSend();
+    const files = [{ id, title }];
+    const body = {
+      files,
+      channel_id: channel,
+      initial_comment: text,
+      thread_ts: thread,
+    };
     const result = await this.api<{ files?: unknown }>(
       "files.completeUploadExternal",
-      {
-        files: [{ id, title }],
-        channel_id: channel,
-        initial_comment: text,
-        thread_ts: thread,
-      },
+      body,
       true,
       binding,
     );
+    const uploaded = result.files;
     if (
-      !Array.isArray(result.files) ||
-      result.files.length !== 1 ||
-      record(result.files[0])?.id !== id
+      !Array.isArray(uploaded) ||
+      uploaded.length !== 1 ||
+      record(uploaded[0])?.id !== id
     )
       throw unknownMutation();
     // Completion acknowledges the file, not its message. Only use the share
     // timestamp in the requested channel/thread for subsequent replies.
     try {
+      const query = new URLSearchParams({ file: id });
       const info = await this.api<{ file?: unknown }>(
         "files.info",
-        new URLSearchParams({ file: id }),
+        query,
         false,
         binding,
       );

@@ -156,9 +156,8 @@ test("Connect threads keep safe file IDs and ignore bot echoes", async () => {
       { id: "F2", file_access: "check_file_info" },
     ],
   };
-  const [{ message }] = await normalize(shared, {
-    is_ext_shared_channel: true,
-  });
+  const outer = { is_ext_shared_channel: true };
+  const [{ message }] = await normalize(shared, outer);
   assert.equal(message.metadata.chatType, "CHANNEL");
   assert.equal(message.metadata.isExternalShared, true);
   assert.equal(message.threadExternalId, root);
@@ -190,13 +189,9 @@ test("edits, authorless deletions, and reactions preserve original targets", asy
   assert.equal(message.metadata.eventKind, "EDITED");
   assert.equal(message.externalId, root);
   assert.equal(message.text, "تعديل");
-  const [deleted] = await normalize({
-    type: "message",
-    channel: "C1",
-    subtype: "message_deleted",
-    ts,
-    deleted_ts: root,
-  });
+  const target = { type: "message", channel: "C1", ts };
+  const deletion = { ...target, subtype: "message_deleted", deleted_ts: root };
+  const [deleted] = await normalize(deletion);
   assert.equal(deleted.eventType, "message_deleted");
   assert.equal(deleted.metadata.externalId, root);
   for (const removed of [false, true]) {
@@ -281,6 +276,7 @@ test("prepared upload is only confirmed with a matching share, never a text-only
 test("cross-tenant, ambiguous and unsupported messages fail before HTTP or secrets", async () => {
   const credentialsFor = mock.fn();
   const slack = adapter({ credentialsFor });
+  const remote = { type: "FILE", url: "https://example.test" };
   for (const patch of [
     { provider: "other" },
     { direction: "INBOUND" },
@@ -290,30 +286,20 @@ test("cross-tenant, ambiguous and unsupported messages fail before HTTP or secre
     { metadata: { connectionId: "other" } },
     { metadata: { teamId: "T2" } },
     { type: "CHOICE" },
-    {
-      type: "MEDIA",
-      mediaAttachments: [{ type: "FILE", url: "https://example.test" }],
-    },
+    { type: "MEDIA", mediaAttachments: [remote] },
     { threadExternalId: "bad" },
   ]) {
-    await assert.rejects(
-      slack.sendCanonicalMessage({ ...outbound, ...patch }),
-      { code: "SLACK_INVALID_REQUEST" },
-    );
+    const send = slack.sendCanonicalMessage({ ...outbound, ...patch });
+    await assert.rejects(send, { code: "SLACK_INVALID_REQUEST" });
   }
   assert.equal(credentialsFor.mock.callCount(), 0);
   const resolveSecret = mock.fn();
   const refs = { botToken: "secret://test/token", signingSecret };
   const privateDns = async () => [{ address: "127.0.0.1", family: 4 }];
-  const blocked = adapter({
-    resolveDns: privateDns,
-    credentialsFor: () => refs,
-    resolveSecret,
-  });
-  await assert.rejects(
-    blocked.sendCanonicalMessage(outbound),
-    /endpoint is not allowed/,
-  );
+  const secrets = { credentialsFor: () => refs, resolveSecret };
+  const blocked = adapter({ ...secrets, resolveDns: privateDns });
+  const send = blocked.sendCanonicalMessage(outbound);
+  await assert.rejects(send, /endpoint is not allowed/);
   assert.equal(resolveSecret.mock.callCount(), 0);
 });
 

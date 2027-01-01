@@ -1,6 +1,7 @@
 import type {
   CanonicalMediaAttachment,
   CanonicalMessage,
+  CanonicalMetadata,
   CanonicalMessagingEvent,
 } from "../../../core/src/messaging-contract.js";
 import { ProviderError } from "../types.js";
@@ -21,6 +22,13 @@ export function slackId(value: unknown, pattern: RegExp): value is string {
 export const userId = /^[UW][A-Z0-9]{1,63}$/u;
 const channelId = /^[CDG][A-Z0-9]{1,63}$/u;
 export const fileId = /^F[A-Z0-9]{1,63}$/u;
+const messageSubtypes = new Set<unknown>([
+  "message_changed",
+  "message_deleted",
+  "file_share",
+  "thread_broadcast",
+  "me_message",
+]);
 const reactionName = /^[a-zA-Z0-9_+-]{1,100}(?:::skin-tone-[2-6])?$/u;
 
 export function isTimestamp(value: unknown): value is string {
@@ -79,18 +87,7 @@ export function slackEvents(
     event.type === "reaction_added" || event.type === "reaction_removed";
   if (!reaction && event.type !== "message") return [];
   const subtype = event.subtype;
-  if (
-    subtype !== undefined &&
-    (typeof subtype !== "string" ||
-      ![
-        "message_changed",
-        "message_deleted",
-        "file_share",
-        "thread_broadcast",
-        "me_message",
-      ].includes(subtype))
-  )
-    return [];
+  if (subtype !== undefined && !messageSubtypes.has(subtype)) return [];
   const edited = subtype === "message_changed";
   const deleted = subtype === "message_deleted";
   const source = edited
@@ -119,7 +116,7 @@ export function slackEvents(
     (thread !== undefined && !isTimestamp(thread))
   )
     throw invalidWebhook("Invalid Slack message target");
-  const metadata = {
+  const metadata: CanonicalMetadata = {
     teamId: installation.teamId,
     channelId: channel,
     chatType: channel.startsWith("D")
@@ -131,19 +128,11 @@ export function slackEvents(
     eventId,
   };
   // Slack can omit the original author (and the entire previous message).
-  if (deleted)
-    return [
-      {
-        type: "EVENT",
-        eventType: "message_deleted",
-        eventId,
-        metadata: {
-          ...metadata,
-          externalId: ts,
-          ...(thread ? { threadExternalId: thread } : {}),
-        },
-      },
-    ];
+  if (deleted) {
+    metadata.externalId = ts;
+    if (thread) metadata.threadExternalId = thread;
+    return [{ type: "EVENT", eventType: "message_deleted", eventId, metadata }];
+  }
   const sent = reaction ? event.event_ts : ts;
   const text = reaction ? event.reaction : source?.text;
   if (
@@ -157,31 +146,25 @@ export function slackEvents(
   if (!Array.isArray(files) || files.length > 16)
     throw invalidWebhook("Invalid Slack attachments");
   const reply = reaction ? ts : thread === ts ? undefined : thread;
-  return [
-    {
-      type: "MESSAGE",
-      message: {
-        id: eventId,
-        provider: "slack",
-        conversationId: channel,
-        externalId: reaction ? eventId : ts,
-        direction: "INBOUND",
-        sender: { type: "EXTERNAL_ID", value: user },
-        recipients: [{ type: "EXTERNAL_ID", value: channel }],
-        sentAt: new Date(Number(sent) * 1000).toISOString(),
-        type: reaction ? "REACTION" : files.length ? "MEDIA" : "TEXT",
-        ...(text !== undefined ? { text } : {}),
-        ...(files.length ? { mediaAttachments: files.map(attachment) } : {}),
-        ...(thread ? { threadExternalId: thread } : {}),
-        ...(reply ? { replyToExternalId: reply } : {}),
-        metadata: {
-          ...metadata,
-          eventKind: reaction ? "REACTION" : edited ? "EDITED" : "MESSAGE",
-          ...(reaction ? { removed: event.type === "reaction_removed" } : {}),
-        },
-      },
-    },
-  ];
+  metadata.eventKind = reaction ? "REACTION" : edited ? "EDITED" : "MESSAGE";
+  if (reaction) metadata.removed = event.type === "reaction_removed";
+  const message: CanonicalMessage = {
+    id: eventId,
+    provider: "slack",
+    conversationId: channel,
+    externalId: reaction ? eventId : ts,
+    direction: "INBOUND",
+    sender: { type: "EXTERNAL_ID", value: user },
+    recipients: [{ type: "EXTERNAL_ID", value: channel }],
+    sentAt: new Date(Number(sent) * 1000).toISOString(),
+    type: reaction ? "REACTION" : files.length ? "MEDIA" : "TEXT",
+    ...(text !== undefined ? { text } : {}),
+    ...(files.length ? { mediaAttachments: files.map(attachment) } : {}),
+    ...(thread ? { threadExternalId: thread } : {}),
+    ...(reply ? { replyToExternalId: reply } : {}),
+    metadata,
+  };
+  return [{ type: "MESSAGE", message }];
 }
 
 export function invalidSend(): never {
@@ -206,17 +189,9 @@ export function validateSend(
   message: CanonicalMessage,
   installation: SlackInstallation,
 ) {
-  const {
-    conversationId,
-    sender,
-    recipients,
-    type,
-    metadata,
-    threadExternalId,
-    replyToExternalId,
-    mediaAttachments,
-    text,
-  } = message;
+  const { conversationId, sender, recipients, type, metadata } = message;
+  const { threadExternalId, replyToExternalId, mediaAttachments, text } =
+    message;
   if (
     message.provider !== "slack" ||
     message.direction !== "OUTBOUND" ||
