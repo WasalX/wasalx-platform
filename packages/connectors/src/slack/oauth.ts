@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, randomUUID } from "node:crypto";
+import { createHmac, hkdfSync, randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
   cancelResponseBody,
@@ -197,16 +197,27 @@ export class SlackOAuthV2 {
   }
 
   #attempt(input: SlackInstallContext, state: string): Attempt {
+    const { appId, clientId, redirectUri, scopes, clientSecretReference } =
+      this.#app;
     const parsed = contextSchema.safeParse(input);
     if (
       !parsed.success ||
-      (parsed.data.previous && parsed.data.previous.appId !== this.#app.appId)
+      (parsed.data.previous && parsed.data.previous.appId !== appId)
     )
       throw failure("STATE");
-    // Key the full context and registration (including the exact redirect)
-    // with the one-time state. Only the tag is stored, never the state.
-    const stateHash = createHmac("sha256", state)
-      .update(JSON.stringify(["slack-oauth-v2", parsed.data, this.#app]))
+    // State supplies the entropy. Using the exact reference as the salt binds
+    // its version without resolving the credential before exchange.
+    const key = hkdfSync(
+      "sha256",
+      state,
+      clientSecretReference,
+      "slack-oauth-v2",
+      32,
+    );
+    const stateHash = createHmac("sha256", Buffer.from(key))
+      .update(
+        JSON.stringify([parsed.data, appId, clientId, redirectUri, scopes]),
+      )
       .digest("hex");
     return { ...parsed.data, stateHash };
   }
