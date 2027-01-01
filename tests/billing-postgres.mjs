@@ -1,9 +1,15 @@
 import assert from "node:assert/strict";
 import { ContractTestPaymentGateway } from "../packages/core/dist/billing-gateway.js";
 import { createHash, randomUUID } from "node:crypto";
-import { Client } from "pg";
+import { Client, Pool } from "pg";
 import { PlatformBillingController } from "../services/control-api/dist/billing.controller.js";
 import { BillingRepository } from "../services/control-api/dist/billing.repository.js";
+import { DeliveriesController } from "../services/control-api/dist/deliveries.controller.js";
+import { DatabaseService } from "../services/control-api/dist/database.service.js";
+import { InboundProcessor } from "../services/connector-worker/dist/services/connector-worker/src/inbound-processor.js";
+import { MediaService } from "../packages/core/dist/media.js";
+import { InboundRepository } from "../services/connector-worker/dist/services/connector-worker/src/inbound-repository.js";
+import { PrivacyRepository } from "../services/connector-worker/dist/services/connector-worker/src/privacy-repository.js";
 import { pollFor } from "./support/poll-for.mjs";
 import { verifyDunningBatches } from "./billing-dunning-postgres.mjs";
 
@@ -21,6 +27,7 @@ export async function verifyBilling({
     connectionString: String(appUrl),
     options: "-c role=wasalx_app",
   });
+  const retryPool = new Pool({connectionString:String(appUrl),options:"-c role=wasalx_app"});
   const clock = new Client({
     connectionString: meteringIngestUrl,
     options: "-c role=wasalx_metering_ingest_client",
@@ -168,14 +175,11 @@ export async function verifyBilling({
       isConfigured: () => true,
       jsonFunction: async (sql, values) => (await platform.query(sql, values)).rows[0].result,
     }));
-    for (const limitKey of ["MEDIA_BYTES", "INBOUND_MESSAGES", "OUTBOUND_MESSAGES"]) {
-      const invalid = plan("bad", { limits: [{ key: limitKey, value: 1, enforcement: "BLOCK" }] });
-      await assert.rejects(command("SAVE_PLAN", null, invalid), code("22023"));
-      await assert.rejects(operator.savePlan({id:"quota",platformOperator:{subject:actor}},randomUUID(),invalid),
-        error => error.getStatus() === 400);
-      await assert.rejects(admin.query(`INSERT INTO billing_plan_limits(plan_version_id,limit_key,limit_value,enforcement)
-        VALUES ($1,$2,1,'BLOCK')`,[(await catalogPlan(starter.targetId)).current.id,limitKey]),code("22023"));
-    }
+    const periodKeys = ["MEDIA_BYTES", "INBOUND_MESSAGES", "OUTBOUND_MESSAGES"];
+    const periodBlockPlan = await operator.savePlan({id:"quota",platformOperator:{subject:actor}}, randomUUID(),
+      plan("period-block", {selfService:false, limits:periodKeys.map(key=>({key,value:0,enforcement:"BLOCK"}))}));
+    const periodLimits = (await catalogPlan(periodBlockPlan.targetId)).current.limits;
+    assert.deepEqual(periodLimits.map(l=>[l.key,l.value,l.enforcement]).sort(),periodKeys.map(key=>[key,0,"BLOCK"]).sort());
     const growth = await command(
       "SAVE_PLAN",
       null,
@@ -951,7 +955,7 @@ export async function verifyBilling({
 
     await verifyOperatorList({ admin, app, clock, platform, addNumber });
     await verifyQuotaEnforcement({
-      adminUrl, app, plan, catalogPlan, members: [lifecycleUser, holder],
+      adminUrl, retryPool, app, plan, catalogPlan, members: [lifecycleUser, holder],
       admin,
       clock,
       platform,
@@ -1026,7 +1030,7 @@ export async function verifyBilling({
     };
   } finally {
     await Promise.all(
-      [admin, app, clock, platform].map((client) => client.end()),
+      [admin, app, clock, platform, retryPool].map((client) => client.end()),
     );
   }
 }
@@ -1202,7 +1206,7 @@ async function verifyOperatorList({ admin, app, clock, platform, addNumber }) {
 }
 
 /** Multi-dimension OBSERVE/WARN/BLOCK enforcement, 80%/100% alerts, auto-resolve, dynamic labels, and isolation. */
-async function verifyQuotaEnforcement({ adminUrl, app, plan, catalogPlan, members, admin, clock, platform, command, overview, addNumber }) {
+async function verifyQuotaEnforcement({ adminUrl, retryPool, app, plan, catalogPlan, members, admin, clock, platform, command, overview, addNumber }) {
   const [tenantA, tenantB, tenantObs] = [randomUUID(), randomUUID(), randomUUID()];
   for (const [id, name] of [[tenantA, "quota-a"], [tenantB, "quota-b"], [tenantObs, "quota-obs"]])
     await admin.query("INSERT INTO tenants(id,name,slug,state) VALUES($1,$2,$3,'ACTIVE')", [id, name, `${name}-${id.slice(0, 8)}`]);
@@ -1229,6 +1233,7 @@ async function verifyQuotaEnforcement({ adminUrl, app, plan, catalogPlan, member
     (await admin.query("SELECT action,kind,dedupe_key,params FROM notification_events WHERE tenant_id=$1 AND kind IN ('billing.quota_warning','billing.quota_reached') AND dedupe_key LIKE $2 ORDER BY id", [tenantId, `${tenantId}:${limitKey}:%`])).rows;
 
   // 1. OBSERVE: tracks usage, never alerts, never blocks.
+  await admin.query("SELECT set_config('app.tenant_id',$1,false)", [tenantObs]);
   await assignNow(tenantObs, await makePlan("q-obs", [{ key: "OUTBOUND_MESSAGES", value: 10, enforcement: "OBSERVE" }, { key: "NUMBERS", value: 1, enforcement: "OBSERVE" }]), 0);
   await ingest(tenantObs, "OUTBOUND_MESSAGES", 15, "obs-1");
   await ingest(tenantObs, "OUTBOUND_MESSAGES", 300_000_000, "obs-large");
@@ -1238,14 +1243,15 @@ async function verifyQuotaEnforcement({ adminUrl, app, plan, catalogPlan, member
   assert.deepEqual(await eventsFor(tenantObs, "OUTBOUND_MESSAGES"), []);
   assert.deepEqual(await eventsFor(tenantObs, "NUMBERS"), []);
 
-  // 2. WARN for metered usage and BLOCK for counts: 79% -> 80% -> deduped -> 100% -> >100%.
+  // 2. WARN + BLOCK across all 6 dimensions: 79% -> 80% -> deduped -> 100% -> >100%.
   const activePlan = await makePlan("q-active", [
-    { key: "INBOUND_MESSAGES", value: 100, enforcement: "WARN" }, { key: "MEDIA_BYTES", value: 100, enforcement: "WARN" },
-    { key: "OUTBOUND_MESSAGES", value: 10, enforcement: "WARN" }, { key: "NUMBERS", value: 5, enforcement: "BLOCK" },
+    { key: "INBOUND_MESSAGES", value: 100, enforcement: "WARN" }, { key: "MEDIA_BYTES", value: 100, enforcement: "BLOCK" },
+    { key: "OUTBOUND_MESSAGES", value: 10, enforcement: "BLOCK" }, { key: "NUMBERS", value: 5, enforcement: "BLOCK" },
     { key: "ACTIVE_GROUPS", value: 1, enforcement: "BLOCK" }, { key: "TEAM_MEMBERS", value: 2, enforcement: "BLOCK" },
   ]);
   await assignNow(tenantA, activePlan, 0);
   await assignNow(tenantB, activePlan, 0);
+  await admin.query("SELECT set_config('app.tenant_id',$1,false)", [tenantA]);
   // Exercise a complete, closed UTC hour through the real reconciler.
   const hour = (await admin.query(`UPDATE tenant_subscriptions SET current_period_start=date_trunc('hour',now(),'UTC')-interval '2 days'
     WHERE tenant_id=$1 RETURNING current_period_start`, [tenantA])).rows[0].current_period_start;
@@ -1265,7 +1271,7 @@ async function verifyQuotaEnforcement({ adminUrl, app, plan, catalogPlan, member
   assert.deepEqual((await eventsFor(tenantA, "INBOUND_MESSAGES")).map((e) => [e.action, e.kind]), [["RAISE", "billing.quota_warning"], ["RAISE", "billing.quota_reached"]]);
   assert.equal((await overview(tenantA)).usage.find((u) => u.key === "INBOUND_MESSAGES").thresholdState, "REACHED");
 
-  // 3. At and above a period limit, real source writes and retries stay available.
+  // 3. BLOCK on MEDIA_BYTES, ACTIVE_GROUPS, TEAM_MEMBERS, and OUTBOUND_MESSAGES (usage_meter_events + delivery_outbox insert & retry).
   const media = (digest, size) => admin.query(`INSERT INTO media_objects(tenant_id,sha256,object_key,mime_type,byte_size,scan_state,expires_at,created_at)
     VALUES($1,$2,$3,'image/png',$4,'STAGING',now()+interval '1 day',$5) ON CONFLICT (tenant_id,sha256) DO UPDATE SET expires_at=EXCLUDED.expires_at`,
     [tenantA, digest.repeat(64), `${tenantA}/sha256/${digest.repeat(2)}/${digest.repeat(64)}`, size, hour]);
@@ -1273,15 +1279,15 @@ async function verifyQuotaEnforcement({ adminUrl, app, plan, catalogPlan, member
   await media("a", 80);
   assert.equal((await usage(tenantA, "MEDIA_BYTES")).used, 80);
   await ingest(tenantA, "MEDIA_BYTES", 20, "m-100");
-  await ingest(tenantA, "MEDIA_BYTES", 1, "m-101");
-  assert.equal((await media("b", 1)).rowCount,1);
-  assert.equal((await usage(tenantA,"MEDIA_BYTES")).used,102);
+  await assert.rejects(ingest(tenantA, "MEDIA_BYTES", 1, "m-101"), (e) => e.code === "WX402" && e.detail === "MEDIA_BYTES");
+  await assert.rejects(media("b", 1), {code:"WX402", detail:"MEDIA_BYTES"});
+  await media("a",80);
+  assert.equal((await usage(tenantA,"MEDIA_BYTES")).used,100);
   assert.equal((await ingest(tenantA, "MEDIA_BYTES", 20, "m-100")).rows[0].result.duplicate, true);
   assert.deepEqual((await eventsFor(tenantA, "MEDIA_BYTES")).map((e) => [e.action, e.kind]), [["RAISE", "billing.quota_warning"], ["RAISE", "billing.quota_reached"]]);
-  assert.equal((await overview(tenantA)).usage.find((u) => u.key === "MEDIA_BYTES").thresholdState, "REACHED");
+  assert.equal((await overview(tenantA)).usage.find((u) => u.key === "MEDIA_BYTES").thresholdState, "BLOCKED");
 
   const connId = (await addNumber(tenantA)).rows[0].id;
-  await admin.query("SELECT set_config('app.tenant_id',$1,false)", [tenantA]);
   const [groupId, group2Id, ruleFamilyId, ruleSetId, bindingId, inviterId, failedDeliveryId] = [randomUUID(), randomUUID(), randomUUID(), randomUUID(), randomUUID(), randomUUID(), randomUUID()];
   await admin.query("INSERT INTO users(id,oidc_subject,display_name,email) VALUES($1::uuid,$1::text,'Quota User',$1::text||'@example.test')", [inviterId]);
   await admin.query("INSERT INTO tenant_memberships(tenant_id,user_id,role,state) VALUES($1,$2,'tenant_owner','ACTIVE')", [tenantA, inviterId]);
@@ -1314,19 +1320,31 @@ async function verifyQuotaEnforcement({ adminUrl, app, plan, catalogPlan, member
     await waitForWriter(rival);
     await ingest(tenantB, "OUTBOUND_MESSAGES", 1, "b-1");
     await rival.query("COMMIT");
-    assert.equal((await pending).rowCount,1);
+    const refused = await pending;
+    assert.deepEqual([refused.code,refused.detail], ["WX402","OUTBOUND_MESSAGES"]);
   } finally {
     await rival.end();
   }
   assert.equal((await send(admin, winner)).rowCount, 0);
-  assert.equal((await send(admin, randomUUID())).rowCount,1);
-  assert.equal((await usage(tenantA, "OUTBOUND_MESSAGES")).used, 12);
+  await assert.rejects(send(admin, randomUUID()), {code:"WX402", detail:"OUTBOUND_MESSAGES"});
+  assert.equal((await usage(tenantA, "OUTBOUND_MESSAGES")).used, 10);
   assert.deepEqual((await eventsFor(tenantA,"OUTBOUND_MESSAGES")).map(e=>e.kind), ["billing.quota_warning","billing.quota_reached"]);
   for (const state of ["FAILED_TERMINAL","FAILED_RETRYABLE","OUTCOME_UNKNOWN"]) {
     await admin.query("UPDATE delivery_outbox SET state=$1 WHERE id=$2", [state,failedDeliveryId]);
-    assert.equal((await admin.query("UPDATE delivery_outbox SET state='QUEUED' WHERE id=$1", [failedDeliveryId])).rowCount,1);
-    assert.equal((await usage(tenantA,"OUTBOUND_MESSAGES")).used,12);
+    await assert.rejects(admin.query("UPDATE delivery_outbox SET state='QUEUED' WHERE id=$1", [failedDeliveryId]),
+      {code:"WX402", detail:"OUTBOUND_MESSAGES"});
   }
+
+  const retryKey = randomUUID();
+  let wakes=0;
+  const retryController = new DeliveriesController({pool:retryPool,withTenant:DatabaseService.prototype.withTenant},
+    {wake:async id=>{assert.equal(id,tenantA);wakes++;}});
+  const retry = () => retryController.retry({id:"quota-retry",principal:{tenantId:tenantA,userId:inviterId,role:"tenant_owner"}},
+    failedDeliveryId,retryKey);
+  await admin.query("UPDATE delivery_outbox SET state='FAILED_RETRYABLE' WHERE id=$1",[failedDeliveryId]);
+  await assert.rejects(retry(),error=>error.getStatus()===409 && error.getResponse().limit==="OUTBOUND_MESSAGES");
+  assert.equal(wakes,0);
+  assert.equal((await admin.query("SELECT state FROM delivery_outbox WHERE id=$1",[failedDeliveryId])).rows[0].state,"FAILED_RETRYABLE");
 
   const inboxId = randomUUID();
   await admin.query(`INSERT INTO event_inbox(id,tenant_id,connection_id,provider,provider_event_id,event_type,payload,payload_sha256,status)
@@ -1343,7 +1361,7 @@ async function verifyQuotaEnforcement({ adminUrl, app, plan, catalogPlan, member
   try {
     await admin.query("UPDATE metering_capture_state SET next_period_start=$1", [hour]);
     await admin.query("SELECT app.capture_next_usage_metering_period()");
-    for (const [key,total] of [["OUTBOUND_MESSAGES",12],["INBOUND_MESSAGES",126],["MEDIA_BYTES",102]]) {
+    for (const [key,total] of [["OUTBOUND_MESSAGES",10],["INBOUND_MESSAGES",126],["MEDIA_BYTES",100]]) {
       const row = (await admin.query(`SELECT sum(quantity)::int AS billed,app.billing_usage($1,$2,$3)::int AS used
         FROM usage_daily_rollups WHERE tenant_id=$1 AND meter_key=$2`, [tenantA,key,hour])).rows[0];
       assert.deepEqual(row,{billed:total,used:total});
@@ -1360,13 +1378,20 @@ async function verifyQuotaEnforcement({ adminUrl, app, plan, catalogPlan, member
   assert.deepEqual(await eventsFor(tenantB, "OUTBOUND_MESSAGES"), []);
   assert.deepEqual(await eventsFor(tenantB, "INBOUND_MESSAGES"), []);
 
-  // 5. Auto-resolve on usage drop and on plan upgrade.
+  // 5. Auto-resolve on usage drop and on plan upgrade + retry unblocked.
   await admin.query("UPDATE group_bindings SET state='PAUSED' WHERE id=$1", [bindingId]);
   assert.ok((await eventsFor(tenantA, "ACTIVE_GROUPS")).some((e) => e.action === "RESOLVE" && e.kind === "billing.quota_reached"));
-  const biggerPlan = await makePlan("q-bigger", catalog.limitDefinitions.map(({key,kind}) => ({
-    key, value: 1000, enforcement: kind === "COUNT" ? "BLOCK" : "WARN",
+  const biggerPlan = await makePlan("q-bigger", catalog.limitDefinitions.map(({key}) => ({
+    key, value: 1000, enforcement: key==="INBOUND_MESSAGES" ? "WARN" : "BLOCK",
   })));
   await assignNow(tenantA, biggerPlan, (await overview(tenantA)).subscription.revision);
+  const queued = await retry();
+  assert.deepEqual(queued,{id:failedDeliveryId,state:"QUEUED",duplicate:false});
+  assert.deepEqual(await retry(),{...queued,duplicate:true});
+  assert.equal((await usage(tenantA,"OUTBOUND_MESSAGES")).used,0);
+  assert.equal((await admin.query("SELECT id FROM audit_events WHERE tenant_id=$1 AND action='delivery.retry_requested' AND target_id=$2",
+      [tenantA,failedDeliveryId])).rowCount,1);
+
   const resolvedInbound = await eventsFor(tenantA, "INBOUND_MESSAGES");
   assert.ok(resolvedInbound.some((e) => e.action === "RESOLVE" && e.kind === "billing.quota_warning") && resolvedInbound.some((e) => e.action === "RESOLVE" && e.kind === "billing.quota_reached"));
   for (const state of ["OUTCOME_UNKNOWN","FAILED_RETRYABLE","FAILED_TERMINAL"]) {
@@ -1402,10 +1427,17 @@ async function verifyQuotaEnforcement({ adminUrl, app, plan, catalogPlan, member
   assert.equal((await usage(tenantObs,"TEAM_MEMBERS")).used,3);
   await assert.rejects(directJoin(), {code:"WX402", detail:"TEAM_MEMBERS"});
   await admin.query("SELECT set_config('app.tenant_id',$1,false)", [tenantA]);
+  const noInbound = await makePlan("q-inbound", [{key:"INBOUND_MESSAGES", value:0, enforcement:"BLOCK"}]);
+  await assignNow(tenantA, noInbound, (await overview(tenantA)).subscription.revision);
+  await assert.rejects(receive("blocked"), {code:"WX402", detail:"INBOUND_MESSAGES"});
+  await receive("still-self",true);
+  await receive("still-api",false,true);
+  assert.equal((await usage(tenantA,"INBOUND_MESSAGES")).used,0);
+  assert.equal((await admin.query("SELECT 1 FROM event_inbox WHERE id=$1", [inboxId])).rowCount, 1);
   await activation.connect();
   try {
     // A first plan is invisible to a concurrent source INSERT until commit.
-    const single = await makePlan("q-start", [{key:"OUTBOUND_MESSAGES", value:1, enforcement:"WARN"}]);
+    const single = await makePlan("q-start", [{key:"OUTBOUND_MESSAGES", value:1, enforcement:"BLOCK"}]);
     await admin.query("DELETE FROM tenant_subscriptions WHERE tenant_id=$1", [tenantA]);
     await activation.query("BEGIN");
     await activation.query("SELECT app.start_subscription($1,$2,0)", [tenantA,single]);
@@ -1414,15 +1446,35 @@ async function verifyQuotaEnforcement({ adminUrl, app, plan, catalogPlan, member
     await activation.query("COMMIT");
     assert.equal((await arriving).rowCount, 1);
     assert.equal((await usage(tenantA,"OUTBOUND_MESSAGES")).used, 1);
-    assert.equal((await send(admin, randomUUID())).rowCount,1);
-    assert.equal((await usage(tenantA,"OUTBOUND_MESSAGES")).used,2);
     assert.deepEqual((await eventsFor(tenantA,"OUTBOUND_MESSAGES")).slice(-2).map(e=>[e.action,e.params.threshold]),
       [["RAISE",80],["RAISE",100]]);
+    await assert.rejects(send(admin, randomUUID()), {code:"WX402", detail:"OUTBOUND_MESSAGES"});
   } finally {
     await activation.end();
   }
-  await admin.query("RESET app.tenant_id");
+  const warnPlan=await makePlan("q-warn",["OUTBOUND_MESSAGES","MEDIA_BYTES"].map(key=>({key,value:1,enforcement:"WARN"})));
+  await assignNow(tenantA,warnPlan,(await overview(tenantA)).subscription.revision);
+  await send(admin,randomUUID());
+  await send(admin,randomUUID());
+  await media("c",1);
+  await ingest(tenantA,"MEDIA_BYTES",1,"warn-over");
+  await admin.query("UPDATE delivery_outbox SET state='FAILED_RETRYABLE' WHERE id=$1",[failedDeliveryId]);
+  await admin.query("UPDATE delivery_outbox SET state='QUEUED' WHERE id=$1",[failedDeliveryId]);
+  for (const dimension of ["OUTBOUND_MESSAGES","MEDIA_BYTES"]) {
+    const reading=await usage(tenantA,dimension);
+    assert.deepEqual([reading.used,reading.thresholdState],[2,"REACHED"]);
+  }
+  const foreignEvent=randomUUID();
+  await admin.query(`INSERT INTO event_inbox(id,tenant_id,connection_id,provider,provider_event_id,event_type,payload,payload_sha256,
+    status,received_at,safe_error,quota_participant_id,quota_chat_id)
+    VALUES($1,$2,$3,'META','target','message','{"synthetic":true}',repeat('3',64),'FAILED_RETRYABLE',
+      now()-interval '11 years','PLAN_LIMIT_REACHED','target','synthetic@g.us')`,[foreignEvent,tenantA,connId]);
+  await verifyDeferredPrivacy(adminUrl, admin, assignNow, noInbound, inviterId, makePlan, overview);
+  await admin.query("SELECT set_config('app.tenant_id',$1,false)", [tenantA]);
+  assert.deepEqual((await admin.query("SELECT status,payload FROM event_inbox WHERE id=$1",[foreignEvent])).rows,
+    [{status:"FAILED_RETRYABLE",payload:{synthetic:true}}]);
 
+  await admin.query("SELECT set_config('app.tenant_id',$1,false)", [tenantB]);
   for (const key of ["INBOUND_MESSAGES","MEDIA_BYTES"]) {
     await ingest(tenantB, key, key==="MEDIA_BYTES" ? 69 : 79, "jump-start");
     await ingest(tenantB, key, 21, "jump-end");
@@ -1439,6 +1491,208 @@ async function verifyQuotaEnforcement({ adminUrl, app, plan, catalogPlan, member
   await ingest(tenantB, "INBOUND_MESSAGES", 1, "b-zero-1");
   assert.deepEqual((await eventsFor(tenantB, "INBOUND_MESSAGES")).filter(e => e.action==="RAISE" && e.params.limit===0)
     .map(e => e.kind), ["billing.quota_reached"]);
+  await admin.query("RESET app.tenant_id");
   const quotaAudits = (await admin.query("SELECT action FROM audit_events WHERE tenant_id=$1 AND request_id='billing-quota'", [tenantA])).rows.map((r) => r.action);
   for (const a of ["billing.quota_warning", "billing.quota_reached", "billing.quota_resolved"]) assert.ok(quotaAudits.includes(a), a);
+}
+
+async function verifyDeferredPrivacy(adminUrl, admin, assignNow, noInbound, owner, makePlan, overview) {
+  const tenantId = randomUUID();
+  await admin.query("INSERT INTO tenants(id,name,slug,state) VALUES($1,'Deferred',$2,'ACTIVE')", [tenantId,`deferred-${tenantId.slice(0,8)}`]);
+  await admin.query("SELECT set_config('app.tenant_id',$1,false)",[tenantId]);
+  const connectionId = randomUUID();
+  await admin.query(`INSERT INTO connections(id,tenant_id,name,provider,engine,state,secret_reference)
+    VALUES ($1,$2,'Synthetic group','WAHA','GOWS','WORKING','secret://synthetic-group')`,[connectionId,tenantId]);
+  await assignNow(tenantId, noInbound, 0);
+  const pool = new Pool({connectionString:adminUrl, options:"-c role=wasalx_connector_worker"});
+  const inbound = new InboundRepository(pool);
+  const privacy = new PrivacyRepository(pool);
+  const lease = randomUUID();
+  try {
+    await admin.query("INSERT INTO tenant_memberships(tenant_id,user_id,role) VALUES($1,$2,'tenant_owner')",[tenantId,owner]);
+    await verifyDirectQuotaReplay({admin,tenantId,owner,inbound,privacy,makePlan,assignNow,overview,noInbound});
+    await admin.query(`INSERT INTO privacy_legal_holds(tenant_id,scope_type,scope_value,scope_sha256,reason,created_by)
+      VALUES($1,'PARTICIPANT','held',repeat('b',64),'Synthetic',$2)`,[tenantId,owner]);
+    await admin.query(`INSERT INTO whatsapp_groups(tenant_id,connection_id,external_group_id,display_name)
+      VALUES($1,$2,'synthetic@g.us','Synthetic')`,[tenantId,connectionId]);
+    for (const name of ["target","expired","other","held","partial","partial-held","partial-delete","recent"]) {
+      await admin.query(`INSERT INTO event_inbox(tenant_id,connection_id,provider,provider_event_id,event_type,payload,payload_sha256,status,received_at)
+        VALUES($1,$2,'WAHA',$3,'message','{"synthetic":true}',repeat('c',64),'ACCEPTED',
+          CASE WHEN $3 IN ('expired','held','partial','partial-held') THEN now()-interval '11 years' ELSE now() END)`, [tenantId,connectionId,name]);
+    }
+    const events = await inbound.claim(tenantId, lease);
+    assert.equal(events.length,8);
+    const mediaEvents = events.filter(e=>["partial","partial-held","partial-delete","recent"].includes(e.providerEventId));
+    await assignNow(tenantId,await makePlan("q-files",[{key:"MEDIA_BYTES",value:0,enforcement:"BLOCK"}]),
+      (await overview(tenantId)).subscription.revision);
+    const media = new MediaService({scan:async()=>({state:"CLEAN",engine:"synthetic"})},
+      {put:async()=>assert.fail("blocked media reached storage")},inbound);
+    const history = [];
+    const processor = new InboundProcessor({
+      messageIsWithinAdmissionWindow:async()=>true,
+      normalize:async(...args)=>{const result=await inbound.normalize(...args);history.push(result);return result;},
+      context:async()=>({mediaEnabled:true,maxIdentifiers:5,retentionDays:30,rules:[
+        {id:"match",name:"Order",matcherType:"exact_length",digitLength:10,pattern:"",priority:1,enabled:true,version:1},
+      ]}),
+      renewWahaWorkerAssignment:async(_,context)=>context,
+      storedQuotedCommand:async()=>null,quotedCommandCandidate:async()=>null,
+      deferQuota:inbound.deferQuota.bind(inbound),
+      fail:async()=>assert.fail("quota may not spend the failure allowance"),
+      complete:async()=>assert.fail("matched input must wait for media"),
+    },{}, {prepare:async input=>media.ingest({tenantId:input.tenantId,retentionDays:input.retentionDays,
+      declaredMime:"image/png",filename:"proof.png",bytes:Uint8Array.from([137,80,78,71,13,10,26,10,0,0,0,0])})},
+    1,undefined,undefined,{now:()=>0});
+    for (const event of mediaEvents) {
+      const participant=event.providerEventId==="partial-delete"?"target":event.providerEventId==="partial-held"?"held":event.providerEventId;
+      const payload={event:"message",id:event.providerEventId,payload:{id:event.id,chatId:"synthetic@g.us",participant,
+        body:"Order 1234567890",source:"app",fromMe:false,timestamp:Math.floor(Date.parse(event.receivedAt)/1000),
+        media:{mimetype:"image/png",filename:"proof.png",url:"https://media.invalid/proof.png"}}};
+      await admin.query("UPDATE event_inbox SET payload=$2 WHERE id=$1",[event.id,payload]);
+      event.payload=payload;
+      assert.equal(await processor.process(event,lease),false);
+      assert.deepEqual(history.splice(0),["skipped","new"]);
+    }
+    assert.equal((await admin.query("SELECT id FROM media_objects WHERE tenant_id=$1",[tenantId])).rowCount,0);
+    assert.equal((await overview(tenantId)).usage.find(u=>u.key==="INBOUND_MESSAGES").used,mediaEvents.length);
+    await assignNow(tenantId,noInbound,(await overview(tenantId)).subscription.revision);
+    const run = async (jobType) => {
+      const retention = jobType==="RETENTION_SWEEP";
+      const job = {id:randomUUID(),tenantId,jobType,scopeType:retention?"TENANT":"PARTICIPANT",
+        scopeValue:retention?tenantId:"target",disposition:retention?"RETENTION_DELETE":"DELETE_TICKETS",
+        stage:"DISCOVER",fencingToken:1,unmatchedDiagnosticHours:24};
+      const row = await admin.query(`INSERT INTO privacy_jobs(id,tenant_id,job_type,scope_type,scope_value,disposition,idempotency_key,
+        state,attempts,lease_id,lease_expires_at,fencing_token,unmatched_diagnostic_hours_snapshot)
+        VALUES($1::uuid,$2,$3,$4,$5,$6,$1::text,'RUNNING',1,$7,now()+interval '5 minutes',1,$8) RETURNING created_at`,
+        [job.id,tenantId,jobType,job.scopeType,job.scopeValue,job.disposition,lease,retention?24:null]);
+      job.createdAt=row.rows[0].created_at.toISOString();
+      if (!retention) {
+        await assert.rejects(privacy.discover(job,lease), {code:"TENANT_WORK_IN_FLIGHT"});
+        for (const event of events) {
+          if (mediaEvents.includes(event)) continue;
+          const message = {messageId:event.id,groupId:"synthetic@g.us",participantId:event.providerEventId,
+            text:"body",fromApi:false,timestamp:event.receivedAt};
+          await assert.rejects(inbound.normalize(event,message), {code:"WX402",detail:"INBOUND_MESSAGES"});
+          await inbound.deferQuota(event,lease,event.receivedAt,message);
+        }
+      }
+      assert.deepEqual(await inbound.claim(tenantId,randomUUID()), []);
+      await privacy.discover(job,lease);
+      assert.deepEqual(await inbound.claim(tenantId,randomUUID()), []);
+      const summary = await privacy.finalize({...job,stage:"EXTERNAL"},lease);
+      assert.equal(summary.deferredInboxEvents,1);
+      assert.equal(summary.normalizedMessages,1);
+    };
+    await run("DELETE");
+    await run("RETENTION_SWEEP");
+    for (const event of events) {
+      const row = (await admin.query("SELECT status,payload,quota_participant_id,attempts FROM event_inbox WHERE id=$1",[event.id])).rows[0];
+      assert.deepEqual(row,["other","held","recent","partial-held"].includes(event.providerEventId)
+        ? {status:"FAILED_RETRYABLE",payload:event.payload,quota_participant_id:event.providerEventId==="partial-held"?"held":event.providerEventId,attempts:0}
+        : {status:"REDACTED",payload:{},quota_participant_id:null,attempts:0});
+    }
+    const retained = await admin.query("SELECT external_participant_id,message_text FROM normalized_messages WHERE tenant_id=$1 AND connection_id=$2 ORDER BY 1",[tenantId,connectionId]);
+    assert.deepEqual(retained.rows,["held","recent"].map(external_participant_id=>({external_participant_id,message_text:"Order 1234567890"})));
+    assert.deepEqual((await inbound.claim(tenantId,randomUUID())).map(e=>e.providerEventId).sort(),["held","other","partial-held","recent"]);
+  } finally {
+    await pool.end();
+  }
+}
+
+async function verifyDirectQuotaReplay({admin,tenantId,owner,inbound,privacy,makePlan,assignNow,overview,noInbound}) {
+  const connectionId = randomUUID(), family = randomUUID(), version = randomUUID(), assignmentId = randomUUID();
+  await admin.query(`INSERT INTO connections(id,tenant_id,name,provider,engine,state,secret_reference)
+    VALUES ($1,$2,'Synthetic direct','WAHA','GOWS','WORKING','secret://synthetic')`,[connectionId,tenantId]);
+  await admin.query("INSERT INTO bot_flow_families(id,tenant_id,name,created_by) VALUES($1,$2,'Synthetic',$3)",[family,tenantId,owner]);
+  const flow={schemaVersion:1,name:"Synthetic",start:"reply",maxSteps:4,nodes:[
+    {id:"reply",type:"choice",prompt:"Continue?",options:[{id:"continue",label:"Continue",next:"done"}]},
+    {id:"done",type:"end"}]};
+  await admin.query(`INSERT INTO bot_flow_versions(id,tenant_id,family_id,version,state,definition,snapshot_sha256,created_by,activated_by,activated_at)
+    VALUES ($1,$2,$3,1,'ACTIVE',$4,repeat('a',64),$5,$5,now())`,[version,tenantId,family,flow,owner]);
+  await admin.query(`INSERT INTO bot_assignments(id,tenant_id,connection_id,flow_family_id,flow_version_id,zammad_group_id,state,created_by,updated_by)
+    VALUES ($1,$2,$3,$4,$5,'5','ACTIVE',$6,$6)`,[assignmentId,tenantId,connectionId,family,version,owner]);
+  const assign = async plan => assignNow(tenantId,plan,(await overview(tenantId)).subscription.revision);
+  await assign(await makePlan("q-replies",[{key:"OUTBOUND_MESSAGES",value:0,enforcement:"BLOCK"}]));
+  const ticket = "96511", lease = randomUUID(), subject = "12025550177@c.us";
+  const sends = async () => (await admin.query("SELECT id FROM delivery_outbox WHERE tenant_id=$1 AND connection_id=$2",[tenantId,connectionId])).rowCount;
+  for (const [chatId, ticketId] of [[subject,ticket],["12025550178@c.us","96512"]]) {
+    const id = randomUUID();
+    await admin.query(`INSERT INTO event_inbox(id,tenant_id,connection_id,provider,provider_event_id,event_type,payload,payload_sha256,status)
+      VALUES ($1,$2,$3,'WAHA',$4,'message','{"synthetic":true}',repeat('d',64),'ACCEPTED')`,[id,tenantId,connectionId,chatId]);
+    let created = 0;
+    const process = event => inbound.processDirectMessage(event,{assignmentId,assignmentZammadGroup:"5",zammadGroup:"5"},
+      {provider:"waha",messageId:id,chatId,senderId:chatId,input:{type:"text",text:"Synthetic"},timestamp:event.receivedAt,fromMe:false},
+      {id:77,login:"synthetic"},{create:async()=>{created++;return {id:ticketId,number:ticketId,articleId:"7101"};},
+        append:async()=>assert.fail("Replay must not append another article")});
+    for (let attempt=0;attempt<2;attempt++) {
+      const [event] = await inbound.claim(tenantId,lease);
+      assert.equal(event.id,id);
+      await assert.rejects(process(event),{code:"WX402",detail:"OUTBOUND_MESSAGES"});
+      await inbound.deferQuota(event,lease,event.receivedAt,{participantId:chatId,groupId:chatId},77);
+      assert.equal(created,1);
+      assert.equal(await sends(),0);
+    }
+    const links=await admin.query("SELECT zammad_ticket_id,zammad_article_id FROM message_links WHERE tenant_id=$1 AND external_message_id=$2",[tenantId,id]);
+    assert.deepEqual(links.rows,[{zammad_ticket_id:ticketId,zammad_article_id:"7101"}]);
+    if (chatId===subject) {
+      const job={id:randomUUID(),tenantId,jobType:"DELETE",scopeType:"PARTICIPANT",scopeValue:subject,
+        disposition:"DELETE_TICKETS",stage:"DISCOVER",fencingToken:1};
+      await admin.query(`INSERT INTO privacy_legal_holds(tenant_id,scope_type,scope_value,scope_sha256,reason,created_by)
+        VALUES($1,'ZAMMAD_TICKET',$2,encode(digest($2,'sha256'),'hex'),'Synthetic',$3)`,[tenantId,ticket,owner]);
+      const row=await admin.query(`INSERT INTO privacy_jobs(id,tenant_id,job_type,scope_type,scope_value,disposition,idempotency_key,
+        state,attempts,lease_id,lease_expires_at,fencing_token)
+        VALUES($1::uuid,$2,'DELETE','PARTICIPANT',$3,'DELETE_TICKETS',$1::text,'RUNNING',1,$4,now()+interval '5 minutes',1) RETURNING created_at`,
+        [job.id,tenantId,subject,lease]);
+      job.createdAt=row.rows[0].created_at.toISOString();
+      await assert.rejects(privacy.discover(job,lease),{name:"PrivacyLegalHoldError"});
+      await admin.query("UPDATE privacy_legal_holds SET state='RELEASED',released_by=$3,released_at=now() WHERE tenant_id=$1 AND scope_value=$2",[tenantId,ticket,owner]);
+      await privacy.discover(job,lease);
+      job.stage="EXTERNAL";
+      const targets=await privacy.targets(job);
+      assert.deepEqual(targets.map(t=>[t.type,t.targetId]),[["ZAMMAD_TICKET",ticket]]);
+      await assert.rejects(privacy.finalize(job,lease),/external cleanup is incomplete/u);
+      await privacy.beginTargetExternal(job,lease,targets[0]);
+      await privacy.markTargetExternal(job,lease,targets[0]);
+      assert.equal((await privacy.finalize(job,lease)).normalizedMessages,1);
+      assert.deepEqual(await inbound.claim(tenantId,lease),[]);
+    } else {
+      // Another input reaches the same ticket before capacity returns.
+      await admin.query("UPDATE event_inbox SET available_at='infinity' WHERE id=$1",[id]);
+      const nextId=randomUUID();
+      await admin.query(`INSERT INTO event_inbox(id,tenant_id,connection_id,provider,provider_event_id,event_type,payload,payload_sha256,status)
+        VALUES ($1,$2,$3,'WAHA',$1::uuid::text,'message','{}',repeat('e',64),'ACCEPTED')`,[nextId,tenantId,connectionId]);
+      let appends=0;
+      const append=(event,afterHours)=>inbound.processDirectMessage(event,{assignmentId,assignmentZammadGroup:"5",zammadGroup:"5"},
+        {provider:"waha",messageId:nextId,chatId,senderId:chatId,input:{type:"text",text:"Next"},timestamp:event.receivedAt,fromMe:false},
+        {id:77,login:"synthetic"},{create:async()=>assert.fail("Must reuse existing ticket"),
+          append:async target=>{assert.equal(target,ticketId);appends++;return "7102";}},afterHours);
+      const [later]=await inbound.claim(tenantId,lease);
+      await assert.rejects(append(later),{code:"WX402"});
+      await inbound.deferQuota(later,lease,later.receivedAt,{participantId:chatId,groupId:chatId},77);
+      assert.equal((await admin.query("SELECT id FROM message_links WHERE tenant_id=$1 AND zammad_ticket_id=$2 AND zammad_article_id='7102'",[tenantId,ticketId])).rowCount,1);
+      assert.equal((await overview(tenantId)).usage.find(u=>u.key==="INBOUND_MESSAGES").used,3);
+      // One remaining unit cannot admit the after-hours reply and the bot prompt together.
+      await assign(await makePlan("q-one-reply",[{key:"OUTBOUND_MESSAGES",value:1,enforcement:"BLOCK"}]));
+      const [limited]=await inbound.claim(tenantId,lease);
+      await assert.rejects(append(limited,{text:"Outside hours",periodMinutes:60}),{code:"WX402"});
+      await inbound.deferQuota(limited,lease,limited.receivedAt,{participantId:chatId,groupId:chatId},77);
+      assert.equal(await sends(),0);
+      assert.equal((await overview(tenantId)).usage.find(u=>u.key==="OUTBOUND_MESSAGES").used,0);
+      await assign(noInbound);
+      const [retry]=await inbound.claim(tenantId,lease);
+      assert.equal((await append(retry)).queued,true);
+      assert.equal((await append(retry)).duplicate,true);
+      await inbound.complete(retry,lease,"PROCESSED",false);
+      await admin.query("UPDATE event_inbox SET available_at=now() WHERE id=$1",[id]);
+      const [stale]=await inbound.claim(tenantId,lease);
+      assert.equal((await process(stale)).duplicate,true);
+      await inbound.complete(stale,lease,"DUPLICATE",false);
+      const current=await admin.query("SELECT state,step_count FROM bot_conversations WHERE tenant_id=$1 AND zammad_ticket_id=$2",[tenantId,ticketId]);
+      assert.deepEqual(current.rows,[{state:"BOT",step_count:1}]);
+      const discarded=await admin.query("SELECT processing_status,provider_metadata ? 'quota_reply' AS pending FROM normalized_messages WHERE event_inbox_id=$1",[id]);
+      assert.deepEqual(discarded.rows,[{processing_status:"COMPLETE",pending:false}]);
+      assert.equal(appends,1);
+      assert.equal(created,1);
+      assert.equal(await sends(),1);
+    }
+  }
 }

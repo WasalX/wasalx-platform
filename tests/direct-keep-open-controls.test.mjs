@@ -351,7 +351,7 @@ for(const [explicitEntry,existing,entryAtStart,inertFirst,mainMenu] of [[false,f
  const client={release(){},query:async(sql,values)=>{
   calls.push({sql,values});
   if(['BEGIN','COMMIT','ROLLBACK'].includes(sql)||sql.includes('set_config')||sql.includes('pg_advisory_xact_lock')||sql.startsWith('SELECT zammad_ticket_id,zammad_ticket_number'))return{rows:[],rowCount:0};
-  if(sql.startsWith('SELECT 1 FROM normalized_messages'))return{rows:duplicate?[{}]:[],rowCount:duplicate?1:0};
+  if(sql.startsWith('SELECT CASE WHEN event_inbox_id=$4'))return{rows:duplicate?[{}]:[],rowCount:duplicate?1:0};
   if(sql.startsWith('SELECT conversation.human_ownership_epoch'))return{rows:existing?[{...welcomeFixture().conversation,flow_version_id:welcomeVersion,current_node_id:'menu',variables:{'action.old':'must-not-leak'},step_count:5,zammad_ticket_number:'50041'}]:[],rowCount:existing?1:0};
   if(sql.startsWith("SELECT 'reply' AS kind")||sql.startsWith("SELECT 'delivery' AS kind"))return{rows:[],rowCount:0};
   if(sql.startsWith('SELECT safe_metadata')){assert(inertFirst,'Explicit entry must win before due welcome inspection');return{rows:[],rowCount:0};}
@@ -363,7 +363,7 @@ for(const [explicitEntry,existing,entryAtStart,inertFirst,mainMenu] of [[false,f
   if(sql.startsWith('INSERT INTO delivery_outbox')){outputs.push(values);return{rows:[{id:welcomeIds[0]}],rowCount:1};}
   if(sql.startsWith('INSERT INTO bot_conversation_events')){events.push(values);return{rows:[],rowCount:1};}
   if(sql.startsWith('INSERT INTO bot_handoff_jobs'))assert.fail('Initial text1 must render opted-in welcome, not select handoff');
-  if(sql.startsWith('UPDATE normalized_messages')||sql.startsWith('INSERT INTO participant_identities')||sql.startsWith('INSERT INTO message_links')||sql.startsWith('INSERT INTO delivery_ticket_links')||sql.startsWith('UPDATE bot_conversations'))return{rows:[],rowCount:1};
+  if(sql.startsWith('UPDATE normalized_messages')||sql.startsWith('INSERT INTO participant_identities')||sql==='SAVEPOINT direct_reply'||sql.startsWith('INSERT INTO message_links')||sql.startsWith('INSERT INTO delivery_ticket_links')||sql.startsWith('UPDATE bot_conversations'))return{rows:[],rowCount:1};
   throw Error('Unexpected SQL '+sql);
  }};
  const repo=new InboundRepository({connect:async()=>client}),f=welcomeFixture();

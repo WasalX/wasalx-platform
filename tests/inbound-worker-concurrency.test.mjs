@@ -185,6 +185,23 @@ function createBaseRepository(overrides = {}) {
   };
 }
 
+test("a quota refusal defers the original inbox event even on its last attempt", async () => {
+  const event = wahaGroupEvent({ id: "quota", chatId: "447700900001@g.us" });
+  const deferred = [];
+  const repository = createBaseRepository({
+    claim: async () => [event],
+    normalize: async () => { throw Object.assign(new Error("blocked"), {code:"WX402"}); },
+    deferQuota: async (...args) => deferred.push(args),
+    complete: async () => assert.fail("the inbox must retain its payload"),
+  });
+  const processor = new InboundProcessor(repository, {}, undefined, 1, undefined, undefined, {now:()=>0});
+  assert.deepEqual(await processor.drainTenant(event.tenantId), {events:1, acknowledgements:0});
+  assert.equal(deferred.length, 1);
+  assert.equal(deferred[0][0], event);
+  assert.ok(Date.parse(deferred[0][2]) > 0);
+  assert.equal(deferred[0][3].participantId, event.payload.payload.participant);
+});
+
 test("burst drain loop drains 60 events across 6 chats in 1 drainTenant with strict per-chat FIFO, bounded chat concurrency, and media semaphore", async (t) => {
   const chats = Array.from(
     { length: 6 },

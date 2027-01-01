@@ -721,7 +721,8 @@ test("pins one immutable routing decision across inbox, group, direct, and email
   assert.match(sql,/ALTER TABLE bot_conversations[\s\S]*client_routing_version_id/);
   assert.match(sql,/CREATE TABLE zammad_email_routes/);assert.match(sql,/UNIQUE \(tenant_id,zammad_ticket_id\)/);
   assert.match(repository,/resolveClientRoute\(routing,input\)/);assert.match(repository,/client_route_matched_by/);
-  assert.match(repository,/existingConversation\?storedClientRoute/);assert.match(repository,/context\.assignmentZammadGroup/);
+  assert.match(repository,/existingConversation\|\|resume\?storedClientRoute\(conversation\.client_routing_version_id,conversation\.routing_definition/u);
+  assert.match(repository,/context\.assignmentZammadGroup/);
   assert.match(quarantine,/source\.governing_client_routing_version_id/);
 });
 

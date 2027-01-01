@@ -648,7 +648,7 @@ function ticketReplyFixture(){
       normalized_reference:'SHIP-1',zammad_ticket_number:'50001',state:'OPEN',original_external_message_id:'original'}]};
     if(sql.includes('SELECT mode,flow_version_id FROM ticket_event_bindings'))return{rows:state.mode==='LEGACY'?[]:[{mode:state.mode,flow_version_id:state.mode==='CUSTOM'?state.version:null}]};
     if(sql.includes('SELECT definition FROM bot_flow_versions'))return{rows:definitions[values[1]]?[{definition:definitions[values[1]]}]:[]};
-    if(sql.includes('SELECT id,tenant_id,correlation_id,event,mode,flow_version_id,state FROM ticket_event_executions'))return{rows:executions.filter(row=>row.source_sha256===values[3])};
+    if(sql.includes('SELECT id,tenant_id,correlation_id,event,mode,flow_version_id,state,reference_previous_state FROM ticket_event_executions'))return{rows:executions.filter(row=>row.source_sha256===values[3])};
     if(sql.includes('INSERT INTO ticket_event_executions')){
       const row={id:'execution-'+(executions.length+1),tenant_id:values[0],correlation_id:values[1],event:values[2],source_sha256:values[3],mode:values[4],flow_version_id:values[5],state:'PENDING'};
       executions.push(row);return{rows:[row]};

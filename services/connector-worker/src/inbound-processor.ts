@@ -21,7 +21,7 @@ import {
   recordStructuredLog,
   recordWebhook,
 } from "@wasalx/observability";
-import { InboundAssociationError, InboundRepository } from "./inbound-repository.js";
+import { isQuotaError, InboundAssociationError, InboundRepository } from "./inbound-repository.js";
 import { directLocationText } from "./direct-location.js";
 import { validatedPrivateWorkerUrl } from "./connection-operation-repository.js";
 import { executeBotAction, type BotActionTransport } from "./bot-action.js";
@@ -176,6 +176,7 @@ export class InboundProcessor {
     const appId = event.metaWebhookAppId ?? this.appId ?? "";
     let reviewContext: (InboundContext|DirectBotContext) | undefined;
     let reviewMessage: ProviderMessage | undefined;
+    let quotaCustomerId: number | undefined;
     let reprocessReplyToMessageId: string | undefined;
     try {
       if (event.eventType.startsWith("meta.coexistence.")) {
@@ -391,6 +392,7 @@ export class InboundProcessor {
           },
           event.provider==="meta"?assertIdentity:undefined,
         );
+        quotaCustomerId=customer.id;
         const desiredTitle=formatZammadTicketTitle({kind:"direct",customerName:customerFirstname});
         const replaceableTitles=new Set([formatZammadTicketTitle({kind:"direct"}),...(customerMobile?[formatZammadTicketTitle({kind:"direct",customerName:customerMobile})]:[])]);
         const refreshDirectTicket=async(existing:{id:number;state:string;title:string})=>{
@@ -431,7 +433,7 @@ export class InboundProcessor {
             return{id:String(created.id),number:created.number,...(createdArticle?{articleId:String(createdArticle.id)}:{})};
           },
           append:appendDirectArticle,
-        },afterHoursReply);
+        },afterHoursReply,preparedMedia);
         if (result.pendingTarget) {
           if (event.attempts < this.maxAttempts) throw new ProviderTargetPendingError("Provider choice prompt is not available yet");
           await this.repository.complete(event, leaseId, "UNMATCHED", true, "PROVIDER_TARGET_UNAVAILABLE");
@@ -468,6 +470,7 @@ export class InboundProcessor {
         await this.repository.complete(event,leaseId,"IGNORED",true,"PROVIDER_MESSAGE_BEFORE_ADMISSION_WINDOW");
         return false;
       }
+      reviewMessage=message;
       const history=event.eventType==="quarantine.reprocess"?"skipped":await this.repository.normalize(event,message,true);
       if(history==="duplicate"){
         await this.repository.complete(event,leaseId,"DUPLICATE",true);
@@ -478,7 +481,6 @@ export class InboundProcessor {
         return false;
       }
       const context = await this.repository.context(event, message.groupId, message.participantId);
-      reviewMessage=message;
       if(context)reviewContext=context;
       let preparedMedia:PreparedInboundMedia|undefined;
       if(history!=="skipped"&&message.media){
@@ -593,6 +595,7 @@ export class InboundProcessor {
         firstname: customerFirstname,
         ...(customerMobile?{mobile:customerMobile}:{}),
       });
+      quotaCustomerId=customer.id;
       await this.repository.linkZammadCustomer(event, message, { id: customer.id, login: customer.login });
 
       if (quotedTickets.length>0 || references.length === 0) {
@@ -733,6 +736,14 @@ export class InboundProcessor {
       await this.repository.complete(event, leaseId, "PROCESSED", false);
       return queued;
     } catch (error) {
+      // Keep the original inbox payload and retry budget until capacity returns.
+      // Manual review replays use their bounded retry and reopen path.
+      if (reviewMessage && event.eventType !== "quarantine.reprocess"
+        && isQuotaError(error)) {
+        await this.repository.deferQuota(event, leaseId, new Date(this.now() + backoffMs(this.maxAttempts)).toISOString(),
+          reviewMessage, quotaCustomerId);
+        return false;
+      }
       if(error instanceof TicketCommandAuthorizationError){
         await this.repository.quarantineInbound(event,{
           bindingId:reviewContext&&"bindingId" in reviewContext?reviewContext.bindingId:undefined,

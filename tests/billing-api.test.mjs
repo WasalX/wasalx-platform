@@ -13,7 +13,7 @@ import {
 import { PermissionGuard } from "../services/control-api/dist/permission.guard.js";
 import { Reflector } from "../services/control-api/node_modules/@nestjs/core/index.js";
 import {
-  billingEnforcements,
+  BILLING_ENFORCEMENTS,
   normalizeBillingEnforcement,
   parseBillingPayment,
   parseBillingPlan,
@@ -580,8 +580,7 @@ test("connecting ZATCA takes a six-digit code and one of its two services", () =
 });
 
 test("quota enforcement modes, notifications, and dynamic labels work across EN and AR", async () => {
-  assert.deepEqual(billingEnforcements("PERIOD"), ["OBSERVE", "WARN"]);
-  assert.deepEqual(billingEnforcements("COUNT"), ["OBSERVE", "WARN", "BLOCK"]);
+  assert.deepEqual(BILLING_ENFORCEMENTS, ["OBSERVE", "WARN", "BLOCK"]);
   const parseLimit = (key, value, enforcement) =>
     parseBillingPlan(
       { ...planInput, limits: [{ key, value, enforcement }] },
@@ -591,7 +590,10 @@ test("quota enforcement modes, notifications, and dynamic labels work across EN 
     ["NUMBERS", 5, "OBSERVE", "OBSERVE"],
     ["OUTBOUND_MESSAGES", 1000, "WARN", "WARN"],
     ["MEDIA_BYTES", 1048576, "OBSERVE", "OBSERVE"],
+    ["MEDIA_BYTES", 1048576, "BLOCK", "BLOCK"],
     ["TEAM_MEMBERS", 2, "BLOCK", "BLOCK"],
+    ["INBOUND_MESSAGES", 0, "BLOCK", "BLOCK"],
+    ["OUTBOUND_MESSAGES", 0, "BLOCK", "BLOCK"],
     ["INBOUND_MESSAGES", 500, "NOTIFY", "WARN"],
   ]) {
     const limit = parseLimit(key, value, mode);

@@ -18,7 +18,7 @@ function database({mode='CUSTOM',kind='reference_received',initial='OPEN',reacti
  const client={release(){},query:async(sql,values=[])=>{
   queries.push({sql,values});
   if(sql.includes('WITH quote_identities'))return result([{external_message_id:values[3],ambiguous:false}]);
-  if(['BEGIN','COMMIT','ROLLBACK'].includes(sql)||sql.includes('set_config')||sql.includes('pg_advisory_xact_lock'))return result([{}]);
+  if(['BEGIN','COMMIT','ROLLBACK','SAVEPOINT group_feedback','ROLLBACK TO SAVEPOINT group_feedback'].includes(sql)||sql.includes('set_config')||sql.includes('pg_advisory_xact_lock'))return result([{}]);
   if(sql.includes('FROM zammad_instances'))return result([{id:instanceId}]);
   if(sql.includes('SELECT execution.id FROM ticket_event_executions execution')){assert.deepEqual(values,[tenantId,'42',null]);return result(state.commandHeld?[{id:'held-command'}]:[]);}
   if(sql.includes('INSERT INTO zammad_ticket_state_events')){if(state.stored)return result([]);state.stored={id:'native-event',request_sha256:values[3],processing_state:'ACCEPTED',correlations_updated:0};return result([{...state.stored}]);}
@@ -43,7 +43,7 @@ function database({mode='CUSTOM',kind='reference_received',initial='OPEN',reacti
   if(sql.includes('SELECT binding.whatsapp_group_id'))return result([correlation]);
   if(sql.startsWith('SELECT mode,flow_version_id'))return result(state.mode==='LEGACY'?[]:[{mode:state.mode,flow_version_id:state.mode==='CUSTOM'?state.version:null}]);
   if(sql.startsWith('SELECT id,tenant_id,correlation_id'))return result(executions.filter(row=>row.correlation_id===values[1]&&row.event===values[2]&&row.source_sha256===values[3]));
-  if(sql.includes('INSERT INTO ticket_event_executions')){const row={id:'execution-'+executions.length,tenant_id:values[0],correlation_id:values[1],event:values[2],source_sha256:values[3],mode:values[4],flow_version_id:values[5],state:'PENDING'};executions.push(row);return result([row]);}
+  if(sql.includes('INSERT INTO ticket_event_executions')){const row={id:'execution-'+executions.length,tenant_id:values[0],correlation_id:values[1],event:values[2],source_sha256:values[3],mode:values[4],flow_version_id:values[5],reference_previous_state:values[6],state:'PENDING'};executions.push(row);return result([row]);}
   if(sql==='SELECT app.group_rule_sender($1,$2,$3,$4) AS sender')return result([{sender:'customer'}]);
   if(sql.includes('SELECT link.external_message_id'))return result([{external_message_id:values[4]??message.messageId}]);
   if(sql.startsWith('SELECT definition'))return result([{definition:state.flow}]);
@@ -91,6 +91,22 @@ test('received feedback covers create, append and reopen, and replay never switc
   db.state.mode='OFF';db.state.version='version-new';
   await repo.correlate(event,context,message,'REF123',actions);
   assert.equal(db.deliveries.length,1);assert.equal(db.executions[0].flow_version_id,'version-old');assert.equal(db.executions[0].state,'APPLIED');
+ }
+});
+test("quota refusal commits native group links and retries only the original feedback",async()=>{
+ for(const [initial,transition] of [["NONE","CREATED"],["OPEN","APPENDED"],["RESOLVED","REOPENED"]]){
+  const db=database({initial}),repo=new InboundRepository({connect:async()=>db.client});
+  const query=db.client.query;
+  db.client.query=async(sql,values)=>{
+   if(sql.startsWith("INSERT INTO delivery_outbox"))throw Object.assign(new Error("limit"),{code:"WX402"});
+   return query(sql,values);
+  };
+  await assert.rejects(repo.correlate(event,context,message,"REF123",actions),{code:"WX402"});
+  assert.deepEqual(db.queries.slice(-2).map(q=>q.sql),["ROLLBACK TO SAVEPOINT group_feedback","COMMIT"]);
+  db.client.query=query;
+  const unexpected=async()=>assert.fail("Native article already linked");
+  for(let i=0;i<2;i++)await repo.correlate(event,context,message,"REF123",{create:unexpected,append:unexpected,reopen:unexpected});
+  assert.deepEqual(db.deliveries.map(row=>row.body),["Feedback "+transition]);
  }
 });
 test('manual agent messages run managed events; quoted legacy follow-ups and manual legacy skip ACK',async()=>{
