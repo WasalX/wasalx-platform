@@ -1,0 +1,45 @@
+.check {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--wx-space-2);
+  overflow-wrap: anywhere;
+}
+
+.origin {
+  justify-self: start;
+  max-inline-size: 100%;
+  font-weight: var(--wx-weight-medium);
+}
+
+.scope,
+.outcome {
+  margin: 0;
+  color: var(--wx-color-text-muted);
+  font-size: var(--wx-font-size-3);
+}
+
+.actions,
+.outcome {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--wx-space-3);
+}
+
+.actions {
+  margin-block-start: var(--wx-space-2);
+}
+
+.outcome {
+  flex: 1 1 14rem;
+  font-variant-numeric: tabular-nums;
+  gap: var(--wx-space-2);
+}
+
+.outcome:empty {
+  flex-basis: 0;
+}
+
+.problem {
+  color: var(--wx-color-danger);
+}

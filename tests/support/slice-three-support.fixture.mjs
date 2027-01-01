@@ -72,7 +72,7 @@ export async function assertSignedSupportJourneys(
             );
             assert.equal(operator.subject, "platform-operator-subject");
 
-            await openPlatformPlace(page, "support");
+            await assertQueueInspection(page, admin, copy, locale);
             await page
               .getByRole("button", {
                 name: copy("platform.support.newRequest"),
@@ -320,4 +320,97 @@ export async function assertSignedSupportJourneys(
       );
     }
   }
+}
+
+async function assertQueueInspection(page, admin, copy, locale) {
+  const {
+    rows: [{ id }],
+  } = await withTenantTransaction(admin, (client) =>
+    client.query(
+      `INSERT INTO platform_support_access_requests
+         (tenant_id,operator_subject,operator_email,operator_display_name,reason,requested_duration_seconds)
+       VALUES ($1,'other-operator','other@example.test','Other operator','Call +12025550139 for details',900)
+       RETURNING id`,
+      [tenantId],
+    ),
+  );
+  const path = platformApi + "/" + id;
+  const privateCalls = [];
+  page.on("request", (request) => {
+    const pathname = new URL(request.url()).pathname;
+    if (pathname.startsWith(path + "/")) privateCalls.push(pathname);
+  });
+  await openPlatformPlace(page, "support");
+  await expect(page.locator("html")).toHaveAttribute(
+    "dir",
+    locale === "ar" ? "rtl" : "ltr",
+  );
+  const pending = page.getByRole("region", {
+    name: copy("operator.support.waiting"),
+    exact: true,
+  });
+  await expect(
+    pending.getByText(copy("platform.support.readOnly"), { exact: true }),
+  ).toBeVisible();
+  await expect(
+    pending.getByRole("button", {
+      name: copy("operator.support.cancelLabel", { tenant: tenantName }),
+    }),
+  ).toHaveCount(0);
+  await pending
+    .getByRole("button", {
+      name: copy("platform.support.inspectLabel", { tenant: tenantName }),
+    })
+    .click();
+  const drawer = page.getByRole("dialog", { name: tenantName, exact: true });
+  await expect(
+    drawer.getByText(copy("platform.states.pending"), { exact: true }),
+  ).toBeVisible();
+  await expect(
+    drawer.getByRole("button", {
+      name: copy("platform.actions.cancelSupport"),
+    }),
+  ).toHaveCount(0);
+  await expect(drawer).not.toContainText("+12025550139");
+
+  // The owner approves the request while the manager has it open.
+  const decide = (version, action, reason) =>
+    withTenantTransaction(admin, (client) =>
+      client.query(
+        `SELECT state FROM app.tenant_decide_support_access($1,$2,$3,
+         (SELECT id FROM users WHERE oidc_subject='inviter-subject'),NULL,$4)`,
+        [id, version, action, reason],
+      ),
+    );
+  await decide(1, "APPROVE", null);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(
+    drawer.getByText(copy("platform.states.approved"), { exact: true }),
+  ).toBeVisible();
+  await expect(
+    drawer.getByText(copy("platform.support.readOnly"), { exact: true }),
+  ).toBeVisible();
+  await expect(
+    drawer.getByRole("button", { name: copy("platform.actions.endSupport") }),
+  ).toHaveCount(0);
+  await expect(drawer.getByRole("alert")).toHaveCount(0);
+  await drawer
+    .getByRole("button", { name: copy("platform.actions.close"), exact: true })
+    .click();
+  const open = page.getByRole("region", {
+    name: copy("operator.support.open"),
+    exact: true,
+  });
+  await expect(
+    open.getByRole("button", {
+      name: copy("platform.support.inspectLabel", { tenant: tenantName }),
+    }),
+  ).toBeVisible();
+  await expect(
+    open.getByRole("button", {
+      name: copy("operator.support.endLabel", { tenant: tenantName }),
+    }),
+  ).toHaveCount(0);
+  assert.deepEqual(privateCalls, []);
+  await decide(2, "REVOKE", "Synthetic inspection complete");
 }

@@ -76,13 +76,16 @@
     "src/workspace-logo.ts",
     "src/workspace-profile.ts",
     "src/public-address.ts",
+    "src/custom-http-transport.ts",
     "src/company-sign-in.ts",
     "src/feature-flags.ts",
     "src/workspace-sizes.ts",
     "src/product-features.ts",
     "src/http-pool.ts",
     "src/messaging-contract.ts",
+    "src/messaging-providers.ts",
     "src/sms.ts",
+    "src/platform-status.ts",
     "src/platform-settings.ts"
   ],
   "exclude": [

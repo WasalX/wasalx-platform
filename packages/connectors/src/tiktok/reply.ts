@@ -1,8 +1,8 @@
 import { z } from "zod";
 import type { CanonicalMessage } from "../../../core/src/messaging-contract.js";
-import { buttonId, identifier, instant, localId } from "./webhook.js";
+import { buttonId, identifier, instant, localId, mediaId } from "./webhook.js";
 
-export const windowSeconds = 48 * 60 * 60;
+import { tiktokReplySeconds as windowSeconds } from "../../../core/src/messaging-providers.js";
 const nonBlank = (limit: number) => z.string().max(limit).regex(/\S/u);
 const card = (type: "QA_BUTTON_CARD" | "QA_LINK_CARD", limit: number) =>
   z.strictObject({
@@ -24,10 +24,14 @@ const template = z.discriminatedUnion("type", [
   card("QA_LINK_CARD", 40),
 ]);
 const attachment = z.union([
-  z.strictObject({ type: z.literal("IMAGE"), providerMediaId: identifier }),
+  z.strictObject({
+    type: z.literal("IMAGE"),
+    metadata: z.strictObject({ mediaObjectId: mediaId }),
+  }),
+  z.strictObject({ type: z.literal("IMAGE"), providerMediaId: mediaId }),
   z.strictObject({
     type: z.literal("OTHER"),
-    providerMediaId: identifier,
+    providerMediaId: mediaId,
     metadata: z.strictObject({ kind: z.literal("SHARE_POST") }),
   }),
 ]);
@@ -62,12 +66,18 @@ export function replyContent(m: CanonicalMessage, businessId: string) {
       } as const;
     case "MEDIA": {
       const [media] = z.tuple([attachment]).parse(m.mediaAttachments);
-      const id = media.providerMediaId;
+
       if (media.type === "IMAGE")
-        return { message_type: "IMAGE", image: { media_id: id } } as const;
+        return {
+          message_type: "IMAGE",
+          asset:
+            "providerMediaId" in media
+              ? { source: "UPLOADED" as const, id: media.providerMediaId }
+              : { source: "LOCAL" as const, id: media.metadata.mediaObjectId },
+        } as const;
       return {
         message_type: "SHARE_POST",
-        share_post: { item_id: id },
+        share_post: { item_id: media.providerMediaId },
       } as const;
     }
     default:
@@ -76,12 +86,13 @@ export function replyContent(m: CanonicalMessage, businessId: string) {
 }
 
 export const binding = z.object({
+  revisionId: identifier,
   tenantId: identifier,
   connectionId: identifier,
   appId: identifier,
   businessId: identifier,
 });
-const target = binding.extend({
+export const target = binding.extend({
   conversationId: localId,
   peerId: identifier,
   messageId: localId,
@@ -90,8 +101,28 @@ type ReplyTarget = z.infer<typeof target>;
 export type ReplyRequest = ReplyTarget & {
   kind: NonNullable<ReturnType<typeof replyContent>>["message_type"];
   assetId?: string;
+  imageSource?: "LOCAL" | "UPLOADED";
 };
-const reservation = target.extend({
+export const conversationType = z.enum(["SINGLE", "STRANGER"]);
+const imageEvidence = z.object({
+  conversationType,
+  approved: z.literal(true),
+  scanState: z.literal("CLEAN"),
+  expiresAtMs: instant,
+  asset: z.discriminatedUnion("source", [
+    z.strictObject({ source: z.literal("UPLOADED"), uploadedAtMs: instant }),
+    z.strictObject({
+      source: z.literal("LOCAL"),
+      mediaObjectId: mediaId,
+      mimeType: z.enum(["image/jpeg", "image/png"]),
+      byteSize: z.int().positive().max(3_000_000),
+      sha256: z.string().regex(/^[a-f0-9]{64}$/u),
+      bytes: z.instanceof(Uint8Array),
+    }),
+  ]),
+});
+export const reservation = target.extend({
+  image: imageEvidence.optional(),
   kind: identifier,
   userInitiated: z.literal(true),
   peerRegionAllowed: z.literal(true),
@@ -104,8 +135,11 @@ const reservation = target.extend({
 
 export type ReplyReservation = z.infer<typeof reservation>;
 
-export function eligible(request: ReplyRequest, result: unknown, now: number) {
-  const grant = reservation.parse(result);
+export function eligible(
+  request: ReplyRequest,
+  grant: ReplyReservation,
+  now: number,
+) {
   const age = now - grant.lastInboundAtMs;
   return (
     (Object.keys(target.shape) as (keyof ReplyTarget)[]).every(
@@ -114,7 +148,15 @@ export function eligible(request: ReplyRequest, result: unknown, now: number) {
     request.kind === grant.kind &&
     age >= 0 &&
     age < windowSeconds * 1000 &&
-    (request.kind !== "IMAGE" || grant.imageSend === true) &&
+    (request.kind !== "IMAGE" ||
+      (grant.imageSend === true &&
+        grant.image &&
+        grant.image.expiresAtMs > now &&
+        grant.image.asset.source === request.imageSource &&
+        (grant.image.asset.source === "LOCAL"
+          ? grant.image.asset.mediaObjectId === request.assetId
+          : now >= grant.image.asset.uploadedAtMs &&
+            now - grant.image.asset.uploadedAtMs < 30 * 86_400_000))) &&
     (!request.assetId || grant.ownedAssetId === request.assetId)
   );
 }

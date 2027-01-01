@@ -51,16 +51,18 @@ export type SettingsSectionId =
 type SettingsSection = {
   id: SettingsSectionId;
   icon: IconName;
-  view: TenantViewId;
-  /** The `tab` in the address; the first tab of a view has none. */
-  tab?: string;
-};
+} & (
+  // On phones a bare settings address opens the list, even for General.
+  | { view: "settings"; tab: SettingsTab }
+  | { view: "team"; tab?: "roles" | "teams" }
+  | { view: Exclude<TenantViewId, "settings" | "team">; tab?: never }
+);
 
 export const SETTINGS_GROUPS = [
   {
     id: "workspace",
     sections: [
-      { id: "general", icon: "box", view: "settings" },
+      { id: "general", icon: "box", view: "settings", tab: "general" },
       { id: "people", icon: "user", view: "team" },
       { id: "roles", icon: "lock", view: "team", tab: "roles" },
       { id: "teams", icon: "people", view: "team", tab: "teams" },
@@ -93,6 +95,17 @@ export const SETTINGS_GROUPS = [
   id: string;
   sections: readonly SettingsSection[];
 }[];
+
+const SETTINGS_SECTIONS = SETTINGS_GROUPS.flatMap(
+  (group) => group.sections as readonly SettingsSection[],
+);
+
+/** Follow the same address as the Settings list, including its explicit phone tab. */
+export function settingsDestination(id: SettingsSectionId) {
+  const section = SETTINGS_SECTIONS.find((item) => item.id === id);
+  if (!section) throw new Error(`Unknown settings section: ${id}`);
+  return { view: section.view, tab: section.tab };
+}
 
 export const SETTINGS_TABS = [
   "general",
@@ -175,7 +188,7 @@ function canAccessSettingsSection(
   isPrivateDemo: boolean,
 ) {
   if (section.view === "settings")
-    return canAccessSettingsTab(section.tab ?? "general", role, isPrivateDemo);
+    return canAccessSettingsTab(section.tab, role, isPrivateDemo);
   if (!canAccessTenantView(section.view, role, isPrivateDemo)) return false;
   return (
     section.id !== "teams" || (isTenantRole(role) && can(role, "team:write"))
@@ -210,9 +223,8 @@ export function settingsSectionOf(
   if (tab === "identity") return "signIn";
   if (tab === "groupHistory") return "privacy";
   return (
-    SETTINGS_GROUPS.flatMap(
-      (group) => group.sections as readonly SettingsSection[],
-    ).find((section) => section.view === "settings" && section.tab === tab)
-      ?.id ?? "general"
+    SETTINGS_SECTIONS.find(
+      (section) => section.view === "settings" && section.tab === tab,
+    )?.id ?? "general"
   );
 }
