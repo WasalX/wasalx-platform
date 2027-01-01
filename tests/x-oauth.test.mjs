@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
+import { isDeepStrictEqual } from "node:util";
 import { createXOAuth } from "../services/connector-worker/dist/packages/connectors/src/x/oauth.js";
 
 const connection = { tenantId: "tenant-a", connectionId: "connection-a" };
@@ -10,6 +11,7 @@ const clock = 1_700_000_000_000;
 const read = ["tweet.read", "users.read"];
 const dm = [...read, "dm.read", "dm.write", "offline.access"];
 const accountId = "1234567890123456789";
+const expectedSummary = { accountId, scopes: dm, expiresAt: clock + 7_200_000 };
 const code = "fixture-code+&=";
 const grant = {
   ...connection,
@@ -57,8 +59,10 @@ function fixture() {
       attempts.delete(key.stateHash);
       return attempt;
     },
-    async claimRefresh(binding) {
-      assert.deepEqual(binding, connection);
+    async claimRefresh(expected) {
+      const current = { ...settings.app };
+      delete current.clientSecret;
+      if (!isDeepStrictEqual(expected, current)) return null;
       const claim = settings.claim;
       settings.claim = null;
       return claim;
@@ -146,11 +150,7 @@ test("confidential BYO app binds S256, state hash, authenticated actor, exact re
       .digest("base64url"),
   });
   const summary = await createXOAuth(config).callback(actor, params);
-  assert.deepEqual(summary, {
-    accountId,
-    scopes: dm,
-    expiresAt: clock + 7_200_000,
-  });
+  assert.deepEqual(summary, expectedSummary);
   assert.deepEqual(verifyTransport(calls, "confidential"), {
     grant_type: "authorization_code",
     code,
@@ -408,11 +408,7 @@ test("refresh uses the correct client authentication, claims once and rotates bo
     if (mode === "public") settings.app = { ...grant, mode };
     settings.claim.mode = mode;
     const result = await oauth.refresh(connection);
-    assert.deepEqual(result, {
-      accountId,
-      scopes: dm,
-      expiresAt: clock + 7_200_000,
-    });
+    assert.deepEqual(result, expectedSummary);
     assert.deepEqual(verifyTransport(calls, mode), {
       grant_type: "refresh_token",
       refresh_token: "old-refresh",
@@ -433,6 +429,31 @@ test("refresh uses the correct client authentication, claims once and rotates bo
     await assert.rejects(oauth.refresh(connection), /refresh unavailable/);
     assert.equal(calls.length, 2);
   }
+});
+
+test("a stale refresh cannot consume the next revision's token", async () => {
+  const { oauth, settings, store, calls, writes } = fixture();
+  const { claimRefresh } = store;
+  store.claimRefresh = async (expected) => {
+    // Complete a competing rotation after the first reader loaded revision A.
+    store.claimRefresh = claimRefresh;
+    await oauth.refresh(connection);
+    settings.app.revision = "revision-b";
+    settings.claim = {
+      ...grant,
+      revision: settings.app.revision,
+      claimId: "claim-b",
+      refreshToken: writes[0].credentials.refreshToken,
+    };
+    return claimRefresh(expected);
+  };
+  await assert.rejects(oauth.refresh(connection), /refresh unavailable/);
+  assert.equal(calls.length, 2);
+  assert.equal(settings.claim?.refreshToken, "new-refresh");
+  settings.token.refresh_token = "next-refresh";
+  await oauth.refresh(connection);
+  assert.equal(calls[2].body.get("refresh_token"), "new-refresh");
+  assert.equal(writes[1].proof.claimId, "claim-b");
 });
 
 test("refresh rejects wrong claims, reused tokens, different accounts and stale commits", async () => {

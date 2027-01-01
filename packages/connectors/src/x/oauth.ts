@@ -91,8 +91,8 @@ type Connection = z.infer<typeof connection>;
 type Actor = z.infer<typeof actor>;
 type App = z.infer<typeof app>;
 type Proof = { callback: z.infer<typeof key> } | { claimId: string };
-type Credentials = z.infer<typeof grant> & {
-  accountId: string;
+type BoundGrant = z.infer<typeof grant> & { accountId: string };
+type Credentials = BoundGrant & {
   accessToken: string;
   refreshToken?: string;
   expiresAt: number;
@@ -106,9 +106,9 @@ export interface XOAuthStore {
   consume(
     binding: z.infer<typeof key>,
   ): Promise<z.infer<typeof transaction> | null>;
-  /** Exclusively claim the current single-use token. Never reissue an ambiguous claim. */
+  /** Atomically match every grant field and claim once. On mismatch return null without mutation. */
   claimRefresh(
-    binding: Connection,
+    expected: BoundGrant,
   ): Promise<z.infer<typeof refreshClaim> | null>;
   /** Replace the entire credential pair only for the current proof, revision and account. */
   commit(proof: Proof, credentials: Credentials): Promise<boolean>;
@@ -141,6 +141,11 @@ function sameConnection(left: Connection, right: Connection) {
   return (
     left.tenantId === right.tenantId && left.connectionId === right.connectionId
   );
+}
+
+function grantIdentity(client: App) {
+  const { tenantId, connectionId, clientId, mode, revision } = client;
+  return { tenantId, connectionId, clientId, mode, revision };
 }
 
 function sameScopes(left: App["scopes"], right: App["scopes"]) {
@@ -286,12 +291,8 @@ export function createXOAuth({
     const summary = { accountId: data.id, scopes: result.scope, expiresAt };
     const saved = await persisted(() =>
       store.commit(proof, {
+        ...grantIdentity(client),
         ...summary,
-        tenantId: client.tenantId,
-        connectionId: client.connectionId,
-        clientId: client.clientId,
-        mode: client.mode,
-        revision: client.revision,
         accessToken: result.access_token,
         refreshToken: result.refresh_token,
       }),
@@ -379,11 +380,13 @@ export function createXOAuth({
     async refresh(input: Connection) {
       const binding = validate(connection, input, "X OAuth connection invalid");
       const client = await load(binding);
-      if (!client.accountId || !client.scopes.includes("offline.access"))
+      const { accountId, scopes } = client;
+      if (!accountId || !scopes.includes("offline.access"))
         throw new Error("X OAuth refresh disabled");
+      const expected = { ...grantIdentity(client), accountId, scopes };
       const claim = validate(
         refreshClaim,
-        await persisted(() => store.claimRefresh(binding)),
+        await persisted(() => store.claimRefresh(expected)),
         "X OAuth refresh unavailable",
       );
       if (
