@@ -292,6 +292,10 @@
       "types": "./dist/messaging-contract.d.ts",
       "default": "./dist/messaging-contract.js"
     },
+    "./sms": {
+      "types": "./dist/sms.d.ts",
+      "default": "./dist/sms.js"
+    },
     "./migration-format": {
       "types": "./src/migration-format.d.mts",
       "default": "./src/migration-format.mjs"
