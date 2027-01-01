@@ -10,6 +10,8 @@ import {
   TenantSupportAccessController,
 } from "../services/control-api/dist/support-access.controller.js";
 import { SupportAccessService } from "../services/control-api/dist/support-access.service.js";
+import { Reflector } from "../services/control-api/node_modules/@nestjs/core/index.js";
+import { PlatformOperatorGuard } from "../services/control-api/dist/platform-operator-auth.js";
 import { can } from "../services/control-api/dist/rbac.js";
 
 const migration = await readFile(
@@ -140,6 +142,53 @@ test("platform controller requires bounded reason, duration, UUID, and idempoten
     }),
     /Idempotency-Key/,
   );
+});
+
+test("support status uses the live operator grants and never falls back from a requester error", async () => {
+  const reads = [];
+  const detail = { id: supportId, state: "APPROVED" };
+  const repository = {
+    isConfigured: () => true,
+    get: async (id, actor) => {
+      if (actor.subject === "unavailable") throw new Error("read failed");
+      return actor.subject === operator.subject && id === supportId
+        ? { ...detail, reason: "Synthetic support reason" }
+        : null;
+    },
+    globalGet: async (id, actor, requestId) => {
+      reads.push([id, actor.subject, requestId]);
+      return id === supportId ? detail : null;
+    },
+  };
+  const controller = new PlatformSupportAccessController(new SupportAccessService({}, repository));
+  async function inspect(role, subject, id = supportId) {
+    const request = { id: "trace-1", method: "GET", headers: {} };
+    const guard = new PlatformOperatorGuard(
+      { authenticate: async () => ({ ...operator, subject }) },
+      new Reflector(),
+      { resolveOperatorRoles: async () => [role], recordPlatformSecurityAudit: async () => {} },
+    );
+    await guard.canActivate({
+      getClass: () => PlatformSupportAccessController,
+      getHandler: () => controller.get,
+      switchToHttp: () => ({ getRequest: () => request }),
+    });
+    return controller.get(request, id);
+  }
+  await assert.rejects(inspect("support", "manager"), { status: 404 });
+  await assert.rejects(inspect("viewer", operator.subject), { status: 403 });
+  await assert.rejects(inspect("platform_owner", "unavailable"), { status: 503 });
+  assert.deepEqual(reads, []);
+  assert.deepEqual(await inspect("platform_owner", "manager"), {
+    ...detail, is_requester: false,
+  });
+  for (const role of ["support", "platform_owner"]) {
+    assert.deepEqual(await inspect(role, operator.subject), {
+      ...detail, reason: "Synthetic support reason", is_requester: true,
+    });
+  }
+  await assert.rejects(inspect("platform_owner", "manager", userId), { status: 404 });
+  assert.deepEqual(reads, [[supportId, "manager", "trace-1"], [userId, "manager", "trace-1"]]);
 });
 
 test("operator service binds idempotency to operator, tenant, reason, and duration", async () => {
