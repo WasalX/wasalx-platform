@@ -11,8 +11,9 @@ require "yaml"
 helm, exporter, checks = ARGV
 
 def render(helm, values, valid: true)
-  output, errors, status = Open3.capture3(helm, "template", "demo", "infra/helm/wasalx",
-                                         "--namespace", "dev", "-f", "-", stdin_data: values.to_yaml)
+  output, errors, status = Open3.capture3(
+    helm, "template", "demo", "infra/helm/wasalx", "--namespace", "dev", "-f", "-", stdin_data: values.to_yaml
+  )
   abort "TLS render failed: #{errors}" if valid && !status.success?
   abort "Invalid TLS configuration rendered: #{values}" if !valid && status.success?
   YAML.load_stream(output).compact if valid
@@ -41,7 +42,8 @@ def with_exporter(binary, cert)
     File.write(ca, cert.to_pem)
     config = File.join(dir, "blackbox.yml")
     http = { "fail_if_not_ssl" => true, "follow_redirects" => false, "tls_config" => { "ca_file" => ca } }
-    File.write(config, { "modules" => { "wasalx_tls" => { "prober" => "http", "timeout" => "8s", "http" => http } } }.to_yaml)
+    probe = { "prober" => "http", "timeout" => "8s", "http" => http }
+    File.write(config, { "modules" => { "wasalx_tls" => probe } }.to_yaml)
     Open3.popen2e(binary, "--web.listen-address=127.0.0.1:0", "--config.file=#{config}") do |_, logs, child|
       begin
         Timeout.timeout(15) do
@@ -75,7 +77,8 @@ def scrape(spec, origin, listener, context, status, port)
   response.value
   responder.value
   filter = spec.fetch("metricRelabelings")
-  abort "Invalid metric filter" unless filter.size == 1 && filter[0].values_at("action", "sourceLabels") == ["keep", ["__name__"]]
+  abort "Expected one metric filter" unless filter.size == 1
+  abort "Invalid metric filter" unless filter[0].values_at("action", "sourceLabels") == ["keep", ["__name__"]]
   regex = /\A(?:#{filter[0].fetch("regex")})\z/
   response.body.each_line.filter_map do |line|
     name, value = line.split
@@ -97,9 +100,11 @@ def verify(helm, checks, context, port, listeners)
   abort "Expected one Probe per ID" unless probes.size == origins.size
   inputs = []
   samples = []
+  selectors = rules.fetch("metadata").values_at("namespace", "labels")
   probes.each do |probe|
     abort "Unexpected Probe API" unless probe.fetch("apiVersion") == "monitoring.coreos.com/v1"
-    abort "Probe selectors differ" unless probe.fetch("metadata").values_at("namespace", "labels") == rules.fetch("metadata").values_at("namespace", "labels")
+    metadata = probe.fetch("metadata")
+    abort "Probe selectors differ" unless metadata.values_at("namespace", "labels") == selectors
     spec = probe.fetch("spec")
     static = spec.dig("targets", "staticConfig")
     labels = static.fetch("labels")
@@ -107,7 +112,8 @@ def verify(helm, checks, context, port, listeners)
     origin = origins.fetch(id)
     abort "Unexpected scope or labels" unless labels == { "wasalx_tls_scope" => "dev/demo", "wasalx_tls_target" => id }
     abort "Unexpected origin" unless static.fetch("static") == [origin]
-    abort "Unsafe instance" unless static.fetch("relabelingConfigs") == [{ "targetLabel" => "instance", "replacement" => id }]
+    instance = { "targetLabel" => "instance", "replacement" => id }
+    abort "Unsafe instance" unless static.fetch("relabelingConfigs") == [instance]
     status = id == "edge" ? 204 : 503
     metrics = scrape(spec, origin, listeners.fetch(id), context, status, port)
     expiry = context.cert.not_after.to_i
@@ -115,16 +121,23 @@ def verify(helm, checks, context, port, listeners)
       "probe_success" => status == 204 ? 1 : 0, "probe_ssl_earliest_cert_expiry" => expiry
     }
     puts "Loopback HTTPS #{status}: #{metrics}"
-    scrape_labels = labels.merge("instance" => id, "job" => spec.fetch("jobName"), "namespace" => probe.dig("metadata", "namespace"))
+    scrape_labels = labels.merge(
+      "instance" => id, "job" => spec.fetch("jobName"), "namespace" => metadata.fetch("namespace")
+    )
     metrics.merge("up" => 1).each do |name, value|
       inputs << { "series" => name + selector(scrape_labels), "values" => "#{value}+0x2" }
     end
-    samples << { "labels" => "wasalx:tls:verified_expiry_seconds" + selector(labels), "value" => expiry } if status == 204
+    next unless status == 204
+
+    samples << { "labels" => "wasalx:tls:verified_expiry_seconds" + selector(labels), "value" => expiry }
   end
   # Evaluate actual retained samples against the rendered rules and generated expectations.
   test = { "interval" => "1m", "input_series" => inputs, "promql_expr_test" => [
     { "expr" => "wasalx:tls:verified_expiry_seconds", "eval_time" => "2m", "exp_samples" => samples },
-    { "expr" => "count(wasalx:tls:expected)", "eval_time" => "2m", "exp_samples" => [{ "labels" => "{}", "value" => 2 }] }
+    {
+      "expr" => "count(wasalx:tls:expected)", "eval_time" => "2m",
+      "exp_samples" => [{ "labels" => "{}", "value" => origins.size }]
+    }
   ] }
   File.write(File.join(checks, "tls-rules.yaml"), rules.fetch("spec").to_yaml)
   File.write(File.join(checks, "tls.yaml"), { "rule_files" => ["tls-rules.yaml"], "tests" => [test] }.to_yaml)
@@ -134,18 +147,22 @@ rules_enabled = { "prometheusRule" => { "enabled" => true } }
 docs = render(helm, { "observability" => rules_enabled })
 abort "Unexpected default probes" if docs.any? { |doc| doc["kind"] == "Probe" }
 groups = docs.find { |doc| doc["kind"] == "PrometheusRule" }.dig("spec", "groups")
-abort "Unexpected default expectations" if groups.flat_map { |group| group.fetch("rules") }.any? { |rule| rule["record"] == "wasalx:tls:expected" }
+rules = groups.flat_map { |group| group.fetch("rules") }
+abort "Unexpected default expectations" if rules.any? { |rule| rule["record"] == "wasalx:tls:expected" }
 tls = { "exporterHost" => "exporter.test", "targets" => { "edge" => "https://edge.test" } }
 settings = rules_enabled.merge("tlsProbes" => tls)
 render(helm, { "deploymentProfile" => "assisted-alpha", "observability" => settings }, valid: false)
 render(helm, { "observability" => { "tlsProbes" => tls } }, valid: false)
 render(helm, { "observability" => settings.merge("enabled" => false) }, valid: false)
+invalid_ports = [0, 65_536]
 [
-  { "exporterHost" => "" }, { "exporterHost" => "http://bad" }, { "exporterPort" => 65536 },
+  { "exporterHost" => "" }, { "exporterHost" => "http://bad.test" },
+  *invalid_ports.map { |port| { "exporterPort" => port } },
+  *invalid_ports.map { |port| { "targets" => { "edge" => "https://edge.test:#{port}" } } },
   { "module" => "a?b" }, { "targets" => { "bad/id" => "https://edge.test" } },
   { "targets" => 33.times.to_h { |n| ["id#{n}", "https://edge.test"] } },
   *%w[http://edge.test https://edge.test/path https://user@edge.test https://edge.test?q
-      https://edge.test#frag https://edge.test:65536].map { |url| { "targets" => { "edge" => url } } }
+      https://edge.test#frag].map { |url| { "targets" => { "edge" => url } } }
 ].each do |invalid|
   render(helm, { "observability" => settings.merge("tlsProbes" => tls.merge(invalid)) }, valid: false)
 end
