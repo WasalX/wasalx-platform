@@ -418,8 +418,8 @@ export async function verifyDirectKeepOpenConstraints(client, tenantId, fixture)
     const rc2Version=(await app(()=>client.query('SELECT * FROM app.create_bot_flow_version($1,$2,NULL,$3)',[rc2Family,rc2Flow,userId]))).rows[0];
     await app(()=>client.query('SELECT * FROM app.activate_bot_flow_version($1,$2,NULL,$3)',[rc2Version.id,rc2Version.revision,userId]));
     const rc2Assignment=(await app(()=>client.query('SELECT * FROM app.assign_bot_flow($1,$2,$3,$4,$5)',[rc2Connection,rc2Family,'2',rc2Version.id,userId]))).rows[0];
-    const rc2Route=async({state='BOT',node='step_1'}={})=>{
-      const id=randomUUID(),chatId=`9665${String(++serial).padStart(9,'0')}@c.us`,ticketId=`986${serial}`;
+    const rc2Route=async({state='BOT',node='step_1',peer}={})=>{
+      const id=randomUUID(),chatId=peer??`9665${String(++serial).padStart(9,'0')}@c.us`,ticketId=`986${serial}`;
       await client.query(`INSERT INTO bot_conversations(id,tenant_id,assignment_id,connection_id,flow_version_id,external_chat_id,
         state,current_node_id,last_activity_at,normalized_reference,zammad_ticket_id,zammad_ticket_number,human_ownership_epoch,fencing_token,zammad_customer_id)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8,now()-interval '2 hours',$9,$10,$10,2,7,77)`,
@@ -472,8 +472,10 @@ export async function verifyDirectKeepOpenConstraints(client, tenantId, fixture)
       [tenantId,route.id,rc2Connection,route.chatId]).then(r=>r.rows[0]);
 
     await check('Canonical messages: mapped direct and group ingestion under worker RLS',()=>trial(async()=>{
-      const route=await rc2Route({state:'HUMAN'});
+      const route=await rc2Route({state:'HUMAN',peer:'a'.repeat(507)+'@c.us'});
       const input=await rc2Input(route,await event(tenantId,rc2Connection),'Synthetic inbound','2027-01-01T00:01:00Z');
+      input.message.messageId='m'.repeat(1023)+' ';
+      input.message.quotedMessageId=' '+'q'.repeat(1023);
       await verifyCanonicalMessagePersistence(client,{tenantId,foreignTenantId,userId,scoped,trial,
         connectionId:rc2Connection,direct:input.message,processDirect:counters=>rc2Process(input,counters)});
     }));

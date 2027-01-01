@@ -133,7 +133,7 @@ The [policy resolver scenario](../tests/policy-resolver-postgres.mjs) checks tha
 
 ## Canonical message persistence
 
-The [worker PostgreSQL fixture](../tests/canonical-message-persistence-postgres.mjs) runs in the shared direct-message transaction. It checks tenant isolation, the active revision and provider binding, the group capture start time, retention, legal holds and replay. Run `node --test tests/canonical-message-persistence.test.mjs` for the provider projections alone.
+The [worker PostgreSQL fixture](../tests/canonical-message-persistence-postgres.mjs) runs in the `sharedCore` direct-message transaction. It checks exact WAHA and Meta identifiers through replay, tenant isolation, the active revision and provider binding, the group capture start time, retention, legal holds and replay. Run `node --test tests/canonical-message-persistence.test.mjs` for the provider projections alone.
 
 Verified generic ingress calls [persistCanonicalMessage](../services/connector-worker/src/canonical-message-persistence.ts) with the tenant, connection and active revision from the trusted binding. Keep the call in the tenant transaction and start downstream work only when `inserted` is true. Mapped WhatsApp messages use the same persistence path after legacy admission. Group history requires capture at the provider timestamp.
 

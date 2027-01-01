@@ -1,14 +1,12 @@
 import type { PoolClient } from "pg";
+import { z } from "zod";
 import {
   CanonicalConversationSchema,
   CanonicalMessageSchema,
   type CanonicalConversation,
   type CanonicalMessage,
 } from "../../../packages/core/src/messaging-contract.ts";
-import type {
-  DirectProviderMessage,
-  ProviderMessage,
-} from "../../../packages/connectors/src/types.js";
+import type { DirectProviderMessage, ProviderMessage } from "../../../packages/connectors/src/types.js";
 
 type Binding = {
   tenantId: string;
@@ -39,6 +37,27 @@ export const mappedConnectionSql = `(SELECT jsonb_build_object(
     AND mc.legacy_connection_id=normalized_messages.connection_id
     AND mc.state='WORKING')`;
 
+// Provider identities are opaque. Trimming them can merge distinct messages,
+// participants or chats, and breaks the exact join back to the legacy row.
+const opaqueId = (max: number) =>
+  z
+    .string()
+    .min(1)
+    .max(max)
+    .regex(/^[^\p{Cc}]+$/u);
+const chatId = opaqueId(512);
+const address = CanonicalMessageSchema.shape.sender.extend({ value: chatId });
+function mappedSchema(messageId: z.ZodString) {
+  return CanonicalMessageSchema.extend({
+    conversationId: chatId,
+    externalId: messageId,
+    replyToExternalId: messageId.optional(),
+    sender: address,
+    recipients: z.array(address).length(1),
+  });
+}
+const mappedMessages = { waha: mappedSchema(opaqueId(1024)), meta: mappedSchema(chatId) };
+
 export function whatsAppMessage(
   source: ProviderMessage | DirectProviderMessage,
   text: string,
@@ -60,16 +79,14 @@ export function whatsAppMessage(
     unsupported: "UNSUPPORTED",
     flow_response: "FLOW",
   } as const;
-  return {
+  const parsed = mappedMessages[source.provider].safeParse({
     id: normalizedId,
     conversationId: chat,
     externalId: source.messageId,
     provider: source.provider,
     direction: source.fromMe ? "OUTBOUND" : "INBOUND",
     sender: source.fromMe ? self : remote,
-    recipients: [
-      direct && !source.fromMe ? self : { type: "EXTERNAL_ID", value: chat },
-    ],
+    recipients: [direct && !source.fromMe ? self : { type: "EXTERNAL_ID", value: chat }],
     type: source.media
       ? "MEDIA"
       : direct
@@ -81,7 +98,9 @@ export function whatsAppMessage(
     text: direct && source.input.type === "flow_response" ? undefined : text,
     sentAt: source.timestamp,
     replyToExternalId: source.quotedMessageId,
-  };
+  });
+  if (!parsed.success) throw new Error("Invalid canonical WhatsApp message");
+  return parsed.data;
 }
 
 export async function persistMappedWhatsAppMessage(
@@ -94,11 +113,7 @@ export async function persistMappedWhatsAppMessage(
   text: string,
 ) {
   if (!row.mapping) return;
-  if (
-    event.connectionId !== source.connectionId ||
-    event.provider !== source.provider ||
-    source.fromApi
-  )
+  if (event.connectionId !== source.connectionId || event.provider !== source.provider || source.fromApi)
     throw new Error("Canonical legacy message binding mismatch");
   return persist(
     client,
@@ -122,29 +137,25 @@ export async function persistMappedWhatsAppMessage(
 /** Call within the verified ingress tenant transaction. Without a separate
  * conversation event, message.conversationId is the provider conversation ID.
  * Only an inserted result may start downstream work. */
-export function persistCanonicalMessage(
+export async function persistCanonicalMessage(
   client: PoolClient,
   binding: Binding,
   message: CanonicalMessage,
   conversation?: CanonicalConversation,
 ) {
-  return persist(client, binding, message, conversation);
+  const parsed = CanonicalMessageSchema.safeParse(message);
+  const thread = CanonicalConversationSchema.optional().safeParse(conversation);
+  if (!parsed.success || !thread.success) throw new Error("Invalid canonical message or conversation");
+  return persist(client, binding, parsed.data, thread.data);
 }
 
 async function persist(
   client: PoolClient,
   binding: Binding,
-  input: CanonicalMessage,
-  conversationInput?: CanonicalConversation,
+  message: CanonicalMessage,
+  conversation?: CanonicalConversation,
   legacy?: LegacySource,
 ) {
-  const parsed = CanonicalMessageSchema.safeParse(input);
-  const parsedConversation =
-    CanonicalConversationSchema.optional().safeParse(conversationInput);
-  if (!parsed.success || !parsedConversation.success)
-    throw new Error("Invalid canonical message or conversation");
-  const message = parsed.data;
-  const conversation = parsedConversation.data;
   const { tenantId, connectionId, channelType, provider } = binding;
   if (
     message.provider !== provider ||
@@ -155,22 +166,14 @@ async function persist(
   )
     throw new Error("Canonical message scope mismatch");
   const external = conversation?.externalId ?? message.conversationId;
-  const scope = await resolveScope(
-    client,
-    binding,
-    external,
-    message.externalId,
-    legacy,
-  );
+  const scope = await resolveScope(client, binding, external, message.externalId, legacy);
 
   // Persist only allowlisted references. Never copy provider JSON, transport URLs or credentials.
   const content = {
     replyToExternalId: message.replyToExternalId,
     threadExternalId: message.threadExternalId,
     commentId: message.commentId,
-    mediaAttachments: message.mediaAttachments?.map(
-      ({ type, providerMediaId }) => ({ type, providerMediaId }),
-    ),
+    mediaAttachments: message.mediaAttachments?.map(({ type, providerMediaId }) => ({ type, providerMediaId })),
   };
   const recipients = JSON.stringify(message.recipients);
   const evidence = [
@@ -209,13 +212,12 @@ async function persist(
     LEFT JOIN messaging_participant_addresses s ON s.tenant_id=m.tenant_id
       AND s.conversation_id=v.id AND s.id=m.sender_address_id
     WHERE v.tenant_id=$1 AND v.connection_id=$2 AND v.external_conversation_id=$3
-      AND m.external_message_id=$4`,
+      AND digest(m.external_message_id,'sha256')=digest($4::text,'sha256') AND m.external_message_id=$4`,
       evidence,
     )
   ).rows[0];
   if (existing) {
-    if (!existing.matches)
-      throw new Error("Canonical message identity conflict");
+    if (!existing.matches) throw new Error("Canonical message identity conflict");
     return {
       conversationId: existing.conversation_id,
       messageId: existing.id,
@@ -328,8 +330,7 @@ async function resolveScope(
     WHERE app.current_tenant_id()=$1::uuid`,
     [tenantId, JSON.stringify([tenantId, connectionId, external])],
   );
-  if (!lock.rows[0]?.admitted)
-    throw new Error("Canonical tenant write unavailable");
+  if (!lock.rows[0]?.admitted) throw new Error("Canonical tenant write unavailable");
 
   const scope = (
     await client.query<{
