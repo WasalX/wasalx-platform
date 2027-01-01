@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { Client } from "pg";
 import { DatabaseService } from "../services/control-api/dist/database.service.js";
+import {
+  issueMessagingWebhookRoute as issue,
+  rotateMessagingWebhookRoute as rotate,
+} from "../services/control-api/dist/messaging-webhook-routes.js";
 import { resolveWebChatBinding } from "../services/control-api/dist/web-chat-binding.js";
 import { createWebChatSessionStore } from "../services/control-api/dist/web-chat-session-store.js";
 import { exportRows } from "../services/connector-worker/dist/services/connector-worker/src/privacy-export-parts.js";
@@ -41,7 +45,7 @@ async function fixture(admin) {
       tenantId,
       channel,
       adapter,
-      `secret://${tenantId}/connections/${connectionId}/web-chat/visitor-hmac`,
+      `secret://${tenantId}/connections/${connectionId}/web-chat/${randomUUID()}`,
     ],
   );
   await admin.query(
@@ -55,14 +59,15 @@ async function fixture(admin) {
       { allowedOrigins: [origin, secondOrigin], allowAnonymous: true },
     ],
   );
-  await admin.query(
-    "UPDATE messaging_connections SET state='WORKING',active_revision_id=$2,version=version+1 WHERE id=$1",
+  const { rows } = await admin.query(
+    "UPDATE messaging_connections SET state='WORKING',active_revision_id=$2,version=version+1 WHERE id=$1 RETURNING version",
     [connectionId, revisionId],
   );
   return {
     tenantId,
     connectionId,
     revisionId,
+    connectionVersion: rows[0].version,
     requestId: randomUUID(),
     traceId: randomUUID(),
   };
@@ -70,63 +75,70 @@ async function fixture(admin) {
 
 async function verifyWidget(admin, db, binding, other) {
   const { tenantId, connectionId, revisionId } = binding;
-  const id = randomUUID();
-  const route = (scope) =>
-    admin.query(
-      `INSERT INTO messaging_webhook_routes(tenant_id,connection_id,route_token_hash,provider_path)
-     VALUES ($1,$2,$3,'web-chat')`,
-      [scope.tenantId, scope.connectionId, hash(id)],
-    );
-  const resolve = () => resolveWebChatBinding(db, id, origin);
-  await route(binding);
-  const first = await resolve();
+  const run = (work) => db.withTenant(tenantId, work);
+  const resolve = (id) => resolveWebChatBinding(db, id, origin);
+  const route = { ...binding, channelType: "WEB_CHAT", provider: "web-chat" };
+  const issued = await run((client) => issue(client, route));
+  const first = await resolve(issued.routeToken);
   assert.equal(first.tenantId, tenantId);
   assert.equal(first.connectionId, connectionId);
   assert.equal(first.revisionId, revisionId);
-  assert.equal(await resolveWebChatBinding(db, id, origin + "/"), null);
-
-  await route(other);
+  assert.equal(first.route.routeId, issued.context.routeId);
   assert.equal(
-    await resolve(),
+    await resolveWebChatBinding(db, issued.routeToken, origin + "/"),
     null,
-    "a public ID cannot choose between tenants",
   );
-  await admin.query(
-    "UPDATE messaging_webhook_routes SET state='PAUSED',version=version+1 WHERE tenant_id=$1",
-    [other.tenantId],
-  );
-  assert.deepEqual(await resolve(), first);
   for (const state of ["SUSPENDED", "ACTIVE"]) {
     await admin.query("UPDATE tenants SET state=$2 WHERE id=$1", [
       tenantId,
       state,
     ]);
-    assert.deepEqual(await resolve(), state === "ACTIVE" ? first : null);
+    assert.deepEqual(
+      await resolve(issued.routeToken),
+      state === "ACTIVE" ? first : null,
+    );
   }
-  for (const reference of [
-    `secret://${other.tenantId}/connections/${connectionId}/web-chat/visitor-hmac`,
-    first.secretReference,
-  ]) {
-    await admin.query(
-      "UPDATE messaging_connections SET secret_reference=$2,version=version+1 WHERE id=$1",
+  const rotated = await run((client) => rotate(client, issued.context));
+  assert.equal(await resolve(issued.routeToken), null);
+  assert.equal(
+    (await resolve(rotated.routeToken)).route.routeVersion,
+    rotated.context.routeVersion,
+  );
+  await admin.query(
+    `INSERT INTO messaging_webhook_routes(tenant_id,connection_id,route_token_hash,provider_path)
+     VALUES ($1,$2,$3,'web-chat')`,
+    [other.tenantId, other.connectionId, hash(rotated.routeToken)],
+  );
+  assert.equal(await resolve(rotated.routeToken), null);
+  await admin.query(
+    "UPDATE messaging_webhook_routes SET state='PAUSED',version=version+1 WHERE tenant_id=$1",
+    [other.tenantId],
+  );
+  assert.equal(
+    await resolve(rotated.routeToken),
+    null,
+    "a paused collision stays ambiguous",
+  );
+  const replace = async (reference) => {
+    const { rows } = await admin.query(
+      "UPDATE messaging_connections SET secret_reference=$2,version=version+1 WHERE id=$1 RETURNING version",
       [connectionId, reference],
     );
-    assert.equal(Boolean(await resolve()), reference === first.secretReference);
-  }
-
-  const previous = await resolve();
-  for (const state of ["PAUSED", "ACTIVE"]) {
-    await admin.query(
-      "UPDATE messaging_webhook_routes SET state=$2,version=version+1 WHERE tenant_id=$1",
-      [tenantId, state],
-    );
-    assert.equal(Boolean(await resolve()), state === "ACTIVE");
-  }
+    const updated = { ...route, connectionVersion: rows[0].version };
+    return run((client) => issue(client, updated));
+  };
+  const primary = first.secretOwner.secretReference;
+  const foreign = await replace(primary.replace(tenantId, other.tenantId));
+  assert.equal(await resolve(foreign.routeToken), null);
+  const restored = await replace(primary);
+  assert.equal(await resolve(foreign.routeToken), null);
+  const current = await resolve(restored.routeToken);
+  assert.equal(current.secretOwner.secretReference, primary);
   const visitor = {
     name: "Synthetic contact",
     email: "synthetic@example.invalid",
   };
-  return { route: (await resolve()).route, visitor, previous: previous.route };
+  return { ...current, visitor, previous: first.route };
 }
 
 export async function verifyWebChatSessions(adminUrl, appUrl, workerConfig) {

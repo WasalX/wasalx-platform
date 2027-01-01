@@ -86,6 +86,7 @@ test("active revision policy fails closed on bad configuration, anonymous access
                 rows: [
                   {
                     revisionId: binding.revisionId,
+                    secretReference: `secret://${binding.tenantId}/connections/${binding.connectionId}/web-chat/10000000-0000-4000-8000-000000000004`,
                     connectionVersion: "1",
                     configuration,
                   },

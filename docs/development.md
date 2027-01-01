@@ -55,8 +55,8 @@ seconds for expiry. Never put the proof or bearer in a URL.
 
 A widget ID is a public identifier of 1–128 ASCII letters, digits, hyphens
 or underscores. Its SHA-256 digest locates a unique active messaging route.
-The connection must be working, have no legacy binding and use the exact
-visitor key reference. Both preflight and exchange require an exact HTTPS
+The route must match the working, non-legacy connection’s active revision
+and version. Both preflight and exchange require an exact HTTPS
 origin from the active revision. Neither creates or enables a connection.
 
 ## Web chat session storage
@@ -69,8 +69,9 @@ Use the active `WEB_CHAT` / `web-chat` revision's
 `configuration` for `allowedOrigins`, `allowAnonymous` and optional `sessionTtlSeconds`.
 Pass that object as `configuration` alongside the `WebChatSessionStore` callbacks
 from `@wasalx/core/web-chat-session`. The connector verifies proofs before storage.
-Its `signingKeyFor(scope, reference)` callback must resolve only the connector's
-server-derived visitor key reference for that binding. Use `revokeSession` with the same
+The adapter’s `visitor-hmac` alias maps only to the locked connection’s
+UUID-versioned primary credential (`hmacKey`). Optional `publicBrand` supplies
+the frame’s public name and welcome text. Use `revokeSession` with the same
 scoped token digest and origin for logout. Session access ends on expiry, revocation
 or a connection version change. The PostgreSQL scenario is `webChatSessions`.
 

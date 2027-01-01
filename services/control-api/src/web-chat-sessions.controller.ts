@@ -22,7 +22,10 @@ import {
   RateLimitService,
   RateLimitUnavailableException,
 } from "./rate-limit.js";
-import { resolveWebChatBinding } from "./web-chat-binding.js";
+import {
+  resolveWebChatBinding,
+  webChatSigningKeyFor,
+} from "./web-chat-binding.js";
 import { createWebChatSessionStore } from "./web-chat-session-store.js";
 import { WebhookSecretService } from "./webhook-secret.service.js";
 
@@ -160,7 +163,7 @@ export class WebChatSessionsController {
     if (!input.success) denied();
     const { requestId, visitor, proof } = input.data;
     const { binding, origin } = await this.binding(widgetId, request, reply);
-    const { tenantId, connectionId, configuration, secretReference } = binding;
+    const { tenantId, connectionId, configuration } = binding;
     const store = createWebChatSessionStore(this.database, {
       ...binding,
       requestId,
@@ -172,19 +175,7 @@ export class WebChatSessionsController {
       connectionId,
       configuration,
       ...store,
-      signingKeyFor: async (scope, reference) => {
-        if (
-          scope.tenantId !== tenantId ||
-          scope.connectionId !== connectionId ||
-          reference !== secretReference
-        )
-          return null;
-        const key = await this.secrets.resolveHmac(reference, {
-          kind: "exact",
-          expectedReference: secretReference,
-        });
-        return Buffer.from(key, "utf8");
-      },
+      signingKeyFor: webChatSigningKeyFor(binding, this.secrets),
       resolveMedia: async () => denied(),
       publish: async () => denied(),
     });

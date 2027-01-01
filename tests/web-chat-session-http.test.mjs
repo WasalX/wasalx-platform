@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { createHash, createHmac } from "node:crypto";
 import test from "node:test";
+import {
+  isOwnedSecretReference,
+  messagingSecretOwner,
+} from "../packages/core/dist/secret-reference.js";
+import {
+  resolveWebChatBinding,
+  webChatSigningKeyFor,
+} from "../services/control-api/dist/web-chat-binding.js";
 import { Module } from "../services/control-api/node_modules/@nestjs/common/index.js";
 import { NestFactory } from "../services/control-api/node_modules/@nestjs/core/index.js";
 import { FastifyAdapter } from "../services/control-api/node_modules/@nestjs/platform-fastify/index.js";
@@ -22,7 +30,17 @@ const origin = "https://site.example.invalid";
 const widgetId = "public-widget";
 const url = `/v1/web-chat/widgets/${widgetId}/sessions`;
 const key = "synthetic-visitor-hmac-key-32-bytes";
-const reference = `secret://${tenantId}/connections/${connectionId}/web-chat/visitor-hmac`;
+const revisionId = "10000000-0000-4000-8000-000000000004";
+const version = "10000000-0000-4000-8000-000000000005";
+const prefix = `secret://${tenantId}/connections/${connectionId}/web-chat/`;
+const reference = prefix + version;
+const scope = { tenantId, connectionId };
+const owner = messagingSecretOwner({
+  ...scope,
+  revisionId,
+  provider: "web-chat",
+  secretReference: reference,
+});
 const hash = (v) => createHash("sha256").update(v).digest("hex");
 const body = {
   requestId: "10000000-0000-4000-8000-000000000003",
@@ -36,44 +54,36 @@ const preflight = {
 };
 
 function signed(scope = tenantId) {
-  const visitorId = "visitor",
-    issuedAt = now,
-    expiresAt = now + 120,
-    nonce = "n".repeat(32);
-  const signature = createHmac("sha256", key)
-    .update(
-      JSON.stringify([
-        "web-chat:visitor:v1",
-        scope,
-        connectionId,
-        origin,
-        visitorId,
-        issuedAt,
-        expiresAt,
-        nonce,
-      ]),
-    )
-    .digest("hex");
-  return {
-    ...body,
-    proof: { visitorId, issuedAt, expiresAt, nonce, signature },
+  const proof = {
+    visitorId: "visitor",
+    issuedAt: now,
+    expiresAt: now + 120,
+    nonce: "n".repeat(32),
   };
+  const audience = ["web-chat:visitor:v1", scope, connectionId, origin];
+  const message = JSON.stringify([...audience, ...Object.values(proof)]);
+  const signature = createHmac("sha256", key).update(message).digest("hex");
+  return { ...body, proof: { ...proof, signature } };
 }
 
 async function fixture(t) {
   t.mock.timers.enable({ apis: ["Date"], now: now * 1000 });
+  const versions = {
+    routeId: "route",
+    routeVersion: "2",
+    connectionVersion: "3",
+    revisionId,
+  };
   const state = {
     route: {
-      tenant_id: tenantId,
-      connection_id: connectionId,
-      provider: "WEB-CHAT",
-      legacy_connection_id: null,
+      ...scope,
+      ...versions,
+      channelType: "WEB_CHAT",
+      provider: "web-chat",
     },
     row: {
-      routeId: "route",
-      routeVersion: "2",
-      connectionVersion: "3",
-      revisionId: "revision",
+      ...versions,
+      secretReference: reference,
       configuration: {
         allowedOrigins: [origin],
         allowAnonymous: true,
@@ -89,7 +99,7 @@ async function fixture(t) {
     rates: [],
   };
   const database = {
-    async resolveMessagingWebhookRoute(...args) {
+    async resolveActiveMessagingWebhookRoute(...args) {
       state.lookups.push(args);
       return state.route;
     },
@@ -154,17 +164,11 @@ async function fixture(t) {
     methods: ["GET", "POST"],
   });
   await app.init();
-  const inject = (options = {}) =>
-    app.inject({
-      method: "POST",
-      url,
-      headers: { origin },
-      payload: body,
-      ...options,
-    });
+  const post = { method: "POST", url, headers: { origin }, payload: body };
+  const inject = (options) => app.inject({ ...post, ...options });
   const options = (headers = preflight, path = url) =>
     app.inject({ method: "OPTIONS", url: path, headers });
-  return { state, inject, options };
+  return { state, inject, options, database, secrets };
 }
 
 function safe(response, status = 403) {
@@ -215,16 +219,14 @@ test("anonymous exchange scopes the locator and stores contact separately from i
   assert.match(token, /^[0-9a-f]{64}$/u);
   assert.deepEqual(response.json(), { token, expiresAt: now + 600 });
   assert.deepEqual(state.lookups, [["web-chat", hash(widgetId)]]);
-  assert.deepEqual(
-    state.reads,
-    Array(2).fill([
-      tenantId,
-      tenantId,
-      connectionId,
-      hash(widgetId),
-      reference,
-    ]),
-  );
+  const lookup = [
+    tenantId,
+    connectionId,
+    hash(widgetId),
+    "web-chat",
+    "WEB_CHAT",
+  ];
+  assert.deepEqual(state.reads, Array(2).fill([tenantId, ...lookup]));
   assert.deepEqual(state.rates, [
     ["web-chat:network:127.0.0.1", 20, 60, "strict"],
   ]);
@@ -234,7 +236,7 @@ test("anonymous exchange scopes the locator and stores contact separately from i
   assert.deepEqual(session, [
     tenantId,
     connectionId,
-    "revision",
+    revisionId,
     hash(origin),
     hash(token),
     "3",
@@ -260,35 +262,92 @@ test("signed sessions use the exact connection secret and reject replay and fore
   assert.equal(state.sessions.length, 1);
   assert.match(state.sessions[0][6], /^verified:[a-f0-9]{64}$/u);
   assert.equal(state.claims.size, 1);
-  assert.deepEqual(
-    state.keys,
-    Array(3).fill([reference, { kind: "exact", expectedReference: reference }]),
-  );
+  assert.deepEqual(state.keys, Array(3).fill([reference, owner]));
 });
 
-test("an absent, legacy, disabled or changed binding cannot create a session", async (t) => {
+test("only the adapter alias can request the locked revision's primary credential", async (t) => {
+  const { database, secrets, state } = await fixture(t);
+  const publicBrand = { name: "الدعم", welcome: "Welcome" };
+  state.row.configuration.publicBrand = publicBrand;
+  const binding = await resolveWebChatBinding(database, widgetId, origin);
+  assert.deepEqual(binding.configuration.publicBrand, publicBrand);
+  assert.ok(isOwnedSecretReference(reference, binding.secretOwner));
+  const alias = prefix + "visitor-hmac";
+  const resolve = webChatSigningKeyFor(binding, secrets);
+  for (const ref of [reference, alias + "/other", prefix + revisionId])
+    assert.equal(await resolve(scope, ref), null);
+  for (const mismatch of [
+    { tenantId: connectionId },
+    { connectionId: tenantId },
+  ])
+    assert.equal(await resolve({ ...scope, ...mismatch }, alias), null);
+  for (const mismatch of [
+    { revisionId: version },
+    { secretOwner: { ...owner } },
+    { secretOwner: messagingSecretOwner({ ...owner, provider: "other" }) },
+  ]) {
+    const wrong = webChatSigningKeyFor({ ...binding, ...mismatch }, secrets);
+    assert.equal(await wrong(scope, alias), null);
+  }
+  assert.deepEqual(state.keys, []);
+  assert.deepEqual(await resolve(scope, alias), Buffer.from(key));
+  assert.deepEqual(state.keys, [[reference, owner]]);
+});
+
+test("deny mismatched routes and credentials before any key or session access", async (t) => {
   const { state, inject } = await fixture(t);
   const { route, row } = state;
   for (state.route of [
     null,
-    { ...route, legacy_connection_id: connectionId },
-    { ...route, provider: "WAHA" },
+    { ...route, provider: "waha" },
+    { ...route, channelType: "WHATSAPP" },
+    { ...route, tenantId: connectionId },
+    { ...route, connectionId: tenantId },
+    { ...route, revisionId: version },
+    { ...route, routeVersion: "3" },
+    { ...route, routeId: "another" },
+    { ...route, connectionVersion: "4" },
   ])
-    safe(await inject());
+    safe(await inject({ payload: signed() }));
   state.route = route;
+  for (const secretReference of [
+    null,
+    prefix + "visitor-hmac",
+    prefix + "wrong",
+    reference + "/other",
+    reference.replace(tenantId, revisionId),
+    reference.replace(connectionId, revisionId),
+    reference.replace("web-chat", "other"),
+  ]) {
+    state.row = { ...row, secretReference };
+    safe(await inject({ payload: signed() }));
+    safe(await inject());
+  }
+  assert.equal(
+    state.keys.length + state.claims.size + state.sessions.length,
+    0,
+  );
+});
+
+test("a disabled, invalid or changed binding cannot create a session", async (t) => {
+  const { state, inject } = await fixture(t);
+  const { row } = state;
   state.row = null;
   safe(await inject());
-  state.row = {
-    ...row,
-    configuration: { ...row.configuration, allowAll: true },
-  };
-  safe(await inject());
+  for (const invalid of [
+    { allowAll: true },
+    { publicBrand: { name: "Support", private: "bad" } },
+  ]) {
+    state.row = { ...row, configuration: { ...row.configuration, ...invalid } };
+    safe(await inject());
+  }
   assert.equal(state.keys.length, 0);
   for (const change of [
     { routeVersion: "4" },
     { routeId: "other" },
     { connectionVersion: "5" },
-    { revisionId: "retired" },
+    { revisionId: version },
+    { secretReference: prefix + revisionId },
   ]) {
     state.row = row;
     state.onResolve = () => {

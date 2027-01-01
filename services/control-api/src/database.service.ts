@@ -435,7 +435,7 @@ export type MessagingWebhookRoute={
   tenant_id:string;
   connection_id:string;
   legacy_connection_id:string|null;
-  provider:string;
+  provider:"WAHA"|"META";
   provider_path:string;
   hmac_secret_reference:string|null;
   legacy_route_key:string|null;

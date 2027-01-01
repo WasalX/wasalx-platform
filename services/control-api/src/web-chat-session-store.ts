@@ -15,6 +15,7 @@ import { lockWebChatBinding, type WebChatBinding } from "./web-chat-binding.js";
 
 type Binding = {
   route?: WebChatBinding["route"];
+  secretOwner?: WebChatBinding["secretOwner"];
   visitor?: { name: string; email?: string };
   tenantId: string;
   connectionId: string;
@@ -27,18 +28,12 @@ const denied = new Error("Web chat session denied");
 
 export function createWebChatSessionStore(
   db: Pick<DatabaseService, "withTenant">,
-  {
-    tenantId,
-    connectionId,
-    revisionId,
-    requestId,
-    traceId,
-    route,
-    visitor,
-  }: Binding,
+  context: Binding,
 ): WebChatSessionStore & {
   revokeSession(key: WebChatSessionKey): Promise<boolean>;
 } {
+  const { tenantId, connectionId, revisionId, requestId, traceId } = context;
+  const { route, secretOwner, visitor } = context;
   const binding = [tenantId, connectionId, revisionId];
 
   function matches(key: WebChatSessionKey) {
@@ -74,7 +69,13 @@ export function createWebChatSessionStore(
       origin,
       route?.routeHash,
     );
-    if (!current || current.revisionId !== revisionId) throw denied;
+    if (
+      !current ||
+      current.revisionId !== revisionId ||
+      (secretOwner &&
+        current.secretOwner.secretReference !== secretOwner.secretReference)
+    )
+      throw denied;
     if (
       route &&
       (current.routeId !== route.routeId ||
