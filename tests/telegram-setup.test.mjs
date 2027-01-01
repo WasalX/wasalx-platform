@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
-import { TelegramBotSetup } from "../services/connector-worker/dist/packages/connectors/src/telegram/setup.js";
+import { inspect } from "node:util";
+import {
+  stageTelegramBot,
+  TelegramBotSetup,
+} from "../services/connector-worker/dist/packages/connectors/src/telegram/setup.js";
 import {
   createTelegramAdapter,
   TelegramAdapter,
@@ -277,6 +281,134 @@ test("stage authenticates the bot, then writes fresh versioned credentials witho
     ["getMe", "getMe"],
   );
   assert.equal(claims.length, 0);
+});
+
+const stageId = "40000000-0000-4000-8000-000000000004";
+
+test("server staging hands verified material to the reservation owner once without serializing it", async () => {
+  const { deps, calls } = fixture();
+  const handoffs = [];
+  const result = await stageTelegramBot(
+    {
+      fetchImpl: deps.fetchImpl,
+      resolveDns: deps.resolveDns,
+      async stageCredentials(owner, material) {
+        handoffs.push({ owner, material, methods: calls.map((c) => c.method) });
+        return { stageId };
+      },
+    },
+    scope,
+    token,
+  );
+  assert.equal(handoffs.length, 1);
+  const { owner, material, methods } = handoffs[0];
+  assert.deepEqual(methods, ["getMe"]);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(Reflect.ownKeys(owner).sort(), [
+    "botId",
+    "connectionId",
+    "tenantId",
+  ]);
+  assert.equal(owner.tenantId, scope.tenantId);
+  assert.equal(owner.connectionId, scope.connectionId);
+  assert.equal(owner.botId, String(user.id));
+  assert.ok(Object.isFrozen(owner));
+  // The shared writer reads plain own data properties, including hidden ones.
+  assert.deepEqual(Reflect.ownKeys(material), ["primary"]);
+  const primary = Object.getOwnPropertyDescriptor(material, "primary").value;
+  assert.deepEqual(Reflect.ownKeys(primary).sort(), ["accessToken", "hmacKey"]);
+  assert.equal(
+    Object.getOwnPropertyDescriptor(primary, "accessToken").value,
+    token,
+  );
+  const key = Object.getOwnPropertyDescriptor(primary, "hmacKey").value;
+  assert.match(key, /^[A-Za-z0-9_-]{43}$/u);
+  assert.deepEqual(Reflect.ownKeys(result).sort(), ["botId", "stageId"]);
+  assert.equal(result.stageId, stageId);
+  assert.equal(result.botId, owner.botId);
+  for (const value of [owner, material, primary, result]) {
+    const serialized = JSON.stringify(value) + inspect(value);
+    for (const secret of [key, "NeverLog", stageId, owner.botId])
+      assert.ok(!serialized.includes(secret));
+  }
+});
+
+test("server staging rejects installer overrides and unverified identities before handoff", async () => {
+  const { deps, replies, calls } = fixture();
+  let writes = 0;
+  deps.stageCredentials = async () => {
+    writes++;
+    return { stageId };
+  };
+  for (const patch of [
+    { botId: String(user.id) },
+    { stageId },
+    { secretReference: "secret://foreign" },
+    { primary: { accessToken: token } },
+    { stageCredentials: deps.stageCredentials },
+  ])
+    await assert.rejects(
+      stageTelegramBot(deps, { ...scope, ...patch }, token),
+      redacted("INVALID_SCOPE"),
+    );
+  await assert.rejects(
+    stageTelegramBot(deps, scope, token + "/"),
+    redacted("INVALID_TOKEN"),
+  );
+  assert.equal(calls.length, 0);
+  for (const result of [
+    { ...user, id: 42 },
+    { ...user, is_bot: false },
+    new Error(token),
+  ]) {
+    replies.getMe = result;
+    await assert.rejects(
+      stageTelegramBot(deps, scope, token),
+      redacted("IDENTITY_UNVERIFIED"),
+    );
+  }
+  assert.equal(writes, 0);
+});
+
+test("stale reservations and uncertain receipts never trigger replay, local writes or cleanup", async () => {
+  for (const receipt of [
+    null,
+    false,
+    {},
+    { stageId: token },
+    { stageId: stageId.replace("-4000-", "-1000-") },
+    { stageId, botId: "42" },
+    Object.create({ stageId }),
+    Object.defineProperty({ stageId }, "secretReference", { value: token }),
+    {
+      get stageId() {
+        return stageId;
+      },
+    },
+    new Error("stale owner " + token),
+  ]) {
+    const { deps, calls } = fixture();
+    const operations = [];
+    deps.reserveStage = async () => operations.push("reserve");
+    deps.provisioning.storeRoutingCredential = async () =>
+      operations.push("store");
+    deps.provisioning.deleteSecret = async () => operations.push("delete");
+    deps.stageCredentials = async (owner, { primary }) => {
+      operations.push("stage");
+      if (receipt instanceof Error)
+        throw new Error(receipt.message + primary.hmacKey + owner.botId);
+      return receipt;
+    };
+    await assert.rejects(
+      stageTelegramBot(deps, scope, token),
+      redacted("STAGING_UNCONFIRMED", false),
+    );
+    assert.deepEqual(operations, ["stage"]);
+    assert.deepEqual(
+      calls.map((c) => c.method),
+      ["getMe"],
+    );
+  }
 });
 
 test("register uses the issued route, verified scoped secret and protected Telegram HTTP transport under claim", async () => {

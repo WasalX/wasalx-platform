@@ -70,6 +70,7 @@ export const postgresScenarioGroups = [
     "platformStatus",
     "omnichannelMessagingPrivacy",
     "customHttpLifecycle",
+    "webChatSessions",
     "productReleases",
     "groupChatReads",
   ],
