@@ -4,8 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { loadChannelOAuthApps } from "../services/connector-worker/dist/services/connector-worker/src/channel-oauth-apps.js";
-import { bindChannelOAuthAttempts } from "../services/control-api/dist/channel-oauth-attempts.js";
-import { completeChannelOAuth } from "../services/control-api/dist/channel-oauth-callback.js";
+import {
+  completeChannelOAuth,
+  startChannelOAuth,
+} from "../services/control-api/dist/channel-oauth-callback.js";
 
 const now = Date.UTC(2026, 0, 1);
 const uuid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -314,15 +316,9 @@ async function fixture(t, provider, offline = true) {
       live.onPublish?.();
     },
   };
-  const attempts = bindChannelOAuthAttempts({
-    ...options,
-    registration: apps.attemptRegistration,
-  });
-  const start = { ...worker, scope: pinned, authorize: attempts.authorize };
-  const url =
-    provider === "x"
-      ? await apps.x({ ...start, store: attempts }).start()
-      : await apps.tiktok({ ...start, lifecycle: attempts }).begin();
+  const url = await startChannelOAuth(options);
+  assert.doesNotMatch(url, /secret:|synthetic-|claimId|access_token/u);
+  assert.deepEqual(live.requests, []);
   const state = new URL(url).searchParams.get("state");
   const params = new URLSearchParams({
     state,
@@ -402,6 +398,12 @@ for (const [provider, offline] of [
 }
 
 for (const provider of ["x", "tiktok"]) {
+  test(`${provider} refuses a new redirect after withdrawal`, async (t) => {
+    const { live, options, replace } = await fixture(t, provider);
+    replace({ revoked: true });
+    await assert.rejects(startChannelOAuth(options), denied);
+    assert.deepEqual(live.requests, []);
+  });
   test(`${provider} rejects a different actor or tenant before exchange`, async (t) => {
     const { live, run, options } = await fixture(t, provider);
     for (const field of ["actorId", "tenantId"]) {
@@ -444,6 +446,17 @@ for (const provider of ["x", "tiktok"]) {
       else assert.equal(live.writes.length, 2);
     });
   }
+  test(`${provider} aborts immediately when revoked inside publication`, async (t) => {
+    const { live, run, replace } = await fixture(t, provider);
+    live.onPublish = () => replace({ revoked: true });
+    live.afterPublish = () => {
+      live.advanced = true;
+    };
+    await assert.rejects(run(), denied);
+    assert.equal(live.published.length, 1);
+    assert.equal(live.advanced, undefined);
+    assert.match(live.attempt.callbackHash, /^[a-f0-9]{64}$/u);
+  });
   test(`${provider} rolls back a failed publication without replaying exchange`, async (t) => {
     const { live, run } = await fixture(t, provider);
     live.onPublish = () => {

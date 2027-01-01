@@ -61,7 +61,10 @@ type Apps = Authority & {
         ): Promise<boolean>;
       };
     },
-  ): { callback(params: URLSearchParams): Promise<unknown> };
+  ): {
+    start(): Promise<string>;
+    callback(params: URLSearchParams): Promise<unknown>;
+  };
   tiktok(
     deps: Dependencies & {
       lifecycle: Pick<Attempts, "issueState" | "consumeState"> & {
@@ -76,7 +79,10 @@ type Apps = Authority & {
         ): Promise<boolean>;
       };
     },
-  ): { complete(params: URLSearchParams): Promise<unknown> };
+  ): {
+    begin(): Promise<string>;
+    complete(params: URLSearchParams): Promise<unknown>;
+  };
 };
 
 type Verified =
@@ -102,11 +108,13 @@ export type ChannelOAuthPublication = Readonly<{
   );
 }>;
 
-export type ChannelOAuthCallbackOptions = Omit<
+export type ChannelOAuthStartOptions = Omit<
   ChannelOAuthOptions,
   "registration" | "withReservation"
 > & {
   apps: Apps;
+};
+export type ChannelOAuthCallbackOptions = ChannelOAuthStartOptions & {
   writer: {
     storeMessagingCredential(
       reference: string,
@@ -130,7 +138,8 @@ export type ChannelOAuthCallbackOptions = Omit<
     stageId: string,
     activate: (client: PoolClient, refs: References) => Promise<void>,
   ): Promise<void>;
-  /** Must use only this transaction and throw on failure. No external I/O. */
+  /** In this transaction require prior confirmed subscription and identity for
+   * the same reservation before activation. Throw on failure. No external I/O. */
   publish(
     client: PoolClient,
     publication: ChannelOAuthPublication,
@@ -158,6 +167,64 @@ function slots(scope: Scope, refs: References, refresh: boolean) {
   return { primaryId, refreshId };
 }
 
+function bind(options: ChannelOAuthStartOptions) {
+  const { apps, db, secrets, requestId } = options;
+  const principal = structuredClone(options.principal);
+  const scope = Object.freeze(ChannelOAuthReceipt.parse(options.scope));
+  const authority = Object.freeze({
+    attemptRegistration: apps.attemptRegistration,
+    accountProof: apps.accountProof,
+  });
+  const context = {
+    db,
+    principal,
+    requestId,
+    scope,
+    secrets,
+    registration: authority.attemptRegistration,
+  };
+  const attempts = bindChannelOAuthAttempts(context);
+  const deps = { scope, authorize: attempts.authorize };
+  async function allowsBusiness({ businessId }: Account) {
+    return (
+      authority.accountProof(scope, businessId).registrationVersion ===
+      scope.version
+    );
+  }
+  return { context, authority, attempts, deps, allowsBusiness };
+}
+
+/** Return the provider redirect only. A start cannot consume or adopt a grant. */
+export async function startChannelOAuth(options: ChannelOAuthStartOptions) {
+  try {
+    const { attempts, deps, allowsBusiness } = bind(options);
+    const reject = async (): Promise<never> => {
+      throw conflict();
+    };
+    if (deps.scope.provider === "x")
+      return await options.apps
+        .x({
+          ...deps,
+          store: { create: attempts.create, consume: reject, commit: reject },
+        })
+        .start();
+    return await options.apps
+      .tiktok({
+        ...deps,
+        lifecycle: {
+          issueState: attempts.issueState,
+          allowsBusiness,
+          consumeState: reject,
+          claimExchange: reject,
+          acceptGrant: reject,
+        },
+      })
+      .begin();
+  } catch {
+    throw conflict();
+  }
+}
+
 /** Initial callback only. Discard protocol summaries, including linked account IDs. */
 export async function completeChannelOAuth(
   options: ChannelOAuthCallbackOptions,
@@ -178,30 +245,15 @@ async function complete(
   const {
     apps,
     db,
-    secrets,
     requestId,
     writer,
     stageMessagingCredentials,
     adoptMessagingCredentials,
     publish,
   } = options;
-  const principal = structuredClone(options.principal);
-  const scope = Object.freeze(ChannelOAuthReceipt.parse(options.scope));
+  const { context, authority, attempts, deps, allowsBusiness } = bind(options);
+  const { scope, principal } = context;
   const { tenantId, connectionId, provider, revisionId, version } = scope;
-  const authority = Object.freeze({
-    attemptRegistration: apps.attemptRegistration,
-    accountProof: apps.accountProof,
-  });
-  const context = {
-    db,
-    principal,
-    requestId,
-    scope,
-    secrets,
-    registration: authority.attemptRegistration,
-  };
-  const attempts = bindChannelOAuthAttempts(context);
-  const deps = { scope, authorize: attempts.authorize };
   const reservation = Object.freeze({
     provider,
     connectionId,
@@ -288,6 +340,7 @@ async function complete(
             approvalId: approval.approvalId,
           },
         });
+        current();
         adopted = true;
       },
     );
@@ -340,12 +393,7 @@ async function complete(
           pending = { proof, binding: Object.freeze({ ...binding }) };
           return { binding: pending.binding, claimId: proof.claimId };
         },
-        async allowsBusiness({ businessId }) {
-          return (
-            authority.accountProof(scope, businessId).registrationVersion ===
-            version
-          );
-        },
+        allowsBusiness,
         async acceptGrant(account, grant, claimId) {
           const claimed = pending;
           pending = undefined;
