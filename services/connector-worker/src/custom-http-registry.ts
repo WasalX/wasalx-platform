@@ -5,14 +5,16 @@ import {
   type CustomHttpAdapterConfig,
 } from "../../../packages/connectors/src/custom-http/adapter.js";
 import { CUSTOM_HTTP_PROVIDER } from "../../../packages/connectors/src/custom-http/canonical.js";
-import {
-  customProviderDefinitionSchema,
-  secretReference as referenceSchema,
-} from "../../../packages/connectors/src/custom-http/schema.js";
 import { MessagingAdapterRegistry } from "../../../packages/connectors/src/messaging-adapter-registry.js";
 import { ProviderError } from "../../../packages/connectors/src/types.js";
 import { hasCredentialQueryParameter } from "../../../packages/core/src/client-routing.js";
 import {
+  customHttpConfigurationSchema,
+  customHttpCredentialFields,
+  type CustomHttpConfiguration,
+} from "../../../packages/core/src/custom-http.js";
+import {
+  OutboundRequestError,
   validateUrl,
   type ResolveDns,
 } from "../../../packages/core/src/custom-http-transport.js";
@@ -31,23 +33,6 @@ import {
   messagingSecretOwner,
 } from "../../../packages/core/src/secret-reference.js";
 import { bindMessagingSecretResolver, type SecretResolver } from "./secrets.js";
-
-const customHttpConfigurationSchema = z.strictObject({
-  schemaVersion: z.literal(1),
-  definition: customProviderDefinitionSchema,
-  webhookSecretRef: referenceSchema,
-});
-type CustomHttpConfiguration = z.infer<typeof customHttpConfigurationSchema>;
-
-// First field is the connection's primary credential. The optional second
-// field has its own reservation in the same grant.
-const customHttpCredentialFields = {
-  BEARER: ["token"],
-  API_KEY_HEADER: ["key"],
-  BASIC: ["password", "username"],
-  HMAC: ["secret"],
-  OAUTH2_CLIENT_CREDENTIALS: ["clientSecret", "clientId"],
-} as const;
 
 const revision = z.object({
   tenantId: z.uuid(),
@@ -128,6 +113,13 @@ function deny(): never {
     "Custom HTTP connection is unavailable",
     false,
     "CUSTOM_HTTP_UNAVAILABLE",
+  );
+}
+
+function denyTransport(): never {
+  throw new OutboundRequestError(
+    "AUTH_FAILED",
+    "Transport authorization failed",
   );
 }
 
@@ -237,6 +229,13 @@ async function bind(route: Route, deps: CustomHttpRegistryDependencies) {
     const current = await deps.loadActiveGrant(key, signal);
     if (signal.aborted || !isDeepStrictEqual(current, grant)) deny();
   }
+  async function authorizeTransport() {
+    try {
+      await checkActive();
+    } catch {
+      denyTransport();
+    }
+  }
 
   const registry = new MessagingAdapterRegistry();
   const adapter = await CustomHttpMessagingAdapter.register(registry, key, {
@@ -286,9 +285,9 @@ async function bind(route: Route, deps: CustomHttpRegistryDependencies) {
     },
     transport: {
       async resolve(host) {
-        await checkActive();
+        await authorizeTransport();
         const addresses = await deps.transport.resolve(host, signal);
-        signal.throwIfAborted();
+        if (signal.aborted) denyTransport();
         return addresses;
       },
       async fetch(url, init?: PooledRequestInit) {
@@ -300,16 +299,22 @@ async function bind(route: Route, deps: CustomHttpRegistryDependencies) {
           url.href !== (token ? grant.tokenUrl : grant.url) ||
           init.method !== (token ? "POST" : grant.method)
         )
-          deny();
-        await checkActive();
+          denyTransport();
+        await authorizeTransport();
         const combined = AbortSignal.any([signal, init.signal]);
-        combined.throwIfAborted();
-        const response = await fetchOnceWithPool(
-          url,
-          { ...init, signal: combined },
-          init.dispatcher,
-          deps.transport.fetch,
-        );
+        if (combined.aborted) denyTransport();
+        // Once fetch starts even an authentication error could follow delivery.
+        let response;
+        try {
+          response = await fetchOnceWithPool(
+            url,
+            { ...init, signal: combined },
+            init.dispatcher,
+            deps.transport.fetch,
+          );
+        } catch {
+          throw new OutboundRequestError("OUTCOME_UNKNOWN", "Dispatch failed");
+        }
         if (combined.aborted || response.status === 421) {
           cancelResponseBody(response);
           deny();

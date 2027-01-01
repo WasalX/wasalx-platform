@@ -118,6 +118,8 @@ Create a fresh [custom HTTP registry](../services/connector-worker/src/custom-ht
 
 The grant fixes the HTTP method, exact HTTPS destination and, for OAuth, the token URL. Use fixed URLs and reserve a separate UUID reference with a single `{value}` sidecar record per field. `refs.primary` supplies the bearer token, API key, Basic password, HMAC secret or OAuth client secret. Basic and OAuth also require `refs.username` or `refs.clientId`. Only `refs.webhook` signs inbound bytes. Provide cancellable DNS and fetch implementations that preserve the connector's pinned dispatcher and abort signal.
 
+If the grant expires before dispatch, including after an OAuth token exchange, delivery has a known, non-retryable failure. Once delivery starts, a transport exception leaves the outcome unknown. Never replay an ambiguous send.
+
 Pass the original bytes and headers to normalization. Shared `acceptOnce` atomically deduplicates and persists each event by tenant, connection and key across revisions. Treat returned events as already persisted. Send only the reason and scope to quarantine. The factory does not activate connections or install a dispatch route. Run `node --test tests/custom-http-registry.test.mjs tests/custom-http-adapter.test.mjs` after compiling the worker.
 
 ## Custom provider draft ping

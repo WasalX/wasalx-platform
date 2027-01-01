@@ -3,6 +3,7 @@ import { createHash, createHmac } from "node:crypto";
 import test from "node:test";
 import { customHttpPresets } from "../services/connector-worker/dist/packages/connectors/src/custom-http/presets.js";
 import { ChannelCapabilitiesSchema } from "../services/connector-worker/dist/packages/core/src/messaging-contract.js";
+import { OutboundRequestError } from "../services/connector-worker/dist/packages/core/src/custom-http-transport.js";
 import { isOwnedSecretReference } from "../services/connector-worker/dist/packages/core/src/secret-reference.js";
 import { createCustomHttpRegistryFactory } from "../services/connector-worker/dist/services/connector-worker/src/custom-http-registry.js";
 
@@ -53,9 +54,18 @@ const denied = {
   name: "ProviderError",
   code: "CUSTOM_HTTP_UNAVAILABLE",
   message: "Custom HTTP connection is unavailable",
+  outcomeKnown: true,
+  retryable: false,
 };
+const revoked = { code: "AUTH_FAILED", outcomeKnown: true, retryable: false };
 const preset = customHttpPresets.lineViberWebhookBridge;
 const tokenUrl = "https://login.example.invalid/token";
+const oauth = {
+  scheme: "OAUTH2_CLIENT_CREDENTIALS",
+  clientId: secondary,
+  clientSecret: primary,
+  tokenUrl,
+};
 
 function fixture(auth = { ...preset.auth, secret: primary }, extra = {}) {
   const controller = new AbortController();
@@ -414,12 +424,7 @@ test("each scheme uses only its reserved fields and approved endpoints", async (
       basic,
     ],
     [
-      {
-        scheme: "OAUTH2_CLIENT_CREDENTIALS",
-        clientId: secondary,
-        clientSecret: primary,
-        tokenUrl,
-      },
+      oauth,
       { clientId: secondary },
       "Authorization",
       "Bearer synthetic-bearer",
@@ -457,7 +462,7 @@ test("revocation blocks later DNS, reads, admission and dispatch even with a ret
   const handle = await f.adapter();
   f.deps.loadActiveGrant = async () => null;
   await assert.rejects(handle.normalizeWebhookEvents(raw, headers()), denied);
-  await assert.rejects(handle.sendCanonicalMessage(outbound));
+  await assert.rejects(handle.sendCanonicalMessage(outbound), revoked);
   noIO(f.calls);
   for (const inbound of [true, false]) {
     const g = fixture();
@@ -470,6 +475,7 @@ test("revocation blocks later DNS, reads, admission and dispatch even with a ret
       inbound
         ? a.normalizeWebhookEvents(raw, headers())
         : a.sendCanonicalMessage(outbound),
+      inbound ? denied : revoked,
     );
     assert.deepEqual(g.calls.requests, []);
     assert.deepEqual(g.calls.admissions, []);
@@ -517,11 +523,12 @@ test("cancellation and dependency errors never expose raw reasons or allow a lat
     assert.equal(g.seen.size, 0);
     assert.deepEqual(g.calls.requests, []);
   }
-  for (const status of [202, 421]) {
+  for (const status of [202, 421, 0]) {
     const g = fixture();
     let signal;
     g.deps.transport.fetch = async (_, init) => {
       signal = init.signal;
+      if (!status) throw new OutboundRequestError("AUTH_FAILED", marker);
       if (status === 202) g.controller.abort(new Error(marker));
       return new Response(null, { status });
     };
@@ -529,22 +536,29 @@ test("cancellation and dependency errors never expose raw reasons or allow a lat
     await assert.rejects(a.sendCanonicalMessage(outbound), {
       code: "OUTCOME_UNKNOWN",
       outcomeKnown: false,
+      retryable: false,
       message: "Custom HTTP delivery outcome is unknown",
     });
     assert.equal(signal.aborted, status === 202);
   }
 });
 
+test("revocation before token DNS stops OAuth without reading credentials", async () => {
+  const f = fixture(oauth, { clientId: secondary });
+  const handle = await f.adapter();
+  const resolve = f.deps.transport.resolve;
+  f.deps.transport.resolve = async (...args) => {
+    f.grant.refs.primary = reference(other);
+    return resolve(...args);
+  };
+  await assert.rejects(handle.sendCanonicalMessage(outbound), revoked);
+  assert.deepEqual(f.calls.dns, ["api.example.invalid"]);
+  assert.deepEqual(f.calls.reads, []);
+  assert.deepEqual(f.calls.requests, []);
+});
+
 test("a token exchange cannot authorize subsequent delivery after revocation", async () => {
-  const f = fixture(
-    {
-      scheme: "OAUTH2_CLIENT_CREDENTIALS",
-      clientId: secondary,
-      clientSecret: primary,
-      tokenUrl,
-    },
-    { clientId: secondary },
-  );
+  const f = fixture(oauth, { clientId: secondary });
   const fetchToken = f.deps.transport.fetch;
   f.deps.transport.fetch = async (...args) => {
     const response = await fetchToken(...args);
@@ -552,7 +566,7 @@ test("a token exchange cannot authorize subsequent delivery after revocation", a
     return response;
   };
   const handle = await f.adapter();
-  await assert.rejects(handle.sendCanonicalMessage(outbound));
+  await assert.rejects(handle.sendCanonicalMessage(outbound), revoked);
   assert.deepEqual(
     f.calls.requests.map(([url]) => url),
     [tokenUrl],
@@ -577,6 +591,14 @@ test("only fixed approved destinations and public DNS answers reach the transpor
   const handle = await f.adapter();
   await assert.rejects(handle.sendCanonicalMessage(outbound), {
     code: "PRIVATE_ADDRESS",
+  });
+  f.deps.transport.resolve = async () => {
+    throw new Error("synthetic DNS failure");
+  };
+  await assert.rejects(handle.sendCanonicalMessage(outbound), {
+    code: "DNS_FAILED",
+    retryable: true,
+    outcomeKnown: true,
   });
   noIO(f.calls);
 });
