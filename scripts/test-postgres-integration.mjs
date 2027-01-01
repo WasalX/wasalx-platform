@@ -108,6 +108,7 @@ import { verifyDeveloperAccess } from "../tests/developer-access-postgres.mjs";
 import { verifyWahaWorkerModeIdempotency } from "../tests/waha-worker-mode-postgres.mjs";
 import { verifyMetaWebhookBatches } from "../tests/meta-webhook-batch-postgres.mjs";
 import { verifyWorkspaceClosure } from "../tests/workspace-closure-postgres.mjs";
+import { verifyAccessRequestUpgrade } from "../tests/access-request-upgrade-postgres.mjs";
 import { rehearseCaseWorkspaceUpgrade, verifyCaseWorkspaceHealth } from "../tests/case-workspace-health-postgres.mjs";
 import { verifyTenantDiscovery } from "../tests/tenant-discovery-postgres.mjs";
 import { seedLegacyRetryWorkspace, verifyFailingWorkspaces } from "../tests/failing-workspaces-postgres.mjs";
@@ -615,7 +616,13 @@ try{
     const verifyHealthUpgrade = await rehearseCaseWorkspaceUpgrade(admin,
       await Promise.all(healthMigrations.map(file => readFile(new URL(file, controlMigrationsUrl), "utf8"))));
     if (shouldRun("failingWorkspaces")) legacyRetryTenant = await seedLegacyRetryWorkspace(admin);
-    await migrate(controlMigrationsPath);
+    const lifecycle = "0296_tenant_lifecycle_closure.sql";
+    for (const file of migrationFiles.filter(file => file >= healthMigrations[0] && file < lifecycle)) {
+      await writeFile(resolve(protectedPrefix, file), await readFile(new URL(file, controlMigrationsUrl)));
+    }
+    await migrate(protectedPrefix);
+    await verifyAccessRequestUpgrade(admin, await readFile(new URL(lifecycle, controlMigrationsUrl), "utf8"),
+      () => migrate(controlMigrationsPath));
     await verifyHealthUpgrade(appUrl);
     assert.deepEqual(
       (await admin.query("SELECT * FROM public.platform_metering_operator_requests WHERE id = $1", [legacyReceipt.id])).rows,
