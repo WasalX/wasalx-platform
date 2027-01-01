@@ -93,6 +93,19 @@ export async function getMetaBillingDiagnostic(id: string) {
   return call<MetaBillingDiagnosticView>(await currentPortalSession(), `/v1/connections/${encodeURIComponent(id)}/meta/billing-diagnostic`);
 }
 
+export async function requestProviderPing(
+  expected: { userId: string; tenantId: string },
+  url: string,
+) {
+  const session = await currentPortalSession();
+  if (session.userId !== expected.userId || session.tenantId !== expected.tenantId)
+    throw new ControlPlaneError("Session context changed", 403);
+  return call<unknown>(session, "/v1/custom-providers/test-ping", {
+    method: "POST",
+    body: JSON.stringify({ url }),
+  });
+}
+
 export async function requestMetaBillingDiagnostic(id: string, idempotencyKey: string) {
   return call<ConnectionOperationAccepted>(await currentPortalSession(), `/v1/connections/${encodeURIComponent(id)}/meta/billing-diagnostic`,
     {method:"POST",headers:{"idempotency-key":idempotencyKey},body:"{}"});
