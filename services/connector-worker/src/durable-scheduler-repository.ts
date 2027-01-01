@@ -1,4 +1,5 @@
 import type { Pool } from "pg";
+import type { MessagingAdapterRegistry } from "../../../packages/connectors/src/messaging-adapter-registry.js";
 import { settleAll } from "./settle.js";
 import type { DueTenantWork, DurableSchedulerStore, DurableWorkType } from "./durable-scheduler.js";
 
@@ -9,7 +10,13 @@ const uuid=/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
 export class DurableSchedulerRepository implements DurableSchedulerStore {
   private metaCursor: string | null = null;
   private scanTail: Promise<void> = Promise.resolve();
-  constructor(private readonly pool: Pool) {}
+  private readonly discoverCanonical: boolean;
+
+  // Pass the same binding-scoped factory as the outbox. Discovery has no
+  // binding or credentials and must never retain or invoke the factory.
+  constructor(private readonly pool: Pool, canonicalRegistry?: (scope: never) => Promise<MessagingAdapterRegistry>) {
+    this.discoverCanonical = typeof canonicalRegistry === "function";
+  }
 
   dueWork(limit = 200): Promise<DueTenantWork[]> {
     // Serialize the existing process-owned cursor, including direct callers.
@@ -19,22 +26,37 @@ export class DurableSchedulerRepository implements DurableSchedulerStore {
   }
 
   private async readDueWork(limit:number):Promise<DueTenantWork[]> {
-    // Group syncs must be queued before discovery can see them; the other two
-    // reads depend on nothing here.
-    const [result,scanned,webhooks]=await settleAll([
+    // Only ordinary discovery depends on queuing group syncs first.
+    const [result,scanned,webhooks,canonical]=await settleAll([
       this.pool.query("SELECT app.queue_due_group_syncs($1)", [limit])
         .then(()=>this.pool.query<DueRow>("SELECT tenant_id,work_type FROM app.list_due_worker_tenants($1)",[limit])),
       this.pool.query<{page:unknown}>("SELECT app.scan_meta_direct_transition_work($1,$2) AS page",[Math.min(limit,32),this.metaCursor]),
       this.pool.query<{tenant_id:string}>("SELECT tenant_id FROM app.list_due_webhook_tenants($1)",[limit]),
+      this.discoverCanonical
+        ? this.pool.query<{tenant_id:string}>("SELECT tenant_id FROM app.list_due_canonical_delivery_tenants($1)", [limit])
+        : undefined,
     ] as const);
     const page=parseScan(scanned.rows[0]?.page);
     const work:DueTenantWork[]=result.rows.map(row=>({tenantId:row.tenant_id,workType:workType(row.work_type)}));
     work.push(...webhooks.rows.map(row=>({tenantId:row.tenant_id,workType:"webhook" as const})));
     const deliveries=new Map<string,DueTenantWork>();
-    if(page.ready.length)for(const item of work)if(item.workType==="delivery"&&!deliveries.has(item.tenantId))deliveries.set(item.tenantId,item);
+    if (canonical?.rows.length || page.ready.length) {
+      for (const item of work) {
+        if (item.workType === "delivery" && !deliveries.has(item.tenantId)) deliveries.set(item.tenantId, item);
+      }
+    }
+    const deliveryFor = (tenantId: string) => {
+      let item = deliveries.get(tenantId);
+      if (!item) {
+        item = { tenantId, workType: "delivery" };
+        work.push(item);
+        deliveries.set(tenantId, item);
+      }
+      return item;
+    };
+    for (const row of canonical?.rows ?? []) deliveryFor(row.tenant_id);
     for(const ready of page.ready){
-      let item=deliveries.get(ready.tenantId);
-      if(!item){item={tenantId:ready.tenantId,workType:"delivery"};work.push(item);deliveries.set(ready.tenantId,item);}
+      const item = deliveryFor(ready.tenantId);
       item.metaTransitionEventIds=[...new Set([...(item.metaTransitionEventIds??[]),ready.eventId])];
     }
     // Advance only after the complete page and ordinary discovery succeeded.

@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { Client } from "pg";
 import { verifySmsSuppression } from "./sms-suppression-postgres.mjs";
 import { AuditController } from "../services/control-api/dist/audit.controller.js";
+import { verifyCanonicalDiscovery } from "./canonical-delivery-discovery-postgres.mjs";
 
 // Operator replay ledgers: tenant_id is a target there, and only platform roles may read them.
 const operatorLedgers = [
@@ -153,6 +154,8 @@ export async function verifyTenantIsolation({
         (error) => error.code === "42501",
       );
     }
+
+    await verifyCanonicalDiscovery(admin, first.tenantId, second.tenantId);
 
     const audit = new AuditController({
       rows: (tenantId, sql, values) =>
