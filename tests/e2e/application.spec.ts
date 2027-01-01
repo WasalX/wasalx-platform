@@ -1,4 +1,5 @@
 import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
+import { registerActivationChecklist } from "./activation-checklist.fixture";
 import { expectAgentHome } from "./agent-home.fixture";
 import { navigateToView, openAccount, setTheme } from "./shell";
 import { waitForTenantView } from "./tenant-view-ready";
@@ -24,6 +25,7 @@ import { expect, test, type Route } from "@playwright/test";
 import { emptyConversationExtras } from "./conversation-page";
 
 installApplicationHooks();
+registerActivationChecklist("en", role);
 if (role === "tenant_owner") registerOperationsScreenshots("en");
 
 (role !== "agent" ? test : test.skip)("workspace membership linking preserves explicit review and access boundaries", async ({ page }, testInfo) => {

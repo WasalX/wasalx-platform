@@ -6,6 +6,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { createServer } from "vite";
 import { getMessages } from "../lib/i18n/messages/index.ts";
 import { can, tenantRoles } from "../lib/tenant-permissions.ts";
+import { canAccessSettingsTab, settingsSectionOf } from "../app/places.ts";
+import { canAccessTenantView } from "../app/quick-jump-access.ts";
 import { activationChecklist } from "../lib/activation-checklist.ts";
 
 const now = Date.parse("2026-12-07T12:00:00Z");
@@ -594,6 +596,32 @@ test("an old help desk reading is neutral with its age on every screen, and neve
     text(home("tenant_owner", { data: outage })),
     /not checked/u,
   );
+});
+
+test("each activation step opens its own authorized workspace destination", () => {
+  assert.deepEqual(
+    activationChecklist.map(({ key, view, tab }) => [key, view, tab]),
+    [
+      ["team", "team", undefined],
+      ["routing", "routing", undefined],
+      ["hours", "settings", "hours"],
+      ["replies", "settings", "replies"],
+      ["billing", "billing", undefined],
+      ["security", "settings", "security"],
+      ["privacy", "settings", "privacy"],
+      ["developer", "settings", "developer"],
+    ],
+  );
+  for (const role of tenantRoles) {
+    if (!can(role, "connection:write")) continue;
+    for (const { view, tab } of activationChecklist) {
+      assert.ok(canAccessTenantView(view, role, false), `${role}: ${view}`);
+      if (view === "settings") {
+        assert.ok(canAccessSettingsTab(tab, role, false), `${role}: ${tab}`);
+        assert.notEqual(settingsSectionOf(view, tab, role, false), "general");
+      }
+    }
+  }
 });
 
 test("first setup is offered once, only to people who may connect a number", () => {

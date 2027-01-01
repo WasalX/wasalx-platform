@@ -1,4 +1,5 @@
 import { openAccount } from "./shell";
+import { registerActivationChecklist } from "./activation-checklist.fixture";
 import { expectAgentHome } from "./agent-home.fixture";
 import { expect, test } from "@playwright/test";
 import { arabicMessages } from "../../lib/i18n/messages/ar/index.ts";
@@ -16,6 +17,7 @@ import { registerOperationsScreenshots } from "./operations-screenshots.fixture"
 import { workspaceAccessJourney } from "./workspace-access.fixture";
 
 installArabicHooks();
+registerActivationChecklist("ar", role);
 if (role === "tenant_owner") registerOperationsScreenshots("ar");
 
 (role !== "agent" ? test : test.skip)(
