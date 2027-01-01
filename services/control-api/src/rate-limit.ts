@@ -215,7 +215,8 @@ export class RateLimitGuard implements CanActivate {
     const request = context.switchToHttp().getRequest<Partial<AuthenticatedRequest & ApiKeyRequest>>();
     const { principal, apiKey } = request;
     if (!principal && !apiKey) return true;
-    const tenantId = apiKey?.tenantId ?? principal!.tenantId;
+    // UUID case is immaterial to PostgreSQL but changes a Redis counter key.
+    const tenantId = (apiKey?.tenantId ?? principal!.tenantId).toLowerCase();
     try {
       await this.limits.spend(
         apiKey

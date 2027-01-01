@@ -10,7 +10,11 @@ import {
 } from "../services/control-api/dist/rate-limit.js";
 
 const handler = CustomProviderPingController.prototype.testPing;
-const admin = { role: "tenant_admin", tenantId: "tenant-a", userId: "one" };
+const admin = {
+  role: "tenant_admin",
+  tenantId: "abcde123-4567-4890-abcd-123456789abc",
+  userId: "one",
+};
 const context = (principal) => ({
   getClass: () => CustomProviderPingController,
   getHandler: () => handler,
@@ -65,7 +69,14 @@ test("ping quota is strict, workspace-wide and cannot be spent by unauthorized m
     check({ ...admin, userId: "two" }),
     (e) => e.getStatus() === 429,
   );
-  assert.equal(await check({ ...admin, tenantId: "tenant-b" }), true);
+  await assert.rejects(
+    check({ ...admin, tenantId: admin.tenantId.toUpperCase(), userId: "two" }),
+    (e) => e.getStatus() === 429,
+  );
+  assert.equal(
+    await check({ ...admin, tenantId: "abcde123-4567-4890-abcd-123456789abd" }),
+    true,
+  );
   offline = true;
   await assert.rejects(check(admin), (e) => e.getStatus() === 503);
 });
