@@ -13,6 +13,7 @@ import {
 } from "./bot-conversations.ts";
 import { portalFixturePersona } from "./fixture-role.ts";
 import { can } from "./tenant-permissions.ts";
+import { PRIVACY_EXTENSION, privacyExtensionDaysAvailable, privacyExtensionReason } from "../packages/core/src/operator-field-rules.ts";
 import { describeRuleChange } from "./rule-version-diff.ts";
 import { getMessages } from "./i18n/messages/index.ts";
 import type { Locale } from "./i18n/locales.ts";
@@ -870,7 +871,19 @@ const privacyLegalHolds: Array<Record<string, unknown>> = [
     updated_at: ago(60 * 4),
   },
 ];
-const privacyRequests: Array<Record<string, unknown>> = [
+type FixturePrivacyExtension = {
+  id: string;
+  previous_due_at: string;
+  extended_due_at: string;
+  extension_days: number;
+  reason: string;
+  created_at: string;
+};
+const heldDeadline = Date.now() + 16 * 86_400_000;
+const privacyRequests: Array<Record<string, unknown> & {
+  request_type: string;
+  extensions?: FixturePrivacyExtension[];
+}> = [
   {
     id: "72000000-0000-4000-8000-000000000001",
     request_type: "EXPORT",
@@ -900,9 +913,17 @@ const privacyRequests: Array<Record<string, unknown>> = [
     id: "72000000-0000-4000-8000-000000000002",
     request_type: "DELETE",
     received_at: ago(44),
-    due_at: new Date(Date.now() + 16 * 86_400_000).toISOString(),
-    due_days: 30,
-    due_day_source: "TENANT_POLICY",
+    due_at: new Date(heldDeadline).toISOString(),
+    due_days: 35,
+    due_day_source: "EXTENSION",
+    extensions: [{
+      id: "74000000-0000-4000-8000-000000000001",
+      previous_due_at: new Date(heldDeadline - 5 * 86_400_000).toISOString(),
+      extended_due_at: new Date(heldDeadline).toISOString(),
+      extension_days: 5,
+      reason: "Synthetic extension pending legal review",
+      created_at: ago(42),
+    }],
     scope_type: "ZAMMAD_TICKET",
     scope_value: "10381",
     scope_sha256: "8d3c9a5f4e7b2a19",
@@ -3178,6 +3199,8 @@ export async function getPrivacyRequests(reveal = true) {
   return structuredClone(
     privacyRequests.map((item) => {
       const copy = { ...item };
+      delete copy.extensions;
+      copy.extension_count = item.extensions?.length ?? 0;
       delete copy.stage;
       delete copy.attempts;
       delete copy.max_attempts;
@@ -3192,7 +3215,12 @@ export async function getPrivacyRequest(id: string, reveal = true) {
     throw Object.assign(new Error("Privacy request not found"), {
       status: 404,
     });
-  return structuredClone(publicFixturePrivacy(item, reveal));
+  return structuredClone({
+    ...publicFixturePrivacy(item, reveal),
+    extensions: (item.extensions ?? []).map((entry) => ({
+      ...entry, reason: reveal ? entry.reason : null,
+    })),
+  });
 }
 export async function createPrivacyRequest(
   input: Record<string, unknown>,
@@ -3308,9 +3336,10 @@ export async function createPrivacyRequest(
 }
 export async function extendPrivacyRequest(id: string, input: Record<string, unknown>, idempotencyKey: string, actor: string) {
   fixturePrivacyKey(idempotencyKey);
-  const days = fixtureInteger(input.extensionDays, 1, 30, "Extension days");
-  const reason = String(input.reason ?? "").trim();
-  if (reason.length < 3 || reason.length > 500) throw Object.assign(new Error("Extension reason must be between 3 and 500 characters"), { status: 400 });
+  const days = input?.extensionDays;
+  const reason = privacyExtensionReason(input?.reason);
+  if (typeof days !== "number" || !Number.isSafeInteger(days) || days < PRIVACY_EXTENSION.minDays || !reason)
+    throw Object.assign(new Error("Invalid privacy extension"), { status: 400 });
   const digest = JSON.stringify({ action: "extend", id, extensionDays: days, reason });
   const prior = privacyExtensionKeys.get(idempotencyKey);
   if (prior) {
@@ -3319,14 +3348,18 @@ export async function extendPrivacyRequest(id: string, input: Record<string, unk
   }
   const request = privacyRequests.find((item) => item.id === id);
   if (!request) throw Object.assign(new Error("Privacy request not found"), { status: 404 });
-  if (["SUCCEEDED", "FAILED_TERMINAL"].includes(String(request.state)))
-    throw Object.assign(new Error("Completed privacy requests cannot be extended"), { status: 400 });
+  if (days > privacyExtensionDaysAvailable(String(request.state), request.due_days))
+    throw Object.assign(new Error("This privacy deadline cannot be extended by that many days"), { status: 400 });
   const previous = String(request.due_at);
   const next = new Date(new Date(previous).getTime() + days * 86_400_000).toISOString();
   Object.assign(request, { due_at: next, due_days: Number(request.due_days ?? 30) + days, due_day_source: "EXTENSION", updated_at: now() });
+  (request.extensions ??= []).push({
+    id: crypto.randomUUID(), previous_due_at: previous, extended_due_at: next,
+    extension_days: days, reason, created_at: now(),
+  });
   const result = { id, due_at: next, extension_days: days };
   privacyExtensionKeys.set(idempotencyKey, { digest, id, result });
-  record(actor, "privacy.request_deadline_extended", id, `Extended privacy request by ${days} days: ${reason}`);
+  record(actor, "privacy.request_deadline_extended", id, `Extended privacy request by ${days} days`);
   return { ...result, duplicate: false };
 }
 export async function retryPrivacyRequest(

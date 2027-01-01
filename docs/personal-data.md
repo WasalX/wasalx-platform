@@ -12,6 +12,7 @@ Where WasalX holds personal data, how long it is kept and how it is deleted. [AG
 - **Support oversight** — The global queue shows the workspace, assignment ID, request status and timing. Only the requester sees their free-text reason in the operators’ console. Inspecting another operator’s request records the inspecting operator ID, request ID, status and source in the workspace audit log. Assignment never transfers the workspace grant or cancellation rights.
 - **Billing details** — The organization's legal name, tax number, address and billing email in the control database (`tenant_billing_profiles`). Each invoice keeps its own copy of them as issued. When an operator has connected ZATCA, each invoice and credit note, with the organization's name, tax and registration numbers and address, is sent to Saudi Arabia's tax authority, and the signed file is kept with the invoice (`billing_zatca_documents`). Only owners change them; the audit says that they changed, not what they contain.
 - **Messaging connection mappings** — The workspace keeps the connection name, internal connection and session IDs, a credential reference, capability snapshot and the staff ID that created the revision. The audit log records changes by ID and omits the name, credential reference and configuration.
+- **TikTok reply limits** — A delivery attempt stores its sending deadline and a digest scoped to the workspace, business and peer. The audit records attempt IDs and operations only. The digest follows the delivery’s retention and is erased when the delivery is redacted. The remaining unattributed attempt counts against TikTok replies across that workspace until 48 hours after its deadline. Erasing or recreating a conversation cannot reset the allowance.
 - **SMS opt-outs** — A verified STOP blocks every SMS from that workspace across all gateways, including replies, retries and automation. The suppression record holds a workspace-keyed digest of the international number, a random ID and the latest observation time. The audit records the first block with IDs only. Workspace and exact participant exports show the ID, block status and observation time. Deleting the participant or workspace data erases the time and replaces the ID to unlink the audit entry. Conversation expiry and deletion never restore permission to send. Only removal of the workspace itself removes the digest and its key.
 - **Customer contacts** — WhatsApp participant IDs and phone numbers, group participants, coexistence contacts, and WhatsApp marketing preferences in the control database. Marketing preferences stay until tenant or applicable contact deletion so later template delivery can honor stops.
 - **Messages and media references** — Normalized messages, raw webhooks in the event inbox, delivery outbox payloads, media references, bot conversations, and group history in the control database.
@@ -41,6 +42,10 @@ Where WasalX holds personal data, how long it is kept and how it is deleted. [AG
 - **Webhooks** — The control database keeps each address, its description and an event log. Log entries hold record IDs, ticket numbers and states, never message text or phone numbers, and are removed after 30 days or with the webhook. Signing secrets are in the secret store. The workspace chooses who receives the events. See [Customer API and webhooks](customer-api.md).
 - **Outside processors** — The email provider receives invitee email addresses, and the address, workspace name and alert text for each alert email. WhatsApp providers receive recipients and message content.
 - **Logs** — Structured application logs identify people and records by ID and redact sensitive fields by key. Free-text redaction truncates at token boundaries and scans only the retained prefix.
+
+## Privacy request deadlines
+
+Owners and administrators with `privacy:correction` can extend an open request by 1 to 30 days at a time, up to 3,650 days in total. The control database keeps the reason, author, dates and number of days with the request in `privacy_request_extensions`. Keep personal details out of the reason. Only staff with that permission can read it in request details. Auditors see the dates and days added. New audit entries omit the reason, and audit views and exports remove it from earlier entries.
 
 ## Audit activity
 
@@ -82,15 +87,15 @@ Before enabling step 5 in production, test it on a test cluster. Check that only
 
 What the portal added to conversations follows the ticket and the conversation:
 
-| Record | Privacy export | Deleted with |
-| --- | --- | --- |
-| Tags | `wasalx_tags` in the ticket | The ticket |
-| Field answers | `wasalx_fields` in the ticket | The ticket, or the field |
-| Ratings | `wasalx_ratings` in the ticket | The ticket |
-| Record of an agent's start | Not exported; the conversation and ticket are | The bot conversation |
-| Availability | Not in ticket exports | The help-desk account |
-| Owner, tags and note of a group | `groupDetails` in a tenant export | The group, or tenant deletion |
-| Notes in a group chat | `groupNotes` in a tenant export | The group's history, the group, or tenant deletion |
+| Record                          | Privacy export                                | Deleted with                                       |
+| ------------------------------- | --------------------------------------------- | -------------------------------------------------- |
+| Tags                            | `wasalx_tags` in the ticket                   | The ticket                                         |
+| Field answers                   | `wasalx_fields` in the ticket                 | The ticket, or the field                           |
+| Ratings                         | `wasalx_ratings` in the ticket                | The ticket                                         |
+| Record of an agent's start      | Not exported; the conversation and ticket are | The bot conversation                               |
+| Availability                    | Not in ticket exports                         | The help-desk account                              |
+| Owner, tags and note of a group | `groupDetails` in a tenant export             | The group, or tenant deletion                      |
+| Notes in a group chat           | `groupNotes` in a tenant export               | The group's history, the group, or tenant deletion |
 
 Privacy deletion and export requests stay within the tenant and can target the tenant, a ticket, a reference, a participant, or a help-desk user. Active legal holds block applicable deletions. The WhatsApp provider's data-deletion callback also accepts requests.
 
