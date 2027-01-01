@@ -48,6 +48,8 @@ The audit page and its export can also be limited by area, person or kind of act
 
 Platform operators have their own log in the platform console. It lists what operators did, including the actions that are recorded only in the affected workspace's log, and never lists activity by workspace members. Opening or exporting it adds an entry to the same log. Record workspace changes with `appendAudit` in the same transaction as the change, and operator changes in `platform_operations_audit_events`. Never put secrets, message text, phone numbers or customer names in either.
 
+Security denials with a known workspace stay in its audit log. For requests without a workspace, the control API and platform operator guard use separate database functions. Each can record only its own denial types. Only a permission denial can carry an operator subject, verified against the same request’s role lookup. Other denial actors and all targets are fixed by the database. It stores the request and trace IDs, bounded user agent and redacted network prefix when available. A public rate-limit denial uses the same network prefix as its target.
+
 ## Retention
 
 Tenant retention settings keep resolved cases and media for 1 to 3,650 days, with a default of 90 days. Group history, with its notes, uses its own setting with the same range and default. Unmatched webhook diagnostics are eligible for purge within 24 hours, subject to legal holds. Privacy exports expire within 168 hours. The export made for closing a workspace stays available for the whole grace period, 7 to 90 days; cancelling the closing returns it to the workspace's own limit. Staff alerts are deleted 90 days after they were last raised, and with their alert choices when the member is removed.
