@@ -297,6 +297,12 @@ export function bindChannelOAuthAttempts(options: ChannelOAuthOptions) {
 
   return {
     takeProof,
+    // The worker requests fresh authorization before and after secret I/O.
+    authorize() {
+      return locked(async (_, { app }) =>
+        Object.freeze({ ...scope, revisionId: app.revisionId }),
+      );
+    },
     async create(input: XAttempt) {
       try {
         const { verifier, expiresAt, configHash, ...key } = input;
