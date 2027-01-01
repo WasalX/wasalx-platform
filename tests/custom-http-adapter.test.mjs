@@ -1,0 +1,348 @@
+import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
+import test from "node:test";
+import {
+  CustomHttpMessagingAdapter,
+  MessagingAdapterRegistry,
+  ProviderError,
+} from "../services/connector-worker/dist/packages/connectors/src/index.js";
+import { customHttpPresets } from "../services/connector-worker/dist/packages/connectors/src/custom-http/index.js";
+
+const scope = {
+  tenantId: "tenant-1",
+  connectionId: "connection-1",
+  revisionId: "revision-1",
+};
+const now = 1700000000000;
+const sentAt = new Date(now).toISOString();
+const localAddress = { type: "EXTERNAL_ID", value: "local" };
+const sender = { type: "EXTERNAL_ID", value: "sender" };
+const secret = "synthetic-value";
+const signed = customHttpPresets.lineViberWebhookBridge;
+const bearer = customHttpPresets.genericRestWebhookChat;
+const raw = Buffer.from(
+  ' { "event":{"id":"m-1","sender":{"id":"sender"},"message":{"text":"hello"}}}\n',
+);
+const message = {
+  id: "m-1",
+  externalId: "m-1",
+  provider: "custom_http",
+  conversationId: "sender",
+  direction: "INBOUND",
+  sender,
+  recipients: [localAddress],
+  type: "TEXT",
+  text: "hello",
+  sentAt,
+};
+const outbound = {
+  ...message,
+  direction: "OUTBOUND",
+  sender: localAddress,
+  recipients: [sender],
+};
+
+function headers(body, timestamp = now / 1000) {
+  return new Headers({
+    "X-Timestamp": String(timestamp),
+    "X-Signature": createHmac("sha256", secret)
+      .update(timestamp + ".")
+      .update(body)
+      .digest("hex"),
+  });
+}
+
+async function fixture(definition = signed, overrides = {}, requested = scope) {
+  const accepted = new Map();
+  const quarantine = [];
+  const calls = [];
+  const registry = new MessagingAdapterRegistry();
+  await CustomHttpMessagingAdapter.register(registry, requested, {
+    resolveActive: async (context) => ({
+      ...context,
+      definition,
+      localAddress,
+    }),
+    resolveSecret: async (context, reference) => ({
+      ...context,
+      reference,
+      value: secret,
+    }),
+    now: () => now,
+    quarantine: async (context, reason) => quarantine.push([context, reason]),
+    acceptOnce: async (context, key, event) => {
+      assert.deepEqual(context, requested);
+      assert.match(key, /^[a-f0-9]{64}$/u);
+      if (accepted.has(key)) return "duplicate";
+      accepted.set(key, event);
+      return "accepted";
+    },
+    transport: {
+      resolve: async () => [{ address: "93.184.216.34", family: 4 }],
+      fetch: async (url, init) => {
+        calls.push([url, init]);
+        return new Response("untrusted response", { status: 202 });
+      },
+    },
+    ...overrides,
+  });
+
+  return {
+    adapter: registry.getCanonical("custom_http"),
+    registry,
+    accepted,
+    quarantine,
+    calls,
+  };
+}
+
+test("registry binds a definition snapshot and commits a verified event only once", async () => {
+  const definition = structuredClone(signed);
+  const { adapter, registry, accepted, quarantine } = await fixture(definition);
+  definition.mappings.inbound.length = 0;
+  assert.equal(registry.require("custom_http", "SOCIAL"), adapter);
+  assert.equal(adapter.capabilities.groups, false);
+  assert.equal(adapter.capabilities.deliveryReceipts, true);
+  assert.deepEqual(adapter.capabilities.authModes, ["CUSTOM_HTTP"]);
+  assert.equal(await adapter.verifyWebhook(raw, headers(raw)), true);
+  assert.equal(accepted.size, 0);
+  const events = await Promise.all(
+    [raw, raw.toString()].map((body) =>
+      adapter.normalizeWebhookEvents(body, headers(body)),
+    ),
+  );
+  assert.deepEqual(events.flat(), [{ type: "MESSAGE", message }]);
+  assert.deepEqual([...accepted.values()], events.flat());
+  assert.deepEqual(quarantine, []);
+});
+
+test("normalization independently verifies the signed bytes and quarantines only safe reasons", async () => {
+  const { adapter, accepted, quarantine } = await fixture(signed);
+  assert.equal(await adapter.verifyWebhook(raw, headers(raw)), true);
+  const invalidId = JSON.stringify({ event: { id: "x".repeat(257) } });
+  for (const [body, signature, reason] of [
+    [JSON.parse(raw), headers(raw), "INVALID_BODY"],
+    [raw.toString().trim(), headers(raw), "INVALID_SIGNATURE"],
+    [raw, headers(raw, now / 1000 - 301), "REPLAYED"],
+    [raw, new Headers(), "MISSING_SIGNATURE"],
+    ["bad", headers("bad"), "INVALID_BODY"],
+    ["{}", headers("{}"), "MISSING_DEDUPE_KEY"],
+    [invalidId, headers(invalidId), "MISSING_DEDUPE_KEY"],
+    [
+      "x".repeat(signed.inbound.maxBodyBytes + 1),
+      new Headers(),
+      "BODY_TOO_LARGE",
+    ],
+  ]) {
+    assert.deepEqual(await adapter.normalizeWebhookEvents(body, signature), []);
+    assert.deepEqual(quarantine.pop(), [scope, reason]);
+  }
+  assert.equal(accepted.size, 0);
+  const unsigned = await fixture(bearer);
+  assert.equal(await unsigned.adapter.verifyWebhook(raw, new Headers()), false);
+  const noTimestamp = structuredClone(signed);
+  delete noTimestamp.inbound.timestampHeader;
+  delete noTimestamp.auth.timestampHeader;
+  assert.equal(
+    await (await fixture(noTimestamp)).adapter.verifyWebhook(raw, headers(raw)),
+    false,
+  );
+});
+
+test("receipts use configured nested pointers and reject invalid statuses before claiming the event", async () => {
+  const definition = structuredClone(signed);
+  definition.mappings.inbound = [
+    { source: "/event/message", target: "/receipt/externalMessageId" },
+    { source: "/event/local", target: "/messageId" },
+    { source: "/event/state", target: "/receipt/status", required: true },
+  ];
+  const { adapter, accepted, quarantine } = await fixture(definition);
+  const normalize = (state) => {
+    const body = JSON.stringify({
+      event: { id: "receipt-1", local: "m-1", message: "provider-1", state },
+    });
+    return adapter.normalizeWebhookEvents(body, headers(body));
+  };
+  assert.deepEqual(await normalize("unexpected"), []);
+  assert.deepEqual(await normalize(undefined), []);
+  assert.equal(accepted.size, 0);
+  assert.deepEqual(quarantine, [
+    [scope, "INVALID_MAPPING"],
+    [scope, "INVALID_MAPPING"],
+  ]);
+  assert.deepEqual(await normalize("delivered"), [
+    {
+      type: "RECEIPT",
+      receipt: {
+        provider: "custom_http",
+        messageId: "m-1",
+        externalMessageId: "provider-1",
+        status: "DELIVERED",
+        receivedAt: sentAt,
+      },
+    },
+  ]);
+});
+
+test("rejects invalid definitions and mismatched connection, revision or secret bindings", async () => {
+  const denied = { name: "ProviderError", code: "CUSTOM_HTTP_UNAVAILABLE" };
+  await assert.rejects(
+    fixture({ ...signed, auth: { scheme: "BEARER", token: secret } }),
+    denied,
+  );
+  for (const key of Object.keys(scope)) {
+    await assert.rejects(
+      fixture(signed, {
+        resolveActive: async () => ({
+          ...scope,
+          [key]: "other",
+          definition: signed,
+          localAddress,
+        }),
+      }),
+      denied,
+    );
+    const resolveSecret = async (context, reference) => ({
+      ...context,
+      [key]: "other",
+      reference,
+      value: secret,
+    });
+    const { adapter } = await fixture(signed, { resolveSecret });
+    await assert.rejects(
+      adapter.normalizeWebhookEvents(raw, headers(raw)),
+      denied,
+    );
+    const send = await fixture(bearer, { resolveSecret });
+    await assert.rejects(send.adapter.sendCanonicalMessage(outbound), denied);
+    assert.equal(send.calls.length, 0);
+  }
+});
+
+test("outbound executes the scoped mapping, keeps stable idempotency and rejects mismatched messages", async () => {
+  const { adapter, calls } = await fixture(bearer);
+  assert.deepEqual(await adapter.sendCanonicalMessage(outbound), outbound);
+  const [[url, init]] = calls;
+  assert.equal(url.href, bearer.outbound.url);
+  assert.equal(init.headers.Authorization, "Bearer " + secret);
+  assert.equal(init.redirect, "error");
+  assert.deepEqual(JSON.parse(init.body), {
+    text: "hello",
+    recipient: "sender",
+  });
+  assert.equal(calls.length, 1);
+  for (const [field, same] of [
+    ["revisionId", true],
+    ["tenantId", false],
+    ["connectionId", false],
+  ]) {
+    const other = await fixture(bearer, {}, { ...scope, [field]: "other" });
+    await other.adapter.sendCanonicalMessage(outbound);
+    assert.equal(
+      other.calls[0][1].headers["Idempotency-Key"] ===
+        init.headers["Idempotency-Key"],
+      same,
+    );
+  }
+  for (const invalid of [
+    { direction: "INBOUND" },
+    { sender },
+    { provider: "other" },
+    { recipients: [sender, sender] },
+    { type: "SYSTEM" },
+  ])
+    await assert.rejects(
+      adapter.sendCanonicalMessage({ ...outbound, ...invalid }),
+      { code: "CUSTOM_HTTP_INVALID_MESSAGE" },
+    );
+  assert.equal(calls.length, 1);
+});
+
+test("executor rejection, DNS policy and ambiguous dispatch retain distinct safe delivery outcomes", async () => {
+  for (const [status, code, known, retryable] of [
+    [400, "CUSTOM_HTTP_REJECTED", true, false],
+    [429, "CUSTOM_HTTP_REJECTED", true, true],
+    [503, "OUTCOME_UNKNOWN", false, false],
+    [408, "OUTCOME_UNKNOWN", false, false],
+    [0, "OUTCOME_UNKNOWN", false, false],
+    [200, "OUTCOME_UNKNOWN", false, false],
+    [null, "PRIVATE_ADDRESS", true, false],
+  ]) {
+    let calls = 0;
+    const definition = {
+      ...bearer,
+      outbound: { ...bearer.outbound, retries: 0, maxResponseBytes: 16 },
+    };
+    const { adapter } = await fixture(definition, {
+      transport: {
+        resolve: async () => [
+          {
+            address: status === null ? "127.0.0.1" : "93.184.216.34",
+            family: 4,
+          },
+        ],
+        fetch: async () => {
+          calls++;
+          if (!status) throw new Error(secret);
+          return new Response(status === 200 ? secret.repeat(2) : secret, {
+            status,
+          });
+        },
+      },
+    });
+    await assert.rejects(adapter.sendCanonicalMessage(outbound), (error) => {
+      assert(error instanceof ProviderError);
+      assert.equal(error.code, code);
+      assert.equal(error.retryable, retryable);
+      assert.equal(error.outcomeKnown, known);
+      assert(!error.message.includes(secret));
+      return true;
+    });
+    assert.equal(calls, status === null ? 0 : 1);
+  }
+});
+
+test("signed bridge sends a timestamped MAC over the final JSON through the pinned executor", async () => {
+  const { adapter, calls } = await fixture();
+  assert.deepEqual(await adapter.sendCanonicalMessage(outbound), outbound);
+  const [[, init]] = calls;
+  assert(init.dispatcher);
+  assert.equal(init.redirect, "error");
+  assert.deepEqual(JSON.parse(init.body), {
+    recipient: "sender",
+    message: "hello",
+  });
+  for (const [name, value] of headers(init.body))
+    assert.equal(init.headers.get(name), value);
+  assert.match(init.headers.get("X-Idempotency-Key"), /^[a-f0-9]{64}$/u);
+  const denied = await fixture(signed, {
+    resolveSecret: async () => undefined,
+  });
+  await assert.rejects(denied.adapter.sendCanonicalMessage(outbound), {
+    code: "AUTH_FAILED",
+    outcomeKnown: true,
+  });
+  assert.equal(denied.calls.length, 0);
+});
+
+test("a failed atomic write is never acknowledged and cannot leak event details", async () => {
+  const { adapter } = await fixture(signed, {
+    acceptOnce: async () => {
+      throw new Error(secret);
+    },
+  });
+  await assert.rejects(adapter.normalizeWebhookEvents(raw, headers(raw)), {
+    code: "CUSTOM_HTTP_UNAVAILABLE",
+    message: "Custom HTTP connection is unavailable",
+  });
+});
+
+test("auth and idempotency headers cannot be overridden by templates", async () => {
+  const definition = structuredClone(bearer);
+  definition.outbound.headers["idempotency-key"] = "{{/text}}";
+  const { adapter, calls } = await fixture(definition);
+  await assert.rejects(adapter.sendCanonicalMessage(outbound), {
+    code: "CUSTOM_HTTP_UNAVAILABLE",
+  });
+  assert.equal(calls.length, 0);
+});
