@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { metaSocialModes } from "./meta-social-setup.js";
 import {
   ChannelCapabilitiesSchema,
   type ChannelCapabilitiesInput,
@@ -35,7 +36,9 @@ function social(ig: boolean) {
     deliveryReceipts: !ig,
     userInitiatedOnly: true,
     messageTags: !ig,
-    authModes: ig ? ["INSTAGRAM_LOGIN", "PAGE_OAUTH"] : ["PAGE_OAUTH"],
+    authModes: Object.values(metaSocialModes)
+      .filter(({ provider }) => provider === (ig ? "instagram" : "messenger"))
+      .map(({ authMode }) => authMode),
   });
 }
 
