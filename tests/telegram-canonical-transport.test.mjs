@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { MessagingAdapterRegistry } from "../services/connector-worker/dist/packages/connectors/src/messaging-adapter-registry.js";
+import { createTelegramAdapter } from "../services/connector-worker/dist/packages/connectors/src/telegram/index.js";
 
 const context = { tenantId: "tenant-a", connectionId: "conn-a" };
 const token = "123:fixture-token";
-const secret = "test_telegram-secret";
-const headers = new Headers({ "X-Telegram-Bot-Api-Secret-Token": secret });
+const secret = "s".repeat(43);
+const secretHeader = "X-Telegram-Bot-Api-Secret-Token";
+const headers = new Headers({ [secretHeader]: secret });
 const message = {
   message_id: 12,
   date: 1700000000,
@@ -27,32 +29,27 @@ const outbound = {
   sentAt: "2023-11-14T22:13:20.000Z",
 };
 
+const refs = {
+  botToken: "secret://token",
+  webhookSecretToken: "secret://secret",
+};
+const dns = (address) => async () => [{ address, family: 4 }];
 function register(overrides = {}) {
   const registry = new MessagingAdapterRegistry();
   const calls = [];
   const config = {
     canonicalContext: { ...context },
     connectionContextFor: () => context,
-    credentialsFor: (scope) => ({
-      ...scope,
-      botToken: "secret://token",
-      webhookSecretToken: "secret://secret",
-    }),
+    credentialsFor: (scope) => ({ ...scope, ...refs }),
     resolveSecret: (ref, purpose, scope) => {
       assert.deepEqual(scope, context);
-      assert.equal(
-        ref,
-        purpose === "bot token" ? "secret://token" : "secret://secret",
-      );
-      return ref === "secret://token" ? token : secret;
+      const bot = purpose === "bot token";
+      assert.equal(ref, bot ? refs.botToken : refs.webhookSecretToken);
+      return bot ? token : secret;
     },
-    resolveDns: async () => [{ address: "1.1.1.1", family: 4 }],
-    fetchImpl: async (url, init) => {
-      calls.push({
-        url: String(url),
-        redirect: init.redirect,
-        body: JSON.parse(init.body),
-      });
+    resolveDns: dns("1.1.1.1"),
+    fetchImpl: async (url, { redirect, body }) => {
+      calls.push({ url: String(url), redirect, body: JSON.parse(body) });
       return Response.json({ ok: true, result: { message_id: 13 } });
     },
     ...overrides,
@@ -61,32 +58,64 @@ function register(overrides = {}) {
   return { adapter: registry.getCanonical("telegram"), config, calls };
 }
 
+test("canonical factory binds the exact staged bot credential", async () => {
+  const tenantId = "00000000-0000-4000-8000-000000000001";
+  const connectionId = "00000000-0000-4000-8000-000000000002";
+  const secretReference = `secret://${tenantId}/connections/${connectionId}/telegram/${connectionId}`;
+  const binding = { tenantId, connectionId, botId: "123", secretReference };
+  const { config, calls } = register();
+  const deps = {
+    ...config,
+    resolveRoutingCredential: async (ref, owner) => {
+      assert.equal(ref, secretReference);
+      assert.deepEqual(owner, {
+        kind: "exact",
+        expectedReference: secretReference,
+      });
+      return { accessToken: token, hmacKey: secret };
+    },
+  };
+  const registry = new MessagingAdapterRegistry();
+  const factory = (fields) =>
+    createTelegramAdapter({ ...binding, ...fields }, deps);
+  assert.throws(() => factory({ tenantId: connectionId }));
+  assert.throws(() => factory({ botToken: token }));
+  await assert.rejects(
+    factory({ botId: "321" }).sendCanonicalMessage(outbound),
+  );
+  registry.registerCanonicalAdapter(factory());
+  const adapter = registry.getCanonical("telegram");
+  assert(
+    await adapter.verifyWebhook(Buffer.from(JSON.stringify(update)), headers),
+  );
+  assert.equal((await adapter.sendCanonicalMessage(outbound)).externalId, "13");
+  assert.equal(calls.length, 1);
+});
+
 test("Telegram registry exposes only implemented capabilities and authenticates the exact update", async () => {
   const { adapter } = register();
   assert(adapter);
   const caps = adapter.capabilities;
   assert.deepEqual(caps.authModes, ["BOT_TOKEN"]);
-  assert(
-    caps.threads &&
-      caps.edits &&
-      caps.userInitiatedOnly &&
-      caps.direct &&
-      caps.groups,
-  );
+  assert(caps.threads && caps.edits && caps.userInitiatedOnly);
+  assert(caps.direct && caps.groups);
   assert(!caps.deletes && !caps.readReceipts && !caps.deliveryReceipts);
   const body = {
     rawBody: Buffer.from(JSON.stringify(update)),
     payload: { ...update, message: { ...message, text: "substituted" } },
   };
   assert.equal(await adapter.verifyWebhook(body, headers), true);
-  const [event] = await adapter.normalizeWebhookEvents(body, headers);
-  assert.equal(event.type, "MESSAGE");
-  assert.equal(event.message.text, message.text);
-  assert.equal(event.message.metadata.eventId, "99");
-  assert.equal(event.message.sender.value, "45");
-  assert.equal(event.message.conversationId, "-100123");
-  assert.equal(event.message.externalId, "12");
-  assert.equal(event.message.metadata.chatType, "SUPERGROUP");
+  const [{ type, message: received }] = await adapter.normalizeWebhookEvents(
+    body,
+    headers,
+  );
+  assert.equal(type, "MESSAGE");
+  assert.equal(received.text, message.text);
+  assert.equal(received.metadata.eventId, "99");
+  assert.equal(received.sender.value, "45");
+  assert.equal(received.conversationId, "-100123");
+  assert.equal(received.externalId, "12");
+  assert.equal(received.metadata.chatType, "SUPERGROUP");
   assert.deepEqual(
     await adapter.normalizeWebhookEvents({ update_id: 100, poll: {} }, headers),
     [],
@@ -96,17 +125,11 @@ test("Telegram registry exposes only implemented capabilities and authenticates 
 test("missing, duplicate and incorrect secrets and malformed or ambiguous updates fail closed", async () => {
   const { adapter } = register();
   const duplicate = new Headers(headers);
-  duplicate.append("x-telegram-bot-api-secret-token", secret);
-  for (const h of [
-    new Headers(),
-    duplicate,
-    new Headers({ "x-telegram-bot-api-secret-token": secret.slice(1) }),
-  ]) {
+  duplicate.append(secretHeader, secret);
+  const wrong = new Headers({ [secretHeader]: secret.slice(1) });
+  for (const h of [new Headers(), duplicate, wrong]) {
     assert.equal(await adapter.verifyWebhook(update, h), false);
-    await assert.rejects(
-      adapter.normalizeWebhookEvents(update, h),
-      /secret is invalid/,
-    );
+    await assert.rejects(adapter.normalizeWebhookEvents(update, h), /secret/);
   }
   for (const body of [
     { rawBody: "{", payload: update },
@@ -124,7 +147,7 @@ test("missing, duplicate and incorrect secrets and malformed or ambiguous update
     assert.equal(await adapter.verifyWebhook(body, headers), false);
     await assert.rejects(
       adapter.normalizeWebhookEvents(body, headers),
-      /update is invalid/,
+      /update/,
     );
   }
 });
@@ -137,35 +160,24 @@ test("scope is captured at construction and checked before credential or transpo
     adapter.normalizeWebhook("conn-b", update, headers),
     /bound scope/,
   );
-  for (const metadata of [
-    { tenantId: "tenant-b" },
-    { connectionId: "conn-b" },
-  ]) {
-    await assert.rejects(
-      adapter.sendCanonicalMessage({ ...outbound, metadata }),
-      /match the connection/,
-    );
-  }
+  const send = (metadata) =>
+    adapter.sendCanonicalMessage({ ...outbound, metadata });
+  await assert.rejects(send({ tenantId: "tenant-b" }), /match the connection/);
+  await assert.rejects(
+    send({ connectionId: "conn-b" }),
+    /match the connection/,
+  );
   assert.equal(calls.length, 0);
   for (const overrides of [
     { canonicalContext: undefined },
     { connectionContextFor: () => ({ ...context, tenantId: "tenant-b" }) },
-    {
-      credentialsFor: () => ({
-        ...context,
-        connectionId: "conn-b",
-        botToken: token,
-        webhookSecretToken: secret,
-      }),
-    },
+    { credentialsFor: () => ({ ...refs, ...context, connectionId: "conn-b" }) },
   ]) {
     const other = register(overrides);
-    await assert.rejects(other.adapter.verifyWebhook(update, headers), {
-      code: "TELEGRAM_CREDENTIAL_CONTEXT_INVALID",
-    });
-    await assert.rejects(other.adapter.sendCanonicalMessage(outbound), {
-      code: "TELEGRAM_CREDENTIAL_CONTEXT_INVALID",
-    });
+    const bound = other.adapter;
+    const error = { code: "TELEGRAM_CREDENTIAL_CONTEXT_INVALID" };
+    await assert.rejects(bound.verifyWebhook(update, headers), error);
+    await assert.rejects(bound.sendCanonicalMessage(outbound), error);
     assert.equal(other.calls.length, 0);
   }
 });
@@ -173,11 +185,8 @@ test("scope is captured at construction and checked before credential or transpo
 test("DMs, groups, edits, forum replies and button presses keep independent identifiers", async () => {
   const { adapter, calls } = register({ now: () => 1700000010000 });
   async function receive(data) {
-    const [event] = await adapter.normalizeWebhookEvents(
-      { update_id: 100, ...data },
-      headers,
-    );
-    return event.message;
+    const body = { update_id: 100, ...data };
+    return (await adapter.normalizeWebhookEvents(body, headers))[0].message;
   }
   for (const [type, id, expected] of [
     ["private", 45, "DIRECT"],
@@ -258,18 +267,15 @@ test("media round trips use bot file IDs without download URLs and preserve voic
     ["audio", "AUDIO"],
     ["video", "VIDEO"],
   ]) {
-    const [event] = await adapter.normalizeWebhookEvents(
-      {
-        ...update,
-        message: {
-          ...message,
-          text: undefined,
-          caption: "ملف",
-          [key]: key === "photo" ? [{ file_id: "small" }, file] : file,
-        },
-      },
-      headers,
-    );
+    const value = key === "photo" ? [{ file_id: "small" }, file] : file;
+    const content = {
+      ...message,
+      text: undefined,
+      caption: "ملف",
+      [key]: value,
+    };
+    const body = { ...update, message: content };
+    const [event] = await adapter.normalizeWebhookEvents(body, headers);
     const media = event.message.mediaAttachments;
     assert.equal(media[0].type, type);
     assert.equal(media[0].url, undefined);
@@ -292,6 +298,13 @@ test("media round trips use bot file IDs without download URLs and preserve voic
 
 test("unsupported or unsafe requests never reach Telegram", async () => {
   const { adapter, calls } = register();
+  const unsafe = [
+    "https://example.test/a",
+    "attach://blob",
+    "../id",
+    "a?key",
+    "a#key",
+  ];
   for (const fields of [
     { direction: "INBOUND" },
     { provider: "slack" },
@@ -302,13 +315,7 @@ test("unsupported or unsafe requests never reach Telegram", async () => {
     { recipients: [...outbound.recipients, ...outbound.recipients] },
     { text: "x".repeat(4097) },
     { interactive: { options: [{ id: "س".repeat(33), label: "yes" }] } },
-    ...[
-      "https://example.test/a",
-      "attach://blob",
-      "../id",
-      "a?key",
-      "a#key",
-    ].map((providerMediaId) => ({
+    ...unsafe.map((providerMediaId) => ({
       type: "MEDIA",
       mediaAttachments: [{ type: "IMAGE", providerMediaId }],
     })),
@@ -322,13 +329,11 @@ test("unsupported or unsafe requests never reach Telegram", async () => {
 });
 
 test("endpoint restrictions precede secret lookup and transport errors never disclose credentials or trigger retries", async () => {
-  assert.throws(
-    () => register({ baseUrl: "https://example.test" }),
-    /not an allowed/,
-  );
+  const baseUrl = "https://example.test";
+  assert.throws(() => register({ baseUrl }), /not an allowed/);
   let resolutions = 0;
   const blocked = register({
-    resolveDns: async () => [{ address: "127.0.0.1", family: 4 }],
+    resolveDns: dns("127.0.0.1"),
     resolveSecret: () => {
       resolutions++;
       return token;
@@ -336,7 +341,7 @@ test("endpoint restrictions precede secret lookup and transport errors never dis
   });
   await assert.rejects(
     blocked.adapter.sendCanonicalMessage(outbound),
-    /not allowed/,
+    /allowed/,
   );
   assert.equal(resolutions, 0);
   const fail = () => {

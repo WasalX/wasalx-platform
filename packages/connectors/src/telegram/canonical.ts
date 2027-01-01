@@ -95,11 +95,8 @@ export function chatType(type: string | undefined, forum: boolean) {
 }
 
 function invalidUpdate() {
-  return new ProviderError(
-    "Telegram update is invalid",
-    false,
-    "TELEGRAM_INVALID_WEBHOOK",
-  );
+  const code = "TELEGRAM_INVALID_WEBHOOK";
+  return new ProviderError("Telegram update is invalid", false, code);
 }
 
 // If ingress retained the wire body, never mix it with separately decoded fields.
@@ -118,14 +115,10 @@ function parseUpdate(payload: unknown) {
   }
   const update = updateSchema.parse(raw);
   const keys = Object.keys(update).filter((key) => key !== "update_id");
+  if (keys.length !== 1) throw invalidUpdate();
   const [kind] = keys;
   const data = update[kind];
-  if (
-    keys.length !== 1 ||
-    !data ||
-    typeof data !== "object" ||
-    Array.isArray(data)
-  )
+  if (!data || typeof data !== "object" || Array.isArray(data))
     throw invalidUpdate();
   return { data, kind, id: String(update.update_id) };
 }
@@ -154,6 +147,7 @@ export function telegramEvents(
     const text = query?.data ?? content?.text ?? content?.caption;
     const point = content?.location;
     if (!query && !media && !point && !content?.text) return [];
+    const contentType = media ? "MEDIA" : point ? "LOCATION" : "TEXT";
     const chatId = String(ref.chat.id);
     const thread = ref.message_thread_id;
     const quote = query
@@ -175,13 +169,7 @@ export function telegramEvents(
           sender: { type: "EXTERNAL_ID", value: String(from.id) },
           recipients: [{ type: "EXTERNAL_ID", value: chatId }],
           sentAt: new Date(instant).toISOString(),
-          type: query
-            ? "CHOICE"
-            : media
-              ? "MEDIA"
-              : point
-                ? "LOCATION"
-                : "TEXT",
+          type: query ? "CHOICE" : contentType,
           ...(text !== undefined ? { text } : {}),
           ...(media ? { mediaAttachments: [media] } : {}),
           ...(thread ? { threadExternalId: String(thread) } : {}),
@@ -204,24 +192,15 @@ export function telegramEvents(
 }
 
 function invalidRequest() {
-  return new ProviderError(
-    "Telegram message is invalid or unsupported",
-    false,
-    "TELEGRAM_INVALID_REQUEST",
-  );
+  const code = "TELEGRAM_INVALID_REQUEST";
+  return new ProviderError("Invalid Telegram message", false, code);
 }
 
-const keyboard = z.strictObject({
-  options: z
-    .array(
-      z.object({
-        id: callbackData,
-        label: z.string().trim().min(1).max(256),
-      }),
-    )
-    .min(1)
-    .max(100),
+const button = z.strictObject({
+  id: callbackData,
+  label: z.string().trim().min(1).max(256),
 });
+const keyboard = z.strictObject({ options: z.array(button).min(1).max(100) });
 
 export function inlineKeyboard(interactive: CanonicalMetadata | undefined) {
   if (!interactive) return {};
@@ -251,11 +230,13 @@ export function telegramRequest(input: CanonicalMessage) {
   const text = input.text ?? "";
   const eventKind = input.metadata?.eventKind;
   const edit = eventKind === "EDITED";
+  const validEvent =
+    eventKind === undefined ||
+    edit ||
+    eventKind === "MESSAGE" ||
+    eventKind === "CHOICE";
   if (
-    (eventKind !== undefined &&
-      !edit &&
-      eventKind !== "MESSAGE" &&
-      eventKind !== "CHOICE") ||
+    !validEvent ||
     input.provider !== "telegram" ||
     input.direction !== "OUTBOUND" ||
     input.recipients.length !== 1 ||
@@ -312,19 +293,17 @@ export function telegramRequest(input: CanonicalMessage) {
       return { method: "sendLocation", body: { ...base, ...point.data } };
     }
     case "CHOICE":
-    case "TEXT":
+    case "TEXT": {
       if (
         !text ||
         [...text].length > 4096 ||
         (input.type === "CHOICE" && !input.interactive)
       )
         throw invalidRequest();
-      return edit
-        ? {
-            method: "editMessageText",
-            body: { ...base, message_id: messageId(input.externalId), text },
-          }
-        : { method: "sendMessage", body: { ...base, text } };
+      if (!edit) return { method: "sendMessage", body: { ...base, text } };
+      const body = { ...base, message_id: messageId(input.externalId), text };
+      return { method: "editMessageText", body };
+    }
     default:
       throw invalidRequest();
   }

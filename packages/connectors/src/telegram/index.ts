@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { timingSafeEqual } from "node:crypto";
 import {
   fetchWithPool,
@@ -101,6 +102,65 @@ type TelegramCredentialBinding = ConnectorConnectionContext & {
   webhookSecretToken: string;
 };
 
+export const TelegramProviderConfigSchema = z
+  .strictObject({
+    tenantId: z.uuid(),
+    connectionId: z.uuid(),
+    botId: z.string().regex(/^[1-9][0-9]{0,15}$/u),
+    secretReference: z.string().max(512),
+  })
+  .refine(({ tenantId, connectionId, secretReference }) => {
+    const prefix = `secret://${tenantId}/connections/${connectionId}/telegram/`;
+    return (
+      secretReference.startsWith(prefix) &&
+      z.uuidv4().safeParse(secretReference.slice(prefix.length)).success
+    );
+  });
+
+const BOT_TOKEN = /^[1-9][0-9]{0,15}:[A-Za-z0-9_-]+$/u;
+const credentialSchema = z.strictObject({
+  accessToken: z.string().min(16).max(MAX_TOKEN_LENGTH).regex(BOT_TOKEN),
+  hmacKey: z.string().regex(/^[A-Za-z0-9_-]{43}$/u),
+});
+
+type Transport = Pick<
+  TelegramConfig,
+  "resolveDns" | "fetchImpl" | "timeoutMs" | "now"
+>;
+export function createTelegramAdapter(
+  binding: unknown,
+  deps: Transport & {
+    resolveRoutingCredential(
+      ref: string,
+      owner: { kind: "exact"; expectedReference: string },
+    ): Promise<unknown>;
+  },
+): CanonicalMessagingAdapter {
+  const { tenantId, connectionId, secretReference, botId } =
+    TelegramProviderConfigSchema.parse(binding);
+  const scope = { tenantId, connectionId };
+  return new TelegramAdapter({
+    ...deps,
+    canonicalContext: scope,
+    connectionContextFor: () => scope,
+    credentialsFor: () => ({
+      botToken: secretReference,
+      webhookSecretToken: secretReference,
+    }),
+    resolveSecret: async (ref, purpose) => {
+      const owner = {
+        kind: "exact" as const,
+        expectedReference: secretReference,
+      };
+      const value = await deps.resolveRoutingCredential(ref, owner);
+      const { accessToken, hmacKey } = credentialSchema.parse(value);
+      if (!accessToken.startsWith(botId + ":"))
+        throw credentialContextError("Telegram bot mismatch");
+      return purpose === "bot token" ? accessToken : hmacKey;
+    },
+  });
+}
+
 export function verifyTelegramWebhookSecret(
   headers: Headers,
   expectedSecret: string,
@@ -141,10 +201,8 @@ export class TelegramAdapter
       const scope = config.canonicalContext;
       if (!scope || !validConnectionContext(scope, scope.connectionId))
         throw credentialContextError("Telegram canonical context is invalid");
-      this.scope = Object.freeze({
-        tenantId: scope.tenantId,
-        connectionId: scope.connectionId,
-      });
+      const { tenantId, connectionId } = scope;
+      this.scope = Object.freeze({ tenantId, connectionId });
     }
     this.baseUrl = apiBaseUrl(config.baseUrl ?? DEFAULT_BASE_URL);
     this.timeoutMs = boundedTimeout(config.timeoutMs ?? DEFAULT_TIMEOUT_MS);
@@ -187,16 +245,10 @@ export class TelegramAdapter
   ): Promise<CanonicalMessage> {
     const scope = this.canonicalScope();
     const input = CanonicalMessageSchema.parse(message);
-    for (const key of ["tenantId", "connectionId"] as const) {
-      if (
-        input.metadata &&
-        key in input.metadata &&
-        input.metadata[key] !== scope[key]
-      )
-        throw credentialContextError(
-          "Telegram message does not match the connection",
-        );
-    }
+    const meta = input.metadata;
+    for (const key of ["tenantId", "connectionId"] as const)
+      if (meta && key in meta && meta[key] !== scope[key])
+        throw credentialContextError("Message must match the connection");
     const { method, body } = telegramRequest(input);
     const binding = await this.resolveBinding(scope.connectionId);
     const externalId = await this.sendRequest(method, body, binding);
@@ -343,10 +395,7 @@ export class TelegramAdapter
     );
     const id = result.message_id;
     if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0)
-      throw invalidResponse(
-        "Telegram response did not include a message ID",
-        false,
-      );
+      throw invalidResponse("Invalid Telegram message ID", false);
     return String(id);
   }
 
@@ -477,19 +526,14 @@ export class TelegramAdapter
       "bot token",
       binding,
     );
-    if (!/^[1-9][0-9]*:[A-Za-z0-9_-]+$/u.test(token))
-      throw new ProviderError(
-        "Telegram bot token is invalid",
-        false,
-        "TELEGRAM_SECRET_INVALID",
-      );
+    if (!BOT_TOKEN.test(token))
+      throw credentialContextError("Invalid Telegram bot token");
     const endpoint = new URL(`/bot${token}/${method}`, this.baseUrl);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
-    let response: Response;
-    let value: Record<string, unknown> | undefined;
+    let parsed = false;
     try {
-      response = await fetchWithPool(
+      const response = await fetchWithPool(
         endpoint,
         {
           method: "POST",
@@ -504,10 +548,30 @@ export class TelegramAdapter
         getSharedOutboundHttpPool("telegram-api"),
         this.config.fetchImpl,
       );
-      value = await readJson(response);
-    } catch {
-      // Neither fetch errors (which can contain the bot URL) nor unparseable
-      // responses establish whether a mutation reached Telegram.
+      const value = await readJson(response);
+      parsed = true;
+      if (!response.ok || value?.ok !== true)
+        throw new ProviderError(
+          "Telegram API request was rejected",
+          !mutation && (response.status === 408 || response.status >= 500),
+          "TELEGRAM_API_REJECTED",
+          response.status,
+          !mutation ||
+            (value?.ok === false &&
+              response.status >= 400 &&
+              response.status < 500 &&
+              response.status !== 408),
+        );
+      const result = record(value.result);
+      if (!result) throw invalidResponse("Telegram response was invalid");
+      return result as T;
+    } catch (error) {
+      // Transport errors may contain the bot URL. Only rethrow our own API errors.
+      if (parsed && error instanceof ProviderError) {
+        if (mutation && error.code === "TELEGRAM_INVALID_RESPONSE")
+          throw invalidResponse(error.message, false);
+        throw error;
+      }
       throw new ProviderError(
         "Telegram API request timed out or the network was unavailable",
         !mutation,
@@ -518,25 +582,6 @@ export class TelegramAdapter
     } finally {
       clearTimeout(timer);
     }
-    if (!response.ok || value?.ok !== true) {
-      const known =
-        !mutation ||
-        (value?.ok === false &&
-          response.status >= 400 &&
-          response.status < 500 &&
-          response.status !== 408);
-      throw new ProviderError(
-        "Telegram API request was rejected",
-        !mutation && (response.status === 408 || response.status >= 500),
-        "TELEGRAM_API_REJECTED",
-        response.status,
-        known,
-      );
-    }
-    const result = record(value.result);
-    if (!result)
-      throw invalidResponse("Telegram response was invalid", !mutation);
-    return result as T;
   }
 
   private async assertEndpoint(): Promise<void> {
@@ -557,22 +602,20 @@ export class TelegramAdapter
     connectionId: string,
   ): Promise<TelegramCredentialBinding> {
     if (this.scope && this.scope.connectionId !== connectionId)
-      throw credentialContextError(
-        "Telegram connection does not match the bound scope",
-      );
-    const context = await this.resolveSafely(() =>
+      throw credentialContextError("Connection outside bound scope");
+    const resolved = await this.resolveSafely(() =>
       this.config.connectionContextFor!(connectionId),
     );
     if (
-      !validConnectionContext(context, connectionId) ||
-      (this.scope && this.scope.tenantId !== context.tenantId)
+      !validConnectionContext(resolved, connectionId) ||
+      (this.scope && this.scope.tenantId !== resolved.tenantId)
     )
       throw credentialContextError(
         "Telegram connection context is unavailable",
       );
-    const scope = this.scope ?? { tenantId: context.tenantId, connectionId };
+    const context = { tenantId: resolved.tenantId, connectionId };
     const credentials = await this.resolveSafely(() =>
-      this.config.credentialsFor!({ ...scope }),
+      this.config.credentialsFor!({ ...context }),
     );
     if (
       !credentials ||
@@ -584,14 +627,14 @@ export class TelegramAdapter
       );
     if (
       ("connectionId" in credentials &&
-        credentials.connectionId !== scope.connectionId) ||
-      ("tenantId" in credentials && credentials.tenantId !== scope.tenantId)
+        credentials.connectionId !== context.connectionId) ||
+      ("tenantId" in credentials && credentials.tenantId !== context.tenantId)
     )
       throw credentialContextError(
         "Telegram credentials do not belong to the connection",
       );
     return {
-      ...scope,
+      ...context,
       botToken: credentials.botToken,
       webhookSecretToken: credentials.webhookSecretToken,
     };
@@ -623,11 +666,9 @@ export class TelegramAdapter
         false,
         "TELEGRAM_SECRET_UNAVAILABLE",
       );
+    const { tenantId, connectionId } = context;
     const resolved = await this.resolveSafely(() =>
-      this.config.resolveSecret!(value, purpose, {
-        tenantId: context.tenantId,
-        connectionId: context.connectionId,
-      }),
+      this.config.resolveSecret!(value, purpose, { tenantId, connectionId }),
     );
     const token =
       typeof resolved === "string"
