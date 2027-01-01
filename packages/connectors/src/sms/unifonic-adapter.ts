@@ -78,6 +78,8 @@ export type UnifonicSmsDependencies = SmsDispatch<
   persistWebhook(
     input: Readonly<Lookup & { dedupeKey: string }>,
     normalize: (stored?: Delivery) => Events,
+    // Quarantined attempts may retain part evidence without emitting events.
+    evidence: Readonly<ReturnType<typeof decodeUnifonicDlr>["receipt"]>,
   ): Promise<boolean>;
 };
 
@@ -220,6 +222,7 @@ export function createUnifonicSmsAdapter(
             events = receiptEvents(lookup, receipt, stored);
             return events;
           },
+          receipt,
         );
         if (committed === false) return [];
         if (committed === true && events) return events;

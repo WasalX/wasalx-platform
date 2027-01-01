@@ -109,6 +109,11 @@ function fixture(provider, options = {}) {
     channelType: "SMS",
     provider,
   };
+  const { tenantId, connectionId, revisionId } = scope;
+  const { routeId, routeVersion, connectionVersion } = route;
+  const connection = [tenantId, connectionId, revisionId, connectionVersion];
+  const pins = [...connection, provider, routeId, routeVersion];
+  const digest = createHash("sha256").update(token).digest("hex");
   const reference = prefix + provider + "/" + id(6);
   const configuration = options.configuration ?? config[provider];
   const externalId = {
@@ -123,14 +128,10 @@ function fixture(provider, options = {}) {
   const secrets = {
     async resolve(ref, owner) {
       assert.equal(ref, reference);
+      const expected = { ...scope, provider, secretReference: reference };
       assert.deepEqual(
         { ...owner },
-        {
-          kind: "messaging-connection",
-          ...scope,
-          provider,
-          secretReference: reference,
-        },
+        { kind: "messaging-connection", ...expected },
       );
       calls.push("credential");
       return options.keys ?? { apiKey, hmacKey, token: authToken };
@@ -143,17 +144,9 @@ function fixture(provider, options = {}) {
       async query(sql, args) {
         if (sql.includes("w.route_token_hash")) {
           assert.match(sql, /FOR SHARE OF c,r,w/u);
-          const expected = [
-            scope.tenantId,
-            scope.connectionId,
-            scope.revisionId,
-            route.connectionVersion,
-            provider,
-            route.routeId,
-            route.routeVersion,
-            createHash("sha256").update(token).digest("hex"),
-          ];
-          return args.every((v, i) => v === expected[i])
+          const expected = [...pins, digest];
+          return args.length === expected.length &&
+            args.every((v, i) => v === expected[i])
             ? result({
                 configuration,
                 secret_reference: options.reference ?? reference,
@@ -161,38 +154,20 @@ function fixture(provider, options = {}) {
             : result();
         }
         if (sql.includes("app.lock_sms_binding")) {
-          assert.deepEqual(args, [
-            scope.tenantId,
-            scope.connectionId,
-            scope.revisionId,
-            route.connectionVersion,
-            provider,
-            route.routeId,
-            route.routeVersion,
-          ]);
+          assert.deepEqual(args, pins);
           return options.stale ? result() : result({});
         }
         if (sql.includes("app.claim_sms_nonce")) {
-          assert.deepEqual(args.slice(0, 2), [
-            scope.tenantId,
-            scope.connectionId,
-          ]);
+          assert.deepEqual(args.slice(0, 2), [tenantId, connectionId]);
           if (tx.nonces.includes(args[2])) return result({ claimed: false });
           tx.nonces.push(args[2]);
           return result({ claimed: true });
         }
         if (sql.includes("FROM messaging_webhook_routes")) {
           calls.push("admission");
-          assert.deepEqual(args, [
-            scope.tenantId,
-            route.routeId,
-            route.routeVersion,
-            scope.connectionId,
-            route.connectionVersion,
-            scope.revisionId,
-            "SMS",
-            provider,
-          ]);
+          const owner = [tenantId, routeId, routeVersion, connectionId];
+          const line = [connectionVersion, revisionId, "SMS", provider];
+          assert.deepEqual(args, [...owner, ...line]);
           if (provider === "vonage-sms")
             assert.deepEqual(tx.nonces, ["nonce-1"]);
           return options.stale ? result() : result({ ...route, configuration });
@@ -258,13 +233,14 @@ function fixture(provider, options = {}) {
           return result();
         }
         if (sql.includes("FROM sms_delivery_parts p")) {
-          assert.deepEqual(args, [
-            scope.tenantId,
-            scope.connectionId,
+          const source = [
+            tenantId,
+            connectionId,
             externalId,
-            scope.revisionId,
+            revisionId,
             provider,
-          ]);
+          ];
+          assert.deepEqual(args, source);
           assert.match(sql, /FOR UPDATE OF delivery/u);
           if (options.missing) return result();
           return result({
@@ -280,14 +256,14 @@ function fixture(provider, options = {}) {
         }
         if (sql.includes("SELECT external_id,status")) {
           assert.deepEqual(args, [scope.tenantId, id(11)]);
-          return result({ external_id: externalId, status: null });
+          return result({
+            external_id: externalId,
+            status: tx.partStatus ?? null,
+          });
         }
         if (sql.includes("UPDATE sms_delivery_parts")) {
-          assert.deepEqual(args.slice(0, 3), [
-            scope.tenantId,
-            id(11),
-            externalId,
-          ]);
+          assert.deepEqual(args.slice(0, 3), [tenantId, id(11), externalId]);
+          tx.partStatus = args[3];
           tx.effects.push("part");
           return result({});
         }
@@ -574,10 +550,9 @@ test("classic Twilio and dedicated signing keys never substitute for one another
   }
 });
 
-test("Unifonic rolls back missing, superseded or unconfirmed attempts without a transition", async () => {
+test("Unifonic rolls back missing, partial or inconsistent attempts", async () => {
   for (const options of [
     { missing: true },
-    { delivery: "OUTCOME_UNKNOWN" },
     { outcome: "PARTIAL" },
     { outcome: "UNKNOWN" },
     { stale: true },
@@ -589,4 +564,13 @@ test("Unifonic rolls back missing, superseded or unconfirmed attempts without a 
     });
     assert.deepEqual(f.read().effects, []);
   }
+});
+
+test("late Unifonic evidence stays on its original attempt and cannot overwrite a terminal part", async () => {
+  const f = fixture("unifonic-sms", { delivery: "OUTCOME_UNKNOWN" });
+  await f.submit(unifonic());
+  await f.submit(unifonic({ finalStatus: "EXPIRED" }));
+  assert.deepEqual(f.read().effects, ["part"]);
+  assert.equal(f.read().partStatus, "DELIVERED");
+  assert.equal(f.read().delivery, "SENT");
 });

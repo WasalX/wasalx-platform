@@ -419,7 +419,7 @@ export function createSmsWebhookStore(
   function persistUnifonicWebhook(
     accountId: string,
   ): UnifonicSmsDependencies["persistWebhook"] {
-    return async (input, normalize) => {
+    return async (input, normalize, evidence) => {
       checkScope(route, input);
       if (
         provider !== unifonicProvider ||
@@ -431,20 +431,34 @@ export function createSmsWebhookStore(
       return run(async (client) => {
         const { externalMessageId } = input;
         const stored = await lockSubmission(client, route, externalMessageId);
-        const { submission, messageId, state } = stored;
+        const { submission, messageId, state, failed, deliveredPartIds } =
+          stored;
         if (
           submission.recipient !== input.recipient ||
-          submission.outcome !== "ACCEPTED" ||
-          submission.partIds.length !== 1 ||
-          (state !== "SENT" &&
-            state !== "DELIVERED" &&
-            state !== "FAILED_TERMINAL")
+          submission.partIds.length !== 1
         )
           invalid();
-        const status = stored.failed
+        // An older attempt has no authority over the current delivery.
+        if (state === "OUTCOME_UNKNOWN") {
+          if (
+            submission.outcome !== "UNKNOWN" ||
+            evidence.provider !== provider ||
+            evidence.externalMessageId !== externalMessageId ||
+            (evidence.status !== "DELIVERED" && evidence.status !== "FAILED")
+          )
+            invalid();
+          if (failed || deliveredPartIds.length) return false;
+          const { status, receivedAt } = evidence;
+          return apply(client, stored, externalMessageId, status, receivedAt);
+        }
+        if (
+          submission.outcome !== "ACCEPTED" ||
+          !["SENT", "DELIVERED", "FAILED_TERMINAL"].includes(state)
+        )
+          invalid();
+        const prior = failed
           ? "FAILED"
-          : state === "DELIVERED" ||
-              stored.deliveredPartIds.includes(externalMessageId)
+          : state === "DELIVERED" || deliveredPartIds.length
             ? "DELIVERED"
             : "SENT";
         const events = normalize({
@@ -455,9 +469,9 @@ export function createSmsWebhookStore(
           externalMessageId,
           recipient: submission.recipient,
           messageId,
-          status,
+          status: prior,
         });
-        if (status !== "SENT") return false;
+        if (prior !== "SENT") return false;
         const [event] = events;
         if (events.length !== 1 || event.type !== "RECEIPT") invalid();
         const receipt = CanonicalReceiptSchema.safeParse(event.receipt).data;
@@ -469,12 +483,13 @@ export function createSmsWebhookStore(
           (receipt.status !== "DELIVERED" && receipt.status !== "FAILED")
         )
           invalid();
+        const { status, receivedAt } = receipt;
         return apply(
           client,
           stored,
           externalMessageId,
-          receipt.status,
-          receipt.receivedAt,
+          status,
+          receivedAt,
           receipt,
         );
       });
