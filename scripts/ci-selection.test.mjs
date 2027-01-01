@@ -14,6 +14,7 @@ import { promisify } from "node:util";
 import {
   createSelectionPlanner,
   planSelection,
+  postgresScenarioSelection,
   readPrDiff,
   requiresRubyToolchain,
   selectionOutput,
@@ -52,6 +53,23 @@ async function setMergeHead(cwd, base) {
   await gitAsync(cwd, "update-ref", "HEAD", merge);
 }
 
+test("package changes retain the messaging provisioning PostgreSQL races", async (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "ci-provisioning-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  await gitAsync(cwd, "init", "--quiet");
+  await gitAsync(cwd, "commit", "--allow-empty", "-m", "Base");
+  const base = (await gitAsync(cwd, "rev-parse", "HEAD")).trim();
+  write(join(cwd, "packages/core/package.json"), "{}");
+  write(join(cwd, "services/control-api/src/messaging-provisioning.ts"), "");
+  await gitAsync(cwd, "add", ".");
+  await setMergeHead(cwd, base);
+  const output = selectionOutput(planSelection("pull_request", base, cwd));
+  assert.equal(output.integration, true);
+  assert.ok(
+    output.postgresScenarios.split(",").includes("messagingProvisioning"),
+  );
+});
+
 function selectedLanes(plan) {
   assert.equal(plan.full, false, plan.reason);
   return Object.keys(plan.lanes).filter((lane) => plan.lanes[lane]);
@@ -72,6 +90,35 @@ test("selector output keeps affected PostgreSQL selection authoritative", () => 
   });
   assert.equal(output.integration, false);
   assert.equal(output.postgresScenarios, "");
+});
+
+test("workspace closure regressions run on their own and alongside a new migration", () => {
+  const scenario = {
+    status: "M",
+    file: "tests/workspace-closure-postgres.mjs",
+  };
+  assert.deepEqual(postgresScenarioSelection([scenario]), ["workspaceClosure"]);
+  const migration = {
+    status: "A",
+    file: "services/control-api/migrations/20270101000000_expiry.sql",
+  };
+  const plan = createSelectionPlanner(new Set(), ".");
+  const output = selectionOutput(
+    plan([
+      migration,
+      {
+        status: "A",
+        file: "scripts/release/migration-reviews/20270101000000_expiry.sql.json",
+      },
+      scenario,
+    ]),
+  );
+  assert.equal(output.full, true);
+  assert.equal(output.integration, true);
+  assert.equal(
+    output.postgresScenarios,
+    [...postgresScenarioSelection([migration]), "workspaceClosure"].join(","),
+  );
 });
 
 const topLevelTests = [];
@@ -1088,6 +1135,7 @@ concurrentTest(
       "tests/helpers/synthetic-browser-trace.mjs": ["storybook"],
       "tests/helpers/tenant-lanes.mjs": [],
       "tests/helpers/tenant-portal-source.mjs": [],
+      "tests/helpers/x-mock-dispatcher.mjs": [],
     };
     await t.test("every tests/helpers file has pinned lanes", () => {
       assert.deepEqual(
