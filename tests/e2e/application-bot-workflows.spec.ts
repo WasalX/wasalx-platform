@@ -631,6 +631,7 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
       "request_location",
       "send_location",
       "send_template",
+      "whatsapp_flow",
       "action",
       "handoff",
       "end",

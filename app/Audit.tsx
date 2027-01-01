@@ -468,7 +468,7 @@ export function Audit({ rows, showDiagnostics, canExport }: { rows: RecordRow[];
   }, [endIndex, filteredEntries, startIndex, virtualized]);
   const clearFilters = () => {
     setQuery("");
-    if (view.area !== "all" || view.actor !== "all" || view.period !== "any") void loadView({ ...DEFAULT_VIEW, routine: view.routine }, true);
+    if (view.area !== "all" || view.actor !== "all" || view.action || view.outcome || view.targetType || view.targetId || view.period !== "any") void loadView({ ...DEFAULT_VIEW, routine: view.routine }, true);
   };
   const loadOlder = async () => {
     const last = entries.at(-1);
@@ -568,7 +568,7 @@ export function Audit({ rows, showDiagnostics, canExport }: { rows: RecordRow[];
             {AUDIT_ACTOR_GROUPS.map((group) => <option key={group} value={group}>{t(`auditLog.actorGroup.${group}`)}</option>)}
           </select>
         </label>
-        <label className="filter-select"><span className="sr-only">{t("tenant.audit.search")}</span><input placeholder={t("tenant.audit.search")} value={view.action} onChange={(event) => changeView({ action: event.target.value })} /></label>
+        <label className="filter-select"><span className="sr-only">{t("tenant.audit.actionFilter")}</span><input placeholder={t("tenant.audit.actionFilter")} value={view.action} onChange={(event) => changeView({ action: event.target.value })} /></label>
         <label className="filter-select"><span className="sr-only">{t("tenant.privacy.detail.state")}</span><select value={view.outcome} onChange={(event) => changeView({ outcome: event.target.value as AuditView["outcome"] })}><option value="">{t("tenant.connections.allStates")}</option><option value="SUCCESS">{t("tenant.metaRouting.actionState.SUCCEEDED")}</option><option value="DENIED">{t("tenant.status.denied")}</option><option value="FAILED">{t("common.status.failed")}</option></select></label>
         <label className="filter-select"><span className="sr-only">{t("tenant.privacy.detail.type")}</span><input placeholder={t("tenant.privacy.detail.type")} value={view.targetType} onChange={(event) => changeView({ targetType: event.target.value })} /></label>
         <label className="filter-select"><span className="sr-only">{t("tenant.privacy.detail.scopeValue")}</span><input placeholder={t("tenant.privacy.detail.scopeValue")} value={view.targetId} onChange={(event) => changeView({ targetId: event.target.value })} /></label>

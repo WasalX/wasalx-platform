@@ -1813,6 +1813,7 @@ export const englishTenantMessages = {
   "tenant.audit.action.workspaceDeliveryRetry":
     "asked to send a message again from the help desk",
   "tenant.audit.search": "Person or action",
+  "tenant.audit.actionFilter": "Exact action",
   "tenant.audit.scope.label": "Activity",
   "tenant.audit.scope.relevant": "Important activity",
   "tenant.audit.scope.all": "All activity",
@@ -1891,6 +1892,7 @@ export const englishTenantMessages = {
   "tenant.privacy.policy.mediaDays": "Files (days)",
   "tenant.privacy.policy.mediaRetention": "Files",
   "tenant.privacy.policy.readOnly": "Only the owner can change this",
+  "tenant.privacy.policy.requestDueDays": "Request deadline (days)",
   "tenant.privacy.policy.resolvedDays": "Messages (days)",
   "tenant.privacy.policy.resolvedHelp":
     "Counted from when the case closes.",
