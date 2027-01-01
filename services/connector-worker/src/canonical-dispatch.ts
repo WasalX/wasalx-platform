@@ -35,9 +35,7 @@ const Binding = z.object({
 });
 type SmsScope = { tenantId: string; connectionId: string; recipient: string };
 /** Build a fresh registry for this binding only. Transport must honor signal,
- * make one bounded request, and use message.id as the stable delivery key.
- * Only bind client to a local publisher for this send. Never pass it to a
- * provider codec, use it during setup or retain it beyond the transaction. */
+ * make one bounded request, and use message.id as the stable delivery key. */
 export type CanonicalRegistryFactory = (
   scope: Readonly<
     z.infer<typeof Binding> & {
@@ -45,7 +43,6 @@ export type CanonicalRegistryFactory = (
       authorizeSend(input: SmsScope): Promise<boolean>;
     }
   >,
-  client: PoolClient,
 ) => Promise<MessagingAdapterRegistry>;
 
 const Route = Binding.extend({
@@ -191,7 +188,7 @@ async function dispatch(
     let registry;
     try {
       registry = await Promise.race([
-        factory({ ...Binding.parse(r), signal, authorizeSend }, client),
+        factory({ ...Binding.parse(r), signal, authorizeSend }),
         once(signal, "abort").then(() => null),
       ]);
     } catch {

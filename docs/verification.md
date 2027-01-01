@@ -24,7 +24,7 @@ For control API actions with canonical UUID fingerprints, keep the same idempote
 
 Run `node --test tests/canonical-dispatch.test.mjs` after compiling the worker. The PostgreSQL tenant-isolation scenario also exercises the original route digest, tenant scope, replay and binding replacement. A single text reply requires a complete snapshot and a completed handoff for the exact source message and ticket. Public comments, custom HTTP definitions and unsupported media fail closed.
 
-Canonical dispatch stays disabled without an injected `CanonicalRegistryFactory` on `OutboxRepository`. The trusted factory receives the locked transaction client separately as its second argument. Only the local web chat publisher may use it during the send. Each binding needs a fresh registry. Its transport must honor the supplied abort signal, perform a single bounded request with the delivery ID as its stable key, and settle cancellation before releasing the transaction. SMS gateways must pass the exact tenant, connection and E.164 recipient to `authorizeSend` on every attempt.
+Canonical dispatch stays disabled without an injected `CanonicalRegistryFactory` on `OutboxRepository`. Each binding needs a fresh registry. Its transport must honor the supplied abort signal, perform a single bounded request with the delivery ID as its stable key, and settle cancellation before releasing the transaction. SMS gateways must pass the exact tenant, connection and E.164 recipient to `authorizeSend` on every attempt.
 
 ## Operator journeys
 

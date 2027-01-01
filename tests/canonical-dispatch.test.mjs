@@ -46,7 +46,6 @@ function fixture(options = {}) {
     reply_to_message_id: options.reply ?? null,
     created_at: new Date(when),
   };
-  let lockedClient;
   const client = {
     release() {},
     getTransactionStatus: () => "T",
@@ -67,7 +66,6 @@ function fixture(options = {}) {
       }
       if (sql.includes("lock_current_active_tenant")) return { rowCount: 1 };
       if (sql.includes("lock_canonical_delivery_route")) {
-        lockedClient = this;
         assert.deepEqual(args, [tenantId, "delivery", 15]);
         return { rows: options.stale ? [] : [delivery] };
       }
@@ -94,9 +92,7 @@ function fixture(options = {}) {
       assert.fail(sql);
     },
   };
-  const factory = async (scope, transaction) => {
-    assert.equal(transaction, lockedClient);
-    assert.ok(!Object.values(scope).includes(transaction));
+  const factory = async (scope) => {
     events.push("factory");
     assert.equal(scope.connectionId, connectionId);
     assert.equal(scope.revisionId, source.revisionId);
@@ -114,7 +110,7 @@ function fixture(options = {}) {
       return send(message, scope);
     }, adapter);
   };
-  const pool = { connect: async () => Object.create(client) };
+  const pool = { connect: async () => client };
   const repository = new OutboxRepository(pool, factory);
   return {
     drain: () => repository.drainCanonical(tenantId),
