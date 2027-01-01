@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { metaSocialModes } from "./meta-social-setup.js";
+export { ChannelRefresh } from "./channel-oauth-refresh.js";
 import {
   ChannelCapabilitiesSchema,
   type ChannelCapabilitiesInput,

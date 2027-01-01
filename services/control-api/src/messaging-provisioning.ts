@@ -29,7 +29,7 @@ function conflict() {
   return new ConflictException("Messaging setup changed or is unavailable");
 }
 
-async function authorize(
+export async function authorize(
   client: PoolClient,
   actor: Principal,
   requestId: string,
@@ -61,7 +61,7 @@ async function authorize(
   return membership.id;
 }
 
-async function lockCatalog(
+export async function lockCatalog(
   client: PoolClient,
   tenantId: string,
   descriptor: Descriptor,
