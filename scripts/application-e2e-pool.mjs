@@ -1,5 +1,33 @@
+export function shardWorkerArguments(cases, workerCount) {
+  // The owning spec may register tests from a fixture. Keep it together, but
+  // select only the projects and titles assigned by the weighted shard.
+  const groups = Map.groupBy(cases, ({ titlePath }) => titlePath[1]);
+  const files = partitionSpecFiles(
+    [...groups.keys()],
+    workerCount,
+    (file) => groups.get(file).length,
+  );
+  if (files.length !== workerCount)
+    throw new Error("Too few application E2E specs for the fixture workers");
+  return files.map((partition) => {
+    const titles = partition.flatMap((file) =>
+      groups
+        .get(file)
+        .map(({ titlePath }) =>
+          titlePath.join(" ").replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"),
+        ),
+    );
+    // Playwright appends explicit test tags to its grep title.
+    return ["--grep", "/^(?:" + titles.join("|") + ")(?: @\\S+)*$/"];
+  });
+}
+
 // Fixture locale lanes own disjoint role servers and state directories.
-export function partitionSpecFiles(specFiles, workerCount = 2) {
+export function partitionSpecFiles(
+  specFiles,
+  workerCount = 2,
+  weight = () => 1,
+) {
   if (
     !Array.isArray(specFiles) ||
     !specFiles.length ||
@@ -9,10 +37,13 @@ export function partitionSpecFiles(specFiles, workerCount = 2) {
     throw new Error("Application E2E spec files and worker count are invalid");
   const count = Math.min(workerCount, specFiles.length);
   const partitions = Array.from({ length: count }, () => []);
-  for (const [index, spec] of specFiles.entries()) {
+  const loads = partitions.map(() => 0);
+  for (const spec of specFiles.toSorted((a, b) => weight(b) - weight(a))) {
     if (typeof spec !== "string" || !spec)
       throw new Error("Application E2E spec files must be non-empty strings");
-    partitions[index % count].push(spec);
+    const index = loads.indexOf(Math.min(...loads));
+    partitions[index].push(spec);
+    loads[index] += weight(spec);
   }
   const flattened = partitions.flat();
   if (

@@ -31,6 +31,12 @@ export type MailboxOAuthState = Readonly<{
   expiresAt: number;
 }>;
 
+type MailboxOAuthGrant = Readonly<{
+  accessToken: string;
+  refreshToken: string;
+  expiresAt: number;
+}>;
+
 export type MailboxOAuthDependencies = {
   /** UTC Unix milliseconds for all timestamps. */
   now: () => number;
@@ -45,16 +51,45 @@ export type MailboxOAuthDependencies = {
   /** Recheck ownership and binding before committing the grant to secret storage. */
   saveGrant: (
     scope: MailboxOAuthScope,
-    grant: {
-      accessToken: string;
-      refreshToken: string;
-      expiresAt: number;
-    },
+    grant: MailboxOAuthGrant,
   ) => Promise<void>;
   fetch?: typeof fetch;
 };
 
+export type MailboxOAuthVersion = Readonly<{
+  grantId: string;
+  generation: number;
+}>;
+
+type VerifiedMailboxGrant = MailboxOAuthVersion &
+  Readonly<{ scope: MailboxOAuthScope; refreshToken: string }>;
+
+type RefreshChange =
+  | { status: "refreshed"; grant: MailboxOAuthGrant }
+  | { status: "reauthorization_required" };
+
+export type MailboxOAuthRefreshDependencies = Pick<
+  MailboxOAuthDependencies,
+  "now" | "clientSecret" | "fetch"
+> & {
+  /** Under the broker's exclusive mailbox lock, read only an active, previously
+   * verified grant. Return its original persisted scope, never the lookup input. */
+  loadGrant: (
+    scope: MailboxOAuthScope,
+    expected: MailboxOAuthVersion,
+  ) => Promise<VerifiedMailboxGrant | null>;
+  /** Atomically recheck ownership, scope, active grant ID and generation.
+   * Return false on conflict. Advance generation on both replacement and disable. */
+  commitRefresh: (
+    scope: MailboxOAuthScope,
+    expected: MailboxOAuthVersion,
+    change: RefreshChange,
+  ) => Promise<boolean>;
+};
+
 const stateLifetimeMs = 5 * 60_000;
+const exchangeTimeoutMs = 10_000;
+const maxTokenLength = 32_768;
 const randomValue = () => randomBytes(32).toString("base64url");
 const sha256 = (value: string) => createHash("sha256").update(value).digest();
 const digest = (value: string) => sha256(value).toString("base64url");
@@ -63,6 +98,7 @@ const generated = (value: unknown): value is string =>
 const guid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u;
 const domain = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/u;
 const googleMail = ["https://mail.google.com/"];
+const offlineAccess = "offline_access";
 const exchangeMail = [
   "https://outlook.office.com/IMAP.AccessAsUser.All",
   "https://outlook.office.com/SMTP.Send",
@@ -153,7 +189,7 @@ function configuration(binding: MailboxOAuthScope) {
       token: `${authority}/oauth2/v2.0/token`,
       keys: `${authority}/discovery/v2.0/keys`,
       mail: exchangeMail,
-      scopes: ["openid", "profile", "email", "offline_access", ...exchangeMail],
+      scopes: ["openid", "profile", "email", offlineAccess, ...exchangeMail],
     };
   }
   throw new Error();
@@ -204,7 +240,7 @@ async function requestJson(
   url: string,
   signal: AbortSignal,
   body?: URLSearchParams,
-) {
+): Promise<Record<string, unknown>> {
   const response = await fetchImpl(url, {
     method: body ? "POST" : "GET",
     body,
@@ -214,8 +250,10 @@ async function requestJson(
     cache: "no-store",
     headers: { accept: "application/json" },
   });
+  const refreshError =
+    response.status === 400 && body?.get("grant_type") === "refresh_token";
   if (
-    response.status !== 200 ||
+    (response.status !== 200 && !refreshError) ||
     response.redirected ||
     !/^application\/json(?:\s*;|$)/iu.test(
       response.headers.get("content-type") ?? "",
@@ -226,13 +264,20 @@ async function requestJson(
   }
   const bytes = await readBoundedBytes(response, 128 * 1024, () => new Error());
   const data: unknown = JSON.parse(UTF8_FATAL_DECODER.decode(bytes));
-  if (
-    !data ||
-    typeof data !== "object" ||
-    Array.isArray(data) ||
-    "error" in data
-  )
+  if (!data || typeof data !== "object" || Array.isArray(data))
     throw new Error();
+  if (refreshError) {
+    if (
+      !("error" in data) ||
+      typeof data.error !== "string" ||
+      "access_token" in data ||
+      "refresh_token" in data ||
+      "id_token" in data
+    )
+      throw new Error();
+    return { error: data.error };
+  }
+  if ("error" in data) throw new Error();
   return data as Record<string, unknown>;
 }
 
@@ -248,6 +293,37 @@ function validScopes(provider: Provider, scope: unknown) {
     provider.mail.every((permission) => granted.includes(permission)) &&
     granted.every((permission) => allowed.has(permission))
   );
+}
+
+function parseGrant(
+  provider: Provider,
+  token: Record<string, unknown>,
+  now: number,
+  previousRefreshToken?: string,
+): MailboxOAuthGrant {
+  // RFC 6749 §§5.1, 6 allow unchanged scope and refresh token to be omitted
+  // on refresh. An explicit null, empty or invalid value never inherits trust.
+  const {
+    access_token,
+    refresh_token = previousRefreshToken,
+    expires_in,
+  } = token;
+  if (
+    !opaque(access_token, maxTokenLength) ||
+    !opaque(refresh_token, maxTokenLength) ||
+    typeof expires_in !== "number" ||
+    !Number.isSafeInteger(expires_in) ||
+    expires_in <= 0 ||
+    expires_in > 86_400 ||
+    typeof token.token_type !== "string" ||
+    token.token_type.toLowerCase() !== "bearer" ||
+    ((!previousRefreshToken || "scope" in token) &&
+      !validScopes(provider, token.scope))
+  )
+    throw new Error();
+  const expiresAt = now + expires_in * 1000;
+  if (!Number.isSafeInteger(expiresAt)) throw new Error();
+  return { accessToken: access_token, refreshToken: refresh_token, expiresAt };
 }
 
 async function verifyIdentity(
@@ -370,7 +446,7 @@ export async function completeMailboxOAuth(
     failure = "exchange_failed";
     const secret = await deps.clientSecret(scope);
     if (!opaque(secret, 4096)) return failure;
-    const signal = AbortSignal.timeout(10_000);
+    const signal = AbortSignal.timeout(exchangeTimeoutMs);
     const fetchImpl = deps.fetch ?? globalThis.fetch;
     // Codes are single use. A lost response requires a fresh authorization.
     const token = await requestJson(
@@ -386,20 +462,8 @@ export async function completeMailboxOAuth(
         code_verifier: attempt.verifier,
       }),
     );
-    const { access_token, refresh_token, expires_in, id_token } = token;
-    if (
-      !opaque(access_token, 32_768) ||
-      !opaque(refresh_token, 32_768) ||
-      !opaque(id_token, 32_768) ||
-      typeof expires_in !== "number" ||
-      !Number.isSafeInteger(expires_in) ||
-      expires_in <= 0 ||
-      expires_in > 86_400 ||
-      typeof token.token_type !== "string" ||
-      token.token_type.toLowerCase() !== "bearer" ||
-      !validScopes(provider, token.scope)
-    )
-      return failure;
+    const grant = parseGrant(provider, token, now);
+    if (!opaque(token.id_token, maxTokenLength)) return failure;
 
     failure = "identity_rejected";
     const { keys } = await requestJson(fetchImpl, provider.keys, signal);
@@ -407,8 +471,8 @@ export async function completeMailboxOAuth(
       !(await verifyIdentity(
         provider,
         attempt,
-        id_token,
-        access_token,
+        token.id_token,
+        grant.accessToken,
         keys,
         deps.now(),
       ))
@@ -416,14 +480,97 @@ export async function completeMailboxOAuth(
       return failure;
 
     failure = "storage_failed";
-    const expiresAt = now + expires_in * 1000;
-    if (expiresAt <= deps.now()) return "exchange_failed";
-    await deps.saveGrant(scope, {
-      accessToken: access_token,
-      refreshToken: refresh_token,
-      expiresAt,
-    });
+    if (grant.expiresAt <= deps.now()) return "exchange_failed";
+    await deps.saveGrant(scope, grant);
     return "authorized";
+  } catch {
+    return failure;
+  }
+}
+
+type RefreshOutcome =
+  | RefreshChange["status"]
+  | "stale_grant"
+  | "exchange_failed"
+  | "storage_failed";
+
+/** The broker holds a cross-replica lock throughout. Never replay a request
+ * after an ambiguous failure: the provider may have rotated the token. */
+export async function refreshMailboxOAuth(
+  binding: MailboxOAuthScope,
+  expected: MailboxOAuthVersion,
+  deps: MailboxOAuthRefreshDependencies,
+): Promise<RefreshOutcome> {
+  let failure: RefreshOutcome = "stale_grant";
+  try {
+    const provider = configuration(binding);
+    const { scope } = provider;
+    const { grantId, generation } = expected;
+    if (
+      !opaque(grantId, 255) ||
+      !Number.isSafeInteger(generation) ||
+      generation < 0
+    )
+      return failure;
+    const version = Object.freeze({ grantId, generation });
+    failure = "storage_failed";
+    const stored = await deps.loadGrant(scope, version);
+    if (
+      !stored ||
+      stored.grantId !== grantId ||
+      stored.generation !== generation ||
+      !isDeepStrictEqual(stored.scope, scope)
+    )
+      return "stale_grant";
+    const { refreshToken } = stored;
+    if (!opaque(refreshToken, maxTokenLength)) return "stale_grant";
+    const secret = await deps.clientSecret(scope);
+    if (!opaque(secret, 4096)) return failure;
+
+    failure = "exchange_failed";
+    const now = deps.now();
+    if (!Number.isSafeInteger(now)) return failure;
+    const microsoft = scope.provider === "microsoft_365";
+    const token = await requestJson(
+      deps.fetch ?? globalThis.fetch,
+      provider.token,
+      AbortSignal.timeout(exchangeTimeoutMs),
+      new URLSearchParams({
+        client_id: scope.clientId,
+        client_secret: secret,
+        grant_type: "refresh_token",
+        refresh_token: refreshToken,
+        // Entra grants can span resources. Explicitly target Exchange.
+        ...(microsoft
+          ? { scope: [offlineAccess, ...provider.mail].join(" ") }
+          : {}),
+      }),
+    );
+
+    let change: RefreshChange;
+    if ("error" in token) {
+      if (
+        token.error !== "invalid_grant" &&
+        !(microsoft && token.error === "interaction_required")
+      )
+        return failure;
+      change = { status: "reauthorization_required" };
+    } else {
+      const grant = parseGrant(provider, token, now, refreshToken);
+      const checkedAt = deps.now();
+      if (
+        !Number.isSafeInteger(checkedAt) ||
+        checkedAt < now ||
+        grant.expiresAt <= checkedAt
+      )
+        return failure;
+      change = { status: "refreshed", grant };
+    }
+
+    failure = "storage_failed";
+    const { status } = change;
+    const committed = await deps.commitRefresh(scope, version, change);
+    return committed === true ? status : "stale_grant";
   } catch {
     return failure;
   }

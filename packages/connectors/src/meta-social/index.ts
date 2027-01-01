@@ -1,15 +1,15 @@
+import { providerCapabilities } from "../../../core/src/messaging-providers.js";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { verifyHmac } from "../../../core/src/security.js";
 import { isOwnedSecretReference } from "../../../core/src/secret-reference.js";
 import {
   CanonicalMessagingEventsSchema,
-  ChannelCapabilitiesSchema,
   type CanonicalMessagingAdapter,
 } from "../../../core/src/messaging-contract.js";
 import { normalize } from "./webhooks.js";
 import { send } from "./send.js";
-import { DAY, WEEK, account, fail } from "./protocol.js";
+import { account, fail } from "./protocol.js";
 
 type Account = { tenantId: string; connectionId: string; accountId: string };
 export type MetaSocialBinding = Account & {
@@ -76,30 +76,7 @@ export function socialProvider<T extends Settings>(
     if (!isOwnedSecretReference(data.secretRef, owner)) fail("CONFIG");
     return data;
   }
-  const capabilities = Object.freeze(
-    ChannelCapabilitiesSchema.parse({
-      text: true,
-      media: true,
-      location: false,
-      choices: ig ? "NONE" : "BUTTONS",
-      templates: false,
-      flows: false,
-      reactions: ig,
-      groups: false,
-      direct: true,
-      customerServiceWindowSeconds: DAY,
-      storyReplies: ig,
-      publicComments: ig,
-      publicCommentReplies: ig,
-      privateReplyFromCommentWindowSeconds: ig ? WEEK : null,
-      readReceipts: true,
-      deliveryReceipts: !ig,
-      userInitiatedOnly: true,
-      messageTags: !ig,
-      authModes: ig ? ["INSTAGRAM_LOGIN", "PAGE_OAUTH"] : ["PAGE_OAUTH"],
-    }),
-  );
-  Object.freeze(capabilities.authModes);
+  const capabilities = providerCapabilities[provider];
   function create(options: T & Runtime) {
     const { resolveSecret, authorizeAndSend, now, fetchImpl, ...input } =
       options;
