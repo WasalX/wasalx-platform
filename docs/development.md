@@ -112,6 +112,45 @@ Outbound requests use JSON by default. To send a form, set one static `Content-T
 
 The mapping preview shows the rendered fields. For forms, supply a nonempty flat object with nonblank field names and string, boolean or finite number values. Use an empty string for a blank value. The connector URL-encodes the fields once, checks `maxRequestBytes` against the encoded bytes before any network call and passes that same string to the signing transport.
 
+## Custom HTTP definition revisions
+
+[Stage a custom HTTP connection](#stage-a-messaging-connection) first. Use
+`/v1/custom-providers/:connectionId` with a tenant bearer token, the
+`X-WasalX-Tenant-Id` header and `connection:write`. Use lowercase UUIDs.
+
+Start with `GET /revisions`. It returns
+`{connectionId, version, state, activeRevisionId, revisions, nextBefore}`
+even before the first draft. Entries contain `{revisionId, revisionNo, published}`,
+newest first. Pass a non-null `nextBefore` as `before` for strictly older entries.
+The optional `limit` is 1–100 and defaults to 25. Keep revision numbers and
+cursors as decimal strings to preserve PostgreSQL bigint precision.
+
+Each POST requires recent MFA and a JSON object of at most 65,536 bytes.
+Include the current connection version as a positive integer `expectedVersion`
+and the two fields below. Read the latest definition number from the first
+entry on the first page.
+
+| POST path | `expectedDefinitionNo` | Other field | Effect |
+| --- | --- | --- | --- |
+| `/create` | `"0"` | `configuration` | Save the first draft as revision `"1"`. |
+| `/draft` | Latest positive decimal string | `configuration` | Append the next draft. |
+| `/publish` | Latest positive decimal string | `revisionId` | Publish the newest unpublished draft once, keeping its number. |
+
+Supply `configuration` as [the shared binding](../packages/core/src/custom-http.ts)
+`{definition, webhookSecretRef}`. Provide a distinct selector for each credential
+field of the chosen authentication scheme and for the webhook. Use
+`secret://<tenant UUID>/connections/<connection UUID>/custom_http/<UUIDv4>`.
+Omit raw credentials, selectors for other schemes and the stored schema version.
+
+HTTP 200 returns
+`{connectionId, version, state, activeRevisionId, revisionId, revisionNo, published}`.
+The connection version, state and active delivery revision stay unchanged.
+Saving or publishing grants no access to secrets, contacts no provider and
+leaves routes and delivery unchanged. Responses omit configuration and selectors.
+HTTP 400 indicates invalid input, 403 requires permission or renewed authentication,
+and 404 indicates an unavailable connection in this workspace. On HTTP 409,
+refresh the first page and reconcile the edit before resubmitting.
+
 ## Custom provider draft ping
 
 Workspace owners and admins with `connection:write` can POST `{"url":"<outbound HTTPS URL>"}` (up to 2,048 characters) to `/v1/custom-providers/test-ping` before saving a draft. Only the origin receives a single `HEAD /` over port 443. The five-second deadline includes DNS and TLS. All addresses must be public. The connection targets the first validated IP directly and keeps the provider hostname for TLS certificate verification and the HTTP `Host` header. The probe omits the configured path, query, headers and credentials and never follows redirects.
