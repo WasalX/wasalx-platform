@@ -64,7 +64,9 @@ test("workspace provider persistence has fencing, tenant isolation, replay, roll
   assert.match(repeatedVerify, /tenant_id, operation_id, action, fencing_token/u);
   assert.match(repeatedVerify, /'verify','suspend','resume'/u);
   assert.match(repository, /SELECT highest_fencing_token[\s\S]*FOR UPDATE/u);
-  assert.equal((repository.match(/await client\.query\("BEGIN"\);\s+await client\.query\("SELECT set_config\('app\.tenant_id',\$1,true\)", \[input\.tenant_id\]\);/gu) ?? []).length, 3);
+  assert.equal((repository.match(/await client\.query\("BEGIN"\);\s+await client\.query\("SELECT set_config\('app\.tenant_id',\$1,true\)", \[tenantId\]\);\s+const value = await run\(client\);/gu) ?? []).length, 1);
+  assert.equal((repository.match(/this\.withTenant(?:<Claim>)?\(/gu) ?? []).length, 5);
+  assert.equal((repository.match(/this\.pool\.connect\(\)/gu) ?? []).length, 1);
   assert.match(repository, /COALESCE\(has_table_privilege\(to_regclass\('workspace_provider\.operations'\),'SELECT'\),false\) AS ok/u);
   assert.match(repository, /await rollback\(\)/u);
   assert.match(migrator, /readdir\(directory\)/u);
