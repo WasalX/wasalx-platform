@@ -4,6 +4,7 @@ import {randomUUID,createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {withFixtureTenant} from './meta-routing-fixture.mjs';
 import {metaRoutingUnits,metaRoutingRuntime} from '../packages/core/dist/meta-routing.js';
+import {ratingExpiry} from '../packages/core/dist/direct-rating.js';
 import {parseMetaDirectIdentity,assertMetaDirectEffectCurrent} from '../packages/core/dist/meta-direct-identity.js';
 import {resolveMetaDirectMessage} from '../services/connector-worker/dist/services/connector-worker/src/meta-direct-identity.js';
 import {bindMetaPrimaryRouting} from '../services/connector-worker/dist/services/connector-worker/src/meta-routing.js';
@@ -101,6 +102,21 @@ export async function verifyMetaPrimaryDelivery({admin,db,pool,controller,reques
    intent=(await c.query('SELECT * FROM direct_native_reply_intents WHERE id=$1',[operationId])).rows[0];assert.equal(intent.meta_primary_source_event_id,id);
    await assertMetaDirectEffectCurrent(c,{tenantId,conversationId:conversation,appId,routingNativeIntentId:intent.id});
    await reject(c,()=>c.query('UPDATE direct_native_reply_intents SET meta_primary_source_event_id=$1 WHERE id=$2',[randomUUID(),intent.id]),/immutable/);
+  });
+  // Reuse the admitted Meta source and canonical address for both phone and BSUID.
+  await worker(async c=>{
+   await c.query('SAVEPOINT rating_source');
+   const target={tenantId,connectionId,instanceId:instance,conversationId:conversation,ticketId:ticket,chatId:canonical};
+   await c.query(`INSERT INTO message_links(tenant_id,connection_id,external_message_id,zammad_ticket_id,direction)
+    VALUES($1,$2,$3,$4,'INBOUND')`,[tenantId,connectionId,message.id,ticket]);
+   await c.query('UPDATE normalized_messages SET provider_timestamp=to_timestamp($1) WHERE tenant_id=$2 AND event_inbox_id=$3',
+    [message.timestamp,tenantId,id]);
+   const closedAt=(await c.query(`SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS closed_at`)).rows[0].closed_at;
+   assert.equal(await ratingExpiry(c,target,closedAt),null,'incomplete Meta messages do not open a rating window');
+   await c.query("UPDATE normalized_messages SET processing_status='COMPLETE' WHERE tenant_id=$1 AND event_inbox_id=$2",[tenantId,id]);
+   assert.equal(await ratingExpiry(c,target,closedAt),new Date((Number(message.timestamp)+86400)*1000).toISOString());
+   await c.query('ROLLBACK TO SAVEPOINT rating_source');
+   await c.query('RELEASE SAVEPOINT rating_source');
   });
   // A later primary must not replace the source frozen by the native intent.
   const laterValue=structuredClone(value);laterValue.messages[0].id=`wamid.later-${randomUUID()}`;

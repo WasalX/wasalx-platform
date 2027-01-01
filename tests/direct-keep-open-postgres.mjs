@@ -308,35 +308,49 @@ export async function verifyDirectKeepOpenConstraints(client, tenantId, fixture)
       const route=await runtimeConversation('rating','98560'),session='rating-'+randomUUID();
       const target={tenantId,instanceId,connectionId:runtimeConnectionId,conversationId:route.id,
         ticketId:route.ticketId,chatId:route.chatId};
-      await client.query(`INSERT INTO provider_sessions(tenant_id,connection_id,opaque_session_id,state,session_storage_reference,ownership_state)
-        VALUES($1,$2,$3,'WORKING',$4,'ACTIVE')`,[tenantId,runtimeConnectionId,session,'session://'+runtimeConnectionId]);
+      await client.query(`INSERT INTO provider_sessions(tenant_id,connection_id,opaque_session_id,state,session_storage_reference,ownership_state,created_at)
+        VALUES($1,$2,$3,'WORKING',$4,'ACTIVE',now()-interval '2 days')`,[tenantId,runtimeConnectionId,session,'session://'+runtimeConnectionId]);
       const {closed_at,provider_at}=(await client.query(`SELECT to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS closed_at,
         date_trunc('second',now())-interval '1 hour' AS provider_at`)).rows[0];
       const expires_at=new Date(provider_at.getTime()+86400000).toISOString();
       const expiry=(overrides={})=>ratingExpiry(client,{...target,...overrides},closed_at);
-      const insertInbound=async({timestamp=provider_at,linkedAt=null,fromMe=false,fromApi=false,sourceSession=session}={})=>{
+      const insertInbound=async({timestamp=provider_at,linkedAt=null,fromMe=false,fromApi=false,sourceSession=session,
+        status='PROCESSED',processing='COMPLETE',metadata={},receivedAt=null}={})=>{
         const id=randomUUID();
-        await client.query(`INSERT INTO event_inbox(id,tenant_id,connection_id,provider,provider_event_id,event_type,payload,payload_sha256,status)
-          VALUES($1,$2,$3,'WAHA',$4,'message',$5,$6,'PROCESSED')`,[id,tenantId,runtimeConnectionId,prefix+id,{session:sourceSession},hash]);
+        await client.query(`INSERT INTO event_inbox(id,tenant_id,connection_id,provider,provider_event_id,event_type,payload,payload_sha256,status,received_at)
+          VALUES($1,$2,$3,'WAHA',$4,'message',$5,$6,$7,COALESCE($8,now()))`,[id,tenantId,runtimeConnectionId,prefix+id,{session:sourceSession},hash,status,receivedAt]);
         await client.query(`INSERT INTO normalized_messages(tenant_id,connection_id,event_inbox_id,external_message_id,external_group_id,
           external_participant_id,message_text,provider_metadata,provider_timestamp,processing_status,from_me,from_api)
-          VALUES($1,$2,$3,$4,$5,$5,'Synthetic inbound',$6,$7,'COMPLETE',$8,$9)`,[tenantId,runtimeConnectionId,id,prefix+id,
-          route.chatId,{direct:true,input_type:'text',zammad_customer_id:77},timestamp,fromMe,fromApi]);
+          VALUES($1,$2,$3,$4,$5,$5,'Synthetic inbound',$6,$7,$10,$8,$9)`,[tenantId,runtimeConnectionId,id,prefix+id,
+          route.chatId,{direct:true,input_type:'text',zammad_customer_id:77,...metadata},timestamp,fromMe,fromApi,processing]);
         await client.query(`INSERT INTO message_links(tenant_id,connection_id,external_message_id,zammad_ticket_id,direction,created_at)
           VALUES($1,$2,$3,$4,'INBOUND',COALESCE($5,now()))`,[tenantId,runtimeConnectionId,prefix+id,route.ticketId,linkedAt]);
       };
       assert.equal(await app(()=>expiry()),null);
-      for(const invalid of [{fromMe:true},{fromApi:true},{sourceSession:'retired'},{timestamp:new Date(provider_at.getTime()-86400000)}]){
+      for(const invalid of [{fromMe:true},{fromApi:true},{sourceSession:'retired'},{timestamp:new Date(provider_at.getTime()-86400000)},
+        {receivedAt:new Date(provider_at.getTime()-1)},{status:'QUARANTINED'},{processing:'PROCESSING'},{metadata:{mutations:[{kind:'REVOKED'}]}},
+        {metadata:{zammad_customer_id:78}},{metadata:{input_type:'reaction'}}]){
         await trial(async()=>{await insertInbound(invalid);assert.equal(await app(()=>expiry()),null);});
       }
       await insertInbound();
-      assert.equal(await app(()=>expiry()),expires_at);
-      assert.equal(await worker(()=>expiry()),expires_at);
+      for(const role of ['wasalx_app','wasalx_connector_worker']){
+        await scoped(tenantId,role,async()=>{
+          const sources=['message_links','normalized_messages','bot_conversations','zammad_instances','connections',
+            'provider_sessions','event_inbox','waha_outbound_connection_policies','messaging_connections',
+            'messaging_connection_revisions','zammad_ticket_state_events','privacy_job_targets','direct_native_reply_intents'];
+          assert.deepEqual((await client.query('SELECT name FROM unnest($1::text[]) AS name WHERE NOT row_security_active(name::regclass)',[sources])).rows,[]);
+          assert.equal(await expiry(),expires_at);
+        });
+        assert.equal(await scoped(foreignTenantId,role,()=>expiry()),null);
+      }
+      await trial(async()=>{
+        await insertInbound({timestamp:new Date(provider_at.getTime()+1000),status:'QUARANTINED'});
+        assert.equal(await worker(()=>expiry()),null,'ineligible latest inbound must not fall back to earlier proof');
+      });
       for(const foreign of [{instanceId:foreignInstanceId},{connectionId:foreignConnectionId},{ticketId:'98561'},
         {chatId:'other@c.us'},{conversationId:closeConversationId},{tenantId:foreignTenantId}]){
         assert.equal(await app(()=>expiry(foreign)),null);
       }
-      assert.equal(await scoped(foreignTenantId,'wasalx_app',()=>expiry()),null);
       const policy=seconds=>client.query('UPDATE waha_outbound_connection_policies SET response_window_seconds=$1 WHERE connection_id=$2',
         [seconds,runtimeConnectionId]);
       await policy(172800);
@@ -370,6 +384,18 @@ export async function verifyDirectKeepOpenConstraints(client, tenantId, fixture)
       assert.equal(receipt.state,'QUEUED');
       const allowed=()=>directHumanDeliveryAllowed(client,{tenantId,conversationId:route.id,deliveryId:receipt.id});
       assert.equal(await worker(allowed),true);
+      await trial(async()=>{
+        const lease=randomUUID(),repository=Object.create(OutboxRepository.prototype);
+        repository.tenant=(scope,action)=>scoped(scope,'wasalx_connector_worker',()=>action(client));
+        const job={tenantId,id:receipt.id,botConversationId:route.id,directOrigin:'HUMAN',ratingExpiresAt:expires_at,
+          connectionId:runtimeConnectionId,groupId:route.chatId,ticketId:route.ticketId,articleId:body.article_id};
+        await client.query(`UPDATE delivery_outbox SET state='SENDING',attempts=1,lease_id=$2,
+          lease_expires_at=clock_timestamp()+interval '1 minute' WHERE id=$1`,[receipt.id,lease]);
+        assert.equal(await repository.ratingDispatchAllowed(job,lease),true);
+        assert.equal(await repository.ratingDispatchAllowed(job,randomUUID()),false);
+        await policy(300);
+        assert.equal(await repository.ratingDispatchAllowed(job,lease),false);
+      });
       await trial(async()=>{
         await client.query(`INSERT INTO zammad_ticket_state_events (tenant_id,zammad_instance_id,idempotency_key,request_sha256,
           zammad_ticket_id,zammad_state_id,zammad_state_name,zammad_state_type_name,lifecycle_state,transitioned_at,request_id)

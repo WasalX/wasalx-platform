@@ -2,35 +2,71 @@ import type { TicketEventTransaction } from "./ticket-event-runtime.js";
 
 export type RatingPreview = { version: 1; closed_at: string };
 export type Rating = RatingPreview & { expires_at: string };
-export type RatingContent = { type: "rating"; instanceId: string; rating: Rating };
+export type RatingContent = {
+  type: "rating";
+  instanceId: string;
+  rating: Rating;
+};
 
 function utcTimestamp(value: unknown): value is string {
-  if (typeof value !== "string" || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?Z$/u.test(value)) return false;
+  if (
+    typeof value !== "string" ||
+    !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?Z$/u.test(value)
+  )
+    return false;
   const instant = new Date(value);
-  return Number.isFinite(instant.getTime()) && instant.toISOString().slice(0, 19) === value.slice(0, 19);
+  return (
+    Number.isFinite(instant.getTime()) &&
+    instant.toISOString().slice(0, 19) === value.slice(0, 19)
+  );
 }
 
 // Preserve the native close key's microseconds for PostgreSQL's comparison.
-export function parseRating(value: unknown, preview: true): RatingPreview | null;
+export function parseRating(
+  value: unknown,
+  preview: true,
+): RatingPreview | null;
 export function parseRating(value: unknown, preview?: false): Rating | null;
-export function parseRating(value: unknown, preview = false): RatingPreview | Rating | null {
+export function parseRating(
+  value: unknown,
+  preview = false,
+): RatingPreview | Rating | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const { version, closed_at, expires_at } = value as Record<string, unknown>;
-  if (version !== 1 || !utcTimestamp(closed_at) || Object.keys(value).length !== (preview ? 2 : 3)) return null;
+  if (
+    version !== 1 ||
+    !utcTimestamp(closed_at) ||
+    Object.keys(value).length !== (preview ? 2 : 3)
+  )
+    return null;
   if (preview) return { version, closed_at };
-  if (!utcTimestamp(expires_at) || new Date(expires_at).toISOString() !== expires_at) return null;
+  if (
+    !utcTimestamp(expires_at) ||
+    new Date(expires_at).toISOString() !== expires_at
+  )
+    return null;
   return { version, closed_at, expires_at };
 }
 
 type RatingTarget = {
-  tenantId: string; instanceId: string; conversationId: string; connectionId: string;
-  ticketId: string; chatId: string;
+  tenantId: string;
+  instanceId: string;
+  conversationId: string;
+  connectionId: string;
+  ticketId: string;
+  chatId: string;
 };
 
 // Select the newest customer message BEFORE validating its evidence. Never fall
 // back to a previous message after a new inbound, session change or redaction.
-export async function ratingExpiry(client: TicketEventTransaction, target: RatingTarget, closedAt: string) {
-  const row = (await client.query<{ expires_at: Date }>(`WITH latest_rating_inbound AS MATERIALIZED (
+export async function ratingExpiry(
+  client: TicketEventTransaction,
+  target: RatingTarget,
+  closedAt: string,
+) {
+  const row = (
+    await client.query<{ expires_at: Date }>(
+      `WITH latest_rating_inbound AS MATERIALIZED (
     SELECT message.id, message.provider_timestamp, message.processing_status, message.provider_metadata,
       message.event_inbox_id, message.created_at, link.created_at AS linked_at
     FROM message_links link
@@ -84,7 +120,19 @@ export async function ratingExpiry(client: TicketEventTransaction, target: Ratin
         AND app.meta_customer_window_open($2,$5)))
   )
   SELECT expires_at FROM eligible WHERE expires_at>clock_timestamp()`,
-  [target.tenantId, target.connectionId, target.ticketId, target.conversationId, target.chatId, target.instanceId, closedAt])).rows[0];
+      [
+        target.tenantId,
+        target.connectionId,
+        target.ticketId,
+        target.conversationId,
+        target.chatId,
+        target.instanceId,
+        closedAt,
+      ],
+    )
+  ).rows[0];
   const expiry = row?.expires_at?.getTime();
-  return expiry !== undefined && expiry > Date.now() ? new Date(expiry).toISOString() : null;
+  return expiry !== undefined && expiry > Date.now()
+    ? new Date(expiry).toISOString()
+    : null;
 }
