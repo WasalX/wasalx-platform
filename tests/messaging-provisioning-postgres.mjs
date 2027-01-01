@@ -470,7 +470,7 @@ export async function verifyMessagingProvisioning(
         (tenant_id,connection_id,revision_no,capability_snapshot) VALUES ($1,$2,1,'{}')`,
       `INSERT INTO messaging_webhook_routes
         (tenant_id,connection_id,route_token_hash,provider_path,state)
-        VALUES ($1,$2,repeat('b',64),'slack','PAUSED')`,
+        VALUES ($1,$2,encode(sha256(uuid_send($2)),'hex'),'slack','PAUSED')`,
     ]) {
       await raceChildInsert(insert, "reserve");
       await raceChildInsert(insert, "recover");
