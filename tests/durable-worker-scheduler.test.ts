@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { DurableWorkScheduler } from "../services/connector-worker/dist/services/connector-worker/src/durable-scheduler.js";
 import { DurableSchedulerRepository } from "../services/connector-worker/dist/services/connector-worker/src/durable-scheduler-repository.js";
+import type { DurableSchedulerRepository as SchedulerSource } from "../services/connector-worker/src/durable-scheduler-repository.ts";
 import { verifyDrainJob } from "../services/connector-worker/dist/services/connector-worker/src/tenant-job.js";
 
 const migrationUrl = new URL(
@@ -297,7 +298,11 @@ test("only a configured registry adds canonical wakes and they share each tenant
   const mixedJob = { tenantId: mixed, workType: "delivery", metaTransitionEventIds: [eventNumber(1)] };
   assert.deepEqual(await new DurableSchedulerRepository(database).dueWork(7), [legacyJob, mixedJob]);
   assert.deepEqual(limits, []);
-  const scheduler = new DurableSchedulerRepository(database, async () => assert.fail("discovery invoked a transport factory"));
+  const registryFactory: ConstructorParameters<typeof SchedulerSource>[1] = async (
+    _scope: { signal: AbortSignal },
+    _context: { client: object },
+  ) => assert.fail("discovery invoked a transport factory");
+  const scheduler = new DurableSchedulerRepository(database, registryFactory);
   assert.deepEqual(await scheduler.dueWork(7), [legacyJob, { tenantId: neutral, workType: "delivery" }, mixedJob]);
   assert.deepEqual(limits, [7]);
 });

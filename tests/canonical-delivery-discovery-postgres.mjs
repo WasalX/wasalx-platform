@@ -103,6 +103,7 @@ export async function verifyCanonicalDiscovery(db, tenant, other) {
       );
       assert.equal(result.rowCount, 1);
     };
+    await db.query("SAVEPOINT before_retry");
     await change(
       "state='FAILED_RETRYABLE',available_at=now()+interval '1 hour'",
     );
@@ -121,7 +122,9 @@ export async function verifyCanonicalDiscovery(db, tenant, other) {
       "lease_id=NULL,lease_expires_at=NULL,external_message_id='accepted'",
     );
     assert.deepEqual(await scan(), []);
-    await change("external_message_id=NULL");
+    // A batch successor waiting on its first part has never been attempted.
+    await db.query("ROLLBACK TO before_retry");
+    assert.deepEqual(await scan(), wake);
 
     // Same timestamp and batch. Sequence zero must hold sequence one, even
     // when only the second part is due. The next article waits for both.
@@ -170,10 +173,13 @@ export async function verifyCanonicalDiscovery(db, tenant, other) {
     );
     assert.deepEqual(
       await asWorker(
-        "SELECT state FROM delivery_outbox WHERE tenant_id=$1 AND batch_id=$2 ORDER BY batch_sequence",
+        "SELECT state,blocked_by_delivery_id FROM delivery_outbox WHERE tenant_id=$1 AND batch_id=$2 ORDER BY batch_sequence",
         [tenant, batch],
       ),
-      [{ state: "OUTCOME_UNKNOWN" }, { state: "BLOCKED" }],
+      [
+        { state: "OUTCOME_UNKNOWN", blocked_by_delivery_id: null },
+        { state: "BLOCKED", blocked_by_delivery_id: prior },
+      ],
     );
     assert.deepEqual(await scan(), []);
     await db.query("SAVEPOINT unresolved");

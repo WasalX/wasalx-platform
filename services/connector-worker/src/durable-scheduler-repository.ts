@@ -14,7 +14,7 @@ export class DurableSchedulerRepository implements DurableSchedulerStore {
 
   // Pass the same binding-scoped factory as the outbox. Discovery has no
   // binding or credentials and must never retain or invoke the factory.
-  constructor(private readonly pool: Pool, canonicalRegistry?: (scope: never) => Promise<MessagingAdapterRegistry>) {
+  constructor(private readonly pool: Pool, canonicalRegistry?: (...args: never[]) => Promise<MessagingAdapterRegistry>) {
     this.discoverCanonical = typeof canonicalRegistry === "function";
   }
 
