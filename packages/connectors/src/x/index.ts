@@ -1,10 +1,14 @@
 import { z } from "zod";
 import {
   CanonicalMessageSchema,
-  ChannelCapabilitiesSchema,
   type CanonicalMessage,
   type CanonicalMessagingAdapter,
 } from "../../../core/src/messaging-contract.js";
+import {
+  xApprovedCapabilities,
+  xSimulationCapabilities,
+} from "../../../core/src/messaging-providers.js";
+import { xApproval } from "../../../core/src/x-access.js";
 import {
   cancelResponseBody,
   readBoundedBytes,
@@ -43,12 +47,9 @@ const config = binding.extend({
   signing,
   access: z.discriminatedUnion("mode", [
     z.strictObject({ mode: z.literal("simulation"), subscribedEventTypes }),
-    z.strictObject({
+    xApproval.extend({
       mode: z.literal("approved"),
       subscribedEventTypes,
-      meteredApproved: z.literal(true),
-      subscriptionVerified: z.literal(true),
-      scopes: z.array(z.string().min(1).max(128)).max(128),
       target: target.optional(),
     }),
   ]),
@@ -238,19 +239,30 @@ async function delivery(
   return { externalId: dm_event_id, rate };
 }
 
-export function validateXConfig(input: unknown) {
+function resolveConfig(input: unknown) {
   const validated = config.safeParse(input);
   if (!validated.success) throw denied();
   const { access } = validated.data;
-  if (
-    access.mode === "approved" &&
-    (!access.scopes.includes("tweet.read") ||
-      !access.scopes.includes("users.read") ||
-      (access.subscribedEventTypes?.includes("dm.received") &&
-        !access.scopes.includes("dm.read")))
-  )
-    throw denied();
-  return validated.data;
+  const events = access.subscribedEventTypes;
+  try {
+    const capabilities =
+      access.mode === "simulation"
+        ? xSimulationCapabilities(events)
+        : xApprovedCapabilities({
+            scopes: access.scopes,
+            meteredApproved: access.meteredApproved,
+            subscriptionVerified: access.subscriptionVerified,
+            subscription: events ? { model: "XAA", events } : { model: "AAA" },
+          });
+    return { config: validated.data, capabilities };
+  } catch (error) {
+    if (error instanceof z.ZodError) throw denied();
+    throw error;
+  }
+}
+
+export function validateXConfig(input: unknown) {
+  return resolveConfig(input).config;
 }
 
 export function createXAdapter(input: XConfig, transport?: XTransport) {
@@ -258,32 +270,7 @@ export function createXAdapter(input: XConfig, transport?: XTransport) {
 }
 
 export function xChannelCapabilities(input: XConfig) {
-  return projectCapabilities(validateXConfig(input).access);
-}
-
-function projectCapabilities(access: XConfig["access"]) {
-  const simulation = access.mode === "simulation";
-  const has = (scope: string) => simulation || access.scopes.includes(scope);
-  const events = access.subscribedEventTypes;
-  const publicComments =
-    !events || events.some((type) => type !== "dm.received");
-  return Object.freeze(
-    ChannelCapabilitiesSchema.parse({
-      text: true,
-      media: has("media"),
-      location: false,
-      choices: "NONE",
-      templates: false,
-      flows: false,
-      reactions: false,
-      groups: false,
-      direct: has("dm.read") && (!events || events.includes("dm.received")),
-      publicComments,
-      publicCommentReplies: publicComments && !simulation && has("tweet.write"),
-      customerServiceWindowSeconds: null,
-      authModes: ["OAUTH2"],
-    }),
-  );
+  return resolveConfig(input).capabilities;
 }
 
 export class XAdapter implements CanonicalMessagingAdapter {
@@ -294,9 +281,10 @@ export class XAdapter implements CanonicalMessagingAdapter {
   readonly #transport?: XTransport;
 
   constructor(input: XConfig, transport?: XTransport) {
-    this.#config = validateXConfig(input);
+    const resolved = resolveConfig(input);
+    this.#config = resolved.config;
     this.#transport = transport;
-    this.capabilities = projectCapabilities(this.#config.access);
+    this.capabilities = resolved.capabilities;
   }
 
   async verifyWebhook(payload: unknown, headers: Headers) {

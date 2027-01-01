@@ -2,13 +2,16 @@ import { verifyMessagingProviderIdentity } from "./messaging-provider-identity-p
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Client } from "pg";
+import { verifyCanonicalAutomation } from "./canonical-automation-postgres.mjs";
 import { verifySmsDelivery } from "./sms-delivery-postgres.mjs";
 import { verifySmsSuppression } from "./sms-suppression-postgres.mjs";
 import { verifyWebChatPublisher } from "./web-chat-publisher-postgres.mjs";
+import { verifyCanonicalHandoff } from "./canonical-zammad-handoff-postgres.mjs";
 import { verifyTikTokReply } from "./tiktok-reply-postgres.mjs";
 import { verifyMetaSocialReceipts } from "./meta-social-receipts-postgres.mjs";
 import { verifyMetaSocialPolicy } from "./meta-social-policy-postgres.mjs";
 import { AuditController } from "../services/control-api/dist/audit.controller.js";
+import { verifyCanonicalDiscovery } from "./canonical-delivery-discovery-postgres.mjs";
 
 // Operator replay ledgers: tenant_id is a target there, and only platform roles may read them.
 const operatorLedgers = [
@@ -160,6 +163,8 @@ export async function verifyTenantIsolation({
       );
     }
 
+    await verifyCanonicalDiscovery(admin, first.tenantId, second.tenantId);
+
     const audit = new AuditController({
       rows: (tenantId, sql, values) =>
         asTenant(
@@ -188,6 +193,7 @@ export async function verifyTenantIsolation({
       memberships.rows.map((row) => row.tenant_id).sort(),
       [first.tenantId, second.tenantId].sort(),
     );
+    await verifyCanonicalHandoff(admin, worker, workerConfig, second.tenantId);
     await verifyMessagingProviderIdentity(admin, app, appUrl, first, second);
     await verifyMetaSocialReceipts(admin, first.tenantId, second.tenantId);
     await verifySmsDelivery(admin, workerConfig, second.tenantId);
@@ -200,6 +206,12 @@ export async function verifyTenantIsolation({
       otherTenantId: second.tenantId,
     });
     await verifyWebChatPublisher(admin, worker, second.tenantId);
+    await verifyCanonicalAutomation({
+      admin,
+      worker,
+      workerConfig,
+      otherTenantId: second.tenantId,
+    });
     await verifyTikTokReply(admin, workerConfig, second.tenantId);
     await verifyMetaSocialPolicy(admin, workerConfig, second.tenantId);
     return { tables: tables.length, populated };
