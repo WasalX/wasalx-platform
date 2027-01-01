@@ -57,6 +57,12 @@ Workspace owners and admins with `connection:write` can POST `{"url":"<outbound 
 
 HTTP 200 returns only `{status, latencyMs, code}`. `REACHABLE` means the origin replied, including 4xx and 5xx responses. It provides no assurance about credentials or message delivery. A 3xx returns `REDIRECT_BLOCKED`. Other diagnostics have null status (`INVALID_URL`, `PRIVATE_ADDRESS`, `DNS_FAILED`, `TIMEOUT`, `CONNECTION_FAILED`). The tenant audit records the same diagnostics without the URL. Malformed bodies return 400.
 
+## Native SMS callbacks
+
+The connector worker's `admitSmsWebhook` accepts the server-resolved SMS route and request ID, the original POST target, headers and raw bytes, and a tenant transaction that rolls back on any throw. Pass a trusted HTTPS public origin for Twilio. The worker expects `/webhooks/channels/{provider}/{token}` for inbound traffic and the suffix `?event=status` for Twilio delivery reports. Keep the token and complete URL out of revision JSON and logs. The worker verifies the token digest and active revision again before credential access. The shared HTTP ingress must invoke this function separately.
+
+Store the native adapter settings on the revision, omitting tenant, connection and callback URLs or paths. The connection's versioned secret record supplies `hmacKey` for the callback credential and `apiKey` for Vonage. Twilio requires the matching signing key or auth token. Vonage requires signed HMAC-SHA256 JSON callbacks. For Unifonic, use one SMS delivery report per HTTPS JSON POST with a unique `X-Unifonic-Webhook-Secret` per connection. That header authenticates the request without signing the body. Incoming Unifonic messages are disabled.
+
 ## Background tenant sync
 
 Each control API replica syncs several workspaces at once, so one unreachable help desk does not hold up the rest. Work inside a workspace stays serial.
