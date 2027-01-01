@@ -52,6 +52,7 @@ const postgresTestScenarios = [
   ["tests/meta-primary-delivery-postgres.mjs", "metaNumberRelease"],
   ["tests/platform-settings-postgres.mjs", "platformSettings"],
   ["tests/platform-status-postgres.mjs", "platformStatus"],
+  ["tests/tenant-isolation-postgres.mjs", "tenantIsolation"],
   ["tests/tiktok-reply-postgres.mjs", "tenantIsolation"],
   ["tests/workspace-closure-postgres.mjs", "workspaceClosure"],
 ];
@@ -822,10 +823,16 @@ export function postgresScenarioSelection(changes = []) {
     typeof entry === "string" ? entry : entry?.file,
   );
   const relevant = files.filter((file) => typeof file === "string");
-  const scenarios = new Set(affectedDatabaseScenarios(relevant));
+  const selected = affectedDatabaseScenarios(relevant);
   const changed = new Set(relevant);
   for (const [file, scenario] of postgresTestScenarios)
-    if (changed.has(file)) scenarios.add(scenario);
+    if (changed.has(file)) selected.push(scenario);
+  const scenarios = new Set();
+  for (const name of selected) {
+    // The serial RLS sweep exercises other tenants' rows left by sharedCore.
+    if (name === "tenantIsolation") scenarios.add("sharedCore");
+    scenarios.add(name);
+  }
   return [...scenarios];
 }
 
