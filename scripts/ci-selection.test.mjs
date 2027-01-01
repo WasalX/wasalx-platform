@@ -1105,6 +1105,7 @@ concurrentTest(
       "tests/helpers/synthetic-browser-trace.mjs": ["storybook"],
       "tests/helpers/tenant-lanes.mjs": [],
       "tests/helpers/tenant-portal-source.mjs": [],
+      "tests/helpers/x-mock-dispatcher.mjs": [],
     };
     await t.test("every tests/helpers file has pinned lanes", () => {
       assert.deepEqual(
