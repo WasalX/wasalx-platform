@@ -95,6 +95,10 @@ The connector worker reuses a resolved secret in memory for `SECRET_CACHE_TTL_MS
 
 For native messaging credentials, create `bindMessagingSecretResolver(resolver, binding)` inside the operation that locks and verifies the active revision. Pass the trusted tenant, connection, provider, revision ID and reserved `secretReference` from that read. Never build this binding from a job or webhook payload or reuse the callback across operations. The provider can request only that versioned reference. Pending reads and cached values are scoped to the revision. Keep the worker's exact allowlist restricted to configured WAHA references.
 
+The staged writer takes one `primary` record for native SMS. Vonage requires `token`, `hmacKey` and an eight-character alphanumeric `apiKey`. Unifonic requires `token` and `hmacKey`. Pass the original object so its non-enumerable fields survive validation. Both sidecars must support `/v1/store-staged` and return 204 before adoption. Resolve the complete record once from the active revision. Adapter field selectors cannot be resolved as independent secrets.
+
+These payload contracts do not enable SMS reservations or traffic. Twilio writes remain disabled until the writer can verify a server-issued `routeToken` against the digest bound to the exact reservation, alongside `token` and the optional signing `hmacKey`. Never accept a route token or digest from a setup request.
+
 ## Case workspace health
 
 Set `ZAMMAD_HEALTH_CHECK_INTERVAL_SECONDS` on the control API to change how often

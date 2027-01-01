@@ -1,4 +1,6 @@
 import { Injectable, OnModuleDestroy } from "@nestjs/common";
+import { SMS_PROVIDER_IDS } from "@wasalx/core/sms";
+import { isUUID } from "class-validator";
 
 type ProvisionedWebhookSecret = {
   routeToken: string;
@@ -43,7 +45,7 @@ export class SecretProvisioningService implements OnModuleDestroy {
 
   async storeMessagingCredential(reference: string, payload: unknown, deadline: Date) {
     validateReference(reference);
-    const value = messagingCredentialPayload(payload);
+    const value = messagingCredentialPayload(payload, stagedProvider(reference));
     if (!(deadline instanceof Date) || !(deadline.getTime() > Date.now()))
       throw new Error("Messaging credential write window closed");
     await this.request("/v1/store-staged", { reference, value, writeBefore: deadline.toISOString() }, false);
@@ -175,13 +177,36 @@ function secretSidecarWriteToken() {
   throw new Error("SECRET_SIDECAR_WRITE_TOKEN is required in production");
 }
 
-// The worker resolves flat string records only. Telegram requires the bot
-// token and webhook key together. Independent credentials get separate records.
-export function messagingCredentialPayload(input: unknown) {
+const { twilio, vonage, unifonic } = SMS_PROVIDER_IDS;
+
+// Recheck against the generated destination, never a provider in the payload.
+// Adapter-local selectors are not credential IDs.
+function stagedProvider(reference: string) {
+  const [, , tenant, namespace, connection, provider, id, extra] = reference.split("/");
+  if (provider === twilio || provider === vonage || provider === unifonic) {
+    if (namespace !== "connections" || !isUUID(tenant) || !isUUID(connection)
+      || !isUUID(id, "4") || extra !== undefined)
+      throw new Error("Invalid messaging credential reference");
+  }
+  return provider;
+}
+
+// The worker resolves flat string records only. Native SMS uses one primary.
+// Twilio stays closed until a trusted issuer binds its digest to the reservation.
+function validFields(provider: string | undefined, field: string, keys: PropertyKey[]) {
+  if (provider === twilio) return false;
+  if (provider === vonage || provider === unifonic) {
+    return field === "primary" && keys.includes("token") && keys.includes("hmacKey")
+      && (provider === vonage ? keys.length === 3 && keys.includes("apiKey") : keys.length === 2);
+  }
+  return keys.length === 1 || (keys.length === 2 && keys.includes("accessToken") && keys.includes("hmacKey"));
+}
+
+export function messagingCredentialPayload(input: unknown, provider?: string, field = "primary") {
   if (!input || typeof input !== "object" || Object.getPrototypeOf(input) !== Object.prototype)
     throw new Error("Invalid messaging credential");
   const keys = Reflect.ownKeys(input);
-  if (keys.length !== 1 && !(keys.length === 2 && keys.includes("accessToken") && keys.includes("hmacKey")))
+  if (!validFields(provider, field, keys))
     throw new Error("Invalid messaging credential");
   const result: Record<string, string> = {};
   for (const key of keys) {
@@ -190,8 +215,21 @@ export function messagingCredentialPayload(input: unknown) {
       || typeof value !== "string" || Buffer.byteLength(value) > 4096
       || /[\p{Cc}\p{Cf}\p{Cs}]|secret:\/\//iu.test(value) || !value.trim())
       throw new Error("Invalid messaging credential");
-    validateToken(value, "messaging credential");
+    // Only the Vonage account identifier is shorter than a secret.
+    if (provider === vonage && key === "apiKey") {
+      if (!/^[a-zA-Z0-9]{8}$/u.test(value)) throw new Error("Invalid messaging credential");
+    } else {
+      validateToken(value, "messaging credential");
+    }
     result[key] = value;
+  }
+  if (provider === vonage || provider === unifonic) {
+    const { token, hmacKey } = result;
+    if (!/^[!-~]+$/u.test(token) || token.includes("://") || token === hmacKey
+      || (provider === vonage
+        ? hmacKey.length > 512 || hmacKey.trim() !== hmacKey || hmacKey.includes("://")
+        : !/^[A-Za-z0-9._~+/=-]{16,256}$/u.test(hmacKey)))
+      throw new Error("Invalid messaging credential");
   }
   // Both sidecars cap the complete UTF-8 request at 16 KiB.
   if (Buffer.byteLength(JSON.stringify(result)) > 16_384 - 512 - 80)

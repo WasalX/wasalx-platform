@@ -41,7 +41,7 @@ const fields = new Set([
   "secret",
 ]);
 
-function credentials(input: unknown) {
+export function messagingCredentialSet(input: unknown, provider: string) {
   try {
     if (
       !input ||
@@ -57,6 +57,8 @@ function credentials(input: unknown) {
           key,
           messagingCredentialPayload(
             Object.getOwnPropertyDescriptor(input, key)?.value,
+            provider,
+            key,
           ),
         ] as const;
       }),
@@ -120,14 +122,21 @@ export async function stageMessagingCredentials(
   reservation: unknown,
   input: unknown,
 ) {
-  const values = credentials(input);
-  let inserted: { stageId: string; version: number } | undefined;
+  let inserted:
+    | {
+        stageId: string;
+        version: number;
+        values: ReturnType<typeof messagingCredentialSet>;
+      }
+    | undefined;
   await withReservedMessagingConnection(
     db,
     actor,
     requestId,
     reservation,
     async (client, binding, current) => {
+      // Select the credential contract only from the verified reservation.
+      const values = messagingCredentialSet(input, current.provider);
       const result = await client.query<{ id: string }>(
         `INSERT INTO messaging_credential_stages
          (tenant_id,connection_id,connection_version,provider,binding_sha256,fields)
@@ -138,12 +147,13 @@ export async function stageMessagingCredentials(
       inserted = {
         stageId: result.rows[0].id,
         version: current.expectedVersion,
+        values,
       };
     },
   );
 
   if (!inserted) throw unavailable();
-  const { stageId } = inserted;
+  const { stageId, version, values } = inserted;
 
   // A crash or a lost response leaves the entire committed WRITING set due
   // for cleanup. Keep its lock until all bounded requests have settled.
@@ -170,7 +180,7 @@ export async function stageMessagingCredentials(
       await advance(client, stageId, "READY");
     },
   );
-  return inserted;
+  return { stageId, version };
 }
 
 async function advance(
