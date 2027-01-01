@@ -806,12 +806,14 @@ function Setup({
   const id = useId();
   const current = number ? 1 : 0;
   const steps: {
+    key: string;
     icon: IconName;
     title: string;
     detail: ReactNode;
     action?: ReactNode;
   }[] = [
     {
+      key: "connect",
       icon: "phone",
       title: t("home.setup.connect"),
       detail: number ? (
@@ -826,6 +828,7 @@ function Setup({
       ),
     },
     {
+      key: "choose",
       icon: "people",
       title: t("home.setup.choose"),
       detail: t("home.setup.chooseDetail"),
@@ -842,20 +845,30 @@ function Setup({
       ) : null,
     },
     {
+      key: "test",
       icon: "send",
       title: t("home.setup.test"),
       detail: t("home.setup.testDetail"),
     },
-    ...activationChecklist.map((row) => ({
-      icon: row.icon,
-      title: t(`home.setup.${row.key}`),
-      detail: t(`home.setup.${row.key}Detail`),
-      action: (
-        <Button onClick={() => navigate(row.view)}>
-          {t(`home.setup.${row.key}Action`)}
-        </Button>
-      ),
-    })),
+    ...activationChecklist.map(({ key, icon, view, tab }) => {
+      const warm = () => prefetchTenantView(view, tab);
+      return {
+        key,
+        icon,
+        title: t(`home.setup.${key}`),
+        detail: t(`home.setup.${key}Detail`),
+        action: (
+          <Button
+            onClick={() => navigate(view, tab ? { tab } : undefined)}
+            onFocus={warm}
+            onMouseEnter={warm}
+            onTouchStart={warm}
+          >
+            {t(`home.setup.${key}Action`)}
+          </Button>
+        ),
+      };
+    }),
   ];
   return (
     <section
@@ -872,7 +885,7 @@ function Setup({
         {steps.map((step, index) => {
           const done = index < current;
           return (
-            <li data-current={index === current || undefined} key={step.icon}>
+            <li data-current={index === current || undefined} key={step.key}>
               <IconTile
                 filled={index <= current}
                 hue={done ? "teal" : index === current ? "violet" : "gray"}

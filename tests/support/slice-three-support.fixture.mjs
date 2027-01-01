@@ -49,7 +49,9 @@ export async function assertSignedSupportJourneys(
 
       await t.test(
         label + ": platform operator requests and cancels saved access",
-        async () => {
+        async (journey) => {
+          const requestIds = [];
+          journey.after(() => closeLiveRequests(admin, requestIds));
           const context = await browser.newContext({ locale, viewport });
           try {
             identity.profile = "platform";
@@ -72,7 +74,7 @@ export async function assertSignedSupportJourneys(
             );
             assert.equal(operator.subject, "platform-operator-subject");
 
-            await openPlatformPlace(page, "support");
+            await assertQueueInspection(page, admin, copy, locale, requestIds);
             await page
               .getByRole("button", {
                 name: copy("platform.support.newRequest"),
@@ -111,6 +113,7 @@ export async function assertSignedSupportJourneys(
             );
             const { id } = await created.json();
             assert.ok(id);
+            requestIds.push(id);
             await expect(dialog).toHaveCount(0);
             await assertSaved({
               id,
@@ -121,12 +124,18 @@ export async function assertSignedSupportJourneys(
               reason,
             });
 
+            const labelValues = {
+              tenant: tenantName,
+              code: id.slice(-8).toUpperCase(),
+            };
             const item = page.getByRole("article").filter({ hasText: reason });
+            await expect(
+              item.getByText("#" + labelValues.code, { exact: true }),
+            ).toBeVisible();
             await item
               .getByRole("button", {
-                name: copy("platform.support.inspectLabel", {
-                  tenant: tenantName,
-                }),
+                name: copy("platform.support.inspectLabel", labelValues),
+                exact: true,
               })
               .click();
             const drawer = page.getByRole("dialog", {
@@ -189,8 +198,14 @@ export async function assertSignedSupportJourneys(
       await t.test(
         label +
           ": tenant owner approves, revokes and denies persisted support requests",
-        async () => {
+        async (journey) => {
           const requests = [];
+          journey.after(() =>
+            closeLiveRequests(
+              admin,
+              requests.map(({ id }) => id),
+            ),
+          );
           await withTenantTransaction(admin, async (client) => {
             for (const name of ["grant", "deny"]) {
               const reason = "Synthetic owner support " + label + " " + name;
@@ -320,4 +335,140 @@ export async function assertSignedSupportJourneys(
       );
     }
   }
+}
+
+// A failed assertion can leave a pending or approved request behind. Only
+// settle this subtest's rows, keeping other operators' access and audit intact.
+async function closeLiveRequests(admin, ids) {
+  if (!ids.length) return;
+  await withTenantTransaction(admin, (client) =>
+    client.query(
+      `SELECT (app.tenant_decide_support_access(
+         id, version, CASE state WHEN 'APPROVED' THEN 'REVOKE' ELSE 'DENY' END,
+         (SELECT id FROM users WHERE oidc_subject='inviter-subject'),
+         NULL, 'Synthetic journey cleanup'
+       )).state
+       FROM platform_support_access_requests
+       WHERE tenant_id=$1 AND id=ANY($2::uuid[]) AND state IN ('PENDING','APPROVED')`,
+      [tenantId, ids],
+    ),
+  );
+}
+
+async function assertQueueInspection(page, admin, copy, locale, requestIds) {
+  const {
+    rows: [{ id }],
+  } = await withTenantTransaction(admin, (client) =>
+    client.query(
+      `INSERT INTO platform_support_access_requests
+         (tenant_id,operator_subject,operator_email,operator_display_name,reason,requested_duration_seconds)
+       VALUES ($1,'other-operator','other@example.test','Other operator','Call +12025550139 for details',900)
+       RETURNING id`,
+      [tenantId],
+    ),
+  );
+  requestIds.push(id);
+  const path = platformApi + "/" + id;
+  const label = { tenant: tenantName, code: id.slice(-8).toUpperCase() };
+  const review = {
+    name: copy("platform.support.inspectLabel", label),
+    exact: true,
+  };
+  const row = (group) =>
+    page
+      .getByRole("region", {
+        name: copy("operator.support." + group),
+        exact: true,
+      })
+      .getByRole("article")
+      .filter({ has: page.getByRole("button", review) });
+  const privateCalls = [];
+  page.on("request", (request) => {
+    const pathname = new URL(request.url()).pathname;
+    if (pathname.startsWith(path + "/")) privateCalls.push(pathname);
+  });
+  await openPlatformPlace(page, "support");
+  await expect(page.locator("html")).toHaveAttribute(
+    "dir",
+    locale === "ar" ? "rtl" : "ltr",
+  );
+  const pending = row("waiting");
+  await expect(pending).toHaveCount(1);
+  await expect(
+    pending.getByText("#" + label.code, { exact: true }),
+  ).toBeVisible();
+  await expect(
+    pending.getByText(copy("platform.support.readOnly"), { exact: true }),
+  ).toBeVisible();
+  await expect(
+    pending.getByRole("button", {
+      name: copy("operator.support.cancelLabel", label),
+      exact: true,
+    }),
+  ).toHaveCount(0);
+  const [detail] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === path &&
+        response.request().method() === "GET",
+    ),
+    pending.getByRole("button", review).click(),
+  ]);
+  assert.equal(detail.ok(), true);
+  assert.equal((await detail.json()).id, id);
+  const drawer = page.getByRole("dialog", { name: tenantName, exact: true });
+  await expect(
+    drawer.getByText("#" + label.code, { exact: true }),
+  ).toBeVisible();
+  await expect(
+    drawer.getByText(copy("platform.states.pending"), { exact: true }),
+  ).toBeVisible();
+  await expect(
+    drawer.getByRole("button", {
+      name: copy("platform.actions.cancelSupport"),
+    }),
+  ).toHaveCount(0);
+  await expect(drawer).not.toContainText("+12025550139");
+
+  // The owner approves the request while the manager has it open.
+  const decide = (version, action, reason) =>
+    withTenantTransaction(admin, (client) =>
+      client.query(
+        `SELECT state FROM app.tenant_decide_support_access($1,$2,$3,
+         (SELECT id FROM users WHERE oidc_subject='inviter-subject'),NULL,$4)`,
+        [id, version, action, reason],
+      ),
+    );
+  await decide(1, "APPROVE", null);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(
+    drawer.getByText(copy("platform.states.approved"), { exact: true }),
+  ).toBeVisible();
+  await expect(
+    drawer.getByText("#" + label.code, { exact: true }),
+  ).toBeVisible();
+  await expect(drawer).not.toContainText("+12025550139");
+  await expect(
+    drawer.getByText(copy("platform.support.readOnly"), { exact: true }),
+  ).toBeVisible();
+  await expect(
+    drawer.getByRole("button", { name: copy("platform.actions.endSupport") }),
+  ).toHaveCount(0);
+  await expect(drawer.getByRole("alert")).toHaveCount(0);
+  await drawer
+    .getByRole("button", { name: copy("platform.actions.close"), exact: true })
+    .click();
+  const open = row("open");
+  await expect(open).toHaveCount(1);
+  await expect(open.getByText("#" + label.code, { exact: true })).toBeVisible();
+  await expect(open.getByRole("button", review)).toBeVisible();
+  await expect(pending).toHaveCount(0);
+  await expect(
+    open.getByRole("button", {
+      name: copy("operator.support.endLabel", label),
+      exact: true,
+    }),
+  ).toHaveCount(0);
+  assert.deepEqual(privateCalls, []);
+  await decide(2, "REVOKE", "Synthetic inspection complete");
 }

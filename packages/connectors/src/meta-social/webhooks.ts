@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { MetaSocialBinding } from "./index.js";
 import { account, fail, hash, mediaUrl, mid } from "./protocol.js";
@@ -9,6 +10,25 @@ const digits = z
   .regex(/^\d{10,13}$/u)
   .transform(Number);
 const time = z.int().positive().or(digits);
+// Match canonical participant address digests. Receipts have no metadata slot,
+// so carry the verified peer scope in their opaque ID, never a raw user ID.
+export const receiptPeer = (id: string) =>
+  createHash("sha256").update(id).digest("hex");
+export function receiptScopeId(
+  binding: MetaSocialBinding,
+  peerHash: string,
+  id: string,
+  status: string,
+  at: string,
+) {
+  return peerHash + "." + hash(binding, "sent", peerHash, id, status, at);
+}
+
+function receiptMillis(value: number) {
+  if (value >= 1e9 && value < 1e10) return value * 1000;
+  if (value >= 1e12 && value < 1e13) return value;
+  return fail("RECEIPT");
+}
 function instant(value: unknown) {
   const n = time.parse(value);
   return new Date(n < 1e12 ? n * 1000 : n).toISOString();
@@ -144,9 +164,18 @@ export function normalize(binding: MetaSocialBinding, raw: unknown) {
         if (peerId === accountId) continue;
         if (recipient.id !== accountId) fail("ACCOUNT");
         if (message?.is_echo || message?.is_self) continue;
-        const watermark = delivery?.watermark ?? read?.watermark;
-        const at = instant(timestamp ?? watermark ?? e.time);
         if (read || delivery) {
+          if ((delivery && (ig || read)) || message || postback || reaction)
+            fail("RECEIPT");
+          const mark = delivery?.watermark ?? read?.watermark;
+          const watermark =
+            mark === undefined ? undefined : receiptMillis(mark);
+          const occurred = receiptMillis(
+            time.parse(timestamp ?? watermark ?? e.time),
+          );
+          if (watermark && watermark > occurred) fail("RECEIPT");
+          const at = new Date(occurred).toISOString();
+          const peerHash = receiptPeer(peerId);
           const status = read ? "READ" : "DELIVERED";
           const ids = read?.mid ? [read.mid] : (delivery?.mids ?? []);
           if (ids.length > 1000) fail("RECEIPT");
@@ -159,7 +188,7 @@ export function normalize(binding: MetaSocialBinding, raw: unknown) {
                 status,
                 receivedAt: at,
                 externalMessageId: id,
-                messageId: key("sent", id),
+                messageId: receiptScopeId(binding, peerHash, id, status, at),
               },
             });
           if (watermark)
@@ -169,7 +198,10 @@ export function normalize(binding: MetaSocialBinding, raw: unknown) {
               eventId: key(status, peerId, watermark),
               metadata: { provider, accountId, peerId, status, watermark },
             });
-        } else if (reaction) {
+          continue;
+        }
+        const at = instant(timestamp ?? e.time);
+        if (reaction) {
           const { mid, action, emoji, reaction: name } = reaction;
           const value = emoji ?? name ?? "";
           if (action === "react" && !value) fail("REACTION");

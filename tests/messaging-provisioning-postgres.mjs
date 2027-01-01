@@ -1,0 +1,247 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { Client } from "pg";
+import { providerCapabilities } from "../packages/core/dist/messaging-providers.js";
+import { DatabaseService } from "../services/control-api/dist/database.service.js";
+import {
+  stageMessagingConnection,
+  reserveMessagingConnection,
+} from "../services/control-api/dist/messaging-provisioning.js";
+import { pollFor } from "./support/poll-for.mjs";
+import { withFixtureTenant } from "./meta-routing-fixture.mjs";
+
+async function operator(admin, existing) {
+  const tenantId = existing ?? randomUUID();
+  const userId = randomUUID(),
+    email = userId + "@example.invalid";
+  const role = existing ? "tenant_admin" : "tenant_owner";
+  if (!existing)
+    await admin.query(
+      "INSERT INTO tenants(id,name,slug,state) VALUES ($1,'Synthetic setup',$2,'ACTIVE')",
+      [tenantId, "setup-" + tenantId],
+    );
+  await admin.query(
+    "INSERT INTO users(id,oidc_subject,email,display_name) VALUES ($1,$2,$3,'Synthetic operator')",
+    [userId, userId, email],
+  );
+  await withFixtureTenant(admin, tenantId, async () => {
+    await admin.query(
+      "INSERT INTO tenant_settings(tenant_id) VALUES ($1) ON CONFLICT DO NOTHING",
+      [tenantId],
+    );
+    await admin.query(
+      "INSERT INTO tenant_memberships(tenant_id,user_id,role,state) VALUES ($1,$2,$3,'ACTIVE')",
+      [tenantId, userId, role],
+    );
+  });
+  return {
+    tenantId,
+    userId,
+    subject: userId,
+    email,
+    role,
+    authenticationMethods: ["mfa"],
+    authenticatedAt: Math.floor(Date.now() / 1000),
+  };
+}
+
+const status = (code) => (error) => error.getStatus?.() === code;
+export async function verifyMessagingProvisioning(adminUrl, appUrl) {
+  const admin = new Client({ connectionString: adminUrl });
+  const previous = process.env.DATABASE_URL;
+  process.env.DATABASE_URL = appUrl;
+  const db = new DatabaseService();
+  if (previous === undefined) delete process.env.DATABASE_URL;
+  else process.env.DATABASE_URL = previous;
+  await admin.connect();
+  try {
+    const owner = await operator(admin);
+    const peer = await operator(admin, owner.tenantId);
+    const other = await operator(admin);
+    const requestId = randomUUID();
+    const stage = (actor, provider = "slack", extra = {}) =>
+      stageMessagingConnection(db, actor, requestId, {
+        provider,
+        name: "Synthetic setup",
+        ...extra,
+      });
+    const claim = (actor, row, extra = {}) =>
+      reserveMessagingConnection(db, actor, requestId, {
+        connectionId: row.connectionId,
+        provider: row.provider,
+        expectedVersion: row.version,
+        ...extra,
+      });
+    const rows = (sql, args = []) => db.rows(owner.tenantId, sql, args);
+    for (const change of [
+      { role: "tenant_admin" },
+      { subject: peer.subject },
+      { tenantId: other.tenantId },
+    ])
+      await assert.rejects(stage({ ...owner, ...change }), status(403));
+
+    const [one, two, foreign, bot] = await Promise.all([
+      stage(owner),
+      stage(owner),
+      stage(other),
+      stage(peer, "telegram"),
+    ]);
+    assert.equal(
+      new Set([one, two, foreign, bot].map((r) => r.connectionId)).size,
+      4,
+    );
+    assert.deepEqual(one, {
+      connectionId: one.connectionId,
+      provider: "slack",
+      channelType: "SLACK",
+      version: 1,
+      state: "PROVISIONING",
+    });
+    assert.deepEqual(
+      await rows("SELECT id FROM messaging_connections WHERE id=$1", [
+        foreign.connectionId,
+      ]),
+      [],
+    );
+    assert.deepEqual(
+      await rows(
+        "SELECT capability_snapshot FROM messaging_provider_adapters WHERE provider_key='slack'",
+      ),
+      [{ capability_snapshot: providerCapabilities.slack }],
+    );
+    await assert.rejects(claim(other, one), status(409));
+    await assert.rejects(claim(peer, one), status(409));
+    for (const change of [{ provider: "telegram" }, { expectedVersion: 2 }])
+      await assert.rejects(claim(owner, one, change), status(409));
+    const unverified = { ...owner, authenticationMethods: [] };
+    await assert.rejects(claim(unverified, one), status(403));
+    const [a, b, c, d] = await Promise.allSettled([
+      claim(owner, one),
+      claim(owner, one),
+      claim(other, foreign),
+      claim(peer, bot),
+    ]);
+    const winner = [a, b].find((r) => r.status === "fulfilled");
+    const loser = [a, b].find((r) => r.status === "rejected");
+    assert.equal(loser.reason.getStatus(), 409);
+    assert.deepEqual(winner.value, {
+      ...one,
+      version: 2,
+      tenantId: owner.tenantId,
+      actorId: owner.userId,
+    });
+    assert.equal(c.value.tenantId, other.tenantId);
+    assert.equal(d.value.actorId, peer.userId);
+    await assert.rejects(
+      claim(owner, one, { expectedVersion: 2 }),
+      status(409),
+    );
+    await assert.rejects(
+      rows(
+        "UPDATE messaging_connections SET state='WORKING',version=version+1 WHERE id=$1",
+        [one.connectionId],
+      ),
+      (error) => error.code === "23514",
+    );
+    const stored = await rows(
+      `SELECT state,version,secret_reference,active_revision_id,legacy_connection_id,
+        (SELECT count(*) FROM messaging_connection_revisions WHERE connection_id=$1) AS revisions,
+        (SELECT count(*) FROM messaging_webhook_routes WHERE connection_id=$1) AS routes
+       FROM messaging_connections WHERE id=$1`,
+      [one.connectionId],
+    );
+    assert.deepEqual(stored, [
+      {
+        state: "PROVISIONING",
+        version: "2",
+        secret_reference: null,
+        active_revision_id: null,
+        legacy_connection_id: null,
+        revisions: "0",
+        routes: "0",
+      },
+    ]);
+
+    const audit = await rows(
+      `SELECT actor_id,new_value FROM audit_events
+      WHERE target_id=$1 AND request_id=$2 AND action='messaging.connection.reserved'`,
+      [one.connectionId, requestId],
+    );
+    assert.deepEqual(audit, [
+      { actor_id: owner.userId, new_value: { ...one, version: 2 } },
+    ]);
+
+    for (const insert of [
+      `INSERT INTO messaging_connection_revisions
+        (tenant_id,connection_id,revision_no,capability_snapshot) VALUES ($1,$2,1,'{}')`,
+      `INSERT INTO messaging_webhook_routes
+        (tenant_id,connection_id,route_token_hash,provider_path,state)
+        VALUES ($1,$2,repeat('b',64),'slack','PAUSED')`,
+    ]) {
+      const staged = await stage(owner);
+      let pending;
+      await withFixtureTenant(admin, owner.tenantId, async () => {
+        await admin.query(insert, [owner.tenantId, staged.connectionId]);
+        pending = Promise.allSettled([claim(owner, staged)]);
+        await pollFor(
+          async () => {
+            await admin.query("SELECT pg_stat_clear_snapshot()");
+            const wait = await admin.query(
+              `SELECT FROM pg_stat_activity WHERE datname=current_database()
+                AND pg_backend_pid()=ANY(pg_blocking_pids(pid))
+                AND wait_event_type='Lock' AND query LIKE '%FROM messaging_connections%'`,
+            );
+            return wait.rowCount === 1;
+          },
+          "Reservation must wait for the child insert",
+          10_000,
+          25,
+        );
+      });
+      const [result] = await pending;
+      assert.equal(result.status, "rejected");
+      assert.equal(result.reason.getStatus(), 409);
+      const sql = "SELECT version,state FROM messaging_connections WHERE id=$1";
+      assert.deepEqual(await rows(sql, [staged.connectionId]), [
+        { version: "1", state: "PROVISIONING" },
+      ]);
+    }
+
+    const sms = { channelType: "SMS" };
+    const voice = { channelType: "VOICE" };
+    const custom = await stage(owner, "custom_http", sms);
+    await stage(owner, "custom_http", voice);
+    await assert.rejects(claim(owner, custom, voice), status(409));
+    assert.equal((await claim(owner, custom, sms)).version, 2);
+
+    for (const change of [
+      "capability_snapshot=capability_snapshot-'threads'",
+      "capability_snapshot=capability_snapshot||'{\"groups\":false}'",
+      "configuration_schema='{\"unknown\":true}'",
+      "state='RETIRED'",
+    ]) {
+      await rows(
+        `UPDATE messaging_provider_adapters SET ${change} WHERE provider_key='slack'`,
+      );
+      await assert.rejects(claim(owner, two), status(409));
+      await assert.rejects(stage(owner), status(409));
+      await rows(
+        "UPDATE messaging_provider_adapters SET capability_snapshot=$1,configuration_schema='{}',state='ACTIVE' WHERE provider_key='slack'",
+        [providerCapabilities.slack],
+      );
+    }
+    await rows(
+      "UPDATE messaging_provider_adapters SET version=version+1 WHERE provider_key='slack'",
+    );
+    await assert.rejects(claim(owner, two), status(409));
+    const fresh = await stage(owner);
+    await rows(
+      "UPDATE messaging_channel_types SET state='RETIRED' WHERE channel_key='SLACK'",
+    );
+    await assert.rejects(claim(owner, fresh), status(409));
+    await assert.rejects(stage(owner), status(409));
+    return { reserved: 4 };
+  } finally {
+    await Promise.all([db.onModuleDestroy(), admin.end()]);
+  }
+}

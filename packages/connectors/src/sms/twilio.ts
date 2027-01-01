@@ -2,7 +2,6 @@ import { z } from "zod";
 import {
   CanonicalMessagingEventsSchema,
   CanonicalReceiptSchema,
-  ChannelCapabilitiesSchema,
   type CanonicalMessagingAdapter,
   type CanonicalReceipt,
 } from "../../../core/src/messaging-contract.js";
@@ -17,10 +16,11 @@ import { smsPresetIdentities } from "../sms-presets.js";
 import { ProviderError } from "../types.js";
 import {
   dispatchSms,
+  smsCapabilities,
   outboundSms,
   unknownOutcome,
   type SmsDispatch,
-} from "./twilio-dispatch.js";
+} from "./dispatch.js";
 import {
   target,
   publicCallback,
@@ -235,20 +235,7 @@ export function createTwilioSmsAdapter(
   return {
     provider,
     channelType: preset.channelKind,
-    capabilities: ChannelCapabilitiesSchema.parse({
-      text: preset.capabilities.sendText && preset.capabilities.receiveText,
-      deliveryReceipts: preset.capabilities.receipts,
-      direct: true,
-      media: false,
-      groups: false,
-      location: false,
-      choices: "NONE",
-      templates: false,
-      flows: false,
-      reactions: false,
-      customerServiceWindowSeconds: null,
-      authModes: ["API_KEY"],
-    }),
+    capabilities: smsCapabilities(preset),
     async verifyWebhook(payload, headers) {
       return (await events(payload, headers)) !== undefined;
     },
@@ -292,6 +279,7 @@ export function createTwilioSmsAdapter(
         dependencies,
         request,
       );
+      if (result.state === "OUTCOME_UNKNOWN") throw unknownOutcome();
       const { status } = result;
       if (
         status &&

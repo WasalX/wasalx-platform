@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { z } from "zod";
 import {
   cancelResponseBody,
   fetchWithPool,
@@ -7,9 +8,13 @@ import {
   UTF8_FATAL_DECODER,
 } from "../../../core/src/http-pool.js";
 import {
-  ChannelCapabilitiesSchema,
+  CanonicalMessageSchema,
+  type CanonicalMessage,
+  type CanonicalMessagingAdapter,
+  type CanonicalMessagingEvent,
   type ChannelCapabilities,
 } from "../../../core/src/messaging-contract.js";
+import { providerCapabilities } from "../../../core/src/messaging-providers.js";
 import {
   ProviderError,
   type ConnectionState,
@@ -27,26 +32,29 @@ import {
 } from "../provider-endpoint-policy.js";
 import { OutboundRequestError } from "../custom-http/ssrf.js";
 
+import {
+  checkEnvelope,
+  fileId,
+  invalidSend,
+  invalidWebhook,
+  isTimestamp,
+  matchesBinding,
+  record,
+  slackEvents,
+  slackId,
+  userId,
+  validateSend,
+} from "./canonical.js";
+
 const DEFAULT_BASE_URL = "https://slack.com/api";
 const DEFAULT_TIMEOUT_MS = 15_000;
 const MAX_RESPONSE_BYTES = 2_000_000;
 const MAX_RETRIES = 2;
 const SLACK_SIGNATURE = /^v0=([0-9a-f]{64})$/u;
+export { DEFAULT_BASE_URL as SLACK_API_BASE };
 
-export const SLACK_CHANNEL_CAPABILITIES: ChannelCapabilities = Object.freeze(
-  ChannelCapabilitiesSchema.parse({
-    text: true,
-    media: true,
-    location: false,
-    choices: "BUTTONS",
-    templates: false,
-    flows: false,
-    reactions: true,
-    groups: true,
-    direct: true,
-    customerServiceWindowSeconds: null,
-  }),
-);
+export const SLACK_CHANNEL_CAPABILITIES: ChannelCapabilities =
+  providerCapabilities.slack;
 
 export type ConnectorSecretResolver = (
   reference: string,
@@ -80,6 +88,8 @@ export type SlackCredentialResolver = (
   | undefined;
 
 export type SlackConfig = {
+  /** Trusted, per-registry Slack installation. Required for canonical operations. */
+  installation?: SlackInstallation;
   connectionContextFor?: (
     connectionId: string,
   ) =>
@@ -109,12 +119,15 @@ export function slackUrlVerificationChallenge(payload: unknown): string | null {
 }
 
 export function verifySlackSignature(
-  rawBody: string,
+  rawBody: string | Uint8Array,
   headers: Headers,
   signingSecret: string,
   now: (() => number) | number = Date.now,
 ): true {
-  if (typeof rawBody !== "string" || rawBody.length > 2_000_000) {
+  if (
+    (typeof rawBody !== "string" && !(rawBody instanceof Uint8Array)) ||
+    Buffer.byteLength(rawBody) > MAX_RESPONSE_BYTES
+  ) {
     throw invalidWebhook("Slack webhook body is invalid");
   }
   const timestamp = headers.get("x-slack-request-timestamp");
@@ -128,6 +141,7 @@ export function verifySlackSignature(
     nowValue > 1_000_000_000_000 ? nowValue / 1_000 : nowValue,
   );
   if (
+    !Number.isSafeInteger(nowSeconds) ||
     !Number.isSafeInteger(timestampSeconds) ||
     Math.abs(nowSeconds - timestampSeconds) > 300
   ) {
@@ -138,7 +152,8 @@ export function verifySlackSignature(
     throw invalidWebhook("Slack webhook signature is malformed");
   }
   const expected = createHmac("sha256", signingSecret)
-    .update(`v0:${timestamp}:${rawBody}`, "utf8")
+    .update(`v0:${timestamp}:`)
+    .update(rawBody)
     .digest("hex");
   const actualBytes = Buffer.from(parsed[1]!, "hex");
   const expectedBytes = Buffer.from(expected, "hex");
@@ -153,7 +168,28 @@ export function verifySlackSignature(
 
 export { SlackOAuthV2, slackOAuthV2AuthorizeUrl } from "./oauth.js";
 
-export class SlackAdapter implements MessagingProviderAdapter {
+export const SlackInstallationSchema = z
+  .strictObject({
+    tenantId: z.string().refine(boundedContextId),
+    connectionId: z.string().refine(boundedContextId),
+    teamId: z.string().regex(/^T[A-Z0-9]{1,63}$/u),
+    appId: z.string().regex(/^A[A-Z0-9]{1,63}$/u),
+    botUserId: z.string().regex(userId),
+  })
+  .readonly();
+export type SlackInstallation = z.infer<typeof SlackInstallationSchema>;
+
+export function createSlackAdapter(
+  config: SlackConfig & { installation: SlackInstallation },
+): SlackAdapter {
+  if (!config?.installation)
+    throw credentialContextError("Slack installation is required");
+  return new SlackAdapter(config);
+}
+
+export class SlackAdapter
+  implements MessagingProviderAdapter, CanonicalMessagingAdapter
+{
   // Slack is registered through the widened neutral registry provider name.
   readonly provider = "slack" as unknown as "waha" | "meta";
   readonly channelType = "SLACK" as const;
@@ -165,12 +201,18 @@ export class SlackAdapter implements MessagingProviderAdapter {
   constructor(config: SlackConfig) {
     if (!config || typeof config !== "object")
       throw new Error("Slack configuration is required");
-    this.config = config;
+    const parsed = SlackInstallationSchema.optional().safeParse(
+      config.installation,
+    );
+    if (!parsed.success)
+      throw credentialContextError("Invalid Slack installation");
+    const installation = parsed.data;
+    this.config = { ...config, installation };
     this.baseUrl = apiBaseUrl(config.baseUrl ?? DEFAULT_BASE_URL);
     this.timeoutMs = boundedTimeout(config.timeoutMs ?? DEFAULT_TIMEOUT_MS);
-    if (!config.connectionContextFor)
+    if (!installation && !config.connectionContextFor)
       throw new Error("Slack connection context resolver is required");
-    if (!config.credentialsFor)
+    if (typeof config.credentialsFor !== "function")
       throw new Error("Slack connection credentials resolver is required");
   }
 
@@ -247,24 +289,110 @@ export class SlackAdapter implements MessagingProviderAdapter {
     return { groups, ...(nextCursor ? { nextCursor } : {}) };
   }
 
+  private installation(): SlackInstallation {
+    if (!this.config.installation)
+      throw credentialContextError("Slack installation is required");
+    return this.config.installation;
+  }
+
+  private async verifiedBody(
+    payload: unknown,
+    headers: Headers,
+    connectionId = this.installation().connectionId,
+  ) {
+    const rawBody =
+      payload instanceof Uint8Array || typeof payload === "string"
+        ? payload
+        : record(payload)?.rawBody;
+    if (typeof rawBody !== "string" && !(rawBody instanceof Uint8Array))
+      throw invalidWebhook("Slack requires the raw webhook body");
+    const binding = await this.resolveBinding(connectionId);
+    const secret = await this.resolveSecret(
+      binding.signingSecret,
+      "signing secret",
+      binding,
+    );
+    verifySlackSignature(rawBody, headers, secret, this.config.now ?? Date.now);
+    let body;
+    try {
+      const json =
+        rawBody instanceof Uint8Array
+          ? UTF8_FATAL_DECODER.decode(rawBody)
+          : rawBody;
+      body = record(JSON.parse(json));
+    } catch {
+      throw invalidWebhook("Invalid Slack JSON");
+    }
+    if (!body) throw invalidWebhook("Invalid Slack webhook body");
+    if (this.config.installation) checkEnvelope(body, this.config.installation);
+    if (
+      body.type === "url_verification" &&
+      !slackUrlVerificationChallenge(body)
+    )
+      throw invalidWebhook("Invalid Slack challenge");
+    return body;
+  }
+
+  async verifyWebhook(payload: unknown, headers: Headers): Promise<boolean> {
+    try {
+      await this.verifiedBody(payload, headers);
+      return true;
+    } catch (error) {
+      if (
+        error instanceof ProviderError &&
+        error.code === "SLACK_INVALID_WEBHOOK"
+      )
+        return false;
+      throw error;
+    }
+  }
+
+  async normalizeWebhookEvents(
+    payload: unknown,
+    headers: Headers,
+  ): Promise<CanonicalMessagingEvent[]> {
+    const body = await this.verifiedBody(payload, headers);
+    const challenge = slackUrlVerificationChallenge(body);
+    if (challenge) {
+      const eventType = "url_verification";
+      const metadata = { challenge };
+      return [{ type: "EVENT", eventType, eventId: eventType, metadata }];
+    }
+    return slackEvents(body, this.installation());
+  }
+
+  async sendCanonicalMessage(
+    input: CanonicalMessage,
+  ): Promise<CanonicalMessage> {
+    const message = CanonicalMessageSchema.parse(input);
+    const installation = this.installation();
+    validateSend(message, installation);
+    const binding = await this.resolveBinding(installation.connectionId);
+    const { conversationId: channel, text } = message;
+    if (message.type === "REACTION") {
+      await this.api(
+        message.metadata?.removed ? "reactions.remove" : "reactions.add",
+        { channel, timestamp: message.replyToExternalId, name: text },
+        true,
+        binding,
+      );
+      // Slack acknowledges reactions without assigning a new message ts.
+      return message;
+    }
+    const thread = message.threadExternalId ?? message.replyToExternalId;
+    const file = message.mediaAttachments?.[0];
+    const externalId = file
+      ? await this.completeFile(binding, channel, file, text, thread)
+      : await this.post(binding, { channel, text, thread_ts: thread });
+    return { ...message, externalId, sentAt: slackTimestamp(externalId)! };
+  }
+
   async normalizeWebhook(
     connectionId: string,
     payload: unknown,
     headers: Headers,
   ): Promise<ProviderMessage | null> {
-    const { body, rawBody } = webhookBody(payload);
-    const binding = await this.resolveBinding(connectionId);
-    const signingSecret = await this.resolveSecret(
-      binding.signingSecret,
-      "signing secret",
-      binding,
-    );
-    verifySlackSignature(
-      rawBody,
-      headers,
-      signingSecret,
-      this.config.now ?? Date.now,
-    );
+    const body = await this.verifiedBody(payload, headers, connectionId);
     if (slackUrlVerificationChallenge(body) !== null) return null;
     const event = record(body?.event);
     const eventType =
@@ -280,7 +408,9 @@ export class SlackAdapter implements MessagingProviderAdapter {
     const source =
       subtype === "message_changed" ? record(event?.message) : event;
     const userId = string(source?.user) ?? string(event?.user);
-    const botId = this.config.botUserIdFor?.(connectionId);
+    const botId =
+      this.config.installation?.botUserId ??
+      this.config.botUserIdFor?.(connectionId);
     if (
       string(source?.bot_id) ||
       subtype === "bot_message" ||
@@ -381,20 +511,92 @@ export class SlackAdapter implements MessagingProviderAdapter {
           false,
           "SLACK_MEDIA_UNPREPARED",
         );
-      body.files = [
-        { id: input.media.providerMediaId, name: input.media.filename },
-      ];
+      if (input.choices) invalidSend();
+      const file = { ...input.media, fileName: input.media.filename };
+      const { text, replyToMessageId: thread } = input;
+      const id = await this.completeFile(binding, channel, file, text, thread);
+      return { externalMessageId: id, state: "SENT" };
     }
-    const result = await this.api<{ ts?: unknown; message?: { ts?: unknown } }>(
+    const externalMessageId = await this.post(binding, body);
+    return { externalMessageId, state: "SENT" };
+  }
+
+  private async post(
+    binding: SlackCredentialBinding,
+    body: Record<string, unknown>,
+  ) {
+    const result = await this.api<Record<string, unknown>>(
       "chat.postMessage",
       body,
       true,
       binding,
     );
-    const messageId = boundedId(result.ts) ?? boundedId(result.message?.ts);
-    if (!messageId)
-      throw invalidResponse("Slack response did not include a message ID");
-    return { externalMessageId: messageId, state: "SENT" };
+    const ts = result.ts ?? record(result.message)?.ts;
+    if (
+      !isTimestamp(ts) ||
+      (result.channel !== undefined && result.channel !== body.channel)
+    )
+      throw unknownMutation();
+    return ts;
+  }
+
+  private async completeFile(
+    binding: SlackCredentialBinding,
+    channel: string,
+    upload: { providerMediaId?: string; fileName?: string },
+    text?: string,
+    thread?: string,
+  ) {
+    const { providerMediaId: id, fileName: title } = upload;
+    if (!slackId(id, fileId) || (thread && !isTimestamp(thread))) invalidSend();
+    const files = [{ id, title }];
+    const body = {
+      files,
+      channel_id: channel,
+      initial_comment: text,
+      thread_ts: thread,
+    };
+    const result = await this.api<{ files?: unknown }>(
+      "files.completeUploadExternal",
+      body,
+      true,
+      binding,
+    );
+    const uploaded = result.files;
+    if (
+      !Array.isArray(uploaded) ||
+      uploaded.length !== 1 ||
+      record(uploaded[0])?.id !== id
+    )
+      throw unknownMutation();
+    // Completion acknowledges the file, not its message. Only use the share
+    // timestamp in the requested channel/thread for subsequent replies.
+    try {
+      const query = new URLSearchParams({ file: id });
+      const info = await this.api<{ file?: unknown }>(
+        "files.info",
+        query,
+        false,
+        binding,
+      );
+      const file = record(info.file);
+      const shares = record(file?.shares);
+      const entries =
+        record(shares?.private)?.[channel] ?? record(shares?.public)?.[channel];
+      const share =
+        Array.isArray(entries) && entries.length === 1
+          ? record(entries[0])
+          : undefined;
+      if (
+        file?.id === id &&
+        isTimestamp(share?.ts) &&
+        share?.thread_ts === thread
+      )
+        return share.ts;
+    } catch {
+      // Failure to read the share must never trigger another upload.
+    }
+    throw unknownMutation();
   }
 
   private normalizeReaction(
@@ -415,7 +617,11 @@ export class SlackAdapter implements MessagingProviderAdapter {
     const emoji = cleanLabel(event.reaction);
     if (!channelId || !targetId || !participantId || !emoji || !timestamp)
       return null;
-    if (this.config.botUserIdFor?.(connectionId) === participantId) return null;
+    if (
+      (this.config.installation?.botUserId ??
+        this.config.botUserIdFor?.(connectionId)) === participantId
+    )
+      return null;
     return {
       provider: "slack" as unknown as "waha",
       connectionId,
@@ -481,20 +687,26 @@ export class SlackAdapter implements MessagingProviderAdapter {
           continue;
         }
         const value = await readJson(response);
-        if (!response.ok || (value && value.ok === false))
+        if (!response.ok || value?.ok === false)
           throw new ProviderError(
             "Slack API request was rejected",
-            response.status === 408 || response.status >= 500,
+            !mutation && (response.status === 408 || response.status >= 500),
             "SLACK_API_REJECTED",
             response.status,
             !mutation,
           );
+        if (value?.ok !== true)
+          throw invalidResponse("Slack response has no acknowledgement");
         return value as T;
       } catch (error) {
-        if (error instanceof ProviderError) throw error;
+        if (error instanceof ProviderError) {
+          if (mutation && error.code === "SLACK_INVALID_RESPONSE")
+            throw unknownMutation();
+          throw error;
+        }
         throw new ProviderError(
           "Slack API request timed out or the network was unavailable",
-          true,
+          !mutation,
           "SLACK_NETWORK",
           undefined,
           !mutation,
@@ -529,24 +741,32 @@ export class SlackAdapter implements MessagingProviderAdapter {
   private async resolveBinding(
     connectionId: string,
   ): Promise<SlackCredentialBinding> {
-    const context = await this.config.connectionContextFor?.(connectionId);
-    if (!validConnectionContext(context, connectionId))
+    const installed = this.config.installation;
+    if (installed && installed.connectionId !== connectionId)
+      throw credentialContextError("Slack connection mismatch");
+    const { connectionContextFor, credentialsFor } = this.config;
+    const context = connectionContextFor
+      ? await resolveSafely(() => connectionContextFor(connectionId))
+      : installed;
+    if (
+      !validConnectionContext(context, connectionId) ||
+      (installed && context.tenantId !== installed.tenantId)
+    )
       throw credentialContextError("Slack connection context is unavailable");
-    const credentials = await this.config.credentialsFor!(context);
+    const scope = { tenantId: context.tenantId, connectionId };
+    const credentials = await resolveSafely(() =>
+      credentialsFor!({ ...scope }),
+    );
     if (!credentials || !credentials.botToken || !credentials.signingSecret)
       throw credentialContextError(
         "Slack connection credentials are unavailable",
       );
-    if (
-      ("connectionId" in credentials &&
-        credentials.connectionId !== context.connectionId) ||
-      ("tenantId" in credentials && credentials.tenantId !== context.tenantId)
-    )
+    if (!matchesBinding(installed ?? scope, credentials))
       throw credentialContextError(
         "Slack credentials do not belong to the connection",
       );
     return {
-      ...context,
+      ...scope,
       botToken: credentials.botToken,
       signingSecret: credentials.signingSecret,
     };
@@ -557,19 +777,25 @@ export class SlackAdapter implements MessagingProviderAdapter {
     purpose: string,
     context: ConnectorConnectionContext,
   ): Promise<string> {
+    if (!validSecret(value))
+      throw credentialContextError("Invalid Slack secret");
     if (!value.startsWith("secret://")) return value;
-    if (!this.config.resolveSecret)
+    const { resolveSecret } = this.config;
+    if (!resolveSecret)
       throw new ProviderError(
         `Slack ${purpose} is unavailable`,
         false,
         "SLACK_SECRET_UNAVAILABLE",
       );
-    const resolved = await this.config.resolveSecret(value, purpose, context);
+    const { tenantId, connectionId } = context;
+    const resolved = await resolveSafely(() =>
+      resolveSecret(value, purpose, { tenantId, connectionId }),
+    );
     const token =
       typeof resolved === "string"
         ? resolved
-        : (resolved.token ?? resolved.accessToken ?? resolved.value);
-    if (!token || token.length > 16_384 || hasControlCharacters(token))
+        : (resolved?.token ?? resolved?.accessToken ?? resolved?.value);
+    if (!validSecret(token) || token.startsWith("secret://"))
       throw new ProviderError(
         `Slack ${purpose} is unavailable`,
         false,
@@ -579,32 +805,22 @@ export class SlackAdapter implements MessagingProviderAdapter {
   }
 }
 
-function webhookBody(payload: unknown): {
-  body: Record<string, unknown>;
-  rawBody: string;
-} {
-  if (typeof payload === "string") {
-    try {
-      const parsed = JSON.parse(payload) as unknown;
-      const body = record(parsed);
-      if (body) return { body, rawBody: payload };
-    } catch {
-      /* fail below */
-    }
+async function resolveSafely<T>(resolve: () => T | Promise<T>): Promise<T> {
+  try {
+    return await resolve();
+  } catch {
+    throw credentialContextError("Slack credential resolution failed");
   }
-  const wrapper = record(payload);
-  if (wrapper && typeof wrapper.rawBody === "string") {
-    try {
-      const parsed = JSON.parse(wrapper.rawBody) as unknown;
-      const body = record(parsed);
-      if (body) return { body, rawBody: wrapper.rawBody };
-    } catch {
-      /* fail below */
-    }
-  }
-  const body = record(payload);
-  if (!body) throw invalidWebhook("Slack webhook body is invalid");
-  return { body, rawBody: JSON.stringify(body) };
+}
+
+function unknownMutation() {
+  return new ProviderError(
+    "Slack mutation could not be confirmed",
+    false,
+    "SLACK_INVALID_RESPONSE",
+    undefined,
+    false,
+  );
 }
 
 function slackMedia(value: unknown): ProviderMessage["media"] | undefined {
@@ -675,9 +891,6 @@ function boundedRetryAfter(value: string | null): number {
 function delay(milliseconds: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
-function invalidWebhook(message: string): ProviderError {
-  return new ProviderError(message, false, "SLACK_INVALID_WEBHOOK");
-}
 function invalidResponse(message: string): ProviderError {
   return new ProviderError(message, false, "SLACK_INVALID_RESPONSE");
 }
@@ -698,11 +911,6 @@ function validConnectionContext(
 function boundedContextId(value: unknown): string | undefined {
   return typeof value === "string" && /^[A-Za-z0-9._:-]{1,256}$/u.test(value)
     ? value
-    : undefined;
-}
-function record(value: unknown): Record<string, unknown> | undefined {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
     : undefined;
 }
 function string(value: unknown): string | undefined {
@@ -741,8 +949,13 @@ function slackTimestamp(value: unknown): string | undefined {
   const date = new Date(number * 1_000);
   return Number.isFinite(date.getTime()) ? date.toISOString() : undefined;
 }
-function hasControlCharacters(value: string): boolean {
-  return [...value].some(hasControlCode);
+function validSecret(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length <= 16_384 &&
+    !!value.trim() &&
+    ![...value].some(hasControlCode)
+  );
 }
 function hasControlCode(value: string): boolean {
   const code = value.codePointAt(0) ?? 0;

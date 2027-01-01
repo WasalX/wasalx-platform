@@ -62,6 +62,14 @@ export class SupportAccessRepository implements OnModuleDestroy {
     return optionalRecord(result.rows[0]?.result);
   }
 
+  async globalGet(id: string, operator: PlatformOperatorPrincipal, requestId: string) {
+    const result = await this.requiredPool().query<{ result: unknown }>(
+      "SELECT app.operator_get_support_access_global($1,$2,$3) AS result",
+      [id, operator.subject, requestId],
+    );
+    return optionalRecord(result.rows[0]?.result);
+  }
+
   async overview(id: string, operator: PlatformOperatorPrincipal, requestId: string) {
     const result = await this.requiredPool().query<{ result: unknown }>(
       "SELECT app.operator_support_overview($1,$2,$3) AS result",

@@ -1,4 +1,5 @@
 import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
+import { expectActivationChecklist } from "./activation-checklist.fixture";
 import { expectAgentHome } from "./agent-home.fixture";
 import { navigateToView, openAccount, setTheme } from "./shell";
 import { waitForTenantView } from "./tenant-view-ready";
@@ -224,6 +225,7 @@ test("role navigation, history, titles, profile, and persisted theme behave as o
   await expect(quickJumpDialog).toHaveCount(0);
   await expect(page.getByRole("heading", { level: 1, name: role === "agent" ? "Groups" : titles.groups })).toBeVisible();
   await expect(page).toHaveURL(/[?&]view=groups(?:&|$)/u);
+  await expectActivationChecklist(page, "en", role);
 });
 
 test("mobile and tablet navigation keep content bounded and role-appropriate", { tag: "@tablet" }, async ({ page }, testInfo) => {
@@ -308,6 +310,7 @@ test("mobile and tablet navigation keep content bounded and role-appropriate", {
     }
   }
   await expectAxeClean(page);
+  if (testInfo.project.name === "mobile-390") await expectActivationChecklist(page, "en", role);
 });
 
 (role === "tenant_owner" ? test : test.skip)("typed case and delivery links preserve context and open the exact operational record", async ({ page }, testInfo) => {

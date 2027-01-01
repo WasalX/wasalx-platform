@@ -1,3 +1,4 @@
+import type { PrivacyFailureReason } from "./privacy-failure-code.js";
 import { traceCarrierHeaders } from "@wasalx/observability";
 export type ZammadPrivacyTask = { id: string; state: string };
 export type PrivacyNativeContext = { jobId: string; leaseId: string; fencingToken: number };
@@ -6,7 +7,7 @@ type PrivacyNativeTarget = { id: string; attempts: number };
 export class PrivacyZammadError extends Error {
   constructor(
     message: string,
-    readonly code: string,
+    readonly code: PrivacyFailureReason,
     readonly retryable: boolean,
     readonly status?: number,
   ) {
