@@ -213,6 +213,14 @@ The [signed portal integration test](../tests/multitenant-e2e.test.mjs) uses a d
 
 ### Platform status and first-workspace activation
 
+In Platform → Settings, only operators with `settings:manage` can manage status.
+In English and Arabic at desktop and 390 px, check that a component update keeps
+its key, resolving an incident sends its version, and a conflict requires reloading.
+Enter maintenance times in UTC and select the IANA zone for display. Review the
+audience before publishing a notice. A workspace notice keeps its original target
+on edit. Verify that cancelling confirmation sends no write and that the end time,
+workspace auto-clear and acknowledgement settings survive a refresh.
+
 Open `/status` in English and Arabic and confirm component states, active incidents,
 maintenance windows, and global notices use the selected language. Check the same page
 at a narrow viewport and with `dir="rtl"` to verify status badges and dates stay readable.

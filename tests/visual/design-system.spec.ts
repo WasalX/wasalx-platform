@@ -873,3 +873,64 @@ for (const [locale, width] of [
     });
   });
 }
+
+for (const locale of ["en", "ar"] as const) for (const width of [1216, 390]) {
+  test(`operators resolve incidents and target notices (${locale}, ${width})`, async ({ page }) => {
+    const t = createTranslator(getMessages(locale));
+    const id = "10000000-0000-4000-8000-000000000002", tenant = "10000000-0000-4000-8000-000000000003";
+    const incident = { id, version: 7, state: "MONITORING", component_key: null, started_at: "2027-01-01T15:00:00+03:00",
+      resolved_at: null, title_en: "Queue", title_ar: "الطابور", body_en: "Clearing", body_ar: "جارٍ التفريغ" };
+    const writes: {path: string; body: unknown}[] = [];
+    await page.route("**/api/platform-console/settings/**", route => route.fulfill({ json: { items: [] } }));
+    await page.route("**/api/platform-console/operations/tenants*", route => route.fulfill({ json: { items: [{ name: "Test", slug: "test", tenant_id: tenant }] } }));
+    await page.route(/\/api\/platform-console\/status(?:\/|$)/u, route => {
+      const request = route.request();
+      if (request.method() === "GET") return route.fulfill({ json: { components: [], incidents: [incident], maintenance: [], notices: [] } });
+      expect(request.method()).toBe("POST");
+      expect(request.headers()["x-wasalx-platform-csrf"]).toBe("storybook-platform-csrf");
+      writes.push({ path: request.url().split("/platform-console/")[1]!, body: request.postDataJSON() });
+      if (writes.length === 1) return route.fulfill({ status: 409, json: {} });
+      return route.fulfill({ json: { version: 1 } });
+    });
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(`/iframe.html?id=product-platform-operations--${locale === "ar" ? "arabic" : "dark"}&viewMode=story&globals=a11y.manual:!true#settings`);
+    const panel = page.getByRole("region", { name: t("platformSettings.status.title") });
+    const dialog = page.getByRole("dialog");
+    const input = (name: string) => dialog.locator(`[name="${name}"]`);
+    const button = (name:string) => page.getByRole("button", { name, exact: true });
+    await panel.getByRole("button", {name:t("platformSettings.status.manage")}).click();
+    await panel.getByRole("article").getByRole("button").click();
+    await expect(dialog).toHaveCSS("direction", locale === "ar" ? "rtl" : "ltr");
+    await expect(input("startedAt")).toHaveValue("2027-01-01T12:00");
+    await input("state").selectOption("RESOLVED");
+    await input("resolvedAt").fill("2027-01-01T12:30");
+    const review = button(t("platformSettings.status.review")), publish = button(t("platformSettings.status.publish"));
+    await review.click();
+    await expect(page.getByRole("alertdialog")).toContainText(t("platformSettings.status.public"));
+    await page.keyboard.press("Escape");
+    await expect(review).toBeFocused();
+    expect(writes).toHaveLength(0);
+    await review.click();
+    await publish.click();
+    await expect(dialog.getByRole("alert")).toContainText(t("platformSettings.status.conflict"));
+    expect(writes[0]).toEqual({path:`status/incident/${id}?expectedVersion=7`,body:{state:"RESOLVED", componentKey:null,
+      titleEn:"Queue",titleAr:"الطابور",bodyEn:"Clearing",bodyAr:"جارٍ التفريغ",startedAt:"2027-01-01T12:00:00.000Z",resolvedAt:"2027-01-01T12:30:00.000Z"}});
+    await button(t("platformSettings.status.reload")).click();
+    await panel.getByRole("combobox").selectOption("notice");
+    await button(t("platformSettings.status.add.notice")).click();
+    await review.click();
+    await expect(input("tenantId")).toBeFocused();
+    await input("tenantId").selectOption(tenant);
+    for (const [name,value] of Object.entries({ titleEn:"Notice", titleAr:"إشعار", bodyEn:"Update", bodyAr:"تحديث",
+      startsAt:"2027-01-03T09:00", autoClearAt:"2027-01-03T10:00" })) await input(name).fill(value);
+    await input("acknowledgementRequired").check();
+    expect(await dialog.locator("section").evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
+    await review.click();
+    await expect(page.getByRole("alertdialog")).toContainText(tenant);
+    await publish.click();
+    await expect(panel.getByRole("status")).toHaveText(t("platformSettings.saved"));
+    expect(writes[1]?.path).toMatch(/^status\/notice\/[0-9a-f-]{36}$/u);
+    expect(writes[1]?.body).toMatchObject({scope:"TENANT",tenantId:tenant,endsAt:null,autoClearAt:"2027-01-03T10:00:00.000Z",acknowledgementRequired:true});
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);
+  });
+}
