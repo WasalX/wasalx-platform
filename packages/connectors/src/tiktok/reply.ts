@@ -1,14 +1,9 @@
 import { z } from "zod";
 import type { CanonicalMessage } from "../../../core/src/messaging-contract.js";
-import { identifier, instant, localId } from "./webhook.js";
+import { buttonId, identifier, instant, localId } from "./webhook.js";
 
 export const windowSeconds = 48 * 60 * 60;
-const nonBlank = (limit: number) =>
-  z
-    .string()
-    .min(1)
-    .max(limit)
-    .refine((s) => s.trim().length > 0);
+const nonBlank = (limit: number) => z.string().max(limit).regex(/\S/u);
 const card = (type: "QA_BUTTON_CARD" | "QA_LINK_CARD", limit: number) =>
   z.strictObject({
     type: z.literal(type),
@@ -18,7 +13,7 @@ const card = (type: "QA_BUTTON_CARD" | "QA_LINK_CARD", limit: number) =>
         z.strictObject({
           type: z.literal("REPLY"),
           title: nonBlank(limit),
-          id: nonBlank(40).optional(),
+          id: buttonId,
         }),
       )
       .min(1)
@@ -67,15 +62,13 @@ export function replyContent(m: CanonicalMessage, businessId: string) {
       } as const;
     case "MEDIA": {
       const [media] = z.tuple([attachment]).parse(m.mediaAttachments);
-      return media.type === "IMAGE"
-        ? ({
-            message_type: "IMAGE",
-            image: { media_id: media.providerMediaId },
-          } as const)
-        : ({
-            message_type: "SHARE_POST",
-            share_post: { item_id: media.providerMediaId },
-          } as const);
+      const id = media.providerMediaId;
+      if (media.type === "IMAGE")
+        return { message_type: "IMAGE", image: { media_id: id } } as const;
+      return {
+        message_type: "SHARE_POST",
+        share_post: { item_id: id },
+      } as const;
     }
     default:
       return null;

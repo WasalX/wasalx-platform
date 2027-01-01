@@ -164,7 +164,7 @@ test("both entry points reject tampering, stale deliveries, wrong accounts, rest
 });
 
 test("maps provider media IDs without URLs, Q&A cards and answer identifiers", async () => {
-  const { adapter } = setup();
+  const { adapter, calls } = setup();
   async function receive(type, value) {
     const raw = event({ text: undefined, type, ...value });
     return (await adapter.normalizeWebhookEvents(raw, sign(raw)))[0].message;
@@ -178,28 +178,24 @@ test("maps provider media IDs without URLs, Q&A cards and answer identifiers", a
   const post = await receive("share_post", {
     share_post: { video_id: "item", embed_url: "https://example.invalid/" },
   });
+  const metadata = { kind: "SHARE_POST" };
   assert.deepEqual(post.mediaAttachments, [
-    {
-      type: "OTHER",
-      providerMediaId: "item",
-      metadata: { kind: "SHARE_POST" },
-    },
+    { type: "OTHER", providerMediaId: "item", metadata },
   ]);
+  await adapter.sendCanonicalMessage(card("QA_BUTTON_CARD", "Yes"));
+  const id = calls[0].body.template.buttons[0].id;
+  assert.equal(id, "option one");
   const template = {
     type: "qa_button_card",
-    elements: [
-      { title: "OK?", buttons: [{ type: "REPLY", text: "Yes", id: "y" }] },
-    ],
+    elements: [{ title: "OK?", buttons: [{ type: "REPLY", text: "Yes", id }] }],
   };
   assert.deepEqual(
     (await receive("template", { template })).interactive,
     template,
   );
-  const answer = { reply_source_msg_id: "m2", reply_source_unique_id: "y" };
-  const m = await receive("text", {
-    text: { body: "Yes" },
-    reply_source_payload: answer,
-  });
+  const answer = { reply_source_msg_id: "m2", reply_source_unique_id: id };
+  const text = { body: "Yes" };
+  const m = await receive("text", { text, reply_source_payload: answer });
   assert.equal(m.type, "CHOICE");
   assert.deepEqual(m.interactive, answer);
 });
@@ -229,13 +225,12 @@ test("unapproved accounts and missing permissions fail closed, including extra U
       () => setup({ account: { ...account, ...invalid } }),
       /authorization required/,
     );
-  const approved = {
-    ...account,
+  const us = {
     signupRegion: "US",
     usReviewPassed: true,
     usdsAddendumSigned: true,
   };
-  setup({ account: approved });
+  setup({ account: { ...account, ...us } });
 });
 
 const media = (attachment) => ({
@@ -250,14 +245,14 @@ const post = media({
   providerMediaId: "own",
   metadata: { kind: "SHARE_POST" },
 });
-const card = (type, title) => ({
+const card = (type, title, id = "option one") => ({
   ...outgoing,
   type: "TEMPLATE",
   text: undefined,
   interactive: {
     type,
     title: "Choose",
-    buttons: [{ type: "REPLY", title, id: "1" }],
+    buttons: [{ type: "REPLY", title, id }],
   },
 });
 
@@ -335,13 +330,10 @@ test("reservation sees only the scoped target and asset, never secrets or messag
       return { ...reservation(req), ownedAssetId: "foreign" };
     },
   });
-  await assert.rejects(
-    adapter.sendCanonicalMessage({
-      ...post,
-      metadata: { ownedAssetId: "own" },
-    }),
-    { code: "TIKTOK_REPLY_DENIED" },
-  );
+  const spoofed = { ...post, metadata: { ownedAssetId: "own" } };
+  await assert.rejects(adapter.sendCanonicalMessage(spoofed), {
+    code: "TIKTOK_REPLY_DENIED",
+  });
   assert.deepEqual(observed, {
     ...binding,
     conversationId: "room+1=",
@@ -368,6 +360,9 @@ test("refuses unsupported content and destinations before reserving", async () =
       url: "https://example.invalid",
     }),
     card("QA_BUTTON_CARD", "a".repeat(21)),
+    card("QA_LINK_CARD", "Yes", "x".repeat(41)),
+    card("QA_BUTTON_CARD", "Yes", "x\ny"),
+    card("QA_BUTTON_CARD", "Yes", " "),
     card("other", "x"),
   ])
     await assert.rejects(adapter.sendCanonicalMessage(input), {

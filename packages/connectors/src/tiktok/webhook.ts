@@ -11,6 +11,12 @@ export const identifier = z
   .min(1)
   .max(512)
   .regex(/^[^\s\p{Cc}]+$/u);
+export const buttonId = z
+  .string()
+  .max(40)
+  .regex(/^[^\p{Cc}]+$/u)
+  .refine((value) => value.trim() !== "")
+  .optional();
 export const localId = identifier.max(256);
 export const instant = z.int().positive().max(8_640_000_000_000_000);
 const envelope = z.object({
@@ -52,7 +58,7 @@ const inbound = z
                 z.object({
                   text: z.string().min(1).max(40),
                   type: z.literal("REPLY"),
-                  id: identifier.max(40).optional(),
+                  id: buttonId,
                 }),
               )
               .min(1)
@@ -64,7 +70,7 @@ const inbound = z
     reply_source_payload: z
       .object({
         reply_source_msg_id: identifier,
-        reply_source_unique_id: identifier.max(40).optional(),
+        reply_source_unique_id: buttonId,
       })
       .optional(),
   })
