@@ -16,7 +16,7 @@ import {
   type ReplyRequest,
   type ReplyReservation,
 } from "./reply.js";
-import { identifier, instant, readMessage } from "./webhook.js";
+import { identifier, instant, readWebhook } from "./webhook.js";
 import {
   approval,
   region,
@@ -95,18 +95,20 @@ export class TikTokAdapter implements CanonicalMessagingAdapter {
       throw new Error("TikTok authorization expired");
     return now;
   }
-  #incoming(raw: unknown, headers: Headers) {
+  inspectWebhook(raw: unknown, headers: Headers) {
     try {
-      return readMessage(raw, headers, this.#account, this.#time());
+      const verifiedAtMs = this.#time();
+      const event = readWebhook(raw, headers, this.#account, verifiedAtMs);
+      return event && { ...event, verifiedAtMs };
     } catch {
       return null;
     }
   }
   async verifyWebhook(raw: unknown, headers: Headers) {
-    return this.#incoming(raw, headers) !== null;
+    return this.inspectWebhook(raw, headers) !== null;
   }
   async normalizeWebhookEvents(raw: unknown, headers: Headers) {
-    const message = this.#incoming(raw, headers);
+    const message = this.inspectWebhook(raw, headers)?.message;
     if (!message)
       throw new ProviderError(
         "TikTok webhook rejected",
@@ -118,7 +120,7 @@ export class TikTokAdapter implements CanonicalMessagingAdapter {
 
   async ingestWebhookMedia(raw: unknown, headers: Headers) {
     try {
-      const message = this.#incoming(raw, headers);
+      const message = this.inspectWebhook(raw, headers)?.message;
       const config = this.#inboundMedia;
       if (!message || !config) throw new Error("Unavailable TikTok media");
       return await withMessageApi(

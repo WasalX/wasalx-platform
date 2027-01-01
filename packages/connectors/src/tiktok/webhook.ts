@@ -1,16 +1,14 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { UTF8_FATAL_DECODER } from "../../../core/src/http-pool.js";
-import {
-  CanonicalMessageSchema,
-  type CanonicalMessage,
-} from "../../../core/src/messaging-contract.js";
+import { CanonicalMessageSchema } from "../../../core/src/messaging-contract.js";
+import { parseSignedJson } from "../signed-json.js";
 
 export const identifier = z
   .string()
   .min(1)
   .max(512)
-  .regex(/^[^\s\p{Cc}]+$/u);
+  .regex(/^[^\s\p{Cc}\p{Surrogate}]+$/u);
 export const mediaId = identifier.refine((id) => !id.includes("://"));
 export const buttonId = z
   .string()
@@ -27,6 +25,7 @@ const envelope = z.object({
   create_time: z.int().positive(),
   content: z.string(),
 });
+const signedEnvelope = envelope.strict();
 const inbound = z
   .object({
     from_user: z.object({
@@ -118,7 +117,32 @@ function content(m: z.infer<typeof inbound>) {
   }
 }
 
-export function readMessage(
+// This narrower shape is only for reply evidence. Supported inbox messages
+// with unknown tags, replies, cards or additional context still normalize.
+const personalText = inbound
+  .safeExtend({
+    from_user: inbound.shape.from_user
+      .strict()
+      .extend({ role: z.literal("personal_account") }),
+    to_user: inbound.shape.to_user.strict(),
+    type: z.literal("text"),
+    text: z.strictObject({
+      body: inbound.shape.text
+        .unwrap()
+        .shape.body.regex(/\S/u)
+        .refine((value) => !/\p{Surrogate}/u.test(value)),
+    }),
+    message_tag: z.strictObject({ source: z.enum(["APP", "WEB"]) }),
+    scene_type: z.literal(0),
+    reply_source_payload: z.never().optional(),
+    referenced_message_info: z.never().optional(),
+    from: z.string().optional(),
+    to: z.string().optional(),
+    is_follower: z.boolean().optional(),
+  })
+  .strict();
+
+export function readWebhook(
   raw: unknown,
   headers: Headers,
   account: {
@@ -128,7 +152,7 @@ export function readMessage(
     maxSkewSeconds: number;
   },
   now: number,
-): CanonicalMessage | null {
+) {
   const parts = /^t=([1-9]\d{0,11}),s=([a-f0-9]{64})$/u.exec(
     headers.get("TikTok-Signature") ?? "",
   );
@@ -150,13 +174,15 @@ export function readMessage(
     .update(bytes)
     .digest();
   if (!timingSafeEqual(mac, Buffer.from(parts[2], "hex"))) return null;
-  const body = envelope.parse(JSON.parse(UTF8_FATAL_DECODER.decode(bytes)));
+  const outer = parseSignedJson(UTF8_FATAL_DECODER.decode(bytes));
+  const body = envelope.parse(outer);
   if (
     body.client_key !== account.appId ||
     body.user_openid !== account.businessId
   )
     return null;
-  const m = inbound.parse(JSON.parse(body.content));
+  const payload = parseSignedJson(body.content);
+  const m = inbound.parse(payload);
   const peer = m.from_user.id;
   if (
     m.to_user.id !== account.businessId ||
@@ -165,7 +191,7 @@ export function readMessage(
     m.timestamp > now + account.maxSkewSeconds * 1000
   )
     return null;
-  return CanonicalMessageSchema.parse({
+  const message = CanonicalMessageSchema.parse({
     id: m.message_id,
     externalId: m.message_id,
     conversationId: m.conversation_id,
@@ -179,4 +205,14 @@ export function readMessage(
     }),
     ...content(m),
   });
+  const action =
+    raw instanceof Uint8Array &&
+    signedEnvelope.safeParse(outer).success &&
+    m.timestamp <= now &&
+    Math.floor(m.timestamp / 1000) <= body.create_time &&
+    body.create_time <= Math.floor(now / 1000) &&
+    Math.floor(now / 1000) - body.create_time <= account.maxSkewSeconds
+      ? personalText.safeParse(payload).data
+      : undefined;
+  return { message, source: action?.message_tag.source };
 }

@@ -89,6 +89,10 @@ export const binding = z.object({
   revisionId: identifier,
   version: z.int().positive().optional(),
   routeId: identifier.optional(),
+  routeVersion: z
+    .string()
+    .regex(/^[1-9]\d{0,18}$/u)
+    .optional(),
   tenantId: identifier,
   connectionId: identifier,
   appId: identifier,

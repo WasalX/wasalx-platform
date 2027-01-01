@@ -114,6 +114,16 @@ test("affected PostgreSQL selection uses a fail-closed migration core and determ
   );
 });
 
+test("TikTok reply reservations and their PostgreSQL fixture select tenant isolation", () => {
+  for (const file of [
+    "services/connector-worker/src/tiktok-reply.ts",
+    "tests/tiktok-reply-postgres.mjs",
+  ])
+    assert.deepEqual(postgresScenarioSelection([change(file)]), [
+      "tenantIsolation",
+    ]);
+});
+
 test("generic integration lane cannot override affected PostgreSQL selection", () => {
   const output = selectionOutputs({
     full: false,

@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { tiktokReplySeconds as windowSeconds } from "../../../packages/core/src/messaging-providers.js";
+import { verifiedReplyEvent } from "../../../packages/connectors/src/tiktok/runtime.js";
 import {
   binding,
   reservation,
@@ -21,7 +22,8 @@ const account = binding
     connectionId: z.uuid(),
     revisionId: z.uuid(),
     version: z.int().positive(),
-    routeId: identifier,
+    routeId: z.uuid(),
+    routeVersion: binding.shape.routeVersion.unwrap(),
   })
   .strict();
 const grant = reservation.extend(account.shape);
@@ -42,6 +44,8 @@ const jobSchema = z.strictObject({
     owned: z.literal(true),
     active: z.literal(true),
   }),
+  replyEvent: verifiedReplyEvent,
+  // Independent server assessment of conversation initiation and current policy.
   inbound: proof.extend({
     conversationId: localId,
     peerId: identifier,
@@ -71,13 +75,19 @@ async function current(
   subject: Buffer,
   claimed: boolean,
 ) {
-  const { account: a, inbound: m, route } = job;
-  if (client.getTransactionStatus() !== "T") return false;
+  const { account: a, inbound: m, route, replyEvent } = job;
+  if (
+    client.getTransactionStatus() !== "T" ||
+    !verifiedReplyEvent.safeParse(replyEvent).success
+  )
+    return false;
   const result = await client.query(
     `
     SELECT 1 FROM delivery_outbox d
     JOIN delivery_attempts u ON u.tenant_id=d.tenant_id AND u.delivery_id=d.id AND u.attempt_number=d.attempts
     JOIN messaging_connections c ON c.tenant_id=d.tenant_id AND c.id=d.messaging_connection_id
+    JOIN messaging_webhook_routes w ON w.tenant_id=c.tenant_id AND w.connection_id=c.id
+      AND w.id=$19 AND w.version::text=$20 AND w.state='ACTIVE' AND w.provider_path='tiktok'
     JOIN messaging_connection_revisions r ON r.tenant_id=c.tenant_id AND r.connection_id=c.id AND r.id=c.active_revision_id
     JOIN messaging_conversations v ON v.tenant_id=c.tenant_id AND v.connection_id=c.id AND v.channel_type_id=c.channel_type_id
       AND v.id=d.messaging_conversation_record_id AND v.external_conversation_id=d.messaging_conversation_id
@@ -119,8 +129,8 @@ async function current(
       AND (dest.retention_expires_at IS NULL OR dest.retention_expires_at>clock_timestamp())
       AND m.recipient_addresses=jsonb_build_array(jsonb_build_object('type','EXTERNAL_ID','value',c.provider_connection_id))
       AND m.id=$13 AND m.external_message_id=$14 AND m.direction='INBOUND' AND m.redacted_at IS NULL
-      AND m.message_type IN ('TEXT','CHOICE','MEDIA','TEMPLATE')
-      AND NOT (m.content ?| ARRAY['threadExternalId','commentId','redacted'])
+      AND m.message_type='TEXT' AND m.content='{}'::jsonb
+      AND encode(sha256(convert_to(m.text_content,'UTF8')),'hex')=$21
       AND m.sent_at=$15 AND m.sent_at<=d.created_at AND m.sent_at<=clock_timestamp() AND m.sent_at>clock_timestamp()-make_interval(secs=>$16)
       AND clock_timestamp()>=$17::timestamptz AND clock_timestamp()<$18::timestamptz
       AND (m.retention_expires_at IS NULL OR m.retention_expires_at>clock_timestamp())
@@ -130,9 +140,9 @@ async function current(
         AND p.state IN ('PENDING','EXTERNAL_COMPLETE','COMPLETE') AND (p.target_type,p.target_id) IN
         (('MESSAGING_CHANNEL_TYPE',c.channel_type_id::text),('MESSAGING_PROVIDER_ADAPTER',c.provider_adapter_id::text),
          ('MESSAGING_CONNECTION',c.id::text),('MESSAGING_CONNECTION_REVISION',r.id::text),
-         ('MESSAGING_CONVERSATION',v.id::text),('MESSAGING_MESSAGE',m.id::text),('MESSAGING_PARTICIPANT_ADDRESS',s.id::text),
+         ('MESSAGING_WEBHOOK_ROUTE',w.id::text),('MESSAGING_CONVERSATION',v.id::text),('MESSAGING_MESSAGE',m.id::text),('MESSAGING_PARTICIPANT_ADDRESS',s.id::text),
          ('MESSAGING_PARTICIPANT_ADDRESS',dest.id::text)))
-    FOR UPDATE OF d FOR SHARE OF c,r,v,h,m,s,dest`,
+    FOR UPDATE OF d FOR SHARE OF c,r,v,h,m,s,dest,w`,
     [
       a.tenantId,
       job.messageId,
@@ -150,11 +160,20 @@ async function current(
       m.sourceId,
       new Date(m.sentAtMs),
       windowSeconds,
-      new Date(Math.max(route.verifiedAtMs, m.verifiedAtMs)),
-      new Date(Math.min(route.expiresAtMs, m.expiresAtMs)),
+      new Date(
+        Math.max(route.verifiedAtMs, m.verifiedAtMs, replyEvent.verifiedAtMs),
+      ),
+      new Date(
+        Math.min(route.expiresAtMs, m.expiresAtMs, replyEvent.expiresAtMs),
+      ),
+      a.routeId,
+      a.routeVersion,
+      replyEvent.textSha256,
     ],
   );
-  return result.rowCount === 1;
+  return (
+    result.rowCount === 1 && verifiedReplyEvent.safeParse(replyEvent).success
+  );
 }
 
 async function claim(
@@ -216,11 +235,16 @@ export function createTikTokReplyReservation(
   return async (request: Readonly<ReplyRequest>, signal: AbortSignal) => {
     const req = text.safeParse(request).data;
     if (!job || !req || signal.aborted) return null;
-    const { account, inbound, route } = job;
+    const { account, inbound, route, replyEvent } = job;
     const expected = { ...account, provider: "tiktok" };
     if (
       !isDeepStrictEqual(route.binding, expected) ||
       !isDeepStrictEqual(inbound.binding, expected) ||
+      !isDeepStrictEqual(replyEvent.binding, expected) ||
+      replyEvent.sourceId !== inbound.sourceId ||
+      replyEvent.sentAtMs !== inbound.sentAtMs ||
+      replyEvent.peerId !== inbound.peerId ||
+      replyEvent.conversationId !== inbound.conversationId ||
       !isDeepStrictEqual(requestAccount.parse(req), account) ||
       req.messageId !== job.messageId ||
       req.peerId !== inbound.peerId ||

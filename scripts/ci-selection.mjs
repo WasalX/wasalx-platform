@@ -43,14 +43,16 @@ const postgresCoreScenarios = [
   "nativeRouting",
   "nativeMembership",
 ];
-// A test helper can run inside a larger registered scenario. Select its
-// parent even when no migration or database source file changed.
+// Worker SQL and nested test helpers can run inside a larger registered
+// scenario even when no migration or control API file changed.
 const postgresTestScenarios = [
+  ["services/connector-worker/src/tiktok-reply.ts", "tenantIsolation"],
   ["tests/direct-keep-open-postgres.mjs", "sharedCore"],
   ["tests/meta-number-release-postgres.mjs", "metaNumberRelease"],
   ["tests/meta-primary-delivery-postgres.mjs", "metaNumberRelease"],
   ["tests/platform-settings-postgres.mjs", "platformSettings"],
   ["tests/platform-status-postgres.mjs", "platformStatus"],
+  ["tests/tiktok-reply-postgres.mjs", "tenantIsolation"],
   ["tests/workspace-closure-postgres.mjs", "workspaceClosure"],
 ];
 const postgresScenarioHints = [

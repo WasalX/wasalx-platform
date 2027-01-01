@@ -1,8 +1,10 @@
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import {
   fetchOnceWithPool,
   getSharedOutboundHttpPool,
 } from "../../../core/src/http-pool.js";
+import { tiktokReplySeconds } from "../../../core/src/messaging-providers.js";
 import { MessagingAdapterRegistry } from "../messaging-adapter-registry.js";
 import {
   accessTokenLifetimeSeconds,
@@ -51,6 +53,25 @@ export type TikTokRuntimeScope = z.infer<typeof scope>;
 export type TikTokRuntimeEvidence = z.infer<typeof evidence>;
 export type TikTokRuntimeDependencies = z.input<typeof dependencies>;
 
+// A verified action at event time, never proof of the first message in the
+// conversation or the peer's current location. Copies lose their authority.
+export type ReplyEvent = Readonly<{
+  binding: Readonly<TikTokRuntimeScope>;
+  source: "APP" | "WEB";
+  event: "im_receive_msg";
+  peerId: string;
+  conversationId: string;
+  sourceId: string;
+  sentAtMs: number;
+  verifiedAtMs: number;
+  expiresAtMs: number;
+  textSha256: string;
+}>;
+const verified = new WeakMap<object, () => boolean>();
+export const verifiedReplyEvent = z.custom<ReplyEvent>(
+  (value) => verified.get(value as object)?.() === true,
+);
+
 const failures = {
   approval: "TIKTOK_APPROVAL_REQUIRED",
   region: "TIKTOK_REGION_DENIED",
@@ -84,7 +105,8 @@ export function createTikTokRuntime(
       } as const;
     }
     const { fetchImpl, ...worker } = config;
-    const now = instant.parse((worker.now ?? Date.now)());
+    const clock = worker.now ?? Date.now;
+    const now = instant.parse(clock());
     const { grant, approval, region } = parsed.data;
     let expiresAtMs = grant.tokenExpiresAtMs;
     const keys = Object.keys(scope.shape) as (keyof TikTokRuntimeScope)[];
@@ -119,11 +141,47 @@ export function createTikTokRuntime(
           fetchImpl,
         ),
     });
+    const inspect = adapter.inspectWebhook.bind(adapter);
     const registry = new MessagingAdapterRegistry();
     registry.registerCanonicalAdapter(adapter);
     return {
       status: "TIKTOK_READY",
       registry,
+      verifyInbound(raw: Uint8Array, headers: Headers) {
+        const delivery = inspect(raw, headers);
+        if (!delivery) return null;
+        const { message, source, verifiedAtMs } = delivery;
+        const sentAtMs = Date.parse(message.sentAt);
+        const deadline = Math.min(
+          expiresAtMs,
+          sentAtMs + tiktokReplySeconds * 1000,
+        );
+        if (!source || verifiedAtMs < now || verifiedAtMs >= deadline)
+          return { message, replyEvent: null };
+        const replyEvent: ReplyEvent = Object.freeze({
+          binding: Object.freeze(target.data),
+          event: "im_receive_msg",
+          source,
+          peerId: message.sender.value,
+          conversationId: message.conversationId,
+          sourceId: message.externalId,
+          sentAtMs,
+          verifiedAtMs,
+          expiresAtMs: deadline,
+          textSha256: createHash("sha256").update(message.text!).digest("hex"),
+        });
+        verified.set(replyEvent, () => {
+          try {
+            const at = instant.parse(clock());
+            return (
+              !worker.signal?.aborted && verifiedAtMs <= at && at < deadline
+            );
+          } catch {
+            return false;
+          }
+        });
+        return { message, replyEvent };
+      },
       ingestWebhookMedia: adapter.ingestWebhookMedia.bind(adapter),
     } as const;
   } catch {
