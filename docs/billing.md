@@ -58,10 +58,11 @@ A customer with no known country, or with a Saudi VAT number, pays the normal ra
 
 ## Connecting a payment service
 
-`billing_settings.payment_provider` names the service; `MANUAL` means an operator records each payment. To add one:
+`MANUAL` remains the only built-in billing setting. [PaymentGateway](../packages/core/src/billing-gateway.ts) defines the adapter contract. The synthetic adapter uses `payments.invalid` for tests. No external payment service is enabled by [migration 0306](../services/control-api/migrations/0306_billing_gateway.sql).
 
-1. Add its key to `BILLING_PAYMENT_PROVIDERS` in `packages/core/src/billing.ts` and name it in the console messages (`operatorBilling.settings.provider.<KEY>`). The console then offers it.
-2. Write an adapter that starts the payment and verifies the service's signed notification. Keep its credentials in the secret store.
-3. For each confirmed payment call `app.settle_billing_payment` with the service's own payment ID. A repeated notification for the same ID is not counted twice.
+1. Keep credentials in the secret store. Supply the registered provider keys to `parseBillingSettings` and expose only those keys in billing settings.
+2. Use a dedicated database login in `wasalx_billing_gateway_client`. An administrator must grant that login each tenant and provider pair in `billing_gateway_grants`. In each transaction set `app.tenant_id` locally. The database checks the authenticated login (`session_user`) and grant on every call, including retries.
+3. Call `app.create_billing_checkout_session` for the open invoice balance and `app.save_billing_payment_method` for payment methods. Pass the current revision to `app.transition_billing_checkout_session` and `app.transition_billing_payment_method`.
+4. Verify the signature over the original webhook bytes in the adapter before calling `app.record_billing_payment_webhook`. For confirmed payments, call `app.settle_billing_gateway_payment` with the provider payment ID and the authenticated login as recorder. Record refund results with `app.refund_billing_payment`. Pending and completed refunds together cannot exceed the payment.
 
-Plans, invoices and pages stay as they are.
+Pass a request UUID as the final argument to each write. Reuse it with identical inputs on retry. Checkout keys and provider event, payment and refund IDs also deduplicate retries with a new request UUID. Conflicting reuse fails. Each new write records matching tenant and platform audit entries in the same transaction. The entries identify the login, action, target and request without copying payment details, signatures or payloads.
