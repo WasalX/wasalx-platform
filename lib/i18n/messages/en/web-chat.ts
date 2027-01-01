@@ -1,0 +1,27 @@
+import { englishCommonMessages as common } from "./common.ts";
+
+export const englishWebChat = {
+  close: "Close chat",
+  welcome: "How can we help?",
+  name: "Your name",
+  email: "Email (optional)",
+  missingName: "Enter your name.",
+  invalidEmail: "Enter a valid email address.",
+  start: "Start chat",
+  startFailed: "Couldn’t start the chat. Try again.",
+  connecting: "Connecting…",
+  connected: common["common.status.connected"],
+  disconnected: common["common.status.disconnected"],
+  transcript: "Conversation",
+  you: "You",
+  write: "Write a message",
+  attach: "Attach a file",
+  remove: "Remove attachment",
+  send: "Send message",
+  uploading: "Uploading…",
+  sending: "Sending…",
+  sent: "Sent",
+  uploadFailed: "Upload failed",
+  unconfirmed: "Send not confirmed",
+  retry: common["common.actions.retry"],
+} as const;
