@@ -209,6 +209,8 @@ export const arabicAccountMessages = {
   "auditLog.action.workspace.grace_period_started": "بدأ فترة السماح قبل الحذف",
   "auditLog.action.workspace.deletion_started": "بدأ حذف البيانات",
   "auditLog.action.workspace.data_deleted": "أنهى حذف البيانات",
+  "auditLog.action.workspace.storage_removal_blocked": "أوقف حذف التخزين مؤقتًا",
+  "auditLog.action.workspace.turned_off": "أوقف مساحة العمل وأدرج حذف التخزين في قائمة الانتظار",
   "auditLog.action.workspace.closed": "أغلق مساحة العمل",
   "auditLog.action.team.invitation_teams_given": "أضاف شخصًا مدعوًا إلى فرقه",
   "auditLog.action.team.invitation_accepted": "قبل دعوة",
