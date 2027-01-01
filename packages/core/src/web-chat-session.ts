@@ -1,8 +1,9 @@
 import { z } from "zod";
 
-const digest = z.string().regex(/^[a-f0-9]{64}$/u);
-const epoch = z.int().positive();
-const identifier = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/u);
+export const WEB_CHAT_PROOF_MAX_SECONDS = 300;
+export const webChatDigest = z.string().regex(/^[a-f0-9]{64}$/u);
+export const webChatEpochSeconds = z.int().positive();
+export const webChatIdentifier = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/u);
 const origin = z
   .string()
   .max(2048)
@@ -20,28 +21,30 @@ export const webChatSessionPolicy = z.strictObject({
 });
 
 export const webChatSessionKey = z.strictObject({
-  tenantId: identifier,
-  connectionId: identifier,
+  tenantId: webChatIdentifier,
+  connectionId: webChatIdentifier,
   origin,
-  tokenHash: digest,
+  tokenHash: webChatDigest,
 });
 
 export const webChatSession = webChatSessionKey.extend({
   visitorAddress: z.string().regex(/^(anonymous|verified):[a-f0-9]{64}$/u),
-  issuedAt: epoch,
-  expiresAt: epoch,
+  issuedAt: webChatEpochSeconds,
+  expiresAt: webChatEpochSeconds,
 });
 
 export const webChatNonceClaim = z.strictObject({
-  nonceHash: digest,
-  expiresAt: epoch,
+  nonceHash: webChatDigest,
+  expiresAt: webChatEpochSeconds,
 });
 
 export type WebChatSession = z.infer<typeof webChatSession>;
 export type WebChatSessionKey = z.infer<typeof webChatSessionKey>;
 
 export interface WebChatSessionStore {
-  /** Commit the proof claim and session together. Never revoke the claim with the bearer. */
+  /** In one transaction, reject expired or previously claimed nonces, retain
+   * the claim through proof expiry and insert the session. Return true only
+   * upon commit. Revoking a session must not release the nonce early. */
   createSession(
     session: WebChatSession,
     claim?: z.infer<typeof webChatNonceClaim>,

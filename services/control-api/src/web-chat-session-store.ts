@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import {
+  WEB_CHAT_PROOF_MAX_SECONDS,
   webChatNonceClaim,
   webChatSession,
   webChatSessionKey,
@@ -111,7 +112,7 @@ export function createWebChatSessionStore(
       if (
         claim.data &&
         (claim.data.expiresAt <= issuedAt ||
-          claim.data.expiresAt > issuedAt + 300)
+          claim.data.expiresAt > issuedAt + WEB_CHAT_PROOF_MAX_SECONDS)
       )
         return false;
       return transaction(false, async (client) => {
