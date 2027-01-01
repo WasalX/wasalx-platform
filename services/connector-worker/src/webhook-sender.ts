@@ -10,8 +10,7 @@ import type { NotificationKind } from "../../../packages/core/src/notifications.
 import { ResponseLimitError, safeHttpsRequest } from "./bot-action.js";
 import type { SecretResolver } from "./secrets.js";
 
-const BATCH_SIZE = 20;
-const MAX_BATCHES = 5;
+const DRAIN_LIMIT = 100;
 const CONCURRENCY = 5;
 const TIMEOUT_MS = 10_000;
 const MAX_RESPONSE_BYTES = 65_536;
@@ -36,11 +35,14 @@ export type WebhookOutcome = {
 export class WebhookDeliveryRepository {
   constructor(private readonly pool: Pool) {}
 
-  /** A probe owns the circuit until its delivery lease expires. Wait for earlier sends
-   * to drain so a late result cannot overwrite the probe after recovery. */
-  claim(tenantId: string, leaseId: string) {
-    return this.tenant(tenantId, async (client) =>
-      (
+  claim(tenantId: string, leaseId: string, limit = CONCURRENCY) {
+    return this.tenant(tenantId, async (client) => {
+      // Read leases in a fresh snapshot after locking, including concurrent claims that just committed.
+      const locked = await client.query<{ id: string }>(
+        `SELECT id FROM webhook_endpoints WHERE tenant_id=$1 AND state='ACTIVE'
+          AND (circuit_state='CLOSED' OR circuit_retry_at<=now()) FOR NO KEY UPDATE SKIP LOCKED`, [tenantId]);
+      if (!locked.rowCount) return [];
+      return (
         await client.query<{
           id: string;
           endpoint_id: string;
@@ -52,20 +54,20 @@ export class WebhookDeliveryRepository {
           probe: boolean;
         }>(
           `WITH eligible AS MATERIALIZED (
-          SELECT id,url,extract(epoch FROM updated_at)::text AS revision,circuit_state<>'CLOSED' AS probe
-          FROM webhook_endpoints endpoint WHERE tenant_id=$1 AND state='ACTIVE'
-            AND (circuit_state='CLOSED' OR (circuit_retry_at<=now() AND NOT EXISTS (
+          SELECT id,url,circuit_revision AS revision,circuit_state<>'CLOSED' AS probe,
+            greatest(1,failure_threshold-consecutive_failures) AS remaining
+          FROM webhook_endpoints endpoint WHERE tenant_id=$1 AND id=ANY($4::uuid[])
+            AND NOT EXISTS (
               SELECT 1 FROM webhook_deliveries active WHERE active.tenant_id=$1 AND active.endpoint_id=endpoint.id
                 AND active.state='SENDING' AND active.lease_expires_at>now()
-            )))
-          FOR NO KEY UPDATE SKIP LOCKED
+            )
         ), candidate AS MATERIALIZED (
           SELECT job.id,endpoint.id AS endpoint_id,endpoint.url,endpoint.revision,endpoint.probe
           FROM eligible endpoint CROSS JOIN LATERAL (
             SELECT id,available_at FROM webhook_deliveries
             WHERE tenant_id=$1 AND endpoint_id=endpoint.id AND
               ((state='PENDING' AND available_at<=now()) OR (state='SENDING' AND lease_expires_at<=now()))
-            ORDER BY available_at,id LIMIT CASE WHEN endpoint.probe THEN 1 ELSE $3 END
+            ORDER BY available_at,id LIMIT CASE WHEN endpoint.probe THEN 1 ELSE least($3::integer,endpoint.remaining) END
             FOR UPDATE SKIP LOCKED
           ) job ORDER BY job.available_at,job.id LIMIT $3
         ), probes AS (
@@ -77,7 +79,7 @@ export class WebhookDeliveryRepository {
         FROM candidate WHERE delivery.tenant_id=$1 AND delivery.id=candidate.id
         RETURNING delivery.id,delivery.endpoint_id,delivery.event_id,candidate.url,candidate.revision,candidate.probe,
           delivery.payload::text AS body,delivery.attempts`,
-          [tenantId, leaseId, BATCH_SIZE],
+          [tenantId, leaseId, limit, locked.rows.map(row => row.id)],
         )
       ).rows.map((row): WebhookJob => ({
         id: row.id,
@@ -88,8 +90,8 @@ export class WebhookDeliveryRepository {
         url: row.url,
         body: row.body,
         attempts: row.attempts,
-      })),
-    );
+      }));
+    });
   }
 
   secretReferences(tenantId: string, endpointId: string) {
@@ -122,7 +124,7 @@ export class WebhookDeliveryRepository {
       // Lock in the same order as replay. A reset or address change fences older health updates.
       const endpoint = (await client.query<{
         failures: number; url: string; revision: string; circuit_state: string; failure_threshold: number;
-      }>(`SELECT consecutive_failures AS failures,url,extract(epoch FROM updated_at)::text AS revision,circuit_state,failure_threshold
+      }>(`SELECT consecutive_failures AS failures,url,circuit_revision AS revision,circuit_state,failure_threshold
           FROM webhook_endpoints WHERE tenant_id=$1 AND id=$2 FOR NO KEY UPDATE`,
         [tenantId, job.endpointId])).rows[0];
       if (!endpoint) return;
@@ -160,9 +162,12 @@ export class WebhookDeliveryRepository {
         WHERE tenant_id=$1 AND id=$2`,
         [tenantId, job.endpointId, outcome.delivered, outcome.durationMs, current, open],
       );
-      // The existing early warning also covers later openings and failed probes in this outage.
       if (!current) return;
-      if (!outcome.delivered && endpoint.failures + 1 === WEBHOOK_ALERT_FAILURES)
+      // Only the try that reaches the limit alerts staff, so a long outage is one alert.
+      if (
+        !outcome.delivered &&
+        endpoint.failures + 1 === WEBHOOK_ALERT_FAILURES
+      )
         await client.query("SELECT app.raise_notification($1,$2,$3::jsonb)", [
           "webhook.failing" satisfies NotificationKind,
           job.endpointId,
@@ -221,31 +226,21 @@ export class WebhookSender {
 
   async drainTenant(tenantId: string) {
     let sent = 0;
-    for (let batch = 0; batch < MAX_BATCHES; batch += 1) {
+    // Lease only immediately runnable sends. Recheck the circuit after every wave.
+    while (sent < DRAIN_LIMIT) {
       const leaseId = randomUUID();
-      const jobs = await this.repository.claim(tenantId, leaseId);
+      const jobs = await this.repository.claim(tenantId, leaseId, Math.min(CONCURRENCY, DRAIN_LIMIT - sent));
+      if (!jobs.length) break;
       const secrets = new Map<string, Promise<string[]>>();
-      const queue = [...jobs];
-      await Promise.all(
-        Array.from({ length: CONCURRENCY }, async () => {
-          for (let job = queue.shift(); job; job = queue.shift()) {
-            let keys = secrets.get(job.endpointId);
-            if (!keys)
-              secrets.set(
-                job.endpointId,
-                (keys = this.signingSecrets(tenantId, job.endpointId)),
-              );
-            await this.repository.finish(
-              tenantId,
-              leaseId,
-              job,
-              await this.send(job, keys),
-            );
-          }
-        }),
-      );
+      await Promise.all(jobs.map(async job => {
+        let keys = secrets.get(job.endpointId);
+        if (!keys) {
+          keys = this.signingSecrets(tenantId, job.endpointId);
+          secrets.set(job.endpointId, keys);
+        }
+        await this.repository.finish(tenantId, leaseId, job, await this.send(job, keys));
+      }));
       sent += jobs.length;
-      if (jobs.length < BATCH_SIZE) break;
     }
     await this.repository.purge(tenantId);
     return { sent };

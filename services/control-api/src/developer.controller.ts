@@ -77,7 +77,7 @@ const ENDPOINT_COLUMNS = `item.id,item.url,item.description,item.event_types,ite
   item.consecutive_failures,item.last_success_at,item.last_failure_at,item.created_at,item.updated_at`;
 
 const REQUEUE = `state='PENDING',attempts=0,available_at=now(),completed_at=NULL,dead_lettered_at=NULL,dead_letter_reason=NULL`;
-const RESET = `circuit_state='CLOSED',consecutive_failures=0,circuit_opened_at=NULL,circuit_retry_at=NULL`;
+const RESET = `circuit_revision=item.circuit_revision+1,circuit_state='CLOSED',consecutive_failures=0,circuit_opened_at=NULL,circuit_retry_at=NULL`;
 
 /** Staff side of the customer API: keys, webhook endpoints and their delivery log. */
 @Controller("v1/developer")

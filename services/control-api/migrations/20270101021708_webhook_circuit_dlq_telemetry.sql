@@ -1,4 +1,5 @@
 ALTER TABLE webhook_endpoints
+  ADD COLUMN circuit_revision bigint NOT NULL DEFAULT 0,
   ADD COLUMN circuit_state text NOT NULL DEFAULT 'CLOSED' CHECK (circuit_state IN ('CLOSED','OPEN','HALF_OPEN')),
   ADD COLUMN circuit_opened_at timestamptz,
   ADD COLUMN circuit_retry_at timestamptz,
@@ -30,14 +31,12 @@ ALTER TABLE webhook_deliveries
 CREATE INDEX webhook_deliveries_dlq_idx ON webhook_deliveries (tenant_id,endpoint_id,dead_lettered_at DESC,id DESC)
   WHERE state='DEAD_LETTER';
 
-GRANT UPDATE (consecutive_failures,last_success_at,last_failure_at,circuit_state,circuit_opened_at,circuit_retry_at,
-  delivered_count,failed_count,last_duration_ms) ON webhook_endpoints TO wasalx_connector_worker;
-GRANT UPDATE (state,attempts,available_at,lease_id,lease_expires_at,response_status,error_code,duration_ms,last_attempt_at,
-  completed_at,dead_lettered_at,dead_letter_reason) ON webhook_deliveries TO wasalx_connector_worker;
-GRANT UPDATE (state,attempts,available_at,completed_at,dead_lettered_at,dead_letter_reason) ON webhook_deliveries TO wasalx_app;
+GRANT UPDATE (circuit_state,circuit_opened_at,circuit_retry_at,delivered_count,failed_count,last_duration_ms)
+  ON webhook_endpoints TO wasalx_connector_worker;
+GRANT UPDATE (dead_lettered_at,dead_letter_reason) ON webhook_deliveries TO wasalx_connector_worker,wasalx_app;
 GRANT SELECT (circuit_state,circuit_retry_at) ON webhook_endpoints TO wasalx_developer_executor;
 
-GRANT CREATE ON SCHEMA app TO wasalx_developer_executor;
+-- Replacement retains the owner and execute grants from 0246.
 CREATE OR REPLACE FUNCTION app.list_due_webhook_tenants(scan_limit integer) RETURNS TABLE(tenant_id uuid)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_temp SET row_security=off SET jit=off AS $$
 BEGIN
@@ -48,10 +47,11 @@ BEGIN
     SELECT delivery.tenant_id,delivery.available_at FROM public.webhook_deliveries delivery
       JOIN public.webhook_endpoints endpoint ON endpoint.tenant_id=delivery.tenant_id AND endpoint.id=delivery.endpoint_id
      WHERE endpoint.state='ACTIVE'
-       AND (endpoint.circuit_state='CLOSED' OR (endpoint.circuit_retry_at<=now() AND NOT EXISTS (
+       AND (endpoint.circuit_state='CLOSED' OR endpoint.circuit_retry_at<=now())
+       AND NOT EXISTS (
          SELECT 1 FROM public.webhook_deliveries active WHERE active.tenant_id=endpoint.tenant_id
            AND active.endpoint_id=endpoint.id AND active.state='SENDING' AND active.lease_expires_at>now()
-       )))
+       )
        AND ((delivery.state='PENDING' AND delivery.available_at<=now())
        OR (delivery.state='SENDING' AND delivery.lease_expires_at<=now()))
     UNION ALL
@@ -60,7 +60,3 @@ BEGIN
   ) due JOIN public.tenants tenant ON tenant.id=due.tenant_id AND tenant.state='ACTIVE'
   GROUP BY due.tenant_id ORDER BY min(due.available_at),due.tenant_id LIMIT scan_limit;
 END $$;
-ALTER FUNCTION app.list_due_webhook_tenants(integer) OWNER TO wasalx_developer_executor;
-REVOKE CREATE ON SCHEMA app FROM wasalx_developer_executor;
-REVOKE ALL ON FUNCTION app.list_due_webhook_tenants(integer) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION app.list_due_webhook_tenants(integer) TO wasalx_connector_worker;
