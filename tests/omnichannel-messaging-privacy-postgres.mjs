@@ -700,6 +700,22 @@ async function verifyMappedPrivacy({
   const sweep = () => mkJob("RETENTION_SWEEP", "TENANT", t, t, cutoff);
   const discover = (j) => repo.discover(j, j.leaseId);
   const finalize = (j) => repo.finalize({ ...j, stage: "EXTERNAL" }, j.leaseId);
+  const emptySweep = async (job) => {
+    assert.deepEqual(await discover(job), {});
+    await finalize(job);
+  };
+  const failRejected = async (job, code) => {
+    const failed = await repo.fail(job, job.leaseId, {
+      retryable: false,
+      code,
+      safeError: "Rejected stale privacy manifest",
+    });
+    eq(failed, true);
+    eq(
+      (await one("SELECT state FROM privacy_jobs WHERE id=$1", [job.id])).state,
+      "FAILED_TERMINAL",
+    );
+  };
   const policy = (state) =>
     q("UPDATE retention_policies SET state=$2 WHERE tenant_id=$1", [t, state]);
   // A later bot session reuses the same native ticket. Its live state must
@@ -738,6 +754,7 @@ async function verifyMappedPrivacy({
   eq((await repo.targets(admitted))[0].externalStartedAt, undefined);
   await q(extSql, [admitted.id]);
   await assert.rejects(finalize(admitted), staleTicket);
+  await failRejected(admitted, staleTicket.code);
   await q(
     "UPDATE messaging_conversations SET retention_expires_at=$2,version=version+1 WHERE id=$1",
     [closed.conv, old],
@@ -746,19 +763,42 @@ async function verifyMappedPrivacy({
     closed.msg,
     old,
   ]);
-  const mixed = await earlySweep();
-  assert.deepEqual(await discover(mixed), {});
-  await finalize(mixed);
-  const orphan = await earlySweep();
-  await q(
-    `INSERT INTO privacy_job_targets(tenant_id,job_id,target_type,target_id,target_sha256)
-     VALUES ($1,$2,'MESSAGING_MESSAGE',$3,$4)`,
-    [t, orphan.id, closed.msg, sha256(closed.msg)],
+  await emptySweep(await earlySweep());
+  const { id: localAddress } = await one(
+    `SELECT a.id FROM messaging_participant_addresses a
+     WHERE a.tenant_id=$1 AND a.conversation_id=$2 AND a.address_value=$3
+       AND NOT EXISTS (SELECT 1 FROM messaging_messages m WHERE m.tenant_id=a.tenant_id AND m.sender_address_id=a.id)`,
+    [t, closed.conv, waha.legacy],
   );
-  await q("UPDATE privacy_jobs SET stage='EXTERNAL' WHERE id=$1", [orphan.id]);
-  await assert.rejects(finalize(orphan), staleTicket);
+  // Each manifest has only one target, so no other guard can mask a gap.
+  for (const [kind, id] of [
+    ["MESSAGING_MESSAGE", closed.msg],
+    ["MESSAGING_RECEIPT", closed.receipt],
+    ["MESSAGING_PARTICIPANT_ADDRESS", localAddress],
+  ]) {
+    const orphan = await earlySweep();
+    assert.deepEqual(await discover(orphan), {});
+    await q(
+      `INSERT INTO privacy_job_targets(tenant_id,job_id,target_type,target_id,target_sha256)
+       VALUES ($1,$2,$3,$4,$5)`,
+      [t, orphan.id, kind, id, sha256(id)],
+    );
+    await assert.rejects(
+      discover({ ...orphan, stage: "EXTERNAL" }),
+      staleTicket,
+    );
+    await assert.rejects(finalize(orphan), staleTicket);
+    const checkpoint = await one(
+      "SELECT state,completed_at FROM privacy_job_targets WHERE job_id=$1 AND target_type=$2",
+      [orphan.id, kind],
+    );
+    assert.deepEqual(checkpoint, { state: "PENDING", completed_at: null });
+    await preserved(closed);
+    eq(await cnt("messaging_participant_addresses", "id", localAddress), 1);
+    await failRejected(orphan, staleTicket.code);
+  }
   // The open session is old enough at this cutoff, but open cases are excluded.
-  assert.deepEqual(await discover(await sweep()), {});
+  await emptySweep(await sweep());
   for (const row of [closed, reopened]) await preserved(row);
   eq(await cnt("bot_conversations", "tenant_id", t), 2);
   eq(await cnt("message_links", "tenant_id", t), 2);
@@ -767,7 +807,7 @@ async function verifyMappedPrivacy({
     [t],
   );
   // A recently resolved sibling is still in its retention window.
-  assert.deepEqual(await discover(await earlySweep()), {});
+  await emptySweep(await earlySweep());
   await q(
     "UPDATE messaging_conversations SET retention_expires_at=NULL,version=version+1 WHERE id=$1",
     [closed.conv],
@@ -781,9 +821,7 @@ async function verifyMappedPrivacy({
     [t, groupId],
   );
   await policy("PAUSED");
-  const paused = await sweep();
-  assert.deepEqual(await discover(paused), {});
-  await finalize(paused);
+  await emptySweep(await sweep());
   await preserved(expired);
   await preserved(closed);
   await policy("ACTIVE");
@@ -799,9 +837,7 @@ async function verifyMappedPrivacy({
     VALUES ($1,$2,'REFERENCE',$3,$4,'Protect mapped chat',$5)`,
     [directHold, t, resolved, holdKey("REFERENCE", resolved), u],
   );
-  const held = await sweep();
-  assert.deepEqual(await discover(held), {});
-  await finalize(held);
+  await emptySweep(await sweep());
   await preserved(closed);
   await preserved(expired);
   await q(
@@ -845,6 +881,7 @@ async function verifyMappedPrivacy({
   );
   await q("UPDATE privacy_jobs SET stage='EXTERNAL' WHERE id=$1", [stale.id]);
   await assert.rejects(finalize(stale), { code: "PRIVACY_MESSAGE_RETAINED" });
+  await failRejected(stale, "PRIVACY_MESSAGE_RETAINED");
   await preserved(expired);
   eq(await cnt("normalized_messages", "id", expired.norm), 1);
   const history = await sweep();
@@ -882,7 +919,17 @@ async function verifyMappedPrivacy({
     VALUES ($1,$2,'REFERENCE',$3,$4,'Protect direct chat',$5)`,
     [ticketHold, t, singlePeer, holdKey("REFERENCE", singlePeer), u],
   );
-  await assert.rejects(discover(await scoped()), PrivacyLegalHoldError);
+  const blocked = await scoped();
+  await assert.rejects(discover(blocked), PrivacyLegalHoldError);
+  eq(
+    await repo.fail(blocked, blocked.leaseId, {
+      retryable: false,
+      legalHold: true,
+      code: "LEGAL_HOLD",
+      safeError: "Active legal hold",
+    }),
+    true,
+  );
   await preserved(single);
   await q(
     "UPDATE privacy_legal_holds SET state='RELEASED',released_at=now(),released_by=$2 WHERE id=$1",

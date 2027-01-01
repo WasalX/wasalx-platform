@@ -203,6 +203,21 @@ const NON_TARGET_MESSAGE_REFERENCE_SQL = `EXISTS (
 export const RETAINED_TICKET_MESSAGES = `SELECT message.id FROM normalized_messages message
   WHERE message.tenant_id=$1 AND ${NON_TARGET_MESSAGE_REFERENCE_SQL}`;
 
+// Discovery and resumed manifests must protect the same rows. Receipts
+// follow their message, while even unused addresses belong to the chat.
+export const RETAINED_TICKET_TARGETS = `WITH retained AS NOT MATERIALIZED (${RETAINED_TICKET_MESSAGES}),
+  mapped AS NOT MATERIALIZED (
+    SELECT m.id,m.conversation_id FROM messaging_messages m
+    WHERE m.tenant_id=$1 AND m.legacy_normalized_message_id IN (SELECT id FROM retained)
+  )
+  SELECT 'NORMALIZED_MESSAGE' AS kind,id FROM retained
+  UNION ALL SELECT 'MESSAGING_MESSAGE',id FROM mapped
+  UNION ALL SELECT 'MESSAGING_CONVERSATION',conversation_id FROM mapped
+  UNION ALL SELECT 'MESSAGING_RECEIPT',r.id FROM messaging_receipts r
+    WHERE r.tenant_id=$1 AND r.message_id IN (SELECT id FROM mapped)
+  UNION ALL SELECT 'MESSAGING_PARTICIPANT_ADDRESS',a.id FROM messaging_participant_addresses a
+    WHERE a.tenant_id=$1 AND a.conversation_id IN (SELECT conversation_id FROM mapped)`;
+
 // A returning customer can start another conversation on a resolved ticket.
 // Aggregate *before* filtering so every owner of the ticket must qualify.
 function eligibleRetentionTickets(single: boolean) {
@@ -1371,10 +1386,7 @@ export class PrivacyRepository {
          ${single ? "AND t.target_id=$4" : ""}
          AND NOT EXISTS (SELECT 1 FROM eligible WHERE eligible.zammad_ticket_id=t.target_id)
        ${single ? "" : `UNION ALL
-       SELECT 1 FROM (${RETAINED_TICKET_MESSAGES}) n
-       LEFT JOIN messaging_messages m ON m.tenant_id=$1 AND m.legacy_normalized_message_id=n.id
-       CROSS JOIN LATERAL (VALUES ('NORMALIZED_MESSAGE',n.id),('MESSAGING_MESSAGE',m.id),
-                                  ('MESSAGING_CONVERSATION',m.conversation_id)) AS protected(kind,id)
+       SELECT 1 FROM (${RETAINED_TICKET_TARGETS}) protected
        JOIN privacy_job_targets t ON t.tenant_id=$1 AND t.job_id=$2
          AND t.target_type=protected.kind AND t.target_id=protected.id::text`}
        LIMIT 1`, args,

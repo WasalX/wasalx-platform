@@ -119,7 +119,10 @@ test("discovery enforces param parity, TENANT DELETE, holds, and ACTIVE policy",
   const inserts = active.sqls().slice(1);
   assert.equal(inserts.length, 4);
   for (const kind of TARGET_TYPES.slice(5)) {
-    const q = inserts.find((s) => s.includes(`'${kind}'`));
+    const q = inserts.find((s) => s.includes(`'${kind}',row_id::text`));
+    assert.ok(
+      q.includes(`protected.kind='${kind}' AND protected.id=src.row_id`),
+    );
     assert.match(q, activePolicy);
     assert.match(q, /NOT app\.messaging_privacy_hold_active/u);
   }

@@ -4,6 +4,7 @@ import {
   PrivacyLegalHoldError,
   PrivacyRepositoryError,
   RETAINED_TICKET_MESSAGES,
+  RETAINED_TICKET_TARGETS,
   type PrivacyJob,
 } from "./privacy-repository.js";
 
@@ -254,20 +255,18 @@ export async function discoverOmnichannelMessagingPrivacy(
     return;
   const convTarget = (col: string) =>
     `EXISTS (SELECT 1 FROM privacy_job_targets ct WHERE ct.tenant_id=$1 AND ct.job_id=$2 AND ct.target_type='MESSAGING_CONVERSATION' AND ct.target_id=${col}::text)`;
-  const retained = `SELECT m.id,m.conversation_id FROM messaging_messages m
-    WHERE m.tenant_id=$1 AND m.legacy_normalized_message_id IN (${RETAINED_TICKET_MESSAGES})`;
-  const canExpireChat = (id: string) =>
-    `NOT EXISTS (SELECT 1 FROM (${retained}) protected WHERE protected.conversation_id=${id})`;
-  const canExpireMessage = `NOT EXISTS (SELECT 1 FROM (${retained}) protected WHERE protected.id=m.id)`;
   const specs: readonly string[] = [
-    `MESSAGING_CONVERSATION|SELECT c.id AS row_id FROM messaging_conversations c JOIN retention_policies p ON p.tenant_id=c.tenant_id WHERE c.tenant_id=$1 AND p.state='ACTIVE' AND ((c.retention_expires_at IS NOT NULL AND c.retention_expires_at<=$3::timestamptz) OR (c.retention_expires_at IS NULL AND (c.state IN ('CLOSED','ARCHIVED') OR p.include_open_cases) AND COALESCE(c.closed_at,c.last_message_at,c.created_at)<=$3::timestamptz-make_interval(days=>p.resolved_case_days))) AND ${canExpireChat("c.id")}`,
-    `MESSAGING_MESSAGE|SELECT m.id AS row_id FROM messaging_messages m WHERE m.tenant_id=$1 AND (${convTarget("m.conversation_id")} OR (m.redacted_at IS NULL AND (${targetedNormalized("m")} OR m.retention_expires_at<=$3::timestamptz))) AND ${canExpireMessage}`,
-    `MESSAGING_RECEIPT|SELECT r.id AS row_id FROM messaging_receipts r JOIN messaging_messages m ON m.tenant_id=r.tenant_id AND m.id=r.message_id WHERE r.tenant_id=$1 AND (${convTarget("m.conversation_id")} OR (r.retention_expires_at IS NOT NULL AND r.retention_expires_at<=$3::timestamptz)) AND ${canExpireMessage}`,
-    `MESSAGING_PARTICIPANT_ADDRESS|SELECT a.id AS row_id FROM messaging_participant_addresses a WHERE a.tenant_id=$1 AND (${convTarget("a.conversation_id")} OR (a.retention_expires_at IS NOT NULL AND a.retention_expires_at<=$3::timestamptz AND NOT EXISTS (SELECT 1 FROM messaging_messages rm WHERE rm.tenant_id=a.tenant_id AND rm.sender_address_id=a.id AND NOT ${convTarget("rm.conversation_id")}))) AND ${canExpireChat("a.conversation_id")}`,
+    `MESSAGING_CONVERSATION|SELECT c.id AS row_id FROM messaging_conversations c JOIN retention_policies p ON p.tenant_id=c.tenant_id WHERE c.tenant_id=$1 AND p.state='ACTIVE' AND ((c.retention_expires_at IS NOT NULL AND c.retention_expires_at<=$3::timestamptz) OR (c.retention_expires_at IS NULL AND (c.state IN ('CLOSED','ARCHIVED') OR p.include_open_cases) AND COALESCE(c.closed_at,c.last_message_at,c.created_at)<=$3::timestamptz-make_interval(days=>p.resolved_case_days)))`,
+    `MESSAGING_MESSAGE|SELECT m.id AS row_id FROM messaging_messages m WHERE m.tenant_id=$1 AND (${convTarget("m.conversation_id")} OR (m.redacted_at IS NULL AND (${targetedNormalized("m")} OR m.retention_expires_at<=$3::timestamptz)))`,
+    `MESSAGING_RECEIPT|SELECT r.id AS row_id FROM messaging_receipts r JOIN messaging_messages m ON m.tenant_id=r.tenant_id AND m.id=r.message_id WHERE r.tenant_id=$1 AND (${convTarget("m.conversation_id")} OR (r.retention_expires_at IS NOT NULL AND r.retention_expires_at<=$3::timestamptz))`,
+    `MESSAGING_PARTICIPANT_ADDRESS|SELECT a.id AS row_id FROM messaging_participant_addresses a WHERE a.tenant_id=$1 AND (${convTarget("a.conversation_id")} OR (a.retention_expires_at IS NOT NULL AND a.retention_expires_at<=$3::timestamptz AND NOT EXISTS (SELECT 1 FROM messaging_messages rm WHERE rm.tenant_id=a.tenant_id AND rm.sender_address_id=a.id AND NOT ${convTarget("rm.conversation_id")})))`,
   ];
   for (const spec of specs) {
     const [kind, body] = spec.split("|");
-    const sql = `INSERT INTO privacy_job_targets (tenant_id,job_id,target_type,target_id,target_sha256) SELECT $1::uuid,$2::uuid,'${kind}',row_id::text,encode(digest(row_id::text,'sha256'),'hex') FROM (${body}) src WHERE EXISTS (${ACTIVE_MESSAGING_POLICY}) AND NOT app.messaging_privacy_hold_active($1,'${kind}',src.row_id) ON CONFLICT (tenant_id,job_id,target_type,target_sha256) DO NOTHING`;
+    const sql = `INSERT INTO privacy_job_targets (tenant_id,job_id,target_type,target_id,target_sha256) SELECT $1::uuid,$2::uuid,'${kind}',row_id::text,encode(digest(row_id::text,'sha256'),'hex') FROM (${body}) src WHERE EXISTS (${ACTIVE_MESSAGING_POLICY})
+      AND NOT EXISTS (SELECT 1 FROM (${RETAINED_TICKET_TARGETS}) protected
+        WHERE protected.kind='${kind}' AND protected.id=src.row_id)
+      AND NOT app.messaging_privacy_hold_active($1,'${kind}',src.row_id) ON CONFLICT (tenant_id,job_id,target_type,target_sha256) DO NOTHING`;
     await client.query(sql, [job.tenantId, job.id, job.createdAt]);
   }
 }
