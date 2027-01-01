@@ -120,7 +120,12 @@ test("tenant isolation always includes its populated shared database, once and b
     "tests/tiktok-reply-postgres.mjs",
     "tests/tenant-isolation-postgres.mjs",
   ];
-  const sweep = ["sharedCore", "tenantIsolation"];
+  const shared = ["migrations", "sharedCore"];
+  assert.deepEqual(
+    postgresScenarioSelection([change("tests/direct-keep-open-postgres.mjs")]),
+    shared,
+  );
+  const sweep = [...shared, "tenantIsolation"];
   for (const file of inputs)
     assert.deepEqual(postgresScenarioSelection([change(file)]), sweep, file);
   assert.deepEqual(
@@ -128,16 +133,17 @@ test("tenant isolation always includes its populated shared database, once and b
       ...inputs,
       "tests/direct-keep-open-postgres.mjs",
       "tests/platform-settings-postgres.mjs",
+      "tests/meta-social-setup-postgres.mjs",
       "scripts/ci-selection.mjs",
     ]),
-    [...sweep, "platformSettings"],
+    [...sweep, "messagingProvisioning", "platformSettings"],
   );
   assert.deepEqual(
     postgresScenarioSelection([
       ...inputs,
       "services/control-api/migrations/0042.sql",
     ]),
-    ["migrations", ...sweep, "nativeRouting", "nativeMembership"],
+    [...sweep, "nativeRouting", "nativeMembership"],
   );
 });
 

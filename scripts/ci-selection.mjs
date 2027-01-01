@@ -36,10 +36,11 @@ const controlApiDatabasePath = /^services\/control-api\/src\//u;
 const coreDatabasePath = /^packages\/core\/src\//u;
 const devInstallConfigPath =
   /^(?:scripts\/test-docker-stack\.sh|tests\/installer-dev-recreatability\.test\.mjs|scripts\/dev-install\/|infra\/docker\/|compose(?:\.[^/]+)?|\.env(?:\.[^/]+)?|Dockerfile(?:\.[^/]+)?$|services\/[^/]+\/migrations\/)/u;
+// Migrations seed the tenants used by sharedCore, whose rows are swept by
+// tenantIsolation. Each serial scenario requires all earlier fixtures.
+const postgresFixtures = ["migrations", "sharedCore", "tenantIsolation"];
 const postgresCoreScenarios = [
-  "migrations",
-  "sharedCore",
-  "tenantIsolation",
+  ...postgresFixtures,
   "nativeRouting",
   "nativeMembership",
 ];
@@ -824,21 +825,16 @@ export function postgresScenarioSelection(changes = []) {
     typeof entry === "string" ? entry : entry?.file,
   );
   const relevant = files.filter((file) => typeof file === "string");
-  const selected = affectedDatabaseScenarios(relevant);
+  const scenarios = new Set(affectedDatabaseScenarios(relevant));
   const changed = new Set(relevant);
   for (const [file, scenario] of postgresTestScenarios)
-    if (changed.has(file)) selected.push(scenario);
-  const scenarios = new Set();
-  for (const name of selected) {
-    // The serial RLS sweep exercises other tenants' rows left by sharedCore.
-    if (name === "tenantIsolation") scenarios.add("sharedCore");
-    scenarios.add(name);
-  }
+    if (changed.has(file)) scenarios.add(scenario);
   const metaSetup =
     /^(?:services\/control-api\/(?:src\/(?:meta-social-[^/]+|secret-cleanup\.(?:repository|service))\.ts|migrations\/\d+_meta_social_setup\.sql)|tests\/meta-social-oauth-callback[.-])/u;
   if (relevant.some((file) => metaSetup.test(file)))
     scenarios.add("messagingProvisioning");
-  return [...scenarios];
+  const last = postgresFixtures.findLastIndex((name) => scenarios.has(name));
+  return [...new Set([...postgresFixtures.slice(0, last + 1), ...scenarios])];
 }
 
 function affectedDatabaseScenarios(relevant) {
