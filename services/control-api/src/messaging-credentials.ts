@@ -19,7 +19,10 @@ import {
 import type { Principal } from "./types.js";
 
 type Database = Pick<DatabaseService, "withTenant">;
-type Writer = Pick<SecretProvisioningService, "storeMessagingCredential">;
+export type Writer = Pick<
+  SecretProvisioningService,
+  "storeMessagingCredential"
+>;
 type Stage = MessagingCredentialAddress & {
   fields: string[];
   write_before: Date;
@@ -41,7 +44,7 @@ const fields = new Set([
   "secret",
 ]);
 
-function credentials(input: unknown) {
+export function credentials(input: unknown) {
   try {
     if (
       !input ||
@@ -78,7 +81,7 @@ function stageArgs(
   return [actor.tenantId, connectionId, expectedVersion, provider, binding];
 }
 
-async function lockStage(
+export async function lockStage(
   client: PoolClient,
   args: unknown[],
   state: "WRITING" | "READY",
@@ -107,7 +110,58 @@ async function lockStage(
   const refs = Object.freeze(
     Object.fromEntries(row.fields.map((field, i) => [field, paths[i]])),
   );
-  return { refs, writeBefore: row.write_before.toISOString() };
+  const ids = Object.fromEntries(
+    row.fields.map((field, i) => [field, row.credential_ids[i]]),
+  );
+  return { refs, ids, writeBefore: row.write_before.toISOString() };
+}
+
+export async function reserveCredentialStage(
+  client: PoolClient,
+  args: unknown[],
+  values: ReturnType<typeof credentials>,
+) {
+  const result = await client.query<{ id: string }>(
+    `INSERT INTO messaging_credential_stages
+         (tenant_id,connection_id,connection_version,provider,binding_sha256,fields)
+       VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING RETURNING id`,
+    [...args, [...values.keys()]],
+  );
+  if (!result.rows[0]) throw unavailable();
+  return result.rows[0].id;
+}
+
+export async function writeCredentialStage(
+  client: PoolClient,
+  args: unknown[],
+  stageId: string,
+  values: ReturnType<typeof credentials>,
+  writer: Writer,
+  excluded: string[] = [],
+) {
+  const { refs, ids, writeBefore } = await lockStage(
+    client,
+    [...args, stageId],
+    "WRITING",
+  );
+  if (
+    Object.keys(ids).length !== values.size ||
+    [...values.keys()].some(
+      (key) => !isUUID(ids[key], "4") || excluded.includes(ids[key]),
+    )
+  )
+    throw unavailable();
+  const results = await Promise.allSettled(
+    [...values].map(async ([key, value]) =>
+      writer.storeMessagingCredential(refs[key], value, writeBefore),
+    ),
+  );
+  if (results.some((result) => result.status === "rejected"))
+    throw new ServiceUnavailableException(
+      "Messaging credential storage unavailable",
+    );
+  await advance(client, stageId, "READY");
+  return ids;
 }
 
 /** Internal only. Supply verified provider material after reserveMessagingConnection.
@@ -128,15 +182,13 @@ export async function stageMessagingCredentials(
     requestId,
     reservation,
     async (client, binding, current) => {
-      const result = await client.query<{ id: string }>(
-        `INSERT INTO messaging_credential_stages
-         (tenant_id,connection_id,connection_version,provider,binding_sha256,fields)
-       VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING RETURNING id`,
-        [...stageArgs(actor, current, binding), [...values.keys()]],
+      const stageId = await reserveCredentialStage(
+        client,
+        stageArgs(actor, current, binding),
+        values,
       );
-      if (!result.rows[0]) throw unavailable();
       inserted = {
-        stageId: result.rows[0].id,
+        stageId,
         version: current.expectedVersion,
       };
     },
@@ -153,27 +205,19 @@ export async function stageMessagingCredentials(
     requestId,
     reservation,
     async (client, binding, current) => {
-      const { refs, writeBefore } = await lockStage(
+      await writeCredentialStage(
         client,
-        [...stageArgs(actor, current, binding), stageId],
-        "WRITING",
+        stageArgs(actor, current, binding),
+        stageId,
+        values,
+        writer,
       );
-      const results = await Promise.allSettled(
-        [...values].map(async ([key, value]) =>
-          writer.storeMessagingCredential(refs[key], value, writeBefore),
-        ),
-      );
-      if (results.some((result) => result.status === "rejected"))
-        throw new ServiceUnavailableException(
-          "Messaging credential storage unavailable",
-        );
-      await advance(client, stageId, "READY");
     },
   );
   return inserted;
 }
 
-async function advance(
+export async function advance(
   client: PoolClient,
   id: string,
   state: "READY" | "BOUND",

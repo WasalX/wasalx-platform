@@ -13,6 +13,7 @@ import {
   adoptMessagingCredentials as adoptSet,
 } from "../services/control-api/dist/messaging-credentials.js";
 import { SecretCleanupRepository } from "../services/control-api/dist/secret-cleanup.repository.js";
+import { verifyCredentialSuccessor } from "./messaging-provisioning-successor-postgres.mjs";
 import { pollFor } from "./support/poll-for.mjs";
 import { withFixtureTenant } from "./meta-routing-fixture.mjs";
 
@@ -320,7 +321,8 @@ export async function verifyMessagingProvisioning(
     }
 
     const actors = { owner, peer, other };
-    const reserve = async () => claim(owner, await stage(owner));
+    const reserve = async (provider) =>
+      claim(owner, await stage(owner, provider));
     await verifyCredentialStages(
       { db, admin, rows, cleanupUrl },
       actors,
@@ -633,6 +635,11 @@ async function verifyCredentialStages(
     assert.doesNotMatch(
       JSON.stringify(audit),
       /secret:\/\/|synthetic-|credential_ids|binding_sha256/u,
+    );
+    await verifyCredentialSuccessor(
+      { db, admin, cleanup },
+      { owner, peer, other },
+      () => reserveConnection("tiktok"),
     );
   } finally {
     await cleanup.onModuleDestroy();
