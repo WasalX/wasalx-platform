@@ -1,10 +1,11 @@
 import { z } from "zod";
+import { metaSocialModes } from "./meta-social-setup.js";
 import {
   ChannelCapabilitiesSchema,
   type ChannelCapabilitiesInput,
 } from "./messaging-contract.js";
 
-// The connector and the control plane must project the same complete snapshot.
+// Apply schema defaults before either setup or a connector uses the snapshot.
 function capabilities(input: ChannelCapabilitiesInput) {
   const snapshot = ChannelCapabilitiesSchema.parse(input);
   Object.freeze(snapshot.authModes);
@@ -35,7 +36,9 @@ function social(ig: boolean) {
     deliveryReceipts: !ig,
     userInitiatedOnly: true,
     messageTags: !ig,
-    authModes: ig ? ["INSTAGRAM_LOGIN", "PAGE_OAUTH"] : ["PAGE_OAUTH"],
+    authModes: Object.values(metaSocialModes)
+      .filter(({ provider }) => provider === (ig ? "instagram" : "messenger"))
+      .map(({ authMode }) => authMode),
   });
 }
 
@@ -48,6 +51,19 @@ const bot = {
   flows: false,
   groups: true,
   direct: true,
+  customerServiceWindowSeconds: null,
+} as const;
+
+const noMessaging = {
+  text: false,
+  media: false,
+  location: false,
+  choices: "NONE",
+  templates: false,
+  flows: false,
+  reactions: false,
+  groups: false,
+  direct: false,
   customerServiceWindowSeconds: null,
 } as const;
 
@@ -85,20 +101,10 @@ export const providerCapabilities = Object.freeze({
     regionalAvailability: "REGIONAL_RESTRICTED",
     customerServiceWindowSeconds: tiktokReplySeconds,
   }),
+  // X grants belong to a verified account, never to the tenant catalog.
+  x: capabilities({ ...noMessaging, authModes: ["OAUTH2"] }),
   // Custom permissions belong to a validated definition on a revision.
-  custom_http: capabilities({
-    text: false,
-    media: false,
-    location: false,
-    choices: "NONE",
-    templates: false,
-    flows: false,
-    reactions: false,
-    groups: false,
-    direct: false,
-    customerServiceWindowSeconds: null,
-    authModes: ["CUSTOM_HTTP"],
-  }),
+  custom_http: capabilities({ ...noMessaging, authModes: ["CUSTOM_HTTP"] }),
 });
 
 export const CustomChannelKind = z.enum([
