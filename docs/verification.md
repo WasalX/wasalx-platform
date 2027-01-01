@@ -145,6 +145,10 @@ The [worker PostgreSQL fixture](../tests/canonical-message-persistence-postgres.
 
 For [worker webhook intake](../services/connector-worker/src/canonical-inbound.ts), pass the verified active route, request UUID, normalized inbound message and transactional automation enqueue function. The worker calls the [SMS suppression recorder](../services/connector-worker/src/sms-suppression.ts) directly. Use the same tenant transaction for nonce admission, [canonical persistence](../packages/core/src/canonical-message-persistence.ts) and opt-out. Roll back on any error. STOP and replays never enqueue automation. Web chat and Twilio assign local receipt times, so retries preserve the original time. Provider timestamps must match exactly.
 
+For mixed-audience webhooks, `admitAudienceWebhook` takes raw bytes, headers and a server-side verifier factory. Bind a fresh native normalizer to the locked route and revision, including the current installation and grant. It must authenticate those same bytes before returning events. Roll back the tenant transaction on any error. Only newly inserted rows may start later work. This helper does not register routes or enqueue delivery.
+
+[Audience tests](../tests/canonical-audience.test.mjs) distinguish X and Instagram private messages from public interactions and check Slack and Telegram chat identities. The PostgreSQL fixture checks replay and deletion. The source, revision and identity digests live on the message outside content. Redaction removes all four fields. There is no backfill. `hasVerifiedDirectAudience` checks one live message and its exact sender and recipient in the caller's tenant transaction. Keep independent capability, grant, policy and privacy checks in place.
+
 Run `node --test tests/messaging-intake.test.mjs` after compiling the services. The PostgreSQL fixture also checks route versions, tenant isolation, replay and expiry under the service roles.
 
 Mapped WhatsApp messages use the same persistence path after legacy admission. Group history requires capture at the provider timestamp.
