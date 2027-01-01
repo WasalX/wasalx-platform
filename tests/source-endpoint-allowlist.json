@@ -615,6 +615,21 @@
     "reason": "Synthetic database reference returned by the fake workspace provider."
   },
   {
+    "path": "packages/connectors/src/x/oauth.ts",
+    "literal": "https://x.com/i/oauth2/authorize",
+    "reason": "X's fixed OAuth 2.0 authorization endpoint for user consent with PKCE."
+  },
+  {
+    "path": "packages/connectors/src/x/oauth.ts",
+    "literal": "https://api.x.com/2/oauth2/token",
+    "reason": "X's fixed token endpoint keeps authorization codes and refresh tokens on the provider's origin."
+  },
+  {
+    "path": "packages/connectors/src/x/oauth.ts",
+    "literal": "https://api.x.com/2/users/me",
+    "reason": "X's authenticated user endpoint verifies the account bound to the grant."
+  },
+  {
     "path": "packages/connectors/src/custom-http/presets.ts",
     "literal": "https://api.twilio.com/2010-04-01/Accounts/",
     "reason": "Twilio's documented SMS API endpoint used by the provider starter preset."
