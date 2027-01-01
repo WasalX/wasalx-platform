@@ -316,6 +316,19 @@ test("authenticated delivery reports expose only scoped matching fields and norm
   }
 });
 
+for (const [finalStatus, submitUnitCount, deliveredUnitCount, expected] of [
+  ["UNDELIV", "1", "1", "INVALID"],
+  ["EXPIRED", "2", "2", "INVALID"],
+  ["UNDELIV", "2", "1", "FAILED"],
+  ["DELIVRD", "2", "2", "DELIVERED"],
+]) {
+  test(`${finalStatus} with ${deliveredUnitCount}/${submitUnitCount} parts delivered is ${expected}`, () => {
+    const body = { finalStatus, submitUnitCount, deliveredUnitCount };
+    if (expected === "INVALID") assert.throws(() => parseBody(body), invalid);
+    else assert.equal(parseBody(body).receipt.status, expected);
+  });
+}
+
 test("partial delivery and contradictory unit counts cannot confirm multipart delivery", () => {
   assert.equal(
     parseBody({ submitUnitCount: "10", deliveredUnitCount: "10" }).receipt

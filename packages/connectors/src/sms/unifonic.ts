@@ -150,12 +150,13 @@ export function decodeUnifonicDlr(
     body.finalStatus === "DELIVRD" || body.finalStatus === "DELIVERED"
       ? "DELIVERED"
       : "FAILED";
-  // Never mark an explicitly partial multipart SMS as delivered.
+  // When both counts are present, the terminal status must agree with them.
   const { submitUnitCount: submitted, deliveredUnitCount: delivered } = body;
   const hasCounts = submitted !== undefined && delivered !== undefined;
   if (
     submitted === 0 ||
     (hasCounts && delivered > submitted) ||
+    (status === "FAILED" && hasCounts && delivered === submitted) ||
     (status === "DELIVERED" &&
       (delivered === 0 || (hasCounts && submitted !== delivered)))
   )
