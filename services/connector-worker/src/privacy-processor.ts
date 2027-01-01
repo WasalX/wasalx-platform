@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { observeDuration, recordMetric, recordStructuredLog, safeErrorCode } from "@wasalx/observability";
 import { EXPORT_PART_TICKETS } from "./privacy-export-parts.js";
-import { emptyOmnichannelMessagingExport } from "./omnichannel-messaging-privacy.js";
+import { emptyOmnichannelMessagingExport, messagingCounts } from "./omnichannel-messaging-privacy.js";
 import { PrivacyLegalHoldError, PrivacyRepositoryError, type PrivacyJob, type PrivacyRepository, type PrivacyTarget } from "./privacy-repository.js";
 import { PrivacyZammadClient, PrivacyZammadError } from "./privacy-zammad.js";
 import { SecretResolutionError, type SecretResolver } from "./secrets.js";
@@ -350,19 +350,7 @@ export class PrivacyProcessor {
       metaAccountTransitions: local.metaAccountTransitions.length,
       metaRoutingEvents: metaRouting.events.length,
       metaRoutingActions: metaRouting.actions.length,
-      messagingCounts: {
-        messagingConversations: omnichannelMessaging.conversations.length,
-        messagingParticipantAddresses:
-          omnichannelMessaging.participantAddresses.length,
-        messagingMessages: omnichannelMessaging.messages.length,
-        messagingReceipts: omnichannelMessaging.receipts.length,
-        messagingChannelTypes: omnichannelMessaging.channelTypes.length,
-        messagingProviderAdapters: omnichannelMessaging.providerAdapters.length,
-        messagingConnections: omnichannelMessaging.connections.length,
-        messagingConnectionRevisions:
-          omnichannelMessaging.connectionRevisions.length,
-        messagingWebhookRoutes: omnichannelMessaging.webhookRoutes.length,
-      },
+      messagingCounts: messagingCounts(omnichannelMessaging),
       metaManagedAuthority: local.metaManagedAuthority.length,
       metaFinancialEffects: local.metaFinancialEffects.length,
       metaCostAssessments: local.metaCostAssessments.length,

@@ -4,9 +4,10 @@ import { safePrivacyFailureCode, type PrivacyFailureReason } from "./privacy-fai
 import { compareTicketIds, exportPartTickets, exportRows, type ExportCursors, type ExportPart } from "./privacy-export-parts.js";
 import { discoverCoexistencePrivacy, finalizeCoexistencePrivacy, exportCoexistencePrivacy } from "./meta-coexistence-privacy.js";
 import { discoverMetaRoutingPrivacy,finalizeMetaRoutingPrivacy,exportMetaRoutingPrivacy } from "./meta-routing-privacy.js";
+import { smsSource, smsRecipient } from "./sms-delivery.js";
 import { exportWebChatSessions, finalizeWebChatSessions } from "./web-chat-session-privacy.js";
 import {
-  type MessagingTarget,
+  type MessagingTarget, messagingCounts,
   discoverOmnichannelMessagingPrivacy,
   exportOmnichannelMessagingPrivacy,
   finalizeOmnichannelMessagingPrivacy,
@@ -72,16 +73,7 @@ const PRIVACY_WORK_COUNTERS = [
   "metaCostSourcesRetained",
   "metaCostRecordsPurged",
   "metaCostRecordsRetained",
-  "messagingChannelTypes",
-  "messagingProviderAdapters",
-  "messagingConnections",
-  "messagingConnectionRevisions",
-  "messagingWebhookRoutes",
-  "messagingConversations",
-  "messagingParticipantAddresses",
-  "messagingMessages",
-  "messagingMessagesRedacted",
-  "messagingReceipts",
+  ...Object.keys(messagingCounts()), "messagingMessagesRedacted",
 ] as const;
 
 const PRIVACY_HOLD_BATCH_SIZE = 25;
@@ -220,8 +212,23 @@ const NON_TARGET_MESSAGE_REFERENCE_SQL = `EXISTS (
      )
 )`;
 
+// An SMS reply can belong to the participant without authorizing deletion of its ticket.
+// Match the exact handoff even after source expiry has purged the submission evidence.
+const PARTICIPANT_SMS_SQL = `EXISTS (
+  SELECT 1 FROM privacy_jobs j ${smsSource}
+  JOIN privacy_job_targets t ON t.tenant_id=j.tenant_id AND t.job_id=j.id
+    AND t.target_type='MESSAGING_CONVERSATION' AND t.target_id=v.id::text AND t.state='PENDING'
+  WHERE j.tenant_id=delivery.tenant_id AND j.id=$2 AND j.job_type='DELETE' AND j.scope_type='PARTICIPANT'
+    AND delivery.channel_type='SMS' AND a.address_type='PHONE' AND jsonb_array_length(m.recipient_addresses)=1
+    AND m.recipient_addresses#>>'{0,type}'='PHONE' AND ${smsRecipient}=j.scope_value
+    AND (least(m.retention_expires_at,v.retention_expires_at,a.retention_expires_at)<=j.created_at OR ${TARGETED_DELIVERY_SQL}
+      OR EXISTS (SELECT 1 FROM sms_submissions s WHERE s.tenant_id=j.tenant_id AND s.id=delivery.id))
+    AND NOT EXISTS (SELECT 1 FROM sms_submissions s WHERE s.tenant_id=j.tenant_id AND s.id=delivery.id
+      AND (s.source_id<>m.id OR s.recipient_binding<>app.sms_recipient_binding(s.id,j.scope_value)))
+)`;
+
 const NON_TARGET_DELIVERY_REFERENCE_SQL = `(
-  (delivery.zammad_ticket_id IS NOT NULL AND NOT EXISTS (
+  (delivery.zammad_ticket_id IS NOT NULL AND NOT ${PARTICIPANT_SMS_SQL} AND NOT EXISTS (
     SELECT 1 FROM privacy_job_targets targeted_ticket
      WHERE targeted_ticket.tenant_id=delivery.tenant_id
        AND targeted_ticket.job_id=$2
@@ -379,12 +386,12 @@ export class PrivacyRepository {
       if (job.jobType !== "EXPORT") {
         await this.insertTicketTargets(client, job);
         await this.insertNormalizedTargets(client, job);
+        await discoverOmnichannelMessagingPrivacy(client, job);
         await this.insertDeliveryTargets(client, job);
         await this.insertMediaTargets(client, job);
         await this.insertMetaDirectIdentityTargets(client, job);
         await discoverCoexistencePrivacy(client, job);
         await discoverMetaRoutingPrivacy(client,job);
-        await discoverOmnichannelMessagingPrivacy(client, job);
         if (job.jobType === "DELETE") {
           await this.insertActiveArtifactTargets(client, job);
           await this.insertPendingCleanupTargets(client, job);
@@ -1708,7 +1715,7 @@ export class PrivacyRepository {
                  AND message_group.id=COALESCE(delivery.group_workspace_group_id,delivery_binding.whatsapp_group_id)
             ))
             OR ($3::text='DELETE' AND $4::text='PARTICIPANT' AND (
-              delivery.external_chat_id=$5 OR (delivery.direct_origin IS NOT NULL AND app.meta_direct_participant_matches(delivery.connection_id,delivery.external_chat_id,$5)) OR $5=ANY(delivery.mentions)
+              ${PARTICIPANT_SMS_SQL} OR delivery.external_chat_id=$5 OR (delivery.direct_origin IS NOT NULL AND app.meta_direct_participant_matches(delivery.connection_id,delivery.external_chat_id,$5)) OR $5=ANY(delivery.mentions)
             ))
             OR ($3::text='RETENTION_SWEEP' AND EXISTS (
               SELECT 1

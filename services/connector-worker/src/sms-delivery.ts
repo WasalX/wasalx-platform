@@ -65,14 +65,14 @@ function checkScope(scope: Scope, input: Scope) {
 
 // Read the exact outbound addresses from the original canonical handoff.
 // Both an agent's reply to inbound SMS and an outbound thread are supported.
-const smsSource = `
+export const smsSource = `
   JOIN messaging_conversations v ON v.tenant_id=delivery.tenant_id AND v.id=delivery.messaging_conversation_record_id
     AND v.connection_id=delivery.messaging_connection_id AND v.external_conversation_id=delivery.messaging_conversation_id
   JOIN messaging_messages m ON m.tenant_id=v.tenant_id AND m.conversation_id=v.id
     AND m.external_message_id=delivery.messaging_message_id
   JOIN messaging_participant_addresses a ON a.tenant_id=m.tenant_id AND a.conversation_id=v.id
     AND a.id=m.sender_address_id`;
-const smsRecipient = `CASE WHEN m.direction='INBOUND' THEN a.address_value
+export const smsRecipient = `CASE WHEN m.direction='INBOUND' THEN a.address_value
   ELSE m.recipient_addresses#>>'{0,value}' END`;
 const activeSource = `
   AND delivery.channel_type='SMS' AND delivery.connection_id IS NULL AND delivery.content_redacted_at IS NULL

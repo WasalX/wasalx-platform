@@ -342,6 +342,10 @@ export async function verifySmsDelivery(admin, workerConfig, otherTenant) {
     assert.ok(audit.rowCount > 0);
     for (const secret of [sender, recipient, sid, externalMessageId])
       assert.ok(!JSON.stringify(audit.rows).includes(secret));
+    await assert.rejects(operate("DELETE", sender), {
+      code: "PRIVACY_CONVERSATION_RETAINED",
+    });
+    assert.deepEqual(await exportSms(recipient), records);
     await expire(twilio);
     await operate("RETENTION_SWEEP");
     assert.equal((await exportSms(recipient)).length, 10);
@@ -355,7 +359,22 @@ export async function verifySmsDelivery(admin, workerConfig, otherTenant) {
     );
     await operate("RETENTION_SWEEP");
     assert.equal((await exportSms(recipient)).length, 1);
-    await operate("DELETE", recipient);
+    const retained = () =>
+      query(
+        "SELECT * FROM delivery_outbox WHERE messaging_conversation_record_id=$1 ORDER BY id",
+        [route.conversation],
+      );
+    const before = (await retained()).rows;
+    assert.ok(before.length > 0);
+    const deleted = await operate("DELETE", recipient);
+    assert.equal(deleted.messagingConversations, 2);
+    assert.equal(deleted.deliveryBodies, 2);
+    assert.deepEqual((await retained()).rows, before);
+    const detached = await query(
+      "SELECT id FROM delivery_outbox WHERE id=ANY($1::uuid[]) AND content_redacted_at IS NOT NULL AND messaging_conversation_record_id IS NULL",
+      [[twilioId, unifonicId]],
+    );
+    assert.equal(detached.rowCount, 2);
     assert.equal(await exportSms(recipient), undefined);
     assert.equal((await transaction(parts)).rowCount, 0);
   } finally {

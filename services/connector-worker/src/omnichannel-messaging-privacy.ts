@@ -33,18 +33,21 @@ export const emptyOmnichannelMessagingExport = () => ({
   webhookRoutes: emptyList(),
 });
 type ExportKey = keyof ReturnType<typeof emptyOmnichannelMessagingExport>;
-const emptySummary = () => ({
-  messagingChannelTypes: 0,
-  messagingProviderAdapters: 0,
-  messagingConnections: 0,
-  messagingConnectionRevisions: 0,
-  messagingWebhookRoutes: 0,
-  messagingConversations: 0,
-  messagingParticipantAddresses: 0,
-  messagingMessages: 0,
-  messagingMessagesRedacted: 0,
-  messagingReceipts: 0,
-});
+export function messagingCounts(
+  rows?: ReturnType<typeof emptyOmnichannelMessagingExport>,
+) {
+  return {
+    messagingChannelTypes: rows?.channelTypes.length ?? 0,
+    messagingProviderAdapters: rows?.providerAdapters.length ?? 0,
+    messagingConnections: rows?.connections.length ?? 0,
+    messagingConnectionRevisions: rows?.connectionRevisions.length ?? 0,
+    messagingWebhookRoutes: rows?.webhookRoutes.length ?? 0,
+    messagingConversations: rows?.conversations.length ?? 0,
+    messagingParticipantAddresses: rows?.participantAddresses.length ?? 0,
+    messagingMessages: rows?.messages.length ?? 0,
+    messagingReceipts: rows?.receipts.length ?? 0,
+  };
+}
 type ExpSpec = [ExportKey, string, string, string];
 
 const SENSITIVE_KEY =
@@ -171,7 +174,7 @@ export async function finalizeOmnichannelMessagingPrivacy(
   client: PoolClient,
   job: PrivacyJob,
 ) {
-  const summary = emptySummary();
+  const summary = { ...messagingCounts(), messagingMessagesRedacted: 0 };
   if (job.jobType !== "DELETE" && job.jobType !== "RETENTION_SWEEP")
     return summary;
   const baseArgs = [job.tenantId, job.id];

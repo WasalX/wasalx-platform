@@ -53,6 +53,8 @@ const postgresTestScenarios = [
   ["tests/platform-status-postgres.mjs", "platformStatus"],
   ["tests/workspace-closure-postgres.mjs", "workspaceClosure"],
 ];
+const messagingPrivacyPath =
+  /^(?:services|packages|tests)\/.*(?:privacy|retention|deletion|omnichannel)/iu;
 const postgresScenarioHints = [
   [/routing/iu, ["nativeRouting", "clientRouting"]],
   [/membership/iu, ["nativeMembership"]],
@@ -821,6 +823,8 @@ export function postgresScenarioSelection(changes = []) {
   );
   const relevant = files.filter((file) => typeof file === "string");
   const scenarios = new Set(affectedDatabaseScenarios(relevant));
+  if (relevant.some((file) => messagingPrivacyPath.test(file)))
+    scenarios.add("omnichannelMessagingPrivacy");
   const changed = new Set(relevant);
   for (const [file, scenario] of postgresTestScenarios)
     if (changed.has(file)) scenarios.add(scenario);
@@ -828,22 +832,13 @@ export function postgresScenarioSelection(changes = []) {
 }
 
 function affectedDatabaseScenarios(relevant) {
-  const privacyPath =
-    /^(?:services|packages|tests)\/.*(?:privacy|retention|deletion|omnichannel)/iu;
-  const messagingPrivacy = relevant.some((file) => privacyPath.test(file));
-  const scenarios = databaseScenarioHints(relevant, messagingPrivacy);
-  if (messagingPrivacy) scenarios.push("omnichannelMessagingPrivacy");
-  return scenarios;
-}
-
-function databaseScenarioHints(relevant, messagingPrivacy) {
   if (
-    !messagingPrivacy &&
     !relevant.some(
       (file) =>
         postgresMigrationPath.test(file) ||
         controlApiDatabasePath.test(file) ||
-        coreDatabasePath.test(file),
+        coreDatabasePath.test(file) ||
+        messagingPrivacyPath.test(file),
     )
   )
     return [];

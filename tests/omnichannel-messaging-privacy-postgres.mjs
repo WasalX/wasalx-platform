@@ -261,7 +261,7 @@ const MSG_SQL =
 const RCPT_SQL =
   "INSERT INTO messaging_receipts(id,tenant_id,message_id,external_message_id,status,received_at) VALUES ($1,$2,$3,$4,'DELIVERED',clock_timestamp())";
 const JOB_SQL =
-  "INSERT INTO privacy_jobs(id,tenant_id,job_type,scope_type,scope_value,disposition,idempotency_key,state,stage,attempts,lease_id,lease_expires_at,fencing_token,unmatched_diagnostic_hours_snapshot) VALUES ($1::uuid,$2::uuid,$3,$4,$5,$6,$1::text,'RUNNING','DISCOVER',1,$7,clock_timestamp()+interval '10 minutes',1,CASE WHEN $3='RETENTION_SWEEP' THEN 24 END) RETURNING to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS created_at";
+  'INSERT INTO privacy_jobs(id,tenant_id,job_type,scope_type,scope_value,disposition,idempotency_key,state,stage,attempts,lease_id,lease_expires_at,fencing_token,unmatched_diagnostic_hours_snapshot) VALUES ($1::uuid,$2::uuid,$3,$4,$5,$6,$1::text,\'RUNNING\',\'DISCOVER\',1,$7,clock_timestamp()+interval \'10 minutes\',1,CASE WHEN $3=\'RETENTION_SWEEP\' THEN 24 END) RETURNING id, tenant_id AS "tenantId", job_type AS "jobType", scope_type AS "scopeType", scope_value AS "scopeValue", disposition, lease_id AS "leaseId", to_char(created_at AT TIME ZONE \'UTC\',\'YYYY-MM-DD"T"HH24:MI:SS.US"Z"\') AS "createdAt"';
 const OMNI_TABLES =
   "messaging_channel_types,messaging_provider_adapters,messaging_connections,messaging_connection_revisions,messaging_webhook_routes,messaging_conversations,messaging_participant_addresses,messaging_messages,messaging_receipts".split(
     ",",
@@ -277,13 +277,9 @@ async function verifyWorkerLifecycle(admin, workerConfig) {
   const q = (sql, p) => admin.query(sql, p);
   const secretRef = "secret://synthetic/omnichannel-secret-ref";
   const routeHash = sha256("synthetic-route-token-material");
-  const ph = {
-    a: "+15550109001",
-    b: "+15550109002",
-    r: "+15550109003",
-    p: "+15550109004",
-    h: "+15550109005",
-  };
+  const ph = Object.fromEntries(
+    [..."abrph"].map((key, i) => [key, `+1555010900${i + 1}`]),
+  );
   const eq = assert.equal;
   const seed = async (tag) => {
     const [t, u, ch, ad, cn, rv, rt] = Array.from({ length: 7 }, () =>
@@ -331,19 +327,8 @@ async function verifyWorkerLifecycle(admin, workerConfig) {
         : jt === "RETENTION_SWEEP"
           ? "RETENTION_DELETE"
           : "DELETE_TICKETS";
-    const row = (await q(JOB_SQL, [id, tid, jt, st, sv, disp, leaseId]))
-      .rows[0];
-    return {
-      ...JOB_DEFAULTS,
-      id,
-      tenantId: tid,
-      jobType: jt,
-      scopeType: st,
-      scopeValue: sv,
-      disposition: disp,
-      createdAt: row.created_at,
-      leaseId,
-    };
+    const args = [id, tid, jt, st, sv, disp, leaseId];
+    return { ...JOB_DEFAULTS, ...(await q(JOB_SQL, args)).rows[0] };
   };
   const setPolicy = (s) =>
     q("UPDATE retention_policies SET state=$2 WHERE tenant_id=$1", [a.t, s]);
