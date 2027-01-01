@@ -1,4 +1,4 @@
-import { readBoundedJson } from "../../../../../../lib/bounded-json";
+import { readBoundedJsonText } from "../../../../../../lib/bounded-json";
 import {
   ControlPlaneError,
   requestSlackOAuth,
@@ -10,9 +10,9 @@ import {
 } from "../../../../../../lib/request-auth";
 import {
   authorizeSlack,
+  parseSlackTarget,
   slackHeaders,
   slackNavigation,
-  slackTarget,
 } from "../../../../../../lib/slack-oauth.server.ts";
 import { normalizeUiErrorCode } from "../../../../../../lib/ui-error";
 
@@ -28,18 +28,16 @@ export async function POST(request: Request) {
       request,
       url,
     );
-    const body = await readBoundedJson(
-      new Response(request.body, { headers: request.headers }),
-      1024,
-    ).catch(() => null);
-    const target = slackTarget.safeParse(body);
-    if (!target.success) return failure(400);
+    const target = await readBoundedJsonText(request, 1024)
+      .then(parseSlackTarget)
+      .catch(() => null);
+    if (!target) return failure(400);
     const createdAt = Date.now();
-    const result = await requestSlackOAuth(session, target.data);
+    const result = await requestSlackOAuth(session, target);
     return await slackNavigation(request, result, callbackUri, {
       loginDigest,
       createdAt,
-      target: target.data,
+      target,
     });
   } catch (error) {
     if (

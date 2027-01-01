@@ -229,6 +229,39 @@ test("the same login can return after token refresh, including a Slack denial", 
   }
 });
 
+const id = JSON.stringify(target.connectionId);
+for (const [name, body] of [
+  [
+    "conflicting versions",
+    `{"connectionId":${id},"expectedVersion":2,"expectedVersion":3}`,
+  ],
+  [
+    "escaped connection ID alias",
+    `{"connectionId":"40000000-0000-4000-8000-000000000004","connection\\u0049d":${id},"expectedVersion":3}`,
+  ],
+  [
+    "identical versions",
+    `{"expected\\u0056ersion":3,"connectionId":${id},"expectedVersion":3}`,
+  ],
+]) {
+  test(`start rejects ${name} before contacting Control`, async () => {
+    assert.equal(await start(400, body), "VALIDATION_ERROR");
+    assert.deepEqual(calls, []);
+  });
+}
+
+test("start accepts reordered and singly escaped target keys", async () => {
+  for (const body of [
+    `{ "expectedVersion" : 3, "connectionId" : ${id} }`,
+    `{"connection\\u0049d":${id},"expected\\u0056ersion":3}`,
+  ]) {
+    const headers = await start(303, body);
+    assert.equal(headers.get("location"), authorization());
+    assert.ok(headers.has("set-cookie"));
+    checkPost("start", target);
+  }
+});
+
 test("start requires exact target, secure origin, CSRF, current workspace and write permission", async () => {
   for (const patch of [
     { connectionId: "invalid" },

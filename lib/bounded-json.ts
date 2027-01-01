@@ -6,6 +6,17 @@ export async function readBoundedJson<T>(
   maximumBytes = jsonMaximumBytes,
   timeoutMs = jsonTimeoutMs,
 ): Promise<T> {
+  return JSON.parse(
+    await readBoundedJsonText(response, maximumBytes, timeoutMs),
+  ) as T;
+}
+
+/** Retain the original text for checks that must run before JSON.parse. */
+export async function readBoundedJsonText(
+  response: Pick<Response, "headers" | "body">,
+  maximumBytes = jsonMaximumBytes,
+  timeoutMs = jsonTimeoutMs,
+): Promise<string> {
   try {
     const contentType = (response.headers.get("content-type") ?? "")
       .split(";", 1)[0]!
@@ -20,7 +31,7 @@ export async function readBoundedJson<T>(
         throw new Error("JSON response is too large");
     }
     const bytes = await readBoundedBody(response, maximumBytes, timeoutMs);
-    return decodeJson(bytes) as T;
+    return decodeUtf8(bytes);
   } catch (error) {
     // Rejecting headers must also release the upstream connection. Cancellation
     // is best effort: a broken stream must not outlive the admission deadline.
@@ -30,8 +41,8 @@ export async function readBoundedJson<T>(
   }
 }
 
-function decodeJson(bytes: Uint8Array): unknown {
-  return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+function decodeUtf8(bytes: Uint8Array): string {
+  return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 }
 
 export async function readOptionalJsonObject(
@@ -43,7 +54,7 @@ export async function readOptionalJsonObject(
 
   let value: unknown;
   try {
-    value = decodeJson(bytes);
+    value = JSON.parse(decodeUtf8(bytes));
   } catch {
     throw new BoundedBodyError(400, "Invalid JSON request body");
   }

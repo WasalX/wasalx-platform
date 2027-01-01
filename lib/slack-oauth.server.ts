@@ -24,10 +24,19 @@ export const slackHeaders = {
   "Cache-Control": "no-store",
   "Referrer-Policy": "no-referrer",
 };
-export const slackTarget = z.strictObject({
+const slackTarget = z.strictObject({
   connectionId: ReserveMessagingConnection.shape.connectionId,
   expectedVersion: ReserveMessagingConnection.shape.expectedVersion,
 });
+
+export function parseSlackTarget(raw: string) {
+  // Neither the fixed keys nor a UUID or integer can contain a colon. Each
+  // extra member adds one even when JSON.parse would merge escaped aliases.
+  if (raw.match(/:/gu)?.length !== Object.keys(slackTarget.shape).length)
+    throw new Error("Invalid Slack target");
+  return slackTarget.parse(JSON.parse(raw));
+}
+
 const opaque = z.string().refine(validOidcState);
 const callback = z.union([
   z.strictObject({ state: opaque, code: z.string().regex(/^[!-~]{1,2048}$/u) }),
