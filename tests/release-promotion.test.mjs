@@ -441,6 +441,23 @@ test("release promotion uses existing tags and the intended environment protecti
   for (const name of ["prod", "stg"]) {
     const job = jobs[name];
     assert.equal(job.environment, name);
+    const checkoutIndex = job.steps.findIndex(
+      (step) =>
+        step.uses ===
+        "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    );
+    const promotionIndex = job.steps.findIndex(
+      (step) => step.uses === "./.github/actions/release-tag-promotion",
+    );
+    assert.ok(checkoutIndex >= 0, `${name} must run actions/checkout`);
+    assert.ok(
+      promotionIndex > checkoutIndex,
+      `${name} must check out before calling ./.github/actions/release-tag-promotion`,
+    );
+    assert.deepEqual(job.steps[checkoutIndex].with, {
+      "fetch-depth": 0,
+      "persist-credentials": false,
+    });
     assert.equal(
       job.steps.filter(
         (step) => step.uses === "./.github/actions/release-tag-promotion",
@@ -454,20 +471,18 @@ test("release promotion uses existing tags and the intended environment protecti
       (step) => step.uses ?? step.run ?? step.name,
     ),
     [
-      "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
       "docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550",
       "docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069",
       "./.github/actions/cosign",
       "bash scripts/release/promote-tag.sh",
     ],
   );
-  assert.equal(promotionAction.runs.steps[0].with["fetch-depth"], 0);
-  assert.equal(promotionAction.runs.steps[1].with.registry, "ghcr.io");
-  assert.equal(promotionAction.runs.steps[2].with.version, "v0.30.1");
-  assert.equal(promotionAction.runs.steps[2].with["cache-binary"], false);
-  assert.equal(promotionAction.runs.steps[4].shell, "bash");
+  assert.equal(promotionAction.runs.steps[0].with.registry, "ghcr.io");
+  assert.equal(promotionAction.runs.steps[1].with.version, "v0.30.1");
+  assert.equal(promotionAction.runs.steps[1].with["cache-binary"], false);
+  assert.equal(promotionAction.runs.steps[3].shell, "bash");
   assert.equal(
-    promotionAction.runs.steps[4].run,
+    promotionAction.runs.steps[3].run,
     "bash scripts/release/promote-tag.sh",
   );
   const shell = commands.join("\n");
