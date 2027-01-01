@@ -77,7 +77,7 @@ x-full-zammad-environment: &full-zammad-environment
 
 x-full-zammad-service: &full-zammad-service
   profiles: [full]
-  image: wasalx/zammad:7.2.3-wasalx-0.5.112
+  image: wasalx/zammad:7.2.3-wasalx-0.5.113
 
   build:
     context: .
@@ -87,8 +87,8 @@ x-full-zammad-service: &full-zammad-service
       NODE_IMAGE: node:24-trixie-slim@sha256:0711b541c1c33a8a530ac4f0d391baa9a15b3d804695b1b24a47daa5fb60e74d
       COMMIT_SHA: ${COMMIT_SHA:-unknown}
       WASALX_CANDIDATE_TREE: ${WASALX_CANDIDATE_TREE:-unfrozen}
-      WASALX_PACKAGE_VERSION: "0.5.112"
-      WASALX_PACKAGE_SHA256: 8486fde52b799f85b4335df23282eefef7bb76a012d3168c7d31f8c4b80ce20f
+      WASALX_PACKAGE_VERSION: "0.5.113"
+      WASALX_PACKAGE_SHA256: f194ceb911ad7885080457822b81a7e933cbc08281b1b63cff5823b67fed81e6
 
   init: true
   mem_limit: 1g
@@ -276,8 +276,8 @@ services:
       ZAMMAD_HEALTH_CHECK_INTERVAL_SECONDS:
       PROVISIONING_DRIVER_URL: ${WASALX_PROVISIONING_DRIVER_URL:-}
       PROVISIONING_DRIVER_JWT_SECRET: ${WASALX_PROVISIONING_DRIVER_JWT_SECRET:-}
-      WASALX_ZAMMAD_PACKAGE_VERSION: ${WASALX_ZAMMAD_PACKAGE_VERSION:-0.5.112}
-      WASALX_ZAMMAD_PACKAGE_SHA256: ${WASALX_ZAMMAD_PACKAGE_SHA256:-8486fde52b799f85b4335df23282eefef7bb76a012d3168c7d31f8c4b80ce20f}
+      WASALX_ZAMMAD_PACKAGE_VERSION: ${WASALX_ZAMMAD_PACKAGE_VERSION:-0.5.113}
+      WASALX_ZAMMAD_PACKAGE_SHA256: ${WASALX_ZAMMAD_PACKAGE_SHA256:-f194ceb911ad7885080457822b81a7e933cbc08281b1b63cff5823b67fed81e6}
 
       ZAMMAD_CONFIGURATOR_IMAGE: ${WASALX_ZAMMAD_CONFIGURATOR_IMAGE:-}
       ZAMMAD_NGINX_IMAGE: ${WASALX_ZAMMAD_NGINX_IMAGE:-}
@@ -1082,16 +1082,16 @@ services:
       timeout: 5s
       start_period: 30s
       retries: 5
+    entrypoint: [/bin/sh, /etc/alertmanager/start.sh]
     command:
-      - --config.file=/etc/alertmanager/alertmanager.yaml
-      - --config.expand-env
       - --storage.path=/alertmanager
       - --web.listen-address=0.0.0.0:9093
     environment:
       ALERTMANAGER_DEFAULT_RECEIVER: ${ALERTMANAGER_DEFAULT_RECEIVER:-local-operations}
-      ALERTMANAGER_WEBHOOK_URL: ${ALERTMANAGER_WEBHOOK_URL:-http://alertmanager:9093/-/ready}
+      ALERTMANAGER_WEBHOOK_URL: ${ALERTMANAGER_WEBHOOK_URL:-}
+    tmpfs: [/tmp]
     volumes:
-      - ./infra/docker/full/alertmanager/alertmanager.yaml:/etc/alertmanager/alertmanager.yaml:ro
+      - ./infra/docker/full/alertmanager:/etc/alertmanager:ro
       - alertmanager-data:/alertmanager
     ports: ["127.0.0.1:${ALERTMANAGER_PORT:-9093}:9093"]
     networks: [observability]
@@ -1181,8 +1181,8 @@ services:
         node --version;
         pg_dump --version;
         printf '%s  %s\n'
-        '8486fde52b799f85b4335df23282eefef7bb76a012d3168c7d31f8c4b80ce20f'
-        '/app/artifacts/wasalx-0.5.112.zpm' | sha256sum --check --strict
+        'f194ceb911ad7885080457822b81a7e933cbc08281b1b63cff5823b67fed81e6'
+        '/app/artifacts/wasalx-0.5.113.zpm' | sha256sum --check --strict
 
     user: "1000:1000"
     read_only: true

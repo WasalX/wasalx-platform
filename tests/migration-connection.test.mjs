@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import pg from "../services/control-api/node_modules/pg/lib/index.js";
 const { Client } = pg;
@@ -60,4 +62,27 @@ test("migration startup retries only refused connections, never SQL or authentic
     assert.deepEqual(closed, clients);
     assert.equal(new Set(clients).size, clients.length);
   }
+});
+
+test("the 0296 upgrade requires its transactional preparation before connecting", async (t) => {
+  const { migrate } = await import("../services/control-api/dist/migrate.js");
+  t.mock.property(process, "env", { DATABASE_ADMIN_URL: "postgresql://localhost/unused" });
+  const connect = t.mock.method(Client.prototype, "connect", async () => assert.fail("unexpected connection"));
+  const directory = await mkdtemp(join(tmpdir(), "wasalx-lifecycle-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const lifecycle = join(directory, "0296_tenant_lifecycle_closure.sql");
+  const preparation = join(directory, "20270101030953_prepare_access_request_states.sql");
+  const concurrent = "-- wasalx:non-transactional\nCREATE INDEX CONCURRENTLY IF NOT EXISTS probe ON tenants(id);";
+  const invalid = /must be present and transactional together/u;
+  await writeFile(join(directory, "0133_commercial_go_boundaries.sql"), "SELECT 1;");
+  await writeFile(lifecycle, "SELECT 1;");
+  await assert.rejects(migrate(directory), invalid);
+  await writeFile(preparation, concurrent);
+  await assert.rejects(migrate(directory), invalid);
+  await writeFile(preparation, "SELECT 1;");
+  await writeFile(lifecycle, concurrent);
+  await assert.rejects(migrate(directory), invalid);
+  await rm(lifecycle);
+  await assert.rejects(migrate(directory), invalid);
+  assert.equal(connect.mock.callCount(), 0);
 });

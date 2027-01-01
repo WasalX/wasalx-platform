@@ -36,7 +36,7 @@ const standardCases = new Map([
   ["meta-cost-operator.spec.ts", 5],
   ["meta-transition-operator.spec.ts", 5],
   ["meta-deletion.fixture.ts", 1],
-  ["platform-operations.spec.ts", 11],
+  ["platform-operations.spec.ts", 12],
   ["platform-releases.spec.ts", 1],
   ["platform-worker-conflict.spec.ts", 1],
 ]);

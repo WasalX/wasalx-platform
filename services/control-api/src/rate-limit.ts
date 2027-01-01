@@ -296,7 +296,8 @@ export function registerPublicRateLimit(app: NestFastifyApplication) {
     if (!retryAfter) return;
     await recordSecurityEventBestEffort(database, request, {
       actorType: "SYSTEM", actorId: "public-rate-limit", action: "rate_limit.public_denied",
-      targetType: "rate_limit", targetId: clientNetwork(request.ip),
+      // The denial writer derives the target from the redacted network prefix.
+      targetType: "rate_limit",
       metadata: { outcome: "DENIED", failureCode: "rate_limited" },
     });
     return reply

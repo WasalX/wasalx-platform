@@ -1,3 +1,4 @@
+import { verifyTenantForeignKeys } from "../tests/support/tenant-foreign-keys.mjs";
 import { verifyQualificationFixtures } from "../tests/qualification-fixtures-postgres.mjs";
 import {verifyOwnerInvitation} from "../tests/owner-invitation-postgres.mjs";
 import { verifyLastOwnerConcurrency } from "../tests/last-owner-concurrency-postgres.mjs";
@@ -31,8 +32,7 @@ import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client, Pool } from "pg";
-import { databaseUrlFor, postgresWorkerCount, quotePostgresIdentifier } from "./postgres-template-runner.mjs";
-import { isMigrationFilename } from "./release/migration-format.mjs";
+import { databaseUrlFor, postgresMigrationFiles, postgresWorkerCount, quotePostgresIdentifier } from "./postgres-template-runner.mjs";
 import { InboundProcessor } from "../services/connector-worker/dist/services/connector-worker/src/inbound-processor.js";
 import { InboundRepository } from "../services/connector-worker/dist/services/connector-worker/src/inbound-repository.js";
 import { OutboxRepository } from "../services/connector-worker/dist/services/connector-worker/src/repository.js";
@@ -98,6 +98,7 @@ import { verifyNativeRouting } from "../tests/native-routing-postgres.mjs";
 import {verifyWahaRenewal} from '../tests/waha-renewal-postgres.mjs';
 import {verifyNotionOAuthRecovery,verifyRoutingReconnect} from '../tests/routing-reconnect-postgres.mjs';
 import {seedNotionOAuthUpgrade,verifyNotionOAuthUpgrade} from "../tests/notion-oauth-upgrade-postgres.mjs";
+import { verifySupportOversight } from "../tests/support-oversight-postgres.mjs";
 import { verifyOperatorUuidReplays } from "../tests/operator-uuid-replay-postgres.mjs";
 import { verifyPlatformSettings } from "../tests/platform-settings-postgres.mjs";
 import { verifyPlatformStatus } from "../tests/platform-status-postgres.mjs";
@@ -108,10 +109,12 @@ import { verifyDeveloperAccess } from "../tests/developer-access-postgres.mjs";
 import { verifyWahaWorkerModeIdempotency } from "../tests/waha-worker-mode-postgres.mjs";
 import { verifyMetaWebhookBatches } from "../tests/meta-webhook-batch-postgres.mjs";
 import { verifyWorkspaceClosure } from "../tests/workspace-closure-postgres.mjs";
+import { verifyAccessRequestUpgrade } from "../tests/access-request-upgrade-postgres.mjs";
 import { rehearseCaseWorkspaceUpgrade, verifyCaseWorkspaceHealth } from "../tests/case-workspace-health-postgres.mjs";
 import { verifyTenantDiscovery } from "../tests/tenant-discovery-postgres.mjs";
-import { verifyFailingWorkspaces } from "../tests/failing-workspaces-postgres.mjs";
+import { seedLegacyRetryWorkspace, verifyFailingWorkspaces } from "../tests/failing-workspaces-postgres.mjs";
 import { verifyPolicyResolver } from "../tests/policy-resolver-postgres.mjs";
+import { verifyPlatformOperatorAudit } from "../tests/platform-operator-audit-postgres.mjs";
 import { verifyAuditChains } from "../tests/audit-chain-postgres.mjs";
 
 const { shard, report, scenarios, workerDatabase } = parsePostgresShardArgs(process.argv.slice(2));
@@ -186,9 +189,7 @@ const completedProvisioningReleaseEvidence={
 };
 const controlMigrationsUrl=new URL("../services/control-api/migrations/",import.meta.url);
 const controlMigrationsPath=fileURLToPath(controlMigrationsUrl);
-const migrationFiles=(await readdir(controlMigrationsUrl))
-  .filter(isMigrationFilename)
-  .sort();
+const migrationFiles=postgresMigrationFiles(await readdir(controlMigrationsUrl));
 assert.ok(migrationFiles.includes("0182_meta_customer_tariff_acceptance.sql"));
 assert.ok(migrationFiles.includes("0025_rule_governance.sql"));
 assert.ok(migrationFiles.includes("0033_waha_rollout_gate.sql"));
@@ -252,7 +253,6 @@ assert.ok(migrationFiles.includes("0095_client_routing_sync_noop.sql"));
 assert.ok(migrationFiles.includes("0099_client_routing_oauth_expiry.sql"));
 assert.ok(migrationFiles.includes("0100_force_webhook_routes_rls.sql"));
 assert.ok(migrationFiles.includes("0070_tenant_referential_integrity.sql"));
-assert.equal(new Set(migrationFiles.map(file=>file.split("_",1)[0])).size,migrationFiles.length);
 const tenantForeignKeys=[
   "case_correlations_group_binding_tenant_fk","case_corr_predecessor_tenant_fk","case_corr_replacement_tenant_fk",
   "case_detach_correlation_tenant_fk","delivery_attempts_delivery_tenant_fk","delivery_outbox_connection_tenant_fk",
@@ -274,6 +274,7 @@ if (workerMode) {
     : undefined;
 }
 let latestTemplateDb;
+let legacyRetryTenant;
 const SLOW_SCENARIO_TARGET_MS=2_000;
 const SLOW_SCENARIO_CEILING_MS=30_000;
 const scenarioTimings=[];
@@ -338,6 +339,18 @@ try{
     GRANT wasalx_platform_operations_client TO wasalx_platform_operations_runtime;
   END $$;`);
   if(!qualifyMigrations){
+    if (shouldRun("failingWorkspaces")) {
+      // Use a real pre-policy upgrade for the cascade case, even on a fresh shard.
+      const prefix = await mkdtemp(resolve(tmpdir(), "wasalx-retry-prefix-"));
+      try {
+        const files = migrationFiles.filter(file => file < "0283_hierarchical_policy_configuration.sql");
+        await Promise.all(files.map(async file => writeFile(resolve(prefix, file), await readFile(new URL(file, controlMigrationsUrl)))));
+        await migrate(prefix);
+        legacyRetryTenant = await seedLegacyRetryWorkspace(admin);
+      } finally {
+        await rm(prefix, { recursive: true, force: true });
+      }
+    }
     await migrate(controlMigrationsPath);
     return;
   }
@@ -414,7 +427,7 @@ try{
     await executeMigrationSql(admin,await readFile(new URL(`../services/control-api/migrations/${file}`,import.meta.url),"utf8"));
     await admin.query("INSERT INTO public.wasalx_schema_migrations(name,checksum_sha256) VALUES ($1,$2)",[file,migrationChecksums.get(file)]);
   }
-  for(const file of (await readdir(new URL("../services/workspace-provider/migrations/",import.meta.url))).filter(isMigrationFilename).sort()){
+  for(const file of postgresMigrationFiles(await readdir(new URL("../services/workspace-provider/migrations/",import.meta.url)))){
     await admin.query(await readFile(new URL(`../services/workspace-provider/migrations/${file}`,import.meta.url),"utf8"));
   }
   assert.deepEqual((await admin.query("SELECT name FROM wasalx_schema_migrations ORDER BY name DESC LIMIT 1")).rows,[
@@ -601,7 +614,14 @@ try{
       "0259_invitation_teams.sql");
     const verifyHealthUpgrade = await rehearseCaseWorkspaceUpgrade(admin,
       await Promise.all(healthMigrations.map(file => readFile(new URL(file, controlMigrationsUrl), "utf8"))));
-    await migrate(controlMigrationsPath);
+    if (shouldRun("failingWorkspaces")) legacyRetryTenant = await seedLegacyRetryWorkspace(admin);
+    const lifecycle = "0296_tenant_lifecycle_closure.sql";
+    for (const file of migrationFiles.filter(file => file >= healthMigrations[0] && file < lifecycle)) {
+      await writeFile(resolve(protectedPrefix, file), await readFile(new URL(file, controlMigrationsUrl)));
+    }
+    await migrate(protectedPrefix);
+    await verifyAccessRequestUpgrade(admin, await readFile(new URL(lifecycle, controlMigrationsUrl), "utf8"),
+      () => migrate(controlMigrationsPath));
     await verifyHealthUpgrade(appUrl);
     assert.deepEqual(
       (await admin.query("SELECT * FROM public.platform_metering_operator_requests WHERE id = $1", [legacyReceipt.id])).rows,
@@ -737,38 +757,7 @@ try{
     app.valid_group_mentions(ARRAY['12025550102@c.us','12025550102@c.us']::text[]) AS duplicate,
     app.valid_group_mentions(ARRAY['12025550112@invalid']::text[]) AS invalid`);
   assert.deepEqual(mentionValidation.rows,[{valid:true,lid:true,duplicate:false,invalid:false}]);
-  // These two UUID-only relationships are safe by design. Notices are global
-  // parents, while policy heads use a trigger guard for nullable SYSTEM/PLAN
-  // rows and require an exact tenant match for tenant-scoped versions.
-  const unscopedTenantForeignKeys=await admin.query(`SELECT source.relname AS source_table,constraint_record.conname,target.relname AS target_table
-    FROM pg_constraint constraint_record
-    JOIN pg_class source ON source.oid=constraint_record.conrelid
-    JOIN pg_class target ON target.oid=constraint_record.confrelid
-    JOIN pg_attribute source_tenant ON source_tenant.attrelid=constraint_record.conrelid AND source_tenant.attname='tenant_id' AND NOT source_tenant.attisdropped
-    JOIN pg_attribute target_tenant ON target_tenant.attrelid=constraint_record.confrelid AND target_tenant.attname='tenant_id' AND NOT target_tenant.attisdropped
-    WHERE constraint_record.contype='f'
-      AND NOT (source_tenant.attnum=ANY(constraint_record.conkey))
-    ORDER BY source.relname,constraint_record.conname`);
-  assert.deepEqual(unscopedTenantForeignKeys.rows,[
-    {source_table:'platform_notice_acknowledgements',conname:'platform_notice_acknowledgements_notice_id_fkey',target_table:'platform_notices'},
-    {source_table:'policy_configuration_heads',conname:'policy_configuration_heads_version_id_fkey',target_table:'policy_configuration_versions'},
-  ],'unscoped tenant relationships must be limited to intentional guarded exceptions');
-  assert.equal((await admin.query(`SELECT 1 FROM pg_trigger
-    WHERE tgrelid='public.policy_configuration_heads'::regclass
-      AND tgname='policy_configuration_head_version_tenant_guard' AND NOT tgisinternal`)).rowCount,1,
-  'policy head version references require the tenant guard trigger');
-  assert.equal((await admin.query(`SELECT 1 FROM pg_trigger
-    WHERE tgrelid='public.platform_notice_acknowledgements'::regclass
-      AND tgname='platform_notice_acknowledgement_notice_tenant_guard' AND NOT tgisinternal`)).rowCount,1,
-  'notice acknowledgements require the notice tenant guard trigger');
-  assert.equal((await admin.query(`SELECT 1 FROM pg_trigger
-    WHERE tgrelid='public.platform_notices'::regclass
-      AND tgname='platform_notice_tenant_update_guard' AND NOT tgisinternal`)).rowCount,1,
-  'notice tenant changes require the acknowledgement tenant guard trigger');
-  assert.equal((await admin.query(`SELECT 1 FROM pg_policies
-    WHERE schemaname='public' AND tablename='platform_notice_acknowledgements'
-      AND policyname='platform_notice_ack_guard_visible'`)).rowCount,0,
-  'notice guards must not add a role-targeted policy that breaks pg_restore');
+  await verifyTenantForeignKeys(admin);
   const validatedTenantForeignKeys=await admin.query(`SELECT conname,convalidated FROM pg_constraint WHERE conname=ANY($1::text[]) ORDER BY conname`,[tenantForeignKeys]);
   assert.equal(validatedTenantForeignKeys.rowCount,27);
   assert.ok(validatedTenantForeignKeys.rows.every(row=>row.convalidated));
@@ -1906,6 +1895,7 @@ try{
   const expiredSupportId="29300000-0000-4000-8000-000000000001";
   const boundaryAdmin=new Client({connectionString:adminUrl});await boundaryAdmin.connect();
   try{
+    await verifySupportOversight(boundaryAdmin,supportUrl,[app,provisioning,platformOperations]);
     await boundaryAdmin.query(`INSERT INTO platform_support_access_requests
       (id,tenant_id,operator_subject,operator_email,operator_display_name,reason,requested_duration_seconds,
        state,approved_by,approved_at,access_expires_at)
@@ -1953,7 +1943,7 @@ try{
     can_select:true,can_insert:true,can_update:false,can_delete:false,
   }]);
   const operationalMetrics=await app.query("SELECT metric,dimension,value FROM app.observability_runtime_metrics()");
-  assert.equal(operationalMetrics.rowCount,23);
+  assert.equal(operationalMetrics.rowCount,25);
   assert.deepEqual([...new Set(operationalMetrics.rows.map(row=>row.metric))].sort(),["connection_state","queue_age_seconds","queue_depth"]);
   assert.ok(operationalMetrics.rows.every(row=>typeof row.dimension==="string"&&Number.isFinite(Number(row.value))));
   const resumePrivileges=await Promise.all([
@@ -6397,59 +6387,12 @@ if(!sharedCorePrerequisitesPassed)throw sharedCoreFailure;
 return sharedCoreSummary;
 }
 
-async function verifyPlatformOperatorAudit(adminUrl, platformOperationsUrl) {
-  const admin = new Client({ connectionString: adminUrl });
-  const platform = new Client({ connectionString: platformOperationsUrl });
-  await Promise.all([admin.connect(), platform.connect()]);
-  const requestId = `platform-denial-grant-${process.pid}-${Date.now()}`;
-  try {
-    assert.deepEqual(
-      (await platform.query(`SELECT
-        has_schema_privilege(current_user,'public','USAGE') AS schema_usage,
-        has_table_privilege(current_user,'public.platform_operations_audit_events','INSERT') AS insert_allowed,
-        has_table_privilege(current_user,'public.platform_operations_audit_events','SELECT') AS select_allowed,
-        has_table_privilege(current_user,'public.platform_operations_audit_events','UPDATE') AS update_allowed,
-        has_table_privilege(current_user,'public.platform_operations_audit_events','DELETE') AS delete_allowed`)).rows,
-      [{ schema_usage: true, insert_allowed: true, select_allowed: false, update_allowed: false, delete_allowed: false }],
-      "platform operator audit client has only the required INSERT privilege",
-    );
-    await platform.query(`INSERT INTO public.platform_operations_audit_events
-      (operator_subject,action,target_type,target_id,safe_metadata,request_id,trace_id,client_ip,user_agent,outcome,failure_code,event_source,impersonator_subject)
-      VALUES ('postgres-platform-operator','operator.permission_denied','platform_operator','unknown',
-        '{"permission":"platform:read"}'::jsonb,$1,$1,
-        '203.0.113.0/24','Synthetic platform operator','DENIED','permission_denied','control_api',NULL)`, [requestId]);
-    assert.deepEqual(
-      (await admin.query(`SELECT operator_subject,action,outcome,failure_code,request_id
-        FROM public.platform_operations_audit_events WHERE request_id=$1`, [requestId])).rows,
-      [{
-        operator_subject: "postgres-platform-operator",
-        action: "operator.permission_denied",
-        outcome: "DENIED",
-        failure_code: "permission_denied",
-        request_id: requestId,
-      }],
-      "platform operator denial audit is durable after the scoped client write",
-    );
-    await assert.rejects(
-      () => platform.query("UPDATE public.platform_operations_audit_events SET action='tampered' WHERE request_id=$1", [requestId]),
-      error => error.code === "42501",
-    );
-    await assert.rejects(
-      () => admin.query("UPDATE public.platform_operations_audit_events SET action='tampered' WHERE request_id=$1", [requestId]),
-      error => error.code === "42501" && /append-only/u.test(error.message),
-    );
-    return { insert_allowed: true, durable: true, append_only: true };
-  } finally {
-    await Promise.all([platform.end(), admin.end()]);
-  }
-}
-
 try{
 await prepareDatabase();
 const sharedCoreSummary=shouldRun("sharedCore")?await runSharedCore():undefined;
 if (shouldRun("platformOperatorAudit")) {
   const result = await runRegisteredScenario("platformOperatorAudit", () =>
-    verifyPlatformOperatorAudit(adminUrl, platformOperationsUrl.toString()),
+    verifyPlatformOperatorAudit(adminUrl, appUrl, platformOperationsUrl.toString(), connectorWorkerConfig),
   );
   console.log(JSON.stringify({ platformOperatorAudit: result }));
 }
@@ -6627,7 +6570,7 @@ if (shouldRun("workspaceClosure")) {
     ["tenantDiscovery", () => verifyTenantDiscovery({ adminUrl, appUrl })],
     ["dueWorkDiscovery",()=>verifyDueWorkDiscovery({adminUrl,workerConfig:connectorWorkerConfig})],
     // After the scenarios above: it empties the shared work queues first.
-    ["failingWorkspaces", () => verifyFailingWorkspaces({ adminUrl, appUrl })],
+    ["failingWorkspaces", () => verifyFailingWorkspaces({ adminUrl, appUrl, legacyTenant: legacyRetryTenant })],
     // Last in shard 4, running in its own temporary database so plans stay isolated.
     ["databaseScale",()=>verifyDatabaseScale({adminUrl,appUrl,workerConfig:connectorWorkerConfig})],
     // Last, so it sweeps the rows the other scenarios leave behind.

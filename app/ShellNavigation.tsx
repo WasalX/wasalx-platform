@@ -211,10 +211,7 @@ export const SettingsNavigation = memo(function SettingsNavigation({
               <ViewLink
                 key={section.id}
                 view={section.view}
-                tab={
-                  section.tab ??
-                  (section.id === "general" ? "general" : undefined)
-                }
+                tab={section.tab}
                 navigate={navigate}
                 onPrefetch={onPrefetch}
                 aria-current={current === section.id ? "page" : undefined}

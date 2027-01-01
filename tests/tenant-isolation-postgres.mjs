@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Client } from "pg";
+import { verifySmsSuppression } from "./sms-suppression-postgres.mjs";
 import { AuditController } from "../services/control-api/dist/audit.controller.js";
 
 // Operator replay ledgers: tenant_id is a target there, and only platform roles may read them.
@@ -45,9 +46,9 @@ export async function verifyTenantIsolation({
       WHERE c.relkind IN ('r','p') AND c.relnamespace='public'::regnamespace ORDER BY c.relname`)
     ).rows;
     const rule = "(tenant_id = app.current_tenant_id())";
-    const globalPolicyRule =
-      "((tenant_id IS NULL) OR (tenant_id = (NULLIF(current_setting('app.tenant_id'::text, true), ''::text))::uuid))";
-    const globallyVisiblePolicyTables = new Set([
+    const policyWriterRule =
+      "(((tenant_id IS NULL) AND (CURRENT_USER = 'wasalx_policy_writer'::name)) OR (tenant_id = (NULLIF(current_setting('app.tenant_id'::text, true), ''::text))::uuid))";
+    const policyTables = new Set([
       "policy_configuration_heads",
       "policy_configuration_versions",
     ]);
@@ -65,15 +66,16 @@ export async function verifyTenantIsolation({
         true,
         `${table.name} must force row-level security`,
       );
+      const expectedRule = policyTables.has(table.name)
+        ? policyWriterRule
+        : rule;
       assert.deepEqual(
         table.using_rules,
-        [globallyVisiblePolicyTables.has(table.name) ? globalPolicyRule : rule],
+        [expectedRule],
         `${table.name} must be limited to the current workspace`,
       );
       assert.ok(
-        table.check_rules.every(
-          (check) => check === (globallyVisiblePolicyTables.has(table.name) ? globalPolicyRule : rule),
-        ),
+        table.check_rules.every((check) => check === expectedRule),
         `${table.name} must limit writes to the current workspace`,
       );
     }
@@ -93,7 +95,7 @@ export async function verifyTenantIsolation({
       await asTenant(client, second.tenantId, async () => {
         for (const table of tables.filter((candidate) => candidate[readable])) {
           const seen = await client.query(
-            `SELECT 1 FROM public.${table.name} WHERE tenant_id<>$1 LIMIT 1`,
+            `SELECT 1 FROM public.${table.name} WHERE tenant_id IS DISTINCT FROM $1 LIMIT 1`,
             [second.tenantId],
           );
           assert.equal(
@@ -180,6 +182,14 @@ export async function verifyTenantIsolation({
       memberships.rows.map((row) => row.tenant_id).sort(),
       [first.tenantId, second.tenantId].sort(),
     );
+    await verifySmsSuppression({
+      admin,
+      app,
+      worker,
+      workerConfig,
+      tenantId: first.tenantId,
+      otherTenantId: second.tenantId,
+    });
     return { tables: tables.length, populated };
   } finally {
     await Promise.all([admin.end(), app.end(), worker.end()]);

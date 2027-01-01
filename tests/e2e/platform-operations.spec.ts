@@ -7,10 +7,12 @@ import {
   type TestInfo,
 } from "@playwright/test";
 import type {
+  PlatformHealth,
   PlatformOverview,
+  PlatformSupportQueue,
   TenantOperation,
 } from "../../app/platform/platform-types";
-import { formatNativeDateValue, formatNumber } from "../../lib/i18n/format";
+import { formatDuration, formatNativeDateValue, formatNumber } from "../../lib/i18n/format";
 import { getMessages } from "../../lib/i18n/messages/index";
 import { createTranslator } from "../../lib/i18n/translate";
 import { expectInterfaceFont, expectTableKeyCellsOnScreen } from "./design-evidence.fixture";
@@ -65,6 +67,70 @@ test.beforeEach(async ({ page }) => {
     locale === "ar" ? "rtl" : "ltr",
   );
   await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1_000);
+});
+
+test("health reads the signed queue matrix and recovers from an unavailable snapshot", async ({ page }) => {
+  const path = `${api}/operations/health`;
+  const health = page.locator("#health");
+  const table = health.getByRole("table");
+  const snapshot = page.waitForResponse((response) => new URL(response.url()).pathname === path);
+  await openPlatformPlace(page, "health");
+  const response = await snapshot;
+  expect(response.status()).toBe(200);
+  const result: PlatformHealth = await response.json();
+  expect(result.version).toBe("v1");
+  expect(result.services.map(({ service }) => service).sort()).toEqual([
+    "connection", "delivery", "inbound", "notification_email", "privacy",
+  ]);
+  await expect(table.getByRole("rowheader")).toHaveCount(5);
+  for (const key of ["connection", "delivery", "inbound", "notification_email", "privacy"] as const) {
+    await expect(table.getByRole("rowheader", { name: t(`operator.health.${key}`), exact: true })).toBeVisible();
+  }
+
+  await openPlatformPlace(page, "tenants");
+  await expect(health).toHaveCount(0);
+  const tenant_id = "73000000-0000-4000-8000-000000000001";
+  const queue = { queue_depth: 1, oldest_job_age_seconds: -30, lease_age_seconds: 0, dlq_count: 0, failure_rate: 0.125 };
+  const fixture: PlatformHealth = {
+    ...result,
+    services: [
+      { ...queue, service: "delivery", status: "operational" },
+      { ...queue, service: "inbound", status: "degraded", oldest_job_age_seconds: 901 },
+      { ...queue, service: "privacy", status: "NOT_ACTIVE" },
+    ],
+    degraded_connectors: ["DEGRADED", "ACTION_REQUIRED", "FAILED"].map((state, index) => ({
+      tenant_id, connection_id: `74000000-0000-4000-8000-00000000000${index}`, state,
+    })),
+    provisioning_failures: [{ tenant_id, status: "FAILED_RETRYABLE", updated_at: createdAt }],
+  };
+  let reads = 0;
+  await page.route(`**${path}`, (route) => ++reads === 1
+    ? route.fulfill({ status: 503, json: { code: "SERVICE_UNAVAILABLE" } })
+    : route.fulfill({ json: fixture }));
+  await openPlatformPlace(page, "health");
+  const error = health.getByRole("alert");
+  await expect(error).toContainText(t("operator.health.loadFailed"));
+  await expect(health.getByRole("status")).toHaveCount(0);
+  await expect(table).toHaveCount(0);
+  await error.getByRole("button", { name: t("platform.error.retry") }).click();
+  await expect(table).toBeVisible();
+  await expect(error).toHaveCount(0);
+  await expect(health.getByRole("region")).toBeFocused();
+  expect(reads).toBe(2);
+
+  const rows = table.locator("tbody tr");
+  await expect(rows.nth(0).locator("[data-hue=teal]")).toHaveText(t("platform.states.operational"));
+  await expect(rows.nth(0).locator("td").nth(2)).toHaveText(formatDuration(0, locale));
+  await expect(rows.nth(0).locator("td").nth(3)).toHaveText(formatNumber(0.125, locale, { style: "percent", maximumFractionDigits: 1 }));
+  await expect(rows.nth(1).locator("[data-hue=amber]")).toHaveText(t("platform.states.degraded"));
+  await expect(rows.nth(2).locator("[data-hue=amber]")).toHaveText(t("platform.states.unavailable"));
+  await expect(health).not.toContainText("NOT_ACTIVE");
+  await expect(health.locator("p [data-hue=amber]")).toHaveText([
+    t("platform.states.degraded"), t("platform.states.action_required"),
+  ]);
+  await expect(health.locator("p [data-hue=coral]")).toHaveText([
+    t("platform.states.failed"), t("platform.states.failed_retryable"),
+  ]);
 });
 
 test("tenant search retries a failed cursor and reaches workspace 201 without duplicates", async ({
@@ -599,31 +665,48 @@ test("a support creation conflict directs the operator to review existing access
   }
 });
 
-test("a support cancellation conflict reloads the open request", async ({
-  page,
-}, info) => {
-  const overviewResponse = await page.request.get(`${api}/operations/overview`);
-  expect(overviewResponse.ok()).toBe(true);
-  const overview = (await overviewResponse.json()) as PlatformOverview;
-  const request = {
-    id: "73000000-0000-4000-8000-000000000098",
+function pendingSupportRequest(id: string): PlatformSupportQueue["items"][number] {
+  return {
+    id,
     tenant_id: process.env.WASALX_E2E_PLATFORM_TENANT_ID!,
     tenant_name: tenantName!,
     state: "PENDING",
     scope: "OPERATIONAL_METADATA",
+    is_requester: true,
     reason: "Fixture support request",
     requested_duration_seconds: 900,
     requested_at: createdAt,
     request_expires_at: "2026-11-29T12:00:00.000Z",
     version: 1,
   };
+}
+
+// Managers load the paginated queue on entry. Leave the overview unseeded
+// so its temporary fallback cannot satisfy a queue assertion.
+async function seedSupportQueue(page: Page, current: () => PlatformSupportQueue["items"][number]) {
+  const overviewResponse = await page.request.get(`${api}/operations/overview`);
+  expect(overviewResponse.ok()).toBe(true);
+  await page.route(
+    (url) => url.pathname === `${api}/support-access`,
+    async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      const response = await route.fetch();
+      await expect(response).toBeOK();
+      return route.fulfill({
+        response,
+        json: { items: [current()], next_cursor: null } satisfies PlatformSupportQueue,
+      });
+    },
+  );
+}
+
+test("a support cancellation conflict reloads the open request", async ({
+  page,
+}, info) => {
+  const request = pendingSupportRequest("73000000-0000-4000-8000-000000000098");
   const changed = { ...request, state: "CANCELLED", version: 2 };
   let conflicted = false;
-  await page.route(`**${api}/operations/overview`, (route) =>
-    route.fulfill({
-      json: { ...overview, support_requests: [conflicted ? changed : request] },
-    }),
-  );
+  await seedSupportQueue(page, () => conflicted ? changed : request);
   await page.route(`**${api}/support-access/${request.id}`, (route) =>
     route.fulfill({ json: conflicted ? changed : request }),
   );
@@ -642,7 +725,6 @@ test("a support cancellation conflict reloads the open request", async ({
     await setPlatformTheme(page, theme);
     await gotoPlatform(page, `support-${theme}`);
     await expect(page.getByRole("cell", { name: tenantName!, exact: true })).toBeVisible();
-    await page.clock.runFor(30_100);
     await openPlatformPlace(page, "support");
     await page.getByRole("button", {
       name: t("platform.support.inspectLabel", { tenant: tenantName! }),
@@ -661,42 +743,31 @@ test("a support cancellation conflict reloads the open request", async ({
     await expect(cancel).toHaveCount(0);
     await drawer.getByRole("button", { name: t("platform.actions.close"), exact: true }).click();
     await expect(drawer).toHaveCount(0);
+    const queue = page.locator("#support");
+    await expect(queue.getByText(t("platform.states.cancelled"), { exact: true })).toBeVisible();
+    await expect(queue.getByRole("button", {
+      name: t("operator.support.cancelLabel", { tenant: tenantName! }),
+      exact: true,
+    })).toHaveCount(0);
   }
 });
 
-// WCAG 2.5.3 Label in Name (#1508): while the request loads, the button keeps
-// showing "Review", which its name starts with, and reports that it is busy.
+// WCAG 2.5.3 Label in Name (#1508): the busy Review button keeps the
+// workspace name visible and at the start of its accessible name.
 test("the support Review button keeps its label while the request loads", async ({
   page,
 }) => {
-  const overviewResponse = await page.request.get(`${api}/operations/overview`);
-  expect(overviewResponse.ok()).toBe(true);
-  const overview = (await overviewResponse.json()) as PlatformOverview;
-  const request = {
-    id: "73000000-0000-4000-8000-000000000097",
-    tenant_id: process.env.WASALX_E2E_PLATFORM_TENANT_ID!,
-    tenant_name: tenantName!,
-    state: "PENDING",
-    scope: "OPERATIONAL_METADATA",
-    reason: "Fixture support request",
-    requested_duration_seconds: 900,
-    requested_at: createdAt,
-    request_expires_at: "2026-11-29T12:00:00.000Z",
-    version: 1,
-  };
+  const request = pendingSupportRequest("73000000-0000-4000-8000-000000000097");
+  await seedSupportQueue(page, () => request);
   let releaseDetail!: () => void;
   const detailReleased = new Promise<void>((resolve) => {
     releaseDetail = resolve;
   });
-  await page.route(`**${api}/operations/overview`, (route) =>
-    route.fulfill({ json: { ...overview, support_requests: [request] } }),
-  );
   await page.route(`**${api}/support-access/${request.id}`, async (route) => {
     await detailReleased;
     return route.fulfill({ json: request });
   });
 
-  await page.clock.runFor(30_100);
   // axe schedules its checks with timers, which a paused page clock holds.
   await page.clock.resume();
   await openPlatformPlace(page, "support");

@@ -343,9 +343,36 @@ type PrivacyHold = {
   created_at: string;
   updated_at: string;
 };
+const privacyRequestMessages = {
+  EXPORT: {
+    title: "tenant.privacy.requestDialog.exportTitle",
+    submit: "tenant.privacy.action.requestExport",
+    submitted: "tenant.privacy.notice.exportSubmitted",
+    type: "tenant.privacy.request.export",
+    working: "security.privacy.step.preparing",
+    finished: "security.privacy.step.ready",
+  },
+  DELETE: {
+    title: "tenant.privacy.requestDialog.deleteTitle",
+    submit: "tenant.privacy.action.permanentDelete",
+    submitted: "tenant.privacy.notice.deleteSubmitted",
+    type: "tenant.privacy.request.delete",
+    working: "security.privacy.step.deleting",
+    finished: "security.privacy.step.deleted",
+  },
+  CORRECTION: {
+    title: "people.roles.may.privacy:correction",
+    submit: "tenant.privacy.action.requestCorrection",
+    submitted: "tenant.privacy.notice.correctionSubmitted",
+    type: "tenant.privacy.request.correction",
+    working: "tenant.status.inProgress",
+    finished: "tenant.privacy.stage.completed",
+  },
+} as const;
+type PrivacyRequestType = keyof typeof privacyRequestMessages;
 type PrivacyRequest = {
   id: string;
-  request_type: "EXPORT" | "DELETE" | "CORRECTION";
+  request_type: PrivacyRequestType;
   scope_type: string;
   scope_value: string | null;
   scope_sha256: string;
@@ -442,7 +469,7 @@ export function PrivacySettings({
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [holdOpen, setHoldOpen] = useState(false);
-  const [requestType, setRequestType] = useState<"EXPORT" | "DELETE" | "CORRECTION" | null>(
+  const [requestType, setRequestType] = useState<PrivacyRequestType | null>(
     null,
   );
   const [releaseHold, setReleaseHold] = useState<PrivacyHold | null>(null);
@@ -1388,13 +1415,7 @@ export function PrivacySettings({
             setLoading(false);
             setRequests((current) => [request, ...current]);
             setRequestType(null);
-            setNotice(
-              t(
-                requestType === "EXPORT"
-                  ? "tenant.privacy.notice.exportSubmitted"
-                  : "tenant.privacy.notice.deleteSubmitted",
-              ),
-            );
+            setNotice(t(privacyRequestMessages[requestType].submitted));
           }}
         />
       ) : null}
@@ -1496,7 +1517,7 @@ export function PrivacySettings({
   );
 }
 
-type PrivacySubmissionKind = "EXPORT" | "DELETE" | "CORRECTION" | "HOLD";
+type PrivacySubmissionKind = PrivacyRequestType | "HOLD";
 
 const PrivacyRequestRow = memo(function PrivacyRequestRow({
   request,
@@ -1676,13 +1697,15 @@ function parsePrivacyPendingSubmission(raw: string): PrivacyPendingSubmission {
     !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(
       row.operationId,
     ) ||
-    typeof row.kind !== "string" ||
-    !["EXPORT", "DELETE", "HOLD"].includes(row.kind)
+    (row.kind !== "EXPORT" &&
+      row.kind !== "DELETE" &&
+      row.kind !== "CORRECTION" &&
+      row.kind !== "HOLD")
   )
     throw new Error("Invalid pending submission");
   return {
     operationId: row.operationId,
-    kind: row.kind as PrivacySubmissionKind,
+    kind: row.kind,
   };
 }
 
@@ -2624,7 +2647,7 @@ export function PrivacyRequestDialog({
   recoveryScope,
   recovered,
 }: {
-  requestType: "EXPORT" | "DELETE" | "CORRECTION";
+  requestType: PrivacyRequestType;
   recoveryScope: string;
   recovered: () => void;
   mutationHeaders: Record<string, string>;
@@ -2655,11 +2678,13 @@ export function PrivacyRequestDialog({
   );
   const needsValue = scopeType !== "TENANT";
   const phrase = scopeType === "TENANT" ? "DELETE TENANT DATA" : "DELETE";
+  const isDelete = requestType === "DELETE";
+  const confirmed = !isDelete || confirmation === phrase;
   const valid =
     recovery.ready &&
     target.ready &&
     (!needsValue || scopeValue.trim().length > 0) &&
-    (requestType === "EXPORT" || requestType === "CORRECTION" || confirmation === phrase);
+    confirmed;
   const draftDirty =
     !error &&
     !recovery.pending &&
@@ -2772,7 +2797,7 @@ export function PrivacyRequestDialog({
     }
   };
   const isExport = requestType === "EXPORT";
-  const isCorrection = requestType === "CORRECTION";
+  const messages = privacyRequestMessages[requestType];
   return (
     <ModalDialog
       close={closeGuard.requestClose}
@@ -2780,7 +2805,7 @@ export function PrivacyRequestDialog({
       aria-labelledby="privacy-request-title"
     >
       <form
-        className={`modal privacy-dialog ${requestType === "DELETE" ? "privacy-delete-dialog" : ""}`}
+        className={`modal privacy-dialog ${isDelete ? "privacy-delete-dialog" : ""}`}
         data-unsaved={closeGuard.dirty || undefined}
         noValidate
         onSubmit={submit}
@@ -2788,11 +2813,7 @@ export function PrivacyRequestDialog({
         <div className="modal-head">
           <div>
             <h2 id="privacy-request-title">
-              {t(
-                isExport
-                  ? "tenant.privacy.requestDialog.exportTitle"
-                  : isCorrection ? "people.roles.may.privacy:correction" : "tenant.privacy.requestDialog.deleteTitle",
-              )}
+              {t(messages.title)}
             </h2>
           </div>
           <button
@@ -2882,7 +2903,7 @@ export function PrivacyRequestDialog({
               </small>
             </p>
           </div>
-        ) : (
+        ) : isDelete ? (
           <>
             <div className="privacy-danger-note">
               <span aria-hidden="true">!</span>
@@ -2917,7 +2938,7 @@ export function PrivacyRequestDialog({
               />
             </label>
           </>
-        )}
+        ) : null}
         <div className="modal-actions">
           <button
             type="button"
@@ -2928,25 +2949,16 @@ export function PrivacyRequestDialog({
           </button>
           <button
             className={
-              requestType === "DELETE"
+              isDelete
                 ? "button connection-detail-danger-button"
                 : "button primary"
             }
-            disabled={
-              !saving &&
-              (!recovery.ready ||
-                target.loading ||
-                (!isExport && confirmation !== phrase))
-            }
+            disabled={!saving && (!recovery.ready || target.loading || !confirmed)}
             {...busyButton(saving)}
           >
             {saving
               ? t("tenant.privacy.action.submitting")
-              : t(
-                  isExport
-                    ? "tenant.privacy.action.requestExport"
-                    : "tenant.privacy.action.permanentDelete",
-                )}
+              : t(messages.submit)}
           </button>
         </div>
       </form>
@@ -3080,7 +3092,7 @@ function RequestProgress({ detail }: { detail: PrivacyRequest }) {
     value ? exactTime(value, locale, t("tenant.time.invalid")) : null;
   const done = detail.state === "SUCCEEDED";
   const working = ["QUEUED", "RUNNING"].includes(detail.state);
-  const isExport = detail.request_type === "EXPORT";
+  const messages = privacyRequestMessages[detail.request_type];
   const steps = [
     {
       key: "received",
@@ -3093,9 +3105,7 @@ function RequestProgress({ detail }: { detail: PrivacyRequest }) {
       state: done ? "done" : working ? "now" : "stopped",
       label: t(
         done || working
-          ? isExport
-            ? "security.privacy.step.preparing"
-            : "security.privacy.step.deleting"
+          ? messages?.working ?? "tenant.privacy.common.unavailable"
           : "security.privacy.step.stopped",
       ),
       time: null,
@@ -3103,11 +3113,7 @@ function RequestProgress({ detail }: { detail: PrivacyRequest }) {
     {
       key: "finished",
       state: done ? "done" : "next",
-      label: t(
-        isExport
-          ? "security.privacy.step.ready"
-          : "security.privacy.step.deleted",
-      ),
+      label: t(messages?.finished ?? "tenant.privacy.common.unavailable"),
       time: done ? when(detail.completed_at) : null,
     },
   ];
@@ -3197,10 +3203,6 @@ function PrivacyRequestDetail({
     GROUP_BINDING: t("tenant.privacy.scope.group"),
     WHATSAPP_GROUP: t("tenant.privacy.scope.groupHistory"),
     ZAMMAD_USER: t("tenant.privacy.scope.user"),
-  };
-  const requestNames: Record<string, string> = {
-    EXPORT: t("tenant.privacy.request.export"),
-    DELETE: t("tenant.privacy.request.delete"),
   };
   const stageNames: Record<string, string> = {
     PENDING: t("tenant.privacy.stage.pending"),
@@ -3292,8 +3294,10 @@ function PrivacyRequestDetail({
               <div>
                 <dt>{t("tenant.privacy.detail.type")}</dt>
                 <dd>
-                  {requestNames[detail.request_type] ??
-                    t("tenant.privacy.common.unavailable")}
+                  {t(
+                    privacyRequestMessages[detail.request_type]?.type ??
+                      "tenant.privacy.common.unavailable",
+                  )}
                 </dd>
               </div>
               <div>

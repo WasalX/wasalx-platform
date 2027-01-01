@@ -1,4 +1,6 @@
 import { openAccount } from "./shell";
+import { expectActivationChecklist } from "./activation-checklist.fixture";
+import { expectAgentHome } from "./agent-home.fixture";
 import { expect, test } from "@playwright/test";
 import { arabicMessages } from "../../lib/i18n/messages/ar/index.ts";
 import { expectAxeClean } from "../helpers/axe";
@@ -54,6 +56,7 @@ test("all authorized tenant routes render public Arabic copy and RTL", async ({
     /Managed|Standard/u,
   );
   await expectAxeClean(page);
+  await expectActivationChecklist(page, "ar", role);
 });
 
 test(
@@ -83,5 +86,11 @@ test(
     }));
     expect(width.document).toBeLessThanOrEqual(width.viewport);
     await expectAxeClean(page);
+    if (role === "agent") {
+      await open(page, "overview");
+      await expectAgentHome(page, "ar");
+    }
+    if (testInfo.project.name === "mobile-390")
+      await expectActivationChecklist(page, "ar", role);
   },
 );

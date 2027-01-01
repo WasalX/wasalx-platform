@@ -1,4 +1,6 @@
 import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
+import { expectActivationChecklist } from "./activation-checklist.fixture";
+import { expectAgentHome } from "./agent-home.fixture";
 import { navigateToView, openAccount, setTheme } from "./shell";
 import { waitForTenantView } from "./tenant-view-ready";
 import { workspaceAccessJourney } from "./workspace-access.fixture";
@@ -223,6 +225,7 @@ test("role navigation, history, titles, profile, and persisted theme behave as o
   await expect(quickJumpDialog).toHaveCount(0);
   await expect(page.getByRole("heading", { level: 1, name: role === "agent" ? "Groups" : titles.groups })).toBeVisible();
   await expect(page).toHaveURL(/[?&]view=groups(?:&|$)/u);
+  await expectActivationChecklist(page, "en", role);
 });
 
 test("mobile and tablet navigation keep content bounded and role-appropriate", { tag: "@tablet" }, async ({ page }, testInfo) => {
@@ -250,8 +253,7 @@ test("mobile and tablet navigation keep content bounded and role-appropriate", {
   }
   const [place, views] = places.at(-1)!;
   await navigationLink(page, place).click();
-  // Home counts an agent's own conversations with exactly the input that the fixture allows.
-  if (role === "agent") await expect(page.locator("#main-content dl > div")).toHaveText(["Waiting for you0", "Your open cases0", "Answered today0"]);
+  if (role === "agent") await expectAgentHome(page, "en");
   if (place === "Settings") {
     const sections = page.getByRole("navigation", { name: "Settings", exact: true });
     await expect(sections.getByRole("link")).toHaveCount(Object.keys(views).length);
@@ -308,6 +310,7 @@ test("mobile and tablet navigation keep content bounded and role-appropriate", {
     }
   }
   await expectAxeClean(page);
+  if (testInfo.project.name === "mobile-390") await expectActivationChecklist(page, "en", role);
 });
 
 (role === "tenant_owner" ? test : test.skip)("typed case and delivery links preserve context and open the exact operational record", async ({ page }, testInfo) => {

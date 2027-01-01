@@ -1,6 +1,8 @@
 import type { DictionaryFor } from "../../translate.ts";
 import type { englishChannelLabels } from "../en/channel-catalog.ts";
 
+const tiktok = "تيك توك";
+
 export const arabicChannelLabels = {
   "inboxList.channel": "القناة",
   "channels.catalog.title": "القنوات والمزودون",
@@ -23,12 +25,15 @@ export const arabicChannelLabels = {
   "channels.catalog.emptyConnected": "لا توجد قنوات متصلة بعد",
   "channels.catalog.entry.whatsappPhone": "واتساب (هاتف مرتبط)",
   "channels.catalog.entry.whatsappOfficial": "واتساب (الواجهة الرسمية)",
+  "channels.catalog.entry.tiktokBusiness": `مراسلات ${tiktok} للأعمال`,
   "channels.type.WHATSAPP": "واتساب",
   "channels.type.EMAIL": "البريد الإلكتروني",
   "channels.type.TELEGRAM": "تيليجرام",
   "channels.type.SLACK": "سلاك",
   "channels.type.INSTAGRAM": "إنستغرام",
   "channels.type.MESSENGER": "ماسنجر",
+  "channels.type.X": "إكس",
+  "channels.type.TIKTOK": tiktok,
   "channels.type.WEBCHAT": "المحادثة الفورية",
   "channels.type.SMS": "الرسائل النصية",
   "channels.type.CUSTOM_HTTP": "اتصال HTTP مخصص",

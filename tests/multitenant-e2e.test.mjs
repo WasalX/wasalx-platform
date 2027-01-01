@@ -37,10 +37,19 @@ import {
 } from "./support/slice-six-mailbox.fixture.mjs";
 import { assertWorkspacePicker } from "./support/workspace-picker.fixture.mjs";
 import { withFixtureTenant } from "./meta-routing-fixture.mjs";
+import {
+  channelBadgeFor,
+  channelText,
+  resolveConversationChannel,
+} from "../lib/channels-catalog.ts";
 import { testTls } from "./helpers/meta-simulation-fixture.mjs";
 import { conversationFromTicket } from "../lib/conversation-list.ts";
 import { getMessages } from "../lib/i18n/messages/index.ts";
 import { languageTag, textDirection } from "../lib/i18n/locales.ts";
+import {
+  LIST_CURSOR_HEADER,
+  MAX_LIST_PAGE_SIZE,
+} from "../packages/core/src/list-page.ts";
 import { chromium, expect } from "@playwright/test";
 import { pressWhenReady } from "./helpers/browser-readiness.mjs";
 import { ZammadGroupWorkspaceController } from "../services/control-api/dist/group-workspace.controller.js";
@@ -3568,6 +3577,12 @@ async function assertSignedOwnerPhone(
   { browser, context, identity, origin, read, write, defaults },
 ) {
   const instant = "2026-11-28T23:30:00.000Z";
+  const previews = [
+    { channel: "X", id: "43", metadata: { channel: "X" } },
+    { channel: "TIKTOK", id: "44", metadata: { provider: "tiktok" } },
+    { channel: "SLACK", id: "45", metadata: { provider: "slack" } },
+    { channel: "TELEGRAM", id: "46", metadata: { channel: "TELEGRAM" } },
+  ];
   const openPhone = async (locale, run) => {
     const phone = await browser.newContext({
       locale: languageTag(locale),
@@ -3589,7 +3604,7 @@ async function assertSignedOwnerPhone(
   };
 
   for (const locale of ["en", "ar"]) {
-    await t.test(`${locale} 390px: owner reads the routed inbound email`, () =>
+    await t.test(`${locale} 390px: filter channels and read routed email`, () =>
       openPhone(locale, async (page, copy) => {
         // Mirrors the post-delivery native SHOW/ARTICLES contract from mailbox-admin-native.rb.
         const team = { id: "2", name: "Synthetic customer support" };
@@ -3607,6 +3622,18 @@ async function assertSignedOwnerPhone(
           state: "open",
           channel: "email",
         };
+        const email = conversationFromTicket(ticket);
+        const items = [
+          email,
+          ...previews.map(({ id, metadata }) => ({
+            ...email,
+            kind: "other",
+            id,
+            ticket_number: `10${id}`,
+            title: `Synthetic message ${id}`,
+            ...metadata,
+          })),
+        ];
         const body = "A request received by the selected team.";
         const article = {
           id: "1",
@@ -3624,12 +3651,22 @@ async function assertSignedOwnerPhone(
           switch (operation) {
             case "CHECK":
               return { allowed: true };
-            case "CONVERSATION_LIST":
+            case "CONVERSATION_LIST": {
+              const matches = items.filter(
+                (item) =>
+                  !input.channel ||
+                  resolveConversationChannel(item) === input.channel,
+              );
               return {
-                items: [conversationFromTicket(ticket)],
+                items: matches,
                 next_cursor: null,
-                counts: { all: 1, waiting: 0, mine: 0 },
+                counts: { all: matches.length, waiting: 0, mine: 0 },
               };
+            }
+            case "WAITING_SUMMARY":
+              return { teams: [], longest: [] };
+            case "CONVERSATION_START_OPTIONS":
+              return { connections: [] };
             case "SAVED_REPLY_LIST":
             case "TAG_LIST":
               return { items: [], next_cursor: null, can_manage: false };
@@ -3681,7 +3718,49 @@ async function assertSignedOwnerPhone(
         try {
           await page.goto(origin + "/app?view=inbox");
           await expect(page.locator("html")).toHaveAttribute("lang", locale);
+          await expect(page.locator("html")).toHaveAttribute(
+            "dir",
+            textDirection(locale),
+          );
           const inbox = await waitForTenantView(page, "inbox");
+          const list = inbox.getByRole("complementary", {
+            name: copy["inboxList.list"],
+            exact: true,
+          });
+          const conversations = list.locator("[data-conversation]");
+          await expect(conversations).toHaveCount(items.length);
+          await list.locator('[aria-controls~="inbox-filters"]').click();
+          const filter = list.getByRole("combobox", {
+            name: channelText[locale]("inboxList.channel"),
+            exact: true,
+          });
+          for (const { channel, id } of previews) {
+            const label = channelText[locale](`channels.type.${channel}`);
+            await filter.selectOption({ label });
+            await expect(filter).toHaveValue(channel);
+            await expect(page).toHaveURL(
+              new RegExp(`[?&]filter=channel-${channel}(&|$)`, "u"),
+            );
+            await expect(conversations).toHaveCount(1);
+            await expect(conversations).toHaveAttribute(
+              "data-conversation",
+              `case:${id}`,
+            );
+            await expect(
+              conversations.locator(`[data-channel="${channel}"]`),
+            ).toHaveAttribute("title", label);
+            await expect(conversations).toHaveAccessibleName(
+              new RegExp(label, "u"),
+            );
+            // Switch directly from X to TikTok, then exercise clearing each filter.
+            if (channel === "X") continue;
+            await list
+              .getByRole("button", { name: copy["inboxList.clearFilters"] })
+              .click();
+            await expect(filter).toHaveValue("");
+            await expect(page).not.toHaveURL(/[?&]filter=/u);
+            await expect(conversations).toHaveCount(items.length);
+          }
           const row = inbox
             .getByRole("button")
             .filter({ hasText: ticket.title });
@@ -3719,7 +3798,7 @@ async function assertSignedOwnerPhone(
     ["ar", "لم يُفحص نظام الدعم مؤخرًا · قبل ٦ ساعات"],
   ]) {
     await t.test(
-      `${locale}: an old help desk check is neutral beside the title`,
+      `${locale}: channel previews and an old help desk check stay neutral`,
       () =>
         openPhone(locale, async (page, copy) => {
           const zammad = {
@@ -3742,7 +3821,41 @@ async function assertSignedOwnerPhone(
             );
           await page.goto(origin + "/app?view=connections");
           await expect(page.locator("html")).toHaveAttribute("lang", locale);
-          await waitForTenantView(page, "connections");
+          await expect(page.locator("html")).toHaveAttribute(
+            "dir",
+            textDirection(locale),
+          );
+          const workspace = await waitForTenantView(page, "connections");
+          for (const { channel } of previews) {
+            const { provider, nameKey } = channelBadgeFor(channel);
+            const preview = workspace.locator(
+              `[data-catalog-provider="${provider}"]`,
+            );
+            await expect(
+              preview.getByText(channelText[locale](nameKey), { exact: true }),
+            ).toBeVisible();
+            await expect(preview).toContainText(
+              channelText[locale]("channels.catalog.status.comingSoon"),
+            );
+            await expect(preview.getByRole("button")).toHaveCount(0);
+            await expect(preview.getByRole("link")).toHaveCount(0);
+          }
+          const filters = workspace.getByRole("group", {
+            name: channelText[locale]("channels.catalog.filterLabel"),
+          });
+          for (const value of ["available", "connected"]) {
+            const button = filters.getByRole("button", {
+              name: channelText[locale](`channels.catalog.filter.${value}`),
+            });
+            await button.click();
+            await expect(button).toHaveAttribute("aria-pressed", "true");
+            for (const { channel } of previews) {
+              const { provider } = channelBadgeFor(channel);
+              await expect(
+                workspace.locator(`[data-catalog-provider="${provider}"]`),
+              ).toHaveCount(0);
+            }
+          }
           await refresh();
           const tag = page
             .getByRole("main")
@@ -4480,11 +4593,41 @@ async function readPagedConnection(context, origin, locale) {
   try {
     await page.goto(`${origin}/app?view=connections`);
     await expect(page.locator("html")).toHaveAttribute("lang", locale);
-    const catalog = page.getByRole("region", {
+    await expect(page.locator("html")).toHaveAttribute(
+      "dir",
+      textDirection(locale),
+    );
+    const workspace = await waitForTenantView(page, "connections");
+    const catalog = workspace.getByRole("region", {
       name: copy["tenant.connections.messagingTitle"],
       exact: true,
     });
-    await catalog.getByText(finalConnectionName, { exact: true }).waitFor();
+    const actions = catalog.locator("[data-connection-action]");
+    await expect(actions).toHaveCount(MAX_LIST_PAGE_SIZE);
+    const finalName = catalog.getByText(finalConnectionName, { exact: true });
+    await expect(finalName).toHaveCount(0);
+    const cursor = await actions.last().getAttribute("data-connection-action");
+    assert.ok(cursor);
+    const more = catalog.getByRole("button", {
+      name: copy["tenant.connections.loadMore"],
+      exact: true,
+    });
+    const [continuation] = await Promise.all([
+      page.waitForResponse(
+        (response) =>
+          response.request().method() === "GET" &&
+          new URL(response.url()).pathname === "/api/connections",
+      ),
+      more.click(),
+    ]);
+    assert.equal(
+      new URL(continuation.url()).searchParams.get("cursor"),
+      cursor,
+    );
+    assert.equal(continuation.status(), 200);
+    assert.equal(continuation.headers()[LIST_CURSOR_HEADER], undefined);
+    await finalName.waitFor();
+    await expect(more).toHaveCount(0);
     const names = await catalog
       .locator("[data-connection-action] > bdi")
       .allTextContents();
