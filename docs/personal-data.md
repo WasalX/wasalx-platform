@@ -12,6 +12,7 @@ Where WasalX holds personal data, how long it is kept and how it is deleted. [AG
 - **SMS opt-outs** — A verified STOP blocks every SMS from that workspace across all gateways, including replies, retries and automation. The suppression record holds a workspace-keyed digest of the international number, a random ID and the latest observation time. The audit records the first block with IDs only. Workspace and exact participant exports show the ID, block status and observation time. Deleting the participant or workspace data erases the time and replaces the ID to unlink the audit entry. Conversation expiry and deletion never restore permission to send. Only removal of the workspace itself removes the digest and its key.
 - **Customer contacts** — WhatsApp participant IDs and phone numbers, group participants, coexistence contacts, and WhatsApp marketing preferences in the control database. Marketing preferences stay until tenant or applicable contact deletion so later template delivery can honor stops.
 - **Messages and media references** — Normalized messages, raw webhooks in the event inbox, delivery outbox payloads, media references, bot conversations, and group history in the control database.
+- **Website chat replies** — The canonical message holds the reply text, scoped participant addresses, provider ID and the originating session's internal ID. The stream can show it only to that session. Its retention deadline is the earliest expiry of the session, source message, conversation or either address. It uses the same message privacy targets as other canonical messages. The marker contains no bearer or token hash.
 - **Message text in Deliveries** — Owners, admins and supervisors can reveal the text of any outbound message for 60 seconds. Agents can do so only when they can open its case or its WhatsApp group in Inbox. Each reveal is audited without the text.
 - **Privacy records and email routing** — Privacy requests, holds, export records, and email-routing applications in the control database.
 - **Staff alerts** — Alerts, alert choices and the state of alert emails for each member in the control database. An alert holds its kind, a count and at most the name of a number or record, never message text or customer details. The mailer reads a member's address when it sends and stores no copy.
@@ -76,15 +77,15 @@ Before enabling step 5 in production, test it on a test cluster. Check that only
 
 What the portal added to conversations follows the ticket and the conversation:
 
-| Record | Privacy export | Deleted with |
-| --- | --- | --- |
-| Tags | `wasalx_tags` in the ticket | The ticket |
-| Field answers | `wasalx_fields` in the ticket | The ticket, or the field |
-| Ratings | `wasalx_ratings` in the ticket | The ticket |
-| Record of an agent's start | Not exported; the conversation and ticket are | The bot conversation |
-| Availability | Not in ticket exports | The help-desk account |
-| Owner, tags and note of a group | `groupDetails` in a tenant export | The group, or tenant deletion |
-| Notes in a group chat | `groupNotes` in a tenant export | The group's history, the group, or tenant deletion |
+| Record                          | Privacy export                                | Deleted with                                       |
+| ------------------------------- | --------------------------------------------- | -------------------------------------------------- |
+| Tags                            | `wasalx_tags` in the ticket                   | The ticket                                         |
+| Field answers                   | `wasalx_fields` in the ticket                 | The ticket, or the field                           |
+| Ratings                         | `wasalx_ratings` in the ticket                | The ticket                                         |
+| Record of an agent's start      | Not exported; the conversation and ticket are | The bot conversation                               |
+| Availability                    | Not in ticket exports                         | The help-desk account                              |
+| Owner, tags and note of a group | `groupDetails` in a tenant export             | The group, or tenant deletion                      |
+| Notes in a group chat           | `groupNotes` in a tenant export               | The group's history, the group, or tenant deletion |
 
 Privacy deletion and export requests stay within the tenant and can target the tenant, a ticket, a reference, a participant, or a help-desk user. Active legal holds block applicable deletions. The WhatsApp provider's data-deletion callback also accepts requests.
 

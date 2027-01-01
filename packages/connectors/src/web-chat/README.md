@@ -42,3 +42,19 @@ same conversation, the connection as sender and the visitor as sole recipient.
 The publisher must check conversation ownership and enforce idempotency.
 Resolve FILE attachment IDs through scoped, direction-specific upload grants.
 Serve bytes only after reauthorization. Do not expose object keys or signed URLs.
+
+## Reply publication
+
+Bind `publish: createWebChatPublisher(client, scope)` in the trusted registry
+factory using the dispatcher's tenant transaction and active revision. Keep
+the transaction open through attempt settlement. The callback returns the
+stored provider ID, including on an exact replay. The adapter replaces the
+delivery placeholder only after validating that receipt.
+
+For text replies the worker requires the inbound message's trusted
+`content.webChat.sessionId` and locks that session through commit. A missing,
+revoked or expired session blocks publication even if the same visitor has
+another session. The stream reads canonical outbound rows marked with
+`{webChat: {sessionId, visibility: "PUBLIC"}}` in database timestamp order.
+The worker never opens a new conversation, queues another delivery or sends
+media through the text stream.
