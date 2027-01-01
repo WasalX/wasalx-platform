@@ -8,9 +8,9 @@ import {
 } from "../../../core/src/custom-http-transport.js";
 import {
   cancelResponseBody,
+  fetchOnceWithPool,
   readBoundedBytes,
   UTF8_FATAL_DECODER,
-  type PooledRequestInit,
 } from "../../../core/src/http-pool.js";
 import { renderTemplate } from "../custom-http/mapping.js";
 import { customHttpPresets } from "../custom-http/presets.js";
@@ -246,9 +246,8 @@ export function createNativeSmsSend(
       const { authorization, body } = prepared.form(credentials);
       if (Buffer.byteLength(body) > maxRequestBytes) return unknown();
       dispatcher = pinnedDispatcher(pin, signal);
-      const init: PooledRequestInit = {
+      const init: RequestInit = {
         method: "POST",
-        redirect: "error",
         credentials: "omit",
         headers: {
           Accept: "application/json",
@@ -257,9 +256,13 @@ export function createNativeSmsSend(
         },
         body,
         signal,
-        dispatcher,
       };
-      const response = await (transport.fetch ?? fetch)(url, init);
+      const response = await fetchOnceWithPool(
+        url,
+        init,
+        dispatcher,
+        transport.fetch,
+      );
       const { status } = response;
       if (
         signal.aborted ||
@@ -277,7 +280,7 @@ export function createNativeSmsSend(
       );
       signal.throwIfAborted();
       const raw = UTF8_FATAL_DECODER.decode(bytes);
-      const ambiguous = [408, 409, 425].includes(status) || status >= 500;
+      const ambiguous = [408, 409, 421, 425].includes(status) || status >= 500;
       // Preserve integer tokens for Unifonic and provable Vonage part IDs
       // even if the overall outcome is uncertain.
       return {

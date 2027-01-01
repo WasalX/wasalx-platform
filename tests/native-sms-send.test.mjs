@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { buffer } from "node:stream/consumers";
 import test from "node:test";
+import { Agent, MockAgent } from "undici";
 import { customHttpPresets } from "../services/connector-worker/dist/packages/connectors/src/custom-http/presets.js";
 import { createNativeSmsSend } from "../services/connector-worker/dist/packages/connectors/src/sms/send.js";
 import { createTwilioSmsAdapter } from "../services/connector-worker/dist/packages/connectors/src/sms/twilio.js";
@@ -81,7 +83,7 @@ function fixture(binding, options = {}) {
     async fetch(url, init) {
       calls.push(url.href);
       requests.push(init);
-      return options.respond();
+      return options.respond(url, init);
     },
   });
   const adapter = factories[binding.preset](binding.config, {
@@ -152,6 +154,32 @@ for (const { binding, url, refs, basic, body, respond, externalId } of [
   const {
     identity: { id: provider },
   } = customHttpPresets[binding.preset];
+  test(`${provider} native fetch sends the form only once on HTTP 421`, async (t) => {
+    // Keep MockAgent's internal dispatcher independent of the pinned agent spy.
+    const internal = new Agent();
+    internal.dispatch = internal.dispatch.bind(internal);
+    const agent = new MockAgent({ agent: internal });
+    agent.disableNetConnect();
+    t.after(() => agent.close());
+    const { origin, pathname } = new URL(url);
+    const pool = agent.get(origin);
+    pool.intercept({ method: "POST", path: pathname }).reply(421, {}).persist();
+    // Observe the pinned agent below fetch's internal retry loop.
+    const bodies = [];
+    t.mock.method(Agent.prototype, "dispatch", (options, handler) => {
+      void buffer(options.body).then((bytes) => {
+        bodies.push(bytes);
+        agent.dispatch(options, handler);
+      });
+      return true;
+    });
+    const { send } = fixture(binding, { respond: fetch });
+    await assert.rejects(send(), unknown);
+    agent.assertNoPendingInterceptors();
+    assert.equal(bodies.length, 1);
+    assert.deepEqual(bodies[0], Buffer.from(body));
+  });
+
   test(
     provider +
       " authorizes before DNS and secrets, pins a single UTF-8 form and preserves the submission ID",
@@ -318,6 +346,7 @@ test("redirects, oversized or malformed responses, network errors and ambiguous 
     () => new Response("{" + token, { status: 201 }),
     () => Response.json({ sid }, { status: 503 }),
     () => Response.json({ sid }, { status: 408 }),
+    () => Response.json({ sid }, { status: 421 }),
     () => {
       throw new Error(token);
     },
