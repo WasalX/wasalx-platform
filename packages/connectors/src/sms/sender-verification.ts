@@ -3,6 +3,8 @@ import { inspect, isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { MessagingStageReceipt } from "../../../core/src/messaging-providers.js";
 import { SMS_PROVIDER_IDS } from "../../../core/src/sms.js";
+import type { SmsStageDependencies, SmsStageRequest } from "./staging.js";
+import { unifonicSenderId } from "./unifonic.js";
 import { twilioSmsBinding } from "./twilio.js";
 import { unifonicSmsBinding } from "./unifonic-adapter.js";
 import { vonageWebhookSettings } from "./vonage-webhook.js";
@@ -45,13 +47,19 @@ const approval = z.discriminatedUnion("provider", [
     ...common,
     provider: z.literal(unifonic),
     accountId: unifonicSmsBinding.shape.accountId,
-    senderId: unifonicSmsBinding.shape.senderId,
+    senderId: unifonicSenderId,
     deliveryReportsOnly: z.literal(true),
   }),
 ]);
 
 type Approval = z.infer<typeof approval>;
 type Scope = z.infer<typeof reservation>;
+type SenderVerifier = Pick<SmsStageDependencies, "verifySender"> & {
+  recheckForAdoption(
+    scope: Readonly<Scope>,
+    settings: Readonly<SmsStageRequest["configuration"]>,
+  ): Promise<boolean>;
+};
 type Secrets = {
   resolveSmsSenderApproval(
     owner: Pick<Scope, "tenantId" | "connectionId">,
@@ -166,7 +174,7 @@ function evidence(
 
 /** One instance per authenticated handoff. The lifecycle must adopt the exact
  * stage written by this request. Never fetch the primary again for this check. */
-export function smsSenderVerifier(secrets: Secrets) {
+export function smsSenderVerifier(secrets: Secrets): SenderVerifier {
   let started = false;
   let pin: { scope: Scope; row: Approval; settings: object } | undefined;
 
@@ -182,7 +190,7 @@ export function smsSenderVerifier(secrets: Secrets) {
   }
 
   return {
-    async verifySender(input: unknown, settings: object, credentials: object) {
+    async verifySender(input, settings, credentials) {
       if (started) return null;
       started = true;
       try {
@@ -198,7 +206,7 @@ export function smsSenderVerifier(secrets: Secrets) {
         return null;
       }
     },
-    async recheckForAdoption(input: unknown, settings: object) {
+    async recheckForAdoption(input, settings) {
       const initial = pin;
       pin = undefined;
       if (!initial || arguments.length !== 2) return false;

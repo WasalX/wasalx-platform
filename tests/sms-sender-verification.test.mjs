@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
 import { inspect } from "node:util";
+import { stageSmsConnection } from "../services/connector-worker/dist/packages/connectors/src/sms/staging.js";
 import { smsSenderVerifier } from "../services/connector-worker/dist/packages/connectors/src/sms/sender-verification.js";
 import { WebhookSecretService } from "../services/control-api/dist/webhook-secret.service.js";
 
@@ -118,6 +119,73 @@ for (const [name, input] of Object.entries({
   vonage,
   unifonic,
 })) {
+  test(
+    name +
+      " stages only the verified primary and detects subsequent revocation",
+    async () => {
+      for (const outcome of ["allow", "stale", "revoked"]) {
+        const f = fixture(input);
+        if (outcome === "stale") f.row.version++;
+        const { verifySender, recheckForAdoption } = smsSenderVerifier(
+          f.secrets,
+        );
+        const calls = [];
+        const deps = {
+          reserve: async () => f.scope,
+          verifySender,
+          async preissueRoute(scope) {
+            calls.push("route");
+            const routeToken = "r".repeat(43);
+            return {
+              ...scope,
+              routeToken,
+              routeTokenHash: createHash("sha256")
+                .update(routeToken)
+                .digest("hex"),
+            };
+          },
+          async stageCredentials(selection, { primary }) {
+            calls.push("stage");
+            for (const [key, value] of Object.entries(input.credentials))
+              assert.equal(primary[key], value);
+            return { stageId: uuid(8), version: selection.expectedVersion };
+          },
+        };
+        const { tenantId, actorId, connectionId, provider } = f.scope;
+        const stage = () =>
+          stageSmsConnection(
+            deps,
+            { tenantId, actorId },
+            {
+              connectionId,
+              provider,
+              expectedVersion: 1,
+              configuration: f.settings,
+              credentials: input.credentials,
+            },
+          );
+        if (outcome === "stale") {
+          await assert.rejects(stage, { code: "SMS_SENDER_UNVERIFIED" });
+          assert.deepEqual(calls, []);
+          continue;
+        }
+        const staged = await stage();
+        assert.equal(staged.stageId, uuid(8));
+        assert.deepEqual(
+          calls,
+          provider === twilio.provider ? ["route", "stage"] : ["stage"],
+        );
+        assert.ok(!JSON.stringify(staged).includes(f.row.credentialSha256));
+        if (outcome === "revoked") f.row = null;
+        assert.equal(
+          await recheckForAdoption(f.scope, f.settings),
+          outcome === "allow",
+        );
+        assert.deepEqual(f.reads, [owner, owner]);
+      }
+    },
+  );
+
   test(
     name +
       " returns only staging evidence and consumes one fresh adoption check",
@@ -268,6 +336,13 @@ test("only independent, exact approval can attest to ownership and callback poli
     assert.equal(await f.verify(), null, Object.keys(patch)[0]);
     assert.equal(await f.adopt(), false);
   }
+});
+
+test("an invalid registered SenderID remains disabled even on matching Unifonic records", async () => {
+  const f = fixture(unifonic);
+  f.settings.senderId = f.row.senderId = "تجربة";
+  assert.equal(await f.verify(), null);
+  assert.equal(await f.adopt(), false);
 });
 
 test("untrusted flags, unknown reservations and incomplete credential sets never qualify", async () => {
