@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 
 async function seedQueue(db, tenant, count, age) {
-  const channel = randomUUID(), adapter = randomUUID(), connection = randomUUID();
+  const channel = randomUUID(),
+    adapter = randomUUID(),
+    connection = randomUUID();
   await db.query("SELECT set_config('app.tenant_id',$1,true)", [tenant]);
   await db.query(
     "INSERT INTO messaging_channel_types(id,tenant_id,channel_key,display_name) VALUES ($1,$2,'SMS','SMS')",
@@ -49,43 +51,75 @@ export async function verifyCanonicalDiscovery(db, tenant, other) {
       return result.rows;
     };
     const scan = async (limit = 1000) => {
-      const rows = await asWorker("SELECT * FROM app.list_due_canonical_delivery_tenants($1)", [limit]);
+      const rows = await asWorker(
+        "SELECT * FROM app.list_due_canonical_delivery_tenants($1)",
+        [limit],
+      );
       return rows.filter((row) => [tenant, other].includes(row.tenant_id));
     };
-    const ordinary = () => asWorker(
-      "SELECT tenant_id FROM app.list_due_worker_tenants(1000) WHERE work_type='delivery' AND tenant_id=$1",
-      [tenant],
-    );
+    const ordinary = () =>
+      asWorker(
+        "SELECT tenant_id FROM app.list_due_worker_tenants(1000) WHERE work_type='delivery' AND tenant_id=$1",
+        [tenant],
+      );
     const wake = [{ tenant_id: tenant }];
-    assert.deepEqual(await asWorker(
-      `SELECT has_function_privilege('wasalx_app','app.list_due_canonical_delivery_tenants(integer)','EXECUTE') AS app,
+    assert.deepEqual(
+      await asWorker(
+        `SELECT has_function_privilege('wasalx_app','app.list_due_canonical_delivery_tenants(integer)','EXECUTE') AS app,
               has_function_privilege('app.delivery_stop_recorded(uuid,uuid)','EXECUTE') AS internal,
-              EXISTS(SELECT 1 FROM delivery_outbox WHERE id=$1) AS other_row`, [second],
-    ), [{ app: false, internal: false, other_row: false }]);
-    assert.deepEqual(await ordinary(), [], "the default scan ignores a neutral-only workspace");
+              EXISTS(SELECT 1 FROM delivery_outbox WHERE id=$1) AS other_row`,
+        [second],
+      ),
+      [{ app: false, internal: false, other_row: false }],
+    );
+    assert.deepEqual(
+      await ordinary(),
+      [],
+      "the default scan ignores a neutral-only workspace",
+    );
     assert.deepEqual(await scan(1), wake);
     assert.deepEqual(await scan(), [...wake, { tenant_id: other }]);
-    await db.query("UPDATE tenants SET state='PROVISIONING' WHERE id=$1", [other]);
+    await db.query("UPDATE tenants SET state='PROVISIONING' WHERE id=$1", [
+      other,
+    ]);
     assert.deepEqual(await scan(), wake);
     await db.query("UPDATE tenants SET state='SUSPENDED' WHERE id=$1", [other]);
 
     // A five-destination drain leaves the sixth visible on the next scan.
-    assert.equal((await db.query(
-      "UPDATE delivery_outbox SET state='SENT' WHERE tenant_id=$1 AND id=ANY($2::uuid[])",
-      [tenant, ids.slice(0, 5)],
-    )).rowCount, 5);
+    assert.equal(
+      (
+        await db.query(
+          "UPDATE delivery_outbox SET state='SENT' WHERE tenant_id=$1 AND id=ANY($2::uuid[])",
+          [tenant, ids.slice(0, 5)],
+        )
+      ).rowCount,
+      5,
+    );
     assert.deepEqual(await scan(), wake);
     const change = async (set) => {
-      const result = await db.query(`UPDATE delivery_outbox SET ${set} WHERE tenant_id=$1 AND id=$2`, [tenant, last]);
+      const result = await db.query(
+        `UPDATE delivery_outbox SET ${set} WHERE tenant_id=$1 AND id=$2`,
+        [tenant, last],
+      );
       assert.equal(result.rowCount, 1);
     };
-    await change("state='FAILED_RETRYABLE',available_at=now()+interval '1 hour'");
+    await change(
+      "state='FAILED_RETRYABLE',available_at=now()+interval '1 hour'",
+    );
     assert.deepEqual(await scan(), []);
     await change("available_at=now()");
-    assert.deepEqual(await scan(), wake, "a due retry needs no enqueue or inbound event");
-    await change("lease_id=gen_random_uuid(),lease_expires_at=now()-interval '1 minute'");
+    assert.deepEqual(
+      await scan(),
+      wake,
+      "a due retry needs no enqueue or inbound event",
+    );
+    await change(
+      "lease_id=gen_random_uuid(),lease_expires_at=now()-interval '1 minute'",
+    );
     assert.deepEqual(await scan(), []);
-    await change("lease_id=NULL,lease_expires_at=NULL,external_message_id='accepted'");
+    await change(
+      "lease_id=NULL,lease_expires_at=NULL,external_message_id='accepted'",
+    );
     assert.deepEqual(await scan(), []);
     await change("external_message_id=NULL");
 
@@ -123,12 +157,24 @@ export async function verifyCanonicalDiscovery(db, tenant, other) {
       [tenant, prior],
     );
     assert.deepEqual(await scan(), []);
-    assert.deepEqual(await ordinary(), wake, "an expired send still needs quarantine");
-    assert.deepEqual(await asWorker("SELECT id FROM app.claim_delivery_jobs(gen_random_uuid(),5)"), []);
-    assert.deepEqual(await asWorker(
-      "SELECT state FROM delivery_outbox WHERE tenant_id=$1 AND batch_id=$2 ORDER BY batch_sequence",
-      [tenant, batch],
-    ), [{ state: "OUTCOME_UNKNOWN" }, { state: "BLOCKED" }]);
+    assert.deepEqual(
+      await ordinary(),
+      wake,
+      "an expired send still needs quarantine",
+    );
+    assert.deepEqual(
+      await asWorker(
+        "SELECT id FROM app.claim_delivery_jobs(gen_random_uuid(),5)",
+      ),
+      [],
+    );
+    assert.deepEqual(
+      await asWorker(
+        "SELECT state FROM delivery_outbox WHERE tenant_id=$1 AND batch_id=$2 ORDER BY batch_sequence",
+        [tenant, batch],
+      ),
+      [{ state: "OUTCOME_UNKNOWN" }, { state: "BLOCKED" }],
+    );
     assert.deepEqual(await scan(), []);
     await db.query("SAVEPOINT unresolved");
     await db.query(
@@ -136,20 +182,39 @@ export async function verifyCanonicalDiscovery(db, tenant, other) {
        WHERE tenant_id=$1 AND delivery_id=$2 AND reason_code='PROVIDER_OUTCOME_UNKNOWN'`,
       [tenant, prior],
     );
-    const stopped = () => asWorker("SELECT app.delivery_no_further_attempts($1,$2) AS stopped", [tenant, last]);
+    const stopped = () =>
+      asWorker("SELECT app.delivery_no_further_attempts($1,$2) AS stopped", [
+        tenant,
+        last,
+      ]);
     assert.deepEqual(await stopped(), [{ stopped: true }]);
     await db.query("SELECT set_config('app.tenant_id',$1,true)", [other]);
-    assert.deepEqual(await stopped(), [{ stopped: false }], "the tenant API cannot read another workspace's resolution");
+    assert.deepEqual(
+      await stopped(),
+      [{ stopped: false }],
+      "the tenant API cannot read another workspace's resolution",
+    );
     await db.query("SELECT set_config('app.tenant_id','',true)");
-    assert.deepEqual(await scan(), wake, "resolved unknown and its blocked successor no longer hold later work");
+    assert.deepEqual(
+      await scan(),
+      wake,
+      "resolved unknown and its blocked successor no longer hold later work",
+    );
     await db.query("ROLLBACK TO unresolved");
     await db.query(
       "UPDATE delivery_outbox SET state='FAILED_TERMINAL',manual_retry_allowed=true WHERE tenant_id=$1 AND id=$2",
       [tenant, prior],
     );
     assert.deepEqual(await scan(), []);
-    await db.query("UPDATE delivery_outbox SET manual_retry_allowed=false WHERE tenant_id=$1 AND id=$2", [tenant, prior]);
-    assert.deepEqual(await scan(), wake, "a permanently failed blocker no longer holds later work");
+    await db.query(
+      "UPDATE delivery_outbox SET manual_retry_allowed=false WHERE tenant_id=$1 AND id=$2",
+      [tenant, prior],
+    );
+    assert.deepEqual(
+      await scan(),
+      wake,
+      "a permanently failed blocker no longer holds later work",
+    );
 
     for (const invalid of [null, 0, 1001]) {
       await db.query("SAVEPOINT invalid_limit");
