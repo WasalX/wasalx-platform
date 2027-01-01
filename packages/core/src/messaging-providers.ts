@@ -181,6 +181,32 @@ export const ReserveMessagingConnection = selection.safeExtend({
   expectedVersion: z.int().positive().lt(Number.MAX_SAFE_INTEGER),
 });
 
+const telegramToken = z
+  .string()
+  .min(16)
+  .max(4096)
+  .regex(/^[1-9][0-9]{0,15}:[A-Za-z0-9_-]+$/u);
+export const TelegramStageCredential = z.strictObject({
+  accessToken: telegramToken,
+  hmacKey: z.string().regex(/^[A-Za-z0-9_-]{43}$/u),
+});
+export const TelegramStageRequest = z.strictObject({
+  connectionId: ReserveMessagingConnection.shape.connectionId,
+  expectedVersion: ReserveMessagingConnection.shape.expectedVersion,
+  botToken: telegramToken,
+});
+
+export type TelegramStageWriter = {
+  /** Recheck the authorized reservation after getMe. The server allocates
+   * references and owns cleanup, reconciliation and subsequent adoption. */
+  stageCredentials(
+    owner: Readonly<{ tenantId: string; connectionId: string; botId: string }>,
+    material: {
+      readonly primary: Readonly<z.infer<typeof TelegramStageCredential>>;
+    },
+  ): Promise<{ stageId: string }>;
+};
+
 // The public receipt carries only the two values needed for a later handoff.
 export const MessagingStageReceipt = z.strictObject({
   connectionId: ReserveMessagingConnection.shape.connectionId,
