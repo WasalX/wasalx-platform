@@ -13,13 +13,8 @@ import { peer, signedWebhook, when } from "./meta-social-receipt-fixture.mjs";
 import { appendMessages, messages } from "./meta-social-receipts-postgres.mjs";
 import { delivery, inbound } from "./support/meta-social-runtime.mjs";
 
-export async function verifyMetaSocialRuntime(
-  admin,
-  worker,
-  workerConfig,
-  tenantId,
-  other,
-) {
+export async function verifyMetaRuntime(admin, worker, config, owner, other) {
+  const { tenantId } = owner;
   const provider = "messenger";
   const routeId = randomUUID();
   const activateGrant = async (setup, targets) => {
@@ -90,11 +85,8 @@ export async function verifyMetaSocialRuntime(
       [binding.connectionId],
     );
     const source = { direction: "INBOUND", sender: peer, target: accountId };
-    const thread = await messages(
-      admin,
-      { ...binding, ...channel.rows[0], accountId, conversationId },
-      [[route.sourceId, source]],
-    );
+    const chat = { ...binding, ...channel.rows[0], accountId, conversationId };
+    const thread = await messages(admin, chat, [[route.sourceId, source]]);
     const result = await admin.query(
       `WITH claimed AS (
          INSERT INTO delivery_outbox
@@ -126,7 +118,7 @@ export async function verifyMetaSocialRuntime(
     route.sourceRecordId = result.rows[0].messaging_message_id;
     return thread;
   });
-  const second = new Client(workerConfig);
+  const second = new Client(config);
   await second.connect();
   try {
     let reads = 0,
@@ -184,7 +176,7 @@ export async function verifyMetaSocialRuntime(
       await rejects(send(), denied);
       await rejects(receive([inbound], fail), denied);
     };
-    await withFixtureTenant(worker, other, unauthorized);
+    await withFixtureTenant(worker, other.tenantId, unauthorized);
     const rollback = new Error("lost outer transaction");
     const stale = { ...job, attempts: 2 };
     const policy = { code: "META_POLICY" };
@@ -197,18 +189,11 @@ export async function verifyMetaSocialRuntime(
         deepEqual(held, [{ id: job.id }]);
         await rejects(send(stale), policy);
         await rejects(send({ ...job, lease: randomUUID() }), policy);
-        await rejects(
-          send(job, { ...route, sourceRecordId: randomUUID() }),
-          policy,
-        );
-        await rejects(
-          send(
-            job,
-            { ...route, sourceId: "m.other" },
-            { ...outbound, replyToExternalId: "m.other" },
-          ),
-          policy,
-        );
+        const wrongRecord = { ...route, sourceRecordId: randomUUID() };
+        await rejects(send(job, wrongRecord), policy);
+        const wrongSource = { ...route, sourceId: "m.other" };
+        const wrongReply = { ...outbound, replyToExternalId: "m.other" };
+        await rejects(send(job, wrongSource, wrongReply), policy);
         equal(reads, 0);
         equal((await send()).externalId, "m.sent");
         throw rollback;

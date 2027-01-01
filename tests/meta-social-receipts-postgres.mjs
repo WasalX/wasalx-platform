@@ -1,3 +1,4 @@
+import { withFixtureTenant } from "./meta-routing-fixture.mjs";
 import { verifyMetaSocialGrants } from "./meta-social-grants-postgres.mjs";
 import { deepEqual, equal, rejects } from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -64,6 +65,13 @@ async function bind(db, tenantId, provider, accountId) {
     connectionVersion: "2",
     routeVersion: "1",
   };
+}
+
+export async function seedIsolationMessages(db, tenantId) {
+  await withFixtureTenant(db, tenantId, async () => {
+    const scope = await bind(db, tenantId, "synthetic", "123");
+    await messages(db, scope, [["isolation"]]);
+  });
 }
 
 export async function messages(db, scope, fixtures) {

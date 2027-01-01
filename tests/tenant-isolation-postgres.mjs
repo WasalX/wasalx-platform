@@ -7,8 +7,11 @@ import { verifySmsDelivery } from "./sms-delivery-postgres.mjs";
 import { verifySmsSuppression } from "./sms-suppression-postgres.mjs";
 import { verifyCanonicalHandoff } from "./canonical-zammad-handoff-postgres.mjs";
 import { verifyTikTokReply } from "./tiktok-reply-postgres.mjs";
-import { verifyMetaSocialReceipts } from "./meta-social-receipts-postgres.mjs";
-import { verifyMetaSocialRuntime } from "./meta-social-runtime-postgres.mjs";
+import {
+  seedIsolationMessages,
+  verifyMetaSocialReceipts,
+} from "./meta-social-receipts-postgres.mjs";
+import { verifyMetaRuntime } from "./meta-social-runtime-postgres.mjs";
 import { verifyMetaSocialPolicy } from "./meta-social-policy-postgres.mjs";
 import { AuditController } from "../services/control-api/dist/audit.controller.js";
 import { verifyCanonicalDiscovery } from "./canonical-delivery-discovery-postgres.mjs";
@@ -21,7 +24,7 @@ const operatorLedgers = [
   "provisioning_operator_requests",
 ];
 
-/** Runs after the other scenarios in its shard, so the sweep covers the rows they left behind. */
+/** Seed foreign messages explicitly, including when this scenario runs alone. */
 export async function verifyTenantIsolation({
   adminUrl,
   appUrl,
@@ -95,6 +98,7 @@ export async function verifyTenantIsolation({
       [sharedId, `shared-${sharedId}`, `shared-${sharedId}@example.test`],
     );
     const first = await seedWorkspace(admin, "first", sharedId);
+    await seedIsolationMessages(admin, first.tenantId);
     const second = await seedWorkspace(admin, "second", sharedId);
     let populated = 0;
     for (const [client, readable] of [
@@ -117,8 +121,8 @@ export async function verifyTenantIsolation({
     }
     for (const table of tables) {
       const foreign = await admin.query(
-        `SELECT 1 FROM public.${table.name} WHERE tenant_id<>$1 LIMIT 1`,
-        [second.tenantId],
+        `SELECT 1 FROM public.${table.name} WHERE tenant_id=$1 LIMIT 1`,
+        [first.tenantId],
       );
       populated += foreign.rowCount;
     }
@@ -196,13 +200,8 @@ export async function verifyTenantIsolation({
     await verifyCanonicalHandoff(admin, worker, workerConfig, second.tenantId);
     await verifyMessagingProviderIdentity(admin, app, appUrl, first, second);
     await verifyMetaSocialReceipts(admin, first.tenantId, second.tenantId);
-    await verifyMetaSocialRuntime(
-      admin,
-      worker,
-      workerConfig,
-      first.tenantId,
-      second.tenantId,
-    );
+    // The first workspace exercises tenant-wide deletion. Keep in-flight sends separate.
+    await verifyMetaRuntime(admin, worker, workerConfig, second, first);
     await verifySmsDelivery(admin, workerConfig, second.tenantId);
     await verifySmsSuppression({
       admin,
