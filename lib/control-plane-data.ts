@@ -108,10 +108,15 @@ export async function requestMessagingStage(
   input: MessagingStageInput,
 ) {
   const session = await matchingPortalSession(expected);
-  return call<unknown>(session, "/v1/messaging/connections/stage", {
-    method: "POST",
-    body: JSON.stringify(input),
-  });
+  return call<unknown>(
+    session,
+    "/v1/messaging/connections/stage",
+    { method: "POST", body: JSON.stringify(input) },
+    (_headers, status) => {
+      if (status !== 201)
+        throw new ControlPlaneError("Unexpected messaging stage status", 502);
+    },
+  );
 }
 
 export async function requestProviderPing(expected: SessionIdentity, url: string) {
@@ -1299,7 +1304,7 @@ async function call<T>(
   session: PortalSession,
   path: string,
   init: RequestInit = {},
-  onHeaders?: (headers: Headers) => void,
+  onSuccess?: (headers: Headers, status: number) => void,
   timeoutMs = 15_000,
 ) {
   const base = process.env.CONTROL_API_URL?.replace(/\/$/, "");
@@ -1355,7 +1360,7 @@ async function call<T>(
       workspaceProof,
     );
   }
-  onHeaders?.(response.headers);
+  onSuccess?.(response.headers, response.status);
   return body as T;
 }
 

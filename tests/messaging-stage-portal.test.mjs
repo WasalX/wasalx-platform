@@ -227,3 +227,38 @@ test("a lost stage response never leads to another allocation", async () => {
   });
   assert.equal(calls.length, 1);
 });
+
+test("a valid receipt without upstream 201 is a safe failure after one POST", async () => {
+  for (const status of [200, 202]) {
+    upstream = () => Response.json(receipt, { status });
+    assert.deepEqual(await invoke(502), { code: "SERVICE_UNAVAILABLE" });
+    assert.equal(calls.length, 1);
+    assert.equal(calls.pop().init.method, "POST");
+  }
+});
+
+test("the client falls back to HTTP status for an oversized error", async (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", async () =>
+    Response.json(
+      { code: "REAUTHENTICATION_REQUIRED", message: "x".repeat(512 * 1024) },
+      { status: 403 },
+    ),
+  );
+  await assert.rejects(stageMessagingConnection(input, mutationHeaders), {
+    code: "FORBIDDEN",
+  });
+  assert.equal(fetch.mock.callCount(), 1);
+});
+
+test("the client falls back to HTTP status for malformed error bodies", async (t) => {
+  for (const value of [null, [], { code: ["FORBIDDEN"] }, "unexpected"]) {
+    const fetch = t.mock.method(globalThis, "fetch", async () =>
+      Response.json(value, { status: 409 }),
+    );
+    await assert.rejects(stageMessagingConnection(input, mutationHeaders), {
+      code: "CONFLICT",
+    });
+    assert.equal(fetch.mock.callCount(), 1);
+    fetch.mock.restore();
+  }
+});
