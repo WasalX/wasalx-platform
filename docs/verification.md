@@ -143,6 +143,18 @@ The [worker PostgreSQL fixture](../tests/canonical-message-persistence-postgres.
 
 [Internal control intake](../services/control-api/src/messaging-intake.ts) accepts the authenticated web chat session and normalized adapter message, or verified Zammad service claims and an existing open email handoff. New mailbox mappings require separate provisioning. Pass the resolved widget route and `lockWebChatBinding` to `admitVisitorMessage` to check for route rotation, pause or reassignment in the write transaction. Visitor admission accepts text only. Reject media and attachment references until clean grants can be rechecked in this transaction. Keep the session digest server-side. Only publish newly inserted messages after commit. Reject web chat replays after redaction because the original content can no longer be verified.
 
+For email, call `admitZammadMessage(db, claims, evidence, message)` only from the verified adapter. Resolve all six evidence strings server-side. Keep ingestion disabled where the native mapping is absent.
+
+| Evidence | Required mapping |
+| --- | --- |
+| `ticketId` | Open handoff’s `zammad_ticket_id` in the authenticated tenant and working Zammad instance |
+| `connectionId` | Handoff’s working `messaging_connections.id` on the active `email` adapter and `EMAIL` channel |
+| `mailboxId` | Active native `Email::Account` channel’s `Channel.id` stored as `provider_connection_id` |
+| `teamId` | Both native `Channel.group_id` and `Ticket.group_id` must match the handoff’s `zammad_group_id` |
+| `revisionId`, `connectionVersion` | Active revision UUID and exact positive decimal bigint version of that connection |
+
+The adapter verifies the native article, channel and ticket. Intake locks the matching handoff and connection, then checks the handoff’s exact open conversation under the shared persistence lock before insertion or replay. Verify that moving a ticket to another mailbox invalidates the previous evidence even when both connections use the same external conversation ID. Never infer a mapping from sender or recipient addresses.
+
 For [worker webhook intake](../services/connector-worker/src/canonical-inbound.ts), pass the verified active route, request UUID, normalized inbound message and transactional automation enqueue function. The worker calls the [SMS suppression recorder](../services/connector-worker/src/sms-suppression.ts) directly. Use the same tenant transaction for nonce admission, [canonical persistence](../packages/core/src/canonical-message-persistence.ts) and opt-out. Roll back on any error. STOP and replays never enqueue automation. Web chat and Twilio assign local receipt times, so retries preserve the original time. Provider timestamps must match exactly.
 
 Run `node --test tests/messaging-intake.test.mjs` after compiling the services. The PostgreSQL fixture also checks route versions, tenant isolation, replay and expiry under the service roles.

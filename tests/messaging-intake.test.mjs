@@ -67,19 +67,131 @@ test("visitor and Zammad identities reject unbound messages before opening a tra
     { tenantId: "other" },
   ])
     await rejects(call({ ...message, ...change }), /intake unavailable/u);
-  await rejects(email(db, "other"), /intake unavailable/u);
+  await rejects(email(db, { subject: claims.tenantId }), /intake unavailable/u);
 });
 
-function email(db, subject = "instance") {
-  return admitZammadMessage(
-    db,
-    { tenantId: scope.tenantId, instanceId: "instance", subject, expiresAt: 1 },
-    "12",
-    { ...message, sender: { type: "EMAIL", value: "test@example.invalid" } },
-  );
+const instanceId = "22990000-0000-4000-8000-000000000002";
+const claims = {
+  tenantId: "11990000-0000-4000-8000-000000000001",
+  instanceId,
+  subject: instanceId,
+  expiresAt: 2_000_000_000,
+};
+const evidence = {
+  ticketId: "12",
+  teamId: "34",
+  mailboxId: "56",
+  connectionId: "33990000-0000-4000-8000-000000000003",
+  revisionId: "44990000-0000-4000-8000-000000000004",
+  connectionVersion: "9223372036854775807",
+};
+const article = {
+  ...message,
+  provider: "email",
+  sender: { type: "EMAIL", value: "test@example.invalid" },
+  recipients: [{ type: "EMAIL", value: "support@example.invalid" }],
+};
+function email(db, service = {}, pin = evidence, input = article) {
+  return admitZammadMessage(db, { ...claims, ...service }, pin, input);
 }
 
-test("stale widget routes, missing sessions and unbound tickets cannot reach persistence", async () => {
+test("Zammad admission requires the exact typed adapter snapshot", async () => {
+  const db = { withTenant: () => fail("unexpected transaction") };
+  const denied = /intake unavailable/u;
+  for (const pin of [null, "12", { ...evidence, tenantId: claims.tenantId }])
+    await rejects(email(db, {}, pin), denied);
+  for (const key of Object.keys(evidence)) {
+    const malformed =
+      key === "connectionVersion"
+        ? ["9223372036854775808", "1e2"]
+        : key === "connectionId" || key === "revisionId"
+          ? ["invalid", " " + evidence[key]]
+          : ["9007199254740992", "1.0", " 1"];
+    for (const value of [null, undefined, 1, "", "0", "01", "-1", ...malformed])
+      await rejects(email(db, {}, { ...evidence, [key]: value }), denied);
+  }
+  for (const service of [
+    { expiresAt: undefined },
+    { expiresAt: 1.5 },
+    { tenantId: null },
+    { instanceId: "bad", subject: "bad" },
+  ])
+    await rejects(email(db, service), denied);
+  for (const change of [
+    { direction: "OUTBOUND" },
+    { sender: phone },
+    { recipients: [phone] },
+    { recipients: [...article.recipients, article.sender] },
+    { provider: "other" },
+  ])
+    await rejects(email(db, {}, evidence, { ...article, ...change }), denied);
+});
+
+test("Zammad rechecks the handoff conversation after serialization before replay", async () => {
+  const expected = { ...evidence };
+  const mutable = { ...expected };
+  const calls = [];
+  const db = {
+    async withTenant(tenant, run) {
+      equal(tenant, claims.tenantId);
+      mutable.mailboxId = "57";
+      return run({
+        async query(sql, args) {
+          if (sql.includes("messaging_ticket_handoffs")) {
+            deepEqual(args, [
+              tenant,
+              instanceId,
+              expected.ticketId,
+              expected.teamId,
+              expected.connectionId,
+              expected.mailboxId,
+              expected.revisionId,
+              expected.connectionVersion,
+              claims.expiresAt,
+            ]);
+            calls.push("handoff");
+            return {
+              rows: [
+                {
+                  tenantId: tenant,
+                  connectionId: expected.connectionId,
+                  revisionId: expected.revisionId,
+                  requiredConversationId: "thread",
+                  channelType: "EMAIL",
+                  provider: "email",
+                  validUntil: new Date(claims.expiresAt * 1000),
+                },
+              ],
+            };
+          }
+          if (sql.includes("pg_advisory_xact_lock(")) {
+            calls.push("lock");
+            return { rows: [{ admitted: true }] };
+          }
+          if (sql.includes("FOR NO KEY UPDATE OF v")) {
+            deepEqual(args, [
+              tenant,
+              expected.connectionId,
+              "thread",
+              article.conversationId,
+            ]);
+            calls.push("closed");
+            return { rows: [] };
+          }
+          fail("stale conversation reached persistence");
+        },
+      });
+    },
+  };
+  await rejects(email(db, {}, mutable), /conversation unavailable/u);
+  deepEqual(calls, ["handoff", "lock", "closed"]);
+  const missing = {
+    withTenant: (_, run) => run({ query: () => ({ rows: [] }) }),
+  };
+  await rejects(email(missing), /intake unavailable/u);
+});
+
+test("stale widget routes and missing sessions cannot reach persistence", async () => {
   const calls = [];
   const db = {
     withTenant: async (tenant, run) => {
@@ -106,7 +218,6 @@ test("stale widget routes, missing sessions and unbound tickets cannot reach per
       /intake unavailable/u,
     );
   }
-  await rejects(email(db), /intake unavailable/u);
   deepEqual(calls, [
     [
       "tenant",
@@ -117,7 +228,6 @@ test("stale widget routes, missing sessions and unbound tickets cannot reach per
       visitor.visitorAddress,
       widget.connectionVersion,
     ],
-    ["tenant", "instance", "12", "conversation", 1],
   ]);
 });
 

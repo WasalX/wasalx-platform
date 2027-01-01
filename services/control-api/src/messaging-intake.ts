@@ -5,7 +5,10 @@ import {
 } from "@wasalx/core/canonical-message-persistence";
 import {
   CanonicalMessageSchema,
+  ZammadEmailAdmissionSchema,
+  ZammadEmailClaimsSchema,
   type CanonicalMessage,
+  type ZammadEmailAdmission,
 } from "@wasalx/core/messaging-contract";
 import type { PoolClient } from "pg";
 
@@ -130,8 +133,8 @@ export async function admitVisitorMessage(
   });
 }
 
-// Only an already bound email ticket is authoritative. A new mailbox needs its
-// own provisioned mapping. Do not guess one from the sender or a request ID.
+// Only the authenticated adapter supplies these pins. Never resolve a mailbox
+// from request fields, email headers or the external conversation ID.
 export async function admitZammadMessage(
   db: Database,
   claims: {
@@ -140,34 +143,50 @@ export async function admitZammadMessage(
     subject: string;
     expiresAt?: number;
   },
-  ticketId: string,
+  evidence: ZammadEmailAdmission,
   input: CanonicalMessage,
 ) {
-  const { tenantId, instanceId, subject, expiresAt } = claims;
+  const service = ZammadEmailClaimsSchema.safeParse(claims).data;
+  const pin = ZammadEmailAdmissionSchema.safeParse(evidence).data;
   const message = CanonicalMessageSchema.safeParse(input).data;
   if (
-    !expiresAt ||
-    !Number.isSafeInteger(expiresAt) ||
-    subject !== instanceId ||
+    !service ||
+    service.subject !== service.instanceId ||
+    !pin ||
     !message ||
+    message.provider !== "email" ||
     message.direction !== "INBOUND" ||
-    message.sender.type !== "EMAIL"
+    message.sender.type !== "EMAIL" ||
+    message.recipients.length !== 1 ||
+    message.recipients[0].type !== "EMAIL"
   )
     denied();
+  const { tenantId, instanceId, expiresAt } = service;
   return db.withTenant(tenantId, async (client) => {
     const { rows } = await client.query<Admission>(
-      `${activeBinding},to_timestamp($5) AS "validUntil" ${connection}
+      `${activeBinding},to_timestamp($9) AS "validUntil",
+        h.messaging_conversation_id AS "requiredConversationId" ${connection}
       JOIN messaging_ticket_handoffs h ON h.tenant_id=c.tenant_id AND h.messaging_connection_id=c.id
         AND h.channel_type_id=t.id AND h.state='OPEN'
-      JOIN messaging_conversations v ON v.tenant_id=h.tenant_id AND v.id=h.messaging_conversation_id
-        AND v.connection_id=c.id AND v.channel_type_id=t.id AND v.state='OPEN'
-      ${working} AND t.channel_key='EMAIL' AND h.zammad_instance_id=$2 AND h.zammad_ticket_id=$3
-        AND v.external_conversation_id=$4 AND to_timestamp($5)>clock_timestamp()
+      ${working} AND t.channel_key='EMAIL' AND a.provider_key='email'
+        AND h.zammad_instance_id=$2 AND h.zammad_ticket_id=$3 AND h.zammad_group_id=$4
+        AND c.id=$5 AND c.provider_connection_id=$6 AND r.id=$7 AND c.version=$8
+        AND to_timestamp($9)>clock_timestamp()
         AND app.lock_current_working_zammad_instance($2)
       FOR SHARE OF c,r,t,a,h`,
-      [tenantId, instanceId, ticketId, message.conversationId, expiresAt],
+      [
+        tenantId,
+        instanceId,
+        pin.ticketId,
+        pin.teamId,
+        pin.connectionId,
+        pin.mailboxId,
+        pin.revisionId,
+        pin.connectionVersion,
+        expiresAt,
+      ],
     );
-    if (rows.length !== 1) denied();
+    if (rows.length !== 1 || !rows[0].requiredConversationId) denied();
     return persistCanonicalMessage(client, rows[0], message);
   });
 }

@@ -1,5 +1,6 @@
 import { equal, deepEqual, rejects } from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
+import { admitZammadMessage } from "../services/control-api/dist/messaging-intake.js";
 import { channelCapabilitiesForProvider } from "../services/connector-worker/dist/packages/core/src/messaging-contract.js";
 import { InboundRepository } from "../services/connector-worker/dist/services/connector-worker/src/inbound-repository.js";
 import { smsSendingAllowed } from "../services/connector-worker/dist/services/connector-worker/src/sms-suppression.js";
@@ -290,6 +291,170 @@ export async function verifyCanonicalMessagePersistence(client, fixture) {
     metadata: { token: "private" },
     mediaAttachments: [{ ...asset, url: "https://example.invalid/private" }],
   };
+  await trial(async () => {
+    const channelId = await makeChannel("EMAIL");
+    const input = {
+      id: "article",
+      externalId: "article",
+      conversationId: "shared-external-id",
+      provider: "email",
+      direction: "INBOUND",
+      type: "TEXT",
+      text: "Synthetic article",
+      sender: canonical.sender,
+      recipients: [{ type: "EMAIL", value: "support@example.invalid" }],
+      sentAt: canonical.sentAt,
+    };
+    const [{ id: instanceId, expiry }] = await read(
+      `SELECT id, floor(extract(epoch FROM clock_timestamp()))::bigint + 300 AS expiry
+       FROM zammad_instances WHERE tenant_id=$1 AND state='WORKING'`,
+      [tenantId],
+    );
+    const claims = {
+      tenantId,
+      instanceId,
+      subject: instanceId,
+      expiresAt: Number(expiry),
+    };
+    const db = {
+      withTenant: (tenant, run) =>
+        scoped(tenant, "wasalx_app", () => run(client)),
+    };
+    async function mailbox(mailboxId) {
+      const { connectionId, revisionId } = await bind("email", null, channelId);
+      const [{ version: connectionVersion }] = await read(
+        `UPDATE messaging_connections SET provider_connection_id=$1,version=version+1
+         WHERE tenant_id=$2 AND id=$3 RETURNING version`,
+        [mailboxId, tenantId, connectionId],
+      );
+      const [{ id }] = await read(
+        `INSERT INTO messaging_conversations
+          (tenant_id,connection_id,channel_type_id,external_conversation_id)
+         VALUES ($1,$2,$3,$4) RETURNING id`,
+        [tenantId, connectionId, channelId, input.conversationId],
+      );
+      return {
+        id,
+        pin: { mailboxId, connectionId, revisionId, connectionVersion },
+      };
+    }
+    const first = await mailbox("31");
+    const second = await mailbox("32");
+    const pin = { ...first.pin, ticketId: "101", teamId: "41" };
+    const submit = (change = {}, service = {}, body = input) =>
+      admitZammadMessage(
+        db,
+        { ...claims, ...service },
+        { ...pin, ...change },
+        body,
+      );
+    const denied = /intake unavailable/u;
+    await rejects(submit(), denied);
+    const [{ id: handoff }] = await read(
+      `INSERT INTO messaging_ticket_handoffs
+       (tenant_id,messaging_connection_id,messaging_conversation_id,channel_type_id,
+        zammad_instance_id,zammad_ticket_id,zammad_group_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
+      [
+        tenantId,
+        pin.connectionId,
+        first.id,
+        channelId,
+        instanceId,
+        pin.ticketId,
+        pin.teamId,
+      ],
+    );
+    const result = await submit();
+    equal(result.inserted, true);
+    equal(result.conversationId, first.id);
+    deepEqual(await submit(), { ...result, inserted: false });
+    await rejects(submit({}, { expiresAt: 1 }), denied);
+    await rejects(submit({}, { tenantId: foreignTenantId }), denied);
+    for (const change of [
+      { ticketId: "102" },
+      { mailboxId: second.pin.mailboxId },
+      { teamId: "42" },
+      { revisionId: second.pin.revisionId },
+      { connectionVersion: "1" },
+      { connectionId: second.pin.connectionId },
+      second.pin,
+    ])
+      await rejects(submit(change), denied);
+    await rejects(
+      submit({}, {}, { ...input, conversationId: "missing" }),
+      /conversation unavailable/u,
+    );
+    for (const change of [
+      "state='DETACHED'",
+      "zammad_group_id=NULL",
+      "zammad_group_id='42'",
+    ])
+      await trial(async () => {
+        await client.query(
+          `UPDATE messaging_ticket_handoffs SET ${change} WHERE id=$1`,
+          [handoff],
+        );
+        await rejects(submit(), denied);
+      });
+    await trial(async () => {
+      await client.query(
+        `UPDATE messaging_ticket_handoffs SET messaging_conversation_id=$2 WHERE id=$1`,
+        [handoff, second.id],
+      );
+      await rejects(submit(), /conversation unavailable/u);
+      await client.query(
+        `UPDATE messaging_ticket_handoffs SET messaging_connection_id=$2 WHERE id=$1`,
+        [handoff, second.pin.connectionId],
+      );
+      await rejects(submit(), denied);
+      equal((await submit(second.pin)).conversationId, second.id);
+    });
+    await trial(async () => {
+      const [{ version: connectionVersion }] = await read(
+        `UPDATE messaging_connections SET provider_connection_id=NULL,version=version+1
+         WHERE id=$1 RETURNING version`,
+        [pin.connectionId],
+      );
+      await rejects(submit({ connectionVersion }), denied);
+    });
+    await trial(async () => {
+      await client.query(
+        "UPDATE messaging_provider_adapters SET provider_key='other' WHERE channel_type_id=$1",
+        [channelId],
+      );
+      await rejects(submit(), denied);
+    });
+    await trial(async () => {
+      await client.query(
+        "UPDATE messaging_channel_types SET channel_key='OTHER' WHERE id=$1",
+        [channelId],
+      );
+      await rejects(submit(), denied);
+    });
+    await trial(async () => {
+      await client.query(
+        "UPDATE zammad_instances SET state='DEGRADED' WHERE id=$1",
+        [instanceId],
+      );
+      await rejects(submit(), denied);
+    });
+    await client.query(
+      `UPDATE messaging_conversations SET state='CLOSED',closed_at=now(),version=version+1
+       WHERE id=$1`,
+      [first.id],
+    );
+    await rejects(submit(), /conversation unavailable/u);
+    await rejects(
+      submit({}, {}, { ...input, id: "new", externalId: "new" }),
+      /conversation unavailable/u,
+    );
+    await checkRows(
+      "SELECT conversation_id,id FROM messaging_messages WHERE conversation_id IN ($1,$2)",
+      [first.id, second.id],
+      [{ conversation_id: first.id, id: result.messageId }],
+    );
+  });
   await trial(async () => {
     const sender = "+15550101001";
     const sms = await bind("synthetic", null, await makeChannel("SMS"), {
