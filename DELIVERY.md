@@ -31,7 +31,7 @@ Use the [alert response runbook](docs/runbooks/alert-response.md) for runtime in
 - Run `pnpm run check:changed` for affected local checks, or `pnpm run lint`, `pnpm run typecheck`, and `pnpm test` directly (see [docs/development.md](docs/development.md)).
 - [Pre-commit hooks](.pre-commit-config.yaml) check JS/TS, CSS, YAML, Python, Ruby, shell, SQL, Java, FreeMarker, and Dockerfiles.
 - The required workflow-lint job scans the four checked-in workflows with the pinned actionlint fork, ShellCheck, and Pyflakes. Embedded shell and Python findings fail the job. The fork remains pinned while upstream actionlint#657 lacks `concurrency.queue` support.
-- Keep service migrations additive. Prefer unique UTC `YYYYMMDDHHMMSS_<slug>.sql` filenames. For legacy four-digit filenames, [number migrations consecutively](.github/check-migration-numbers.mjs) from the last legacy number for that service on `main`.
+- Keep service migrations additive. Prefer UTC `YYYYMMDDHHMMSS_<slug>.sql` filenames. The full filename identifies each timestamped migration. Migrations in the same second must have distinct slugs and run in filename order. For legacy four-digit filenames, [number migrations consecutively](.github/check-migration-numbers.mjs) from the last legacy number for that service on `main`.
 - Record each control API migration's `file`, `sha256`, and boolean `destructive` flag exactly once. Prefer a [review sidecar](scripts/release/migration-reviews/) at `scripts/release/migration-reviews/<filename>.json` (keep the `.sql` extension, yielding `.sql.json`). The [legacy manifest](scripts/release/migration-reviewed.json) remains supported. [Review validation](packages/core/src/migration-format.mjs) rejects duplicate entries across both sources.
 
 ## Environments
