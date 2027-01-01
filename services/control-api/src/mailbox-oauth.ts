@@ -54,7 +54,7 @@ export type MailboxOAuthDependencies = {
   fetch?: typeof fetch;
 };
 
-const lifetime = 5 * 60_000;
+const stateLifetimeMs = 5 * 60_000;
 const randomValue = () => randomBytes(32).toString("base64url");
 const sha256 = (value: string) => createHash("sha256").update(value).digest();
 const digest = (value: string) => sha256(value).toString("base64url");
@@ -130,6 +130,7 @@ function configuration(binding: MailboxOAuthScope) {
     return {
       scope,
       issuer: "https://accounts.google.com",
+      maxTokenAgeSeconds: 5 * 60,
       authorize: "https://accounts.google.com/o/oauth2/v2/auth",
       token: "https://oauth2.googleapis.com/token",
       keys: "https://www.googleapis.com/oauth2/v3/certs",
@@ -146,6 +147,8 @@ function configuration(binding: MailboxOAuthScope) {
     return {
       scope,
       issuer: `${authority}/v2.0`,
+      // Entra can backdate iat by five minutes. Keep exp, nbf and future iat strict.
+      maxTokenAgeSeconds: 10 * 60,
       authorize: `${authority}/oauth2/v2.0/authorize`,
       token: `${authority}/oauth2/v2.0/token`,
       keys: `${authority}/discovery/v2.0/keys`,
@@ -188,7 +191,7 @@ export async function beginMailboxOAuth(
       nonce,
       verifier,
       issuedAt,
-      expiresAt: issuedAt + lifetime,
+      expiresAt: issuedAt + stateLifetimeMs,
     });
     return { status: "redirect", url: url.href } as const;
   } catch {
@@ -271,10 +274,13 @@ async function verifyIdentity(
     createLocalJWKSet({ keys: trusted }),
     {
       algorithms: ["RS256"],
-      issuer: provider.issuer,
+      issuer:
+        scope.provider === "google_workspace"
+          ? [provider.issuer, "accounts.google.com"]
+          : provider.issuer,
       audience: scope.clientId,
       requiredClaims: ["sub", "nonce", "exp", "iat"],
-      maxTokenAge: lifetime / 1000,
+      maxTokenAge: provider.maxTokenAgeSeconds,
       currentDate: new Date(now),
     },
   );
@@ -341,7 +347,7 @@ export async function completeMailboxOAuth(
       !Number.isSafeInteger(now) ||
       !Number.isSafeInteger(attempt.issuedAt) ||
       attempt.issuedAt > now ||
-      attempt.expiresAt !== attempt.issuedAt + lifetime ||
+      attempt.expiresAt !== attempt.issuedAt + stateLifetimeMs ||
       attempt.expiresAt <= now
     )
       return failure;

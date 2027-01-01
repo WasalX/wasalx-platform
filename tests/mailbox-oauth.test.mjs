@@ -42,8 +42,9 @@ async function start(scope = google, options = {}) {
   const consumptions = [];
   let pending;
   let secretReads = 0;
+  let clock = issued;
   const deps = {
-    now: () => issued,
+    now: () => clock,
     issue: async (record) => {
       pending = structuredClone(record);
     },
@@ -64,8 +65,10 @@ async function start(scope = google, options = {}) {
     },
     fetch: async (url, init) => {
       calls.push({ url, init });
-      if (init.method === "GET")
+      if (init.method === "GET") {
+        clock += options.verificationDelayMs ?? 0;
         return Response.json({ keys: [options.key ?? jwk] });
+      }
       if (options.response) return options.response();
       const claims = {
         iss: scope === google ? googleIssuer : authority + "/v2.0",
@@ -318,19 +321,51 @@ test("denial and ambiguous callbacks burn the attempt and never echo provider de
   }
 });
 
+test("allows Entra backdating during verification without extending state or other time checks", async () => {
+  const now = issued / 1000;
+  for (const [scope, claims, expected] of [
+    [microsoft, { iat: now - 300 }, "authorized"],
+    [microsoft, { iat: now - 599 }, "authorized"],
+    [microsoft, { iat: now - 600 }, "identity_rejected"],
+    [microsoft, { iat: now - 300, exp: now + 1 }, "identity_rejected"],
+    [microsoft, { iat: now - 300, nbf: now + 2 }, "identity_rejected"],
+    [google, { iat: now - 299 }, "authorized"],
+    [google, { iat: now - 300 }, "identity_rejected"],
+  ]) {
+    const flow = await start(scope, { claims, verificationDelayMs: 1000 });
+    assert.equal(await flow.complete(), expected, JSON.stringify(claims));
+    assert.equal(flow.grants.length, expected === "authorized" ? 1 : 0);
+  }
+  const expired = await start(microsoft);
+  expired.deps.now = () => issued + 300000;
+  assert.equal(await expired.complete(), "invalid_state");
+  expired.assertNoExchange();
+});
+
+test("accepts Google's alternate issuer only for the signed ID token", async () => {
+  const flow = await start(google, { claims: { iss: "accounts.google.com" } });
+  assert.equal(await flow.complete(), "authorized");
+  const callback = await start(google);
+  callback.query.set("iss", "accounts.google.com");
+  assert.equal(await callback.complete(), "invalid_callback");
+  callback.assertNoExchange();
+});
+
 test("rejects forged signatures, invalid claims, reused email and cross-directory identities", async () => {
   const other = await generateKeyPair("RS256");
   for (const scope of [google, microsoft]) {
     const changes = [
       { nonce: "another" },
       { iss: "https://invalid.example" },
+      { iss: "http://accounts.google.com" },
+      { iss: "accounts.google.com/" },
       { aud: "different" },
       { azp: "different" },
       { aud: [scope.clientId, "another"] },
       { exp: issued / 1000 },
       { exp: undefined },
       { iat: issued / 1000 + 1 },
-      { iat: issued / 1000 - 301 },
+      { iat: issued / 1000 - (scope === google ? 301 : 601) },
       { nbf: issued / 1000 + 1 },
       { sub: undefined },
       { email: "someone@example.test" },
