@@ -265,7 +265,7 @@ async function claim(client: PoolClient, tenantId: string, lease: string) {
       `
     WITH candidates AS (
       SELECT d.id FROM delivery_outbox d
-      WHERE d.tenant_id=$1 AND d.messaging_conversation_record_id IS NOT NULL
+      WHERE d.tenant_id=$1 AND d.connection_id IS NULL AND d.messaging_conversation_record_id IS NOT NULL
         AND (SELECT app.lock_current_active_tenant_for_event_admission())
         AND d.state IN ('QUEUED','FAILED_RETRYABLE') AND d.available_at<=now()
         AND d.content_redacted_at IS NULL AND d.lease_id IS NULL AND d.external_message_id IS NULL

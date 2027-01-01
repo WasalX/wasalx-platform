@@ -12,8 +12,8 @@ LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_
            d.tenant_id,d.id,d.message_body,d.content_type,d.reply_to_message_id,d.zammad_article_id,
            c.id,c.provider_connection_id,c.secret_reference,r.id,t.id,t.channel_key,a.id,a.provider_key,
            h.id,h.zammad_instance_id,h.zammad_ticket_id,h.zammad_group_id,
-           v.id,v.external_conversation_id,m.id,m.external_message_id,m.direction,m.message_type,
-           s.id,s.address_type,s.address_value,m.recipient_addresses,m.content
+           v.id,v.external_conversation_id,d.messaging_message_id,m.id,m.external_message_id,m.direction,m.message_type,
+           s.id,s.address_type,s.address_value,dest.id,m.recipient_addresses,m.content
          )::text,'UTF8')),
          jsonb_build_object(
            'tenantId',c.tenant_id,'connectionId',c.id,'revisionId',r.id,'channelType',t.channel_key,
@@ -38,9 +38,23 @@ LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_
       AND h.zammad_ticket_id=d.zammad_ticket_id AND h.state IN ('OPEN','RESOLVED')
     JOIN public.zammad_instances z ON z.tenant_id=h.tenant_id AND z.id=h.zammad_instance_id AND z.state='WORKING'
     JOIN public.messaging_messages m ON m.tenant_id=c.tenant_id AND m.conversation_id=v.id
-      AND m.external_message_id=d.messaging_message_id AND m.redacted_at IS NULL
+      AND m.redacted_at IS NULL AND m.legacy_normalized_message_id IS NULL
+      -- Ingress returns a row UUID. Existing ticket articles can carry the
+      -- provider ID instead. Never choose between two different matches.
+      AND m.id=(SELECT (array_agg(candidate.id))[1] FROM public.messaging_messages candidate
+        WHERE candidate.tenant_id=v.tenant_id AND candidate.conversation_id=v.id AND (
+          candidate.id=CASE WHEN d.messaging_message_id ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+            THEN d.messaging_message_id::uuid END
+          OR (digest(candidate.external_message_id,'sha256')=digest(d.messaging_message_id,'sha256')
+              AND candidate.external_message_id=d.messaging_message_id))
+        HAVING count(*)=1)
     JOIN public.messaging_participant_addresses s ON s.tenant_id=c.tenant_id AND s.conversation_id=v.id
       AND s.id=m.sender_address_id
+    JOIN public.messaging_participant_addresses dest ON dest.tenant_id=c.tenant_id AND dest.conversation_id=v.id
+      AND jsonb_array_length(m.recipient_addresses)=1 AND dest.address_type=m.recipient_addresses#>>'{0,type}'
+      AND dest.address_value=m.recipient_addresses#>>'{0,value}'
+      AND dest.address_sha256=encode(digest(m.recipient_addresses#>>'{0,value}','sha256'),'hex')
+      AND (dest.retention_expires_at IS NULL OR dest.retention_expires_at>clock_timestamp())
    WHERE c.tenant_id=app.current_tenant_id() AND c.tenant_id=d.tenant_id
      AND c.id=d.messaging_connection_id AND c.state='WORKING' AND c.legacy_connection_id IS NULL
      AND d.connection_id IS NULL AND d.content_redacted_at IS NULL
@@ -52,9 +66,10 @@ LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_
        AND (p.target_type,p.target_id) IN (('MESSAGING_CHANNEL_TYPE',t.id::text),
          ('MESSAGING_PROVIDER_ADAPTER',a.id::text),('MESSAGING_CONNECTION',c.id::text),
          ('MESSAGING_CONNECTION_REVISION',r.id::text),('MESSAGING_CONVERSATION',v.id::text),
-         ('MESSAGING_MESSAGE',m.id::text),('MESSAGING_PARTICIPANT_ADDRESS',s.id::text))
+         ('MESSAGING_MESSAGE',m.id::text),('MESSAGING_PARTICIPANT_ADDRESS',s.id::text),
+         ('MESSAGING_PARTICIPANT_ADDRESS',dest.id::text))
        AND p.state IN ('PENDING','EXTERNAL_COMPLETE','COMPLETE'))
-   FOR SHARE OF c,r,t,a,v,h,z,m,s
+   FOR SHARE OF c,r,t,a,v,h,z,m,s,dest
 $$;
 
 CREATE FUNCTION app.pin_canonical_delivery_route() RETURNS trigger

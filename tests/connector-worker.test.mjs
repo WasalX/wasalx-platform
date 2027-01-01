@@ -399,7 +399,13 @@ test("late native completion restores changed ownership without reprojecting tok
   }
 });
 
-test("delivery processing preserves destination order without starving another group",async()=>{
+test("delivery processing preserves destination order without starving another group",async t=>{
+  const send = WahaAdapter.prototype.send;
+  const scopes = [];
+  t.mock.method(WahaAdapter.prototype,"send",async function(input){
+    scopes.push([input.tenantId,input.connectionId]);
+    return send.call(this,input);
+  });
   const base={tenantId:"tenant-a",connectionId:"c1",contentType:"text/plain",attempts:1,provider:"waha",...wahaAssignment,sessionId:"s1",connectionSecretReference:"secret://connection",zammadBaseUrl:"https://zammad.example",zammadSecretReference:"secret://zammad",mediaEnabled:true,retentionDays:30};
   const deliveries=[
     {...base,id:"a1",groupId:"447700900009@g.us",text:"A1",idempotencyKey:"a1",createdAt:"2026-08-23T10:00:00.000Z"},
@@ -415,6 +421,7 @@ test("delivery processing preserves destination order without starving another g
   const originalFetch=globalThis.fetch;
   globalThis.fetch=async(_input,init)=>{const {text}=JSON.parse(String(init?.body));events.push(`start:${text}`);if(text==="A1")await waitForB;if(text==="B1")releaseA();return Response.json({id:`message-${text}`})};
   try{const processor=new DeliveryProcessor(repository,{resolve:async()=>({apiKey:"key"})},{wahaBaseUrl:"https://waha.example",metaGraphVersion:"v24.0"});await processor.drainTenant("tenant-a")}finally{globalThis.fetch=originalFetch}
+  assert.deepEqual(scopes,deliveries.map(job=>[job.tenantId,job.connectionId]));
   assert.ok(events.indexOf("start:B1")<events.indexOf("start:A2"));
   assert.ok(events.indexOf("complete:A1")<events.indexOf("start:A2"));
   assert.ok(events.indexOf("complete:C1")<events.indexOf("start:C2"));

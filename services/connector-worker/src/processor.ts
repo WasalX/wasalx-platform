@@ -166,7 +166,7 @@ export class DeliveryProcessor{
     try{
       const reaction=job.contentType===GROUP_REACTION_CONTENT_TYPE&&job.replyToMessageId
         ?{messageId:job.replyToMessageId,emoji:job.text,removed:job.text===""}:undefined;
-      sendInput={connectionId:job.connectionId,groupId:job.groupId,recipientType:job.recipientType??"GROUP",
+      sendInput={tenantId:job.tenantId,connectionId:job.connectionId,groupId:job.groupId,recipientType:job.recipientType??"GROUP",
         ...(job.provider==="meta"&&job.recipientType==="DIRECT"?{metaDirectRecipient:parseMetaDirectRecipientSnapshot(job.metaDirectRecipientSnapshot).recipient}:{}),
         text:reaction?"":outboundText(job),...(reaction?{reaction}:{replyToMessageId:job.replyToMessageId}),
         ...(job.mentions?{mentions:job.mentions}:{}),idempotencyKey:job.idempotencyKey,...(job.choices?{choices:job.choices}:{}),

@@ -7,7 +7,8 @@ import { OutboxRepository } from "../services/connector-worker/dist/services/con
 import { withFixtureTenant } from "./meta-routing-fixture.mjs";
 
 export async function verifyCanonicalDispatch(admin, workerConfig, otherTenant) {
-  const tenant = randomUUID(),
+  const source = randomUUID(),
+    tenant = randomUUID(),
     connection = randomUUID(),
     revision = randomUUID();
   const channel = randomUUID(),
@@ -37,14 +38,14 @@ export async function verifyCanonicalDispatch(admin, workerConfig, otherTenant) 
     )
   ).rows[0].ok;
   const snapshot = full ? capabilities : legacy;
-  const queue = () =>
+  const queue = (original = source) =>
     admin.query(
       `INSERT INTO delivery_outbox
     (tenant_id,zammad_ticket_id,zammad_article_id,message_body,content_type,idempotency_key,state,
      channel_type,messaging_connection_id,messaging_conversation_record_id,messaging_conversation_id,messaging_message_id)
-    VALUES ($1,'23','45','Reply','text/plain',$2,'QUEUED','SMS',$3,$4,'chat','original')
+    VALUES ($1,'23','45','Reply','text/plain',$2,'QUEUED','SMS',$3,$4,'chat',$5)
     RETURNING octet_length(canonical_route_digest) AS bytes,id`,
-      [tenant, randomUUID(), connection, conversation],
+      [tenant, randomUUID(), connection, conversation, original],
     );
   await withFixtureTenant(admin, tenant, async () => {
     await admin.query("INSERT INTO tenants(id,name,slug,state) VALUES($1,'Dispatch',$2,'ACTIVE')", [
@@ -88,14 +89,15 @@ export async function verifyCanonicalDispatch(admin, workerConfig, otherTenant) 
     );
     await admin.query(
       `INSERT INTO messaging_participant_addresses(id,tenant_id,conversation_id,address_type,address_value,address_sha256)
-      VALUES ($1,$2,$3,'PHONE',$4,encode(digest($4::text,'sha256'),'hex'))`,
+      VALUES ($1,$2,$3,'PHONE',$4,encode(digest($4::text,'sha256'),'hex')),
+             (gen_random_uuid(),$2,$3,'PHONE','+12025550121',encode(digest('+12025550121','sha256'),'hex'))`,
       [address, tenant, conversation, peer],
     );
     await admin.query(
-      `INSERT INTO messaging_messages(tenant_id,conversation_id,external_message_id,direction,sender_address_id,
+      `INSERT INTO messaging_messages(id,tenant_id,conversation_id,external_message_id,direction,sender_address_id,
         recipient_addresses,message_type,sent_at)
-      VALUES ($1,$2,'original','INBOUND',$3,'[{"type":"PHONE","value":"+12025550121"}]','TEXT',now())`,
-      [tenant, conversation, address],
+      VALUES ($4,$1,$2,'original','INBOUND',$3,'[{"type":"PHONE","value":"+12025550121"}]','TEXT',now())`,
+      [tenant, conversation, address, source],
     );
     await admin.query(
       `INSERT INTO messaging_ticket_handoffs(tenant_id,messaging_connection_id,messaging_conversation_id,
@@ -127,7 +129,8 @@ export async function verifyCanonicalDispatch(admin, workerConfig, otherTenant) 
     assert.equal(await repository.drainCanonical(tenant), 0);
     assert.deepEqual(sends, full ? [[tenant, connection, peer]] : []);
     const changed = await withFixtureTenant(admin, tenant, async () => {
-      const row = (await queue()).rows[0];
+      const row = (await queue("original")).rows[0];
+      assert.equal(row.bytes, 32);
       await admin.query(
         "UPDATE messaging_connections SET provider_connection_id='replacement',version=version+1 WHERE id=$1",
         [connection],
@@ -147,7 +150,17 @@ export async function verifyCanonicalDispatch(admin, workerConfig, otherTenant) 
         result.rows.map((row) => row.state),
         [full ? "SENT" : "FAILED_TERMINAL", "FAILED_TERMINAL"],
       );
+      await admin.query(
+        `INSERT INTO messaging_messages(tenant_id,conversation_id,external_message_id,direction,sender_address_id,
+          recipient_addresses,message_type,sent_at)
+         SELECT tenant_id,conversation_id,id::text,direction,sender_address_id,recipient_addresses,message_type,sent_at
+           FROM messaging_messages WHERE tenant_id=$1 AND id=$2`,
+        [tenant, source],
+      );
+      assert.equal((await queue()).rows[0].bytes, null, "ambiguous source cannot be pinned");
     });
+    assert.equal(await repository.drainCanonical(tenant), 1);
+    assert.equal(sends.length, full ? 1 : 0);
   } finally {
     await pool.end();
   }

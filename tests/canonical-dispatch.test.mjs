@@ -292,6 +292,12 @@ test("a group reply stays in its thread and a public comment cannot degrade to a
   assert.equal(comment.sent[0].type, "COMMENT");
   assert.equal(comment.sent[0].commentId, "comment");
   assert.equal(comment.events.includes("guard"), false);
+  const privateReply = fixture({
+    route: { ...route, messageType: "TEXT" },
+    caps: { publicComments: true, publicCommentReplies: true },
+  });
+  await privateReply.drain();
+  assert.equal(privateReply.sent.length, 0);
   const blocked = fixture({ route });
   await blocked.drain();
   assert.equal(blocked.sent.length, 0);
