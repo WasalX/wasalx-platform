@@ -6,7 +6,6 @@ import {
 } from "../../../core/src/messaging-contract.js";
 import { normalizeSmsE164 } from "../../../core/src/sms.js";
 import type { ConnectorConnectionContext } from "../slack/index.js";
-import type { CustomProviderDefinition } from "../custom-http/schema.js";
 import type { OutboundResult } from "../custom-http/ssrf.js";
 import { ProviderError } from "../types.js";
 
@@ -20,10 +19,12 @@ export type SmsDispatch<Request> = {
   ): Promise<OutboundResult>;
 };
 
-export function smsCapabilities(preset: CustomProviderDefinition) {
+// Canonical text describes sending. Each native decoder determines whether
+// authenticated callbacks may also carry messages or only delivery reports.
+export function nativeSmsCapabilities() {
   return ChannelCapabilitiesSchema.parse({
-    text: preset.capabilities.sendText && preset.capabilities.receiveText,
-    deliveryReceipts: preset.capabilities.receipts,
+    text: true,
+    deliveryReceipts: true,
     direct: true,
     media: false,
     groups: false,
