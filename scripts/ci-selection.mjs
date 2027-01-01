@@ -815,7 +815,8 @@ export function postgresScenarioSelection(changes = []) {
   if (relevant.includes("tests/workspace-closure-postgres.mjs"))
     scenarios.push("workspaceClosure");
   const metaSetup = /^(?:services\/control-api\/(?:src\/(?:meta-social-[^/]+|secret-cleanup\.(?:repository|service))\.ts|migrations\/\d+_meta_social_setup\.sql)|tests\/meta-social-(?:setup|oauth-callback)[.-])/u;
-  if (relevant.some(file=>metaSetup.test(file))) scenarios.push("messagingProvisioning");
+  if (relevant.some((file) => metaSetup.test(file)))
+    scenarios.push("messagingProvisioning");
   return scenarios;
 }
 

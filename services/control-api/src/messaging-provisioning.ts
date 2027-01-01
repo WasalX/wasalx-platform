@@ -108,7 +108,10 @@ export async function withProvisioningBinding<T>(
   work: (
     client: import("pg").PoolClient,
     args: string[],
-    descriptor: ReturnType<typeof messagingProviderDescriptor>,
+    binding: Pick<
+      ReturnType<typeof messagingProviderDescriptor>,
+      "provider" | "channelType"
+    > & { version: number },
   ) => Promise<T>,
 ) {
   if (!isTenantRole(actor?.role) || !can(actor.role, "connection:write"))
@@ -168,7 +171,7 @@ export async function withProvisioningBinding<T>(
         );
         if (locked.rowCount !== 1) throw conflict();
       }
-      return work(client, args, descriptor);
+      return work(client, args, { provider, channelType, version });
     });
   } catch (error) {
     if (
@@ -194,7 +197,7 @@ async function provision(
     requestId,
     input,
     false,
-    async (client, args, { provider, channelType }) => {
+    async (client, args, { provider, channelType, version }) => {
       const [tenantId, connectionId] = args;
       const initial = "name" in input;
       const row = initial
@@ -202,7 +205,7 @@ async function provision(
             `INSERT INTO messaging_connections
              (tenant_id,id,channel_type_id,provider_adapter_id,provisioning_binding_sha256,name,version)
            VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING version`,
-            [...args, input.name, 1],
+            [...args, input.name, version],
           )
         : await client.query<{ version: string }>(
             `UPDATE messaging_connections c SET version=version+1,updated_at=now()
