@@ -106,6 +106,12 @@ Send `{"provider":"slack","name":"Support"}` or another provider from [the share
 
 HTTP 201 returns only `{"connectionId":"<uuid>","version":1}`. Each successful POST creates a new `PROVISIONING` connection and records `messaging.connection.staged`. Do not automatically retry after an uncertain response. A 403 with `REAUTHENTICATION_REQUIRED` requires fresh authentication. A 409 indicates a setup conflict. Staging does not reserve credentials, contact a provider, publish a route or activate delivery.
 
+### Internal Slack OAuth handoff
+
+The [Slack controller](../services/control-api/src/slack-oauth.controller.ts) is unmounted. Both tenant-authenticated POSTs under `/v1/messaging/connections/slack` require `connection:write` and recent MFA. Send the original `{connectionId, expectedVersion: 1}` to `/start` and `/callback`. Start reserves version 2 once and returns HTTP 201 with only `{authorizationUrl}`. Callback adds `callback: {state, code}` or `callback: {state, error: "access_denied"}`. Denial consumes the attempt. Only verified staging returns HTTP 201 with `{status: "pending"}`. This does not activate delivery.
+
+Before mounting, register `registerSlackOAuthBoundary` before HTTP observability. Supply the [server lifecycle](../services/control-api/src/slack-oauth.service.ts) with tenant-specific app selection, immutable `loadSlackApps()` snapshots, an exact secret resolver and `stageMessagingCredentials` bound to the database and writer. Commit the new installation claim and durable recovery record with the credential stage before writing. Recovery must reconcile abandoned reservations, denials and uncertain writes without replaying a code or mutation.
+
 ## Custom provider request bodies
 
 Outbound requests use JSON by default. To send a form, set one static `Content-Type` header in `outbound.headers` to `application/x-www-form-urlencoded` with an optional `charset=utf-8`. Header names and media types are case-insensitive. Templates, authentication and idempotency headers cannot set the content type.
