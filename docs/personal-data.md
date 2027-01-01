@@ -42,6 +42,10 @@ Where WasalX holds personal data, how long it is kept and how it is deleted. [AG
 - **Outside processors** — The email provider receives invitee email addresses, and the address, workspace name and alert text for each alert email. WhatsApp providers receive recipients and message content.
 - **Logs** — Structured application logs identify people and records by ID and redact sensitive fields by key. Free-text redaction truncates at token boundaries and scans only the retained prefix.
 
+## Privacy request deadlines
+
+Owners and administrators with `privacy:correction` can extend an open request by 1 to 30 days at a time, up to 3,650 days in total. The control database keeps the reason, author, dates and number of days with the request in `privacy_request_extensions`. Keep personal details out of the reason. Only staff with that permission can read it in request details. Auditors see the dates and days added. New audit entries omit the reason, and audit views and exports remove it from earlier entries.
+
 ## Audit activity
 
 Audit history is append-only. New audit entries in the control database store UUID target IDs in lowercase. The optional `targetId` query parameter on `/api/audit` and `/api/audit/export` filters within the signed-in tenant before the page or export limit applies. Matching a UUID ignores case, including in historical entries. Other target IDs use exact spelling. Exports retain the original spelling of historical entries.
