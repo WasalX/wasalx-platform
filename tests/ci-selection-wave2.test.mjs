@@ -116,16 +116,20 @@ test("affected PostgreSQL selection uses a fail-closed migration core and determ
     "privacyTargetLookup",
   ]);
   assert.deepEqual(postgresScenarioSelection([omni]), [scenario]);
-  const mixed = [
-    change("services/control-api/migrations/0042_add_rls.sql"),
-    change("tests/omnichannel-messaging-privacy-postgres.mjs"),
-    change("services/connector-worker/src/omnichannel-messaging-privacy.ts"),
-  ];
+  const migration =
+    "20270101003000_omnichannel_messaging_privacy_worker_grants.sql";
+  const add = (file) => ({ status: "A", file });
   const plan = createSelectionPlanner(new Set(), process.cwd());
   const selector = change("scripts/ci-selection.mjs");
-  const added = { status: "A", file: "scripts/release/review.json" };
-  for (const input of [selector, change("lib/unmapped.ts"), added]) {
-    const output = selectionOutputs(plan([input, ...mixed]));
+  const mixed = [
+    add(`scripts/release/migration-reviews/${migration}.json`),
+    add(`services/control-api/migrations/${migration}`),
+    add("services/connector-worker/src/omnichannel-messaging-privacy.ts"),
+    change("tests/omnichannel-messaging-privacy-postgres.mjs"),
+  ];
+  const unmapped = [change("lib/unmapped.ts"), change(privacy)];
+  for (const inputs of [[selector, ...mixed], mixed, unmapped]) {
+    const output = selectionOutputs(plan(inputs));
     assert.equal(output.full, true);
     assert.equal(output.integration, true);
     assert.equal(
