@@ -2,6 +2,7 @@ import { equal, deepEqual, rejects } from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { channelCapabilitiesForProvider } from "../services/connector-worker/dist/packages/core/src/messaging-contract.js";
 import { InboundRepository } from "../services/connector-worker/dist/services/connector-worker/src/inbound-repository.js";
+import { smsSendingAllowed } from "../services/connector-worker/dist/services/connector-worker/src/sms-suppression.js";
 import { admitVerifiedWebhookMessage } from "../services/connector-worker/dist/services/connector-worker/src/canonical-inbound.js";
 import { persistCanonicalMessage } from "../services/connector-worker/dist/packages/core/src/canonical-message-persistence.js";
 
@@ -26,7 +27,7 @@ export async function verifyCanonicalMessagePersistence(client, fixture) {
     return row.id;
   }
   const channel = await makeChannel("WHATSAPP");
-  async function bind(provider, legacy, channelId = channel) {
+  async function bind(provider, legacy, channelId = channel, config = {}) {
     const capabilities = channelCapabilitiesForProvider(
       legacy ? provider : "waha",
     );
@@ -47,9 +48,9 @@ export async function verifyCanonicalMessagePersistence(client, fixture) {
     );
     const [{ id: revisionId }] = await read(
       `INSERT INTO messaging_connection_revisions
-        (tenant_id,connection_id,revision_no,state,capability_snapshot,activated_at)
-      VALUES ($1,$2,1,'ACTIVE',$3,now()) RETURNING id`,
-      [tenantId, connectionId, capabilities],
+        (tenant_id,connection_id,revision_no,state,capability_snapshot,activated_at,configuration)
+      VALUES ($1,$2,1,'ACTIVE',$3,now(),$4) RETURNING id`,
+      [tenantId, connectionId, capabilities, config],
     );
     await activate(revisionId, connectionId);
     return { tenantId, connectionId, revisionId, provider };
@@ -274,22 +275,6 @@ export async function verifyCanonicalMessagePersistence(client, fixture) {
   const channelType = "SYNTHETIC";
   const generic = await makeChannel(channelType);
   const scope = { ...(await bind("synthetic", null, generic)), channelType };
-  const [{ id: routeId, version: routeVersion }] = await read(
-    `INSERT INTO messaging_webhook_routes(tenant_id,connection_id,route_token_hash,provider_path)
-     VALUES ($1,$2,$3,'synthetic') RETURNING id,version`,
-    [
-      tenantId,
-      scope.connectionId,
-      createHash("sha256").update(scope.connectionId).digest("hex"),
-    ],
-  );
-  const route = {
-    ...scope,
-    routeId,
-    routeVersion,
-    connectionVersion: "2",
-    requestId: randomUUID(),
-  };
   const asset = { type: "IMAGE", providerMediaId: "asset" };
   const canonical = {
     id: "logical-id",
@@ -306,36 +291,75 @@ export async function verifyCanonicalMessagePersistence(client, fixture) {
     mediaAttachments: [{ ...asset, url: "https://example.invalid/private" }],
   };
   await trial(async () => {
+    const sender = "+15550101001";
+    const sms = await bind("synthetic", null, await makeChannel("SMS"), {
+      sender,
+    });
+    const [{ id: routeId, version: routeVersion }] = await read(
+      `INSERT INTO messaging_webhook_routes(tenant_id,connection_id,route_token_hash,provider_path)
+     VALUES ($1,$2,$3,'synthetic') RETURNING id,version`,
+      [
+        tenantId,
+        sms.connectionId,
+        createHash("sha256").update(sms.connectionId).digest("hex"),
+      ],
+    );
+    const route = {
+      ...sms,
+      channelType: "SMS",
+      routeId,
+      routeVersion,
+      connectionVersion: "2",
+      requestId: randomUUID(),
+    };
+    const peer = { type: "PHONE", value: "+15550101002" };
+    const input = {
+      id: "m",
+      externalId: "m",
+      direction: "INBOUND",
+      type: "TEXT",
+      provider: sms.provider,
+      conversationId: peer.value,
+      sender: peer,
+      recipients: [{ type: "PHONE", value: sender }],
+      sentAt: message.timestamp,
+      text: "Hello",
+    };
     const calls = [];
     const enqueueAutomation = async (tx, ids) => {
       equal(tx, client);
       calls.push(ids);
     };
-    const hooks = {
-      enqueueAutomation,
-      recordSmsOptOut: async () => {
-        throw new Error("Unexpected SMS");
-      },
-    };
-    const submit = (change = {}) => {
-      const current = { ...route, ...change };
-      return worker(() =>
-        admitVerifiedWebhookMessage(client, current, canonical, hooks),
+    const submit = (change = {}, body = input) =>
+      worker(() =>
+        admitVerifiedWebhookMessage(client, { ...route, ...change }, body, {
+          enqueueAutomation,
+        }),
       );
-    };
     for (const change of [
       { routeVersion: "2" },
       { connectionVersion: "1" },
       { tenantId: foreignTenantId },
       { revisionId: meta.revisionId },
       { connectionId: meta.connectionId },
-      { channelType: "SMS" },
+      { channelType: "OTHER" },
     ]) {
       await rejects(submit(change), /route unavailable/u);
     }
     const { messageId, conversationId, inserted } = await submit();
     equal(inserted, true);
     equal((await submit()).inserted, false);
+    const allowed = () =>
+      worker(() => smsSendingAllowed(client, tenantId, peer.value));
+    equal(await allowed(), true);
+    const stop = { ...input, id: "stop", externalId: "stop", text: "STOP" };
+    await trial(async () => {
+      equal((await submit({}, stop)).suppressed, true);
+      equal(await allowed(), false);
+      equal((await submit({}, stop)).inserted, false);
+    });
+    equal(await allowed(), true);
+    equal((await submit({}, stop)).inserted, true);
     deepEqual(calls, [{ messageId, conversationId }]);
   });
   await trial(async () => {

@@ -124,12 +124,10 @@ test("stale widget routes, missing sessions and unbound tickets cannot reach per
   ]);
 });
 
-function fixture({ stale = false, replay = false } = {}) {
+function fixture({ stale = false, replay = false, failStop = false } = {}) {
   const events = [];
   const binding = {
-    ...scope,
-    provider: route.provider,
-    channelType: "SMS",
+    ...route,
     configuration: {
       sender: sms.recipients[0].value,
       additionalOptOutKeywords: ["remove"],
@@ -167,91 +165,77 @@ function fixture({ stale = false, replay = false } = {}) {
         events.push("insert");
         return { rows: [{ id: "id" }] };
       }
+      if (sql.includes("app.record_sms_opt_out(")) {
+        equal(this, client);
+        events.push(args);
+        if (failStop) throw new Error("suppression unavailable");
+        return { rows: [] };
+      }
       fail("unexpected query");
     },
   };
-  const hooks = {
-    async recordSmsOptOut(tx, decision) {
-      equal(tx, client);
-      events.push(decision);
-    },
-    async enqueueAutomation(tx, ids) {
-      equal(tx, client);
-      events.push(ids);
-    },
+  const enqueueAutomation = async (tx, ids) => {
+    equal(tx, client);
+    events.push(ids);
   };
-  return { client, hooks, events };
+  const submit = (change = {}) =>
+    admit(client, route, { ...sms, ...change }, { enqueueAutomation });
+  return { client, submit, events };
 }
 
 test("STOP uses the authenticated sender in the insert transaction and suppresses automation", async () => {
+  const stopArgs = [
+    scope.tenantId,
+    scope.connectionId,
+    phone.value,
+    true,
+    new Date(message.sentAt),
+    route.requestId,
+  ];
   for (const text of [
     " stop ",
     "إلغاء الاشتراك",
     "REMOVE",
     "carrier keyword",
   ]) {
-    const { client, hooks, events } = fixture();
-    const result = await admit(
-      client,
-      route,
-      { ...sms, text, metadata: { smsOptOut: text === "carrier keyword" } },
-      hooks,
-    );
+    const { submit, events } = fixture();
+    const result = await submit({
+      text,
+      metadata: { smsOptOut: text === "carrier keyword" },
+    });
     equal(result.suppressed, true);
-    deepEqual(events, [
-      "insert",
-      {
-        tenantId: "tenant",
-        connectionId: "connection",
-        verifiedOptOut: true,
-        recipient: phone.value,
-        observedAt: new Date(message.sentAt),
-        requestId: route.requestId,
-      },
-    ]);
+    deepEqual(events, ["insert", stopArgs]);
   }
-  const { client, hooks, events } = fixture();
-  hooks.recordSmsOptOut = async () => {
-    throw new Error("suppression unavailable");
-  };
-  await rejects(
-    admit(client, route, { ...sms, text: "STOP" }, hooks),
-    /suppression unavailable/u,
-  );
-  deepEqual(events, ["insert"]);
+  const { submit, events } = fixture({ failStop: true });
+  await rejects(submit({ text: "STOP" }), /suppression unavailable/u);
+  deepEqual(events, ["insert", stopArgs]);
 });
 
 test("only a newly inserted ordinary message enqueues work", async () => {
   const fresh = fixture();
-  await admit(fresh.client, route, sms, fresh.hooks);
+  await fresh.submit();
   deepEqual(fresh.events, [
     "insert",
     { conversationId: "thread", messageId: "id" },
   ]);
   for (const text of ["Hello", "STOP"]) {
-    const { client, hooks, events } = fixture({ replay: true });
-    equal(
-      (await admit(client, route, { ...sms, text }, hooks)).inserted,
-      false,
-    );
+    const { submit, events } = fixture({ replay: true });
+    equal((await submit({ text })).inserted, false);
     deepEqual(events, []);
   }
 });
 
 test("stale persistence binding, unverified sender, wrong line and missing transaction fail closed", async () => {
-  const { client, hooks, events } = fixture({ stale: true });
-  await rejects(admit(client, route, sms, hooks), /binding unavailable/u);
+  const { client, submit, events } = fixture({ stale: true });
+  await rejects(submit(), /binding unavailable/u);
   for (const change of [
     { sender: message.sender },
     { recipients: [phone] },
     { provider: "other" },
     { direction: "OUTBOUND" },
   ])
-    await rejects(
-      admit(client, route, { ...sms, ...change }, hooks),
-      /route unavailable/u,
-    );
+    await rejects(submit(change), /route unavailable/u);
   client.getTransactionStatus = () => "I";
-  await rejects(admit(client, route, sms, hooks), /route unavailable/u);
+  await rejects(submit(), /route unavailable/u);
   deepEqual(events, []);
 });

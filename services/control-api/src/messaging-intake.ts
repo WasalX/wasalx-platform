@@ -67,16 +67,8 @@ export async function admitVisitorMessage(
     revisionId: string;
   } | null>,
 ) {
-  const {
-    tenantId,
-    connectionId,
-    revisionId,
-    route,
-    origin,
-    tokenHash,
-    visitorAddress,
-    conversationId,
-  } = context;
+  const { tenantId, connectionId, revisionId, route, origin } = context;
+  const { tokenHash, visitorAddress, conversationId } = context;
   const message = CanonicalMessageSchema.safeParse(input).data;
   if (
     !route?.routeHash ||

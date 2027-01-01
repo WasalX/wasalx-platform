@@ -1,4 +1,5 @@
 import type { PoolClient } from "pg";
+import { recordSmsOptOut } from "./sms-suppression.js";
 import { z } from "zod";
 import { smsPresetIdentities } from "../../../packages/connectors/src/sms-presets.js";
 import {
@@ -22,17 +23,6 @@ type VerifiedRoute = Binding & {
 };
 
 type Hooks = {
-  recordSmsOptOut(
-    client: PoolClient,
-    input: {
-      tenantId: string;
-      connectionId: string;
-      recipient: string;
-      verifiedOptOut: true;
-      observedAt: Date;
-      requestId: string;
-    },
-  ): Promise<void>;
   enqueueAutomation(
     client: PoolClient,
     ids: { conversationId: string; messageId: string },
@@ -91,8 +81,7 @@ export async function admitVerifiedWebhookMessage(
     message.direction !== "INBOUND" ||
     message.provider !== provider ||
     !z.uuid().safeParse(requestId).success ||
-    typeof hooks?.enqueueAutomation !== "function" ||
-    typeof hooks.recordSmsOptOut !== "function"
+    typeof hooks?.enqueueAutomation !== "function"
   )
     denied();
   const { rows } = await client.query<Binding & { configuration: unknown }>(
@@ -137,7 +126,7 @@ export async function admitVerifiedWebhookMessage(
   const result = await persistCanonicalMessage(client, binding, message);
   if (result.inserted) {
     if (stop)
-      await hooks.recordSmsOptOut(client, {
+      await recordSmsOptOut(client, {
         tenantId: binding.tenantId,
         connectionId: binding.connectionId,
         recipient: message.sender.value,
