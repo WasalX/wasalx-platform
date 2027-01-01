@@ -9,6 +9,7 @@ import { DatabaseError } from "pg";
 import { DatabaseService } from "./database.service.js";
 import { IdentityProvidersService } from "./identity-providers.service.js";
 import { PlatformOperationsRepository } from "./platform-operations.repository.js";
+import { storageRemovalReady } from "./workspace-storage-removal.js";
 
 const intervalMs = 60_000;
 
@@ -96,13 +97,4 @@ export class WorkspaceClosureService
       await this.database.forgetClosedCompanySignIn(tenantId);
     }
   }
-}
-
-export function storageRemovalReady(
-  environment: NodeJS.ProcessEnv = process.env,
-) {
-  return (
-    environment.WORKSPACE_STORAGE_REMOVAL_ENABLED === "true" &&
-    environment.WORKSPACE_STORAGE_REMOVAL_PRODUCTION_READY === "true"
-  );
 }

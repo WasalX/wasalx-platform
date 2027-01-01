@@ -422,10 +422,28 @@ groups:
         annotations:
           summary: Prometheus rule evaluation is alive.
           runbook_url: https://github.com/WasalX/wasalx-platform/blob/main/docs/runbooks/alert-response.md#prometheus-dead-man-switch
+      # Match the same scrape before stripping job, instance and other labels.
+      - record: wasalx:tls:verified_expiry_seconds
+        expr: |
+          min by (wasalx_tls_scope, wasalx_tls_target) (
+            (probe_ssl_earliest_cert_expiry{job="wasalx-tls"} > time())
+            and (probe_success{job="wasalx-tls"} == 1)
+            and (up{job="wasalx-tls"} == 1)
+          )
+          and on (wasalx_tls_scope, wasalx_tls_target) (wasalx:tls:expected == 1)
+      - alert: WasalXCertificateProbeFailed
+        expr: |
+          (wasalx:tls:expected == 1)
+          unless on (wasalx_tls_scope, wasalx_tls_target) wasalx:tls:verified_expiry_seconds
+        labels:
+          severity: critical
+          owner: platform
+        annotations:
+          summary: A monitored HTTPS target has no successful TLS observation.
+          runbook_url: https://github.com/WasalX/wasalx-platform/blob/main/docs/runbooks/alert-response.md#certificate-probe-failed
+        for: 5m
       - alert: WasalXCertificateExpiringSoon
-        expr:
-          wasalx_certificate_expiry_timestamp_seconds > 0 and wasalx_certificate_expiry_timestamp_seconds
-          - time() < 30 * 24 * 60 * 60
+        expr: wasalx:tls:verified_expiry_seconds - time() < 30 * 24 * 60 * 60
         labels:
           severity: warning
           owner: platform
