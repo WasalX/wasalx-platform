@@ -11,7 +11,9 @@ import {
   MetaSocialOAuthError,
 } from "../services/control-api/dist/meta-social-oauth.client.js";
 import { isMetaCredentialSecretReference as owned } from "../services/control-api/dist/connection-secret-reference.js";
+import { mockPoolDispatcher } from "./helpers/x-mock-dispatcher.mjs";
 
+const nativeFetch = globalThis.fetch;
 const tenantId = "10000000-0000-4000-8000-000000000001";
 const connectionId = "20000000-0000-4000-8000-000000000002";
 const appId = "12345678912345601";
@@ -104,6 +106,7 @@ beforeEach((t) => {
   t.mock.method(globalThis, "fetch", async (url, init) => {
     calls.push({ url, init });
     const next = replies.shift();
+    if (next === nativeFetch) return nativeFetch(url, init);
     if (next instanceof Error) throw next;
     return next instanceof Response ? next : Response.json(next);
   });
@@ -483,6 +486,72 @@ test("redact transport failures and never replay a code exchange", async () => {
     eq(calls.length, before + 1);
   }
 });
+
+// Exercise native fetch for the operation under test. Keep the surrounding
+// identity and grant checks on the same synthetic fixtures as above.
+function wire(t, endpoint, status, result, method = "GET") {
+  const { origin, pathname } = new URL(endpoint);
+  const mock = mockPoolDispatcher(t, "meta-graph", origin);
+  mock.reply((path) => path.split("?")[0] === pathname, status, result, method);
+  return () => {
+    const paths = mock.calls.map(([verb, path]) => [verb, path.split("?")[0]]);
+    eq(paths, [[method, pathname]]);
+  };
+}
+
+for (const status of [200, 421]) {
+  for (const [cfg, step, endpoint, method] of [
+    [direct, 0, "https://api.instagram.com/oauth/access_token", "POST"],
+    [direct, 1, ig + "/access_token", "GET"],
+    [messenger, 0, fb + "/oauth/access_token", "GET"],
+    [messenger, 1, fb + "/oauth/access_token", "GET"],
+  ]) {
+    const stage = step === 0 ? "code" : "long token";
+    test(`native fetch exchanges ${cfg.provider} ${stage} once on HTTP ${status}`, async (t) => {
+      const rows = cfg === direct ? [grant, long, igMe] : flow(msgScopes);
+      const once = wire(t, endpoint, status, rows[step], method);
+      rows[step] = nativeFetch;
+      replies.push(...rows);
+      const exchange = client(cfg).exchange(code);
+      if (status === 421) {
+        await fail(exchange, "PROVIDER");
+        eq(writes.size, 0);
+      } else stored(await exchange, cfg === direct ? user : page);
+      once();
+    });
+  }
+
+  test(`native fetch refreshes Instagram once on HTTP ${status}`, async (t) => {
+    const api = client();
+    replies.push(grant, long, igMe);
+    const binding = await api.exchange(code);
+    t.mock.timers.tick(86400000);
+    const once = wire(t, ig + "/refresh_access_token", status, {
+      ...long,
+      access_token: refreshed,
+    });
+    replies.push(igMe, nativeFetch, igMe);
+    const refresh = api.refresh(binding);
+    if (status === 421) {
+      await fail(refresh, "PROVIDER");
+      eq(writes.size, 1);
+    } else stored(await refresh, refreshed);
+    once();
+  });
+
+  test(`native fetch subscribes Messenger once on HTTP ${status}`, async (t) => {
+    const api = client(messenger);
+    const rows = flow(msgScopes);
+    replies.push(...rows);
+    const binding = await api.exchange(code);
+    const once = wire(t, edge, status, { success: true }, "POST");
+    replies.push(...rows.slice(4), data(), nativeFetch);
+    const subscribe = api.subscribe(binding);
+    if (status === 421) await fail(subscribe, "PROVIDER");
+    else eq(await subscribe, { subscribed: true, expiresAt: null });
+    once();
+  });
+}
 
 test("redact failures from secret resolution and storage", async () => {
   const api = client(direct, { appSecret: unavailable });

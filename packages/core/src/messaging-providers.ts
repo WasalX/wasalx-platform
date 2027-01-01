@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { metaSocialModes } from "./meta-social-setup.js";
 import {
   ChannelCapabilitiesSchema,
   type ChannelCapabilitiesInput,
@@ -35,7 +36,9 @@ function social(ig: boolean) {
     deliveryReceipts: !ig,
     userInitiatedOnly: true,
     messageTags: !ig,
-    authModes: ig ? ["INSTAGRAM_LOGIN", "PAGE_OAUTH"] : ["PAGE_OAUTH"],
+    authModes: Object.values(metaSocialModes)
+      .filter(({ provider }) => provider === (ig ? "instagram" : "messenger"))
+      .map(({ authMode }) => authMode),
   });
 }
 
@@ -133,9 +136,16 @@ const name = z
       !/[\p{Cc}\p{Cf}\p{Cs}]|secret:\/\//iu.test(value),
   );
 export const StageMessagingConnection = selection.safeExtend({ name });
+export type MessagingStageInput = z.input<typeof StageMessagingConnection>;
 export const ReserveMessagingConnection = selection.safeExtend({
   connectionId: z.uuid().lowercase(),
   expectedVersion: z.int().positive().lt(Number.MAX_SAFE_INTEGER),
+});
+
+// The public receipt carries only the two values needed for a later handoff.
+export const MessagingStageReceipt = z.strictObject({
+  connectionId: ReserveMessagingConnection.shape.connectionId,
+  version: ReserveMessagingConnection.shape.expectedVersion,
 });
 
 export function messagingProviderDescriptor(input: z.infer<typeof selection>) {

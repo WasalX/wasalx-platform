@@ -208,6 +208,14 @@
       "types": "./dist/direct-delivery-guards.d.ts",
       "default": "./dist/direct-delivery-guards.js"
     },
+    "./meta-social-setup": {
+      "types": "./dist/meta-social-setup.d.ts",
+      "default": "./dist/meta-social-setup.js"
+    },
+    "./meta-social-apps": {
+      "types": "./dist/meta-social-apps.d.ts",
+      "default": "./dist/meta-social-apps.js"
+    },
     "./meta-signup": {
       "types": "./dist/meta-signup.d.ts",
       "default": "./dist/meta-signup.js"
