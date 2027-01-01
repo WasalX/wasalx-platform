@@ -6536,7 +6536,7 @@ if (shouldRun("workspaceClosure")) {
       PLATFORM_OPERATIONS_DATABASE_URL:platformOperationsUrl.toString(),
     })],
     ["platformStatus",()=>verifyPlatformStatus(adminUrl,appUrl)],
-    ["omnichannelMessagingPrivacy",()=>verifyOmnichannelMessagingPrivacy(adminUrl,appUrl)],
+    ["omnichannelMessagingPrivacy",()=>verifyOmnichannelMessagingPrivacy(adminUrl,appUrl,connectorWorkerConfig)],
     ["productReleases",()=>verifyProductReleases(adminUrl,appUrl,platformOperationsUrl.toString())],
     ["qualificationFixtures", () => verifyQualificationFixtures(adminUrl, appUrl)],
     ["accessRequests",()=>verifyAccessRequests(adminUrl,appUrl,platformOperationsUrl.toString())],

@@ -3,6 +3,7 @@ import { Pool, type PoolClient } from "pg";
 import { compareTicketIds, exportPartTickets, exportRows, type ExportCursors, type ExportPart } from "./privacy-export-parts.js";
 import { discoverCoexistencePrivacy, finalizeCoexistencePrivacy, exportCoexistencePrivacy } from "./meta-coexistence-privacy.js";
 import { discoverMetaRoutingPrivacy,finalizeMetaRoutingPrivacy,exportMetaRoutingPrivacy } from "./meta-routing-privacy.js";
+import { discoverOmnichannelMessagingPrivacy, exportOmnichannelMessagingPrivacy, finalizeOmnichannelMessagingPrivacy } from "./omnichannel-messaging-privacy.js";
 
 export type PrivacyJob = {
   id: string;
@@ -29,7 +30,8 @@ export type PrivacyJob = {
 export type PrivacyTarget = {
   id: string;
   type: "ZAMMAD_TICKET" | "ZAMMAD_USER" | "MEDIA_OBJECT" | "EXPORT_ARTIFACT" | "EXPORT_OBJECT" | "NORMALIZED_MESSAGE" | "DELIVERY" | "META_DIRECT_ALIAS" | "META_DIRECT_IDENTITY_EVENT"
-    | "META_COEXISTENCE_MESSAGE" | "META_COEXISTENCE_CONTACT" | "META_COEXISTENCE_EVENT" | "META_COEXISTENCE_SUBJECT_CUTOFF" | "META_ROUTING_EVENT" | "META_ROUTING_ACTION" | "META_COST_SOURCE" | "FINANCE_SOURCE_REVIEW" | "META_COST_RECORD" | "META_SIGNUP_METADATA";
+    | "META_COEXISTENCE_MESSAGE" | "META_COEXISTENCE_CONTACT" | "META_COEXISTENCE_EVENT" | "META_COEXISTENCE_SUBJECT_CUTOFF" | "META_ROUTING_EVENT" | "META_ROUTING_ACTION" | "META_COST_SOURCE" | "FINANCE_SOURCE_REVIEW" | "META_COST_RECORD" | "META_SIGNUP_METADATA"
+    | "MESSAGING_CHANNEL_TYPE" | "MESSAGING_PROVIDER_ADAPTER" | "MESSAGING_CONNECTION" | "MESSAGING_CONNECTION_REVISION" | "MESSAGING_WEBHOOK_ROUTE" | "MESSAGING_CONVERSATION" | "MESSAGING_PARTICIPANT_ADDRESS" | "MESSAGING_MESSAGE" | "MESSAGING_RECEIPT";
   targetId: string;
   state: "PENDING" | "EXTERNAL_COMPLETE" | "COMPLETE" | "SKIPPED";
   attempts: number;
@@ -62,6 +64,16 @@ const PRIVACY_WORK_COUNTERS = [
   "metaCostSourcesRetained",
   "metaCostRecordsPurged",
   "metaCostRecordsRetained",
+  "messagingChannelTypes",
+  "messagingProviderAdapters",
+  "messagingConnections",
+  "messagingConnectionRevisions",
+  "messagingWebhookRoutes",
+  "messagingConversations",
+  "messagingParticipantAddresses",
+  "messagingMessages",
+  "messagingMessagesRedacted",
+  "messagingReceipts",
 ] as const;
 
 const PRIVACY_HOLD_BATCH_SIZE = 25;
@@ -340,6 +352,7 @@ export class PrivacyRepository {
         await this.insertMetaDirectIdentityTargets(client, job);
         await discoverCoexistencePrivacy(client, job);
         await discoverMetaRoutingPrivacy(client,job);
+        await discoverOmnichannelMessagingPrivacy(client, job);
         if (job.jobType === "DELETE") {
           await this.insertActiveArtifactTargets(client, job);
           await this.insertPendingCleanupTargets(client, job);
@@ -677,7 +690,8 @@ export class PrivacyRepository {
       if(!finance)throw new PrivacyRepositoryError("FINANCE_EXPORT_UNAVAILABLE","Financial privacy export is unavailable",false);
       const {metaCostStatements,metaCostSourceReviewStatus}=finance;
       const metaSignupAttempts = (firstPart ? await this.signupPrivacy(client,job,leaseId,"export") : []) as Array<Record<string,unknown>>;
-      return { ...(job.exportPart?{nextCursors}:{}), ...(whatsappMarketingPreferences.length?{whatsappMarketingPreferences}:{}), ...(groupDetails.length?{groupDetails}:{}), ...(groupNotes.length?{groupNotes}:{}), metaSignupAttempts, metaCostStatements, metaCostSourceReviewStatus, metaCostAssessments, metaCostTariffs, ticketIds, messages, participantIdentities, metaDirectAliases, metaDirectIdentityEvents, metaDirectRecipients, metaCoexistence, metaRouting, metaBillingEvidence, metaAccountPolicies, metaAccountTransitions, metaManagedAuthority, metaFinancialEffects, groupWorkspaceParticipants, correlations, botConversations, botEvents, botActions };
+      const omnichannelMessaging = await exportOmnichannelMessagingPrivacy(client, job, ticketIds, rows);
+      return { ...(job.exportPart?{nextCursors}:{}), ...(whatsappMarketingPreferences.length?{whatsappMarketingPreferences}:{}), ...(groupDetails.length?{groupDetails}:{}), ...(groupNotes.length?{groupNotes}:{}), metaSignupAttempts, metaCostStatements, metaCostSourceReviewStatus, metaCostAssessments, metaCostTariffs, ticketIds, messages, participantIdentities, metaDirectAliases, metaDirectIdentityEvents, metaDirectRecipients, metaCoexistence, metaRouting, omnichannelMessaging, metaBillingEvidence, metaAccountPolicies, metaAccountTransitions, metaManagedAuthority, metaFinancialEffects, groupWorkspaceParticipants, correlations, botConversations, botEvents, botActions };
     });
   }
 
@@ -827,6 +841,7 @@ export class PrivacyRepository {
             AND app.meta_direct_anchor_needed(source.id,$2::uuid)`,[job.tenantId,job.id]);
       await finalizeMetaRoutingPrivacy(client,job);
       await finalizeCoexistencePrivacy(client, job);
+      const omnichannelMessagingSummary = await finalizeOmnichannelMessagingPrivacy(client, job);
       // Exact LOCAL target references remain present for admission minimization.
       if(job.jobType==='DELETE')await client.query('SELECT app.redact_meta_template_admissions($1,$2,$3)',[job.id,leaseId,job.fencingToken]);
       let botConversations = 0;
@@ -1201,6 +1216,7 @@ export class PrivacyRepository {
       await this.assertLease(client, job, leaseId);
       const summary = {
         ...financeSummary,
+        ...omnichannelMessagingSummary,
         zammadTickets: ticketCount,
         botConversations,
         normalizedMessages: normalizedCount,
