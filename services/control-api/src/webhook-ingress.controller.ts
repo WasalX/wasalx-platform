@@ -440,7 +440,12 @@ export class WebhookIngressController implements OnModuleInit{
   @Post("routing/:token")@HttpCode(202)
   async routing(@Param("token")token:string,@Req()request:RawWebhookRequest,@Body()body:Record<string,unknown>){
     if(!/^[A-Za-z0-9_-]{43}$/.test(token))throw new NotFoundException("Webhook route was not found");if(!header(request,"content-type")?.toLowerCase().startsWith("application/json"))throw new BadRequestException("Webhook content type must be application/json");
-    const route=await this.database.resolveClientRoutingWebhookRoute(await sha256Hex(token));if(!route||await this.routingConnectors?.externalConnectorsEnabled(route.tenant_id)!==true)throw new NotFoundException("Webhook route was not found");const raw=rawBody(request,1_000_000);const secret=await this.resolveRoutingSecret(route.secret_reference,route.tenant_id);let eventId:string|undefined;
+    const route=await this.database.resolveClientRoutingWebhookRoute(await sha256Hex(token));
+
+    // A system webhook has no authenticated member or selected team or mailbox.
+    if (!route || await this.routingConnectors?.externalConnectorsEnabled(route.tenant_id) !== true)
+      throw new NotFoundException("Webhook route was not found");
+    const raw=rawBody(request,1_000_000);const secret=await this.resolveRoutingSecret(route.secret_reference,route.tenant_id);let eventId:string|undefined;
     if(route.kind==="NOTION"){
       const verificationToken=boundedSecret(stringValue(body.verification_token));
       if(verificationToken){if(!this.secretProvisioning)throw new ServiceUnavailableException("Notion webhook verification is temporarily unavailable");const credential=await this.secrets.resolveRoutingCredential(route.secret_reference,{kind:"routing",tenantId:route.tenant_id});

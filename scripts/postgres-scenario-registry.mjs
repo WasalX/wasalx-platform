@@ -29,6 +29,7 @@ export const postgresScenarioGroups = [
     "metaPricingObservations",
     "metaBillingDiagnostics",
     "nativeRouting",
+    "scopedRbac",
     "tenantIsolation",
   ],
   [
@@ -69,6 +70,7 @@ export const postgresScenarioGroups = [
     "platformSettings",
     "platformStatus",
     "omnichannelMessagingPrivacy",
+    "webChatSessions",
     "productReleases",
     "groupChatReads",
   ],

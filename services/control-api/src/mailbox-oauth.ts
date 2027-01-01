@@ -99,12 +99,12 @@ const generated = (value: unknown): value is string =>
   typeof value === "string" && /^[A-Za-z0-9_-]{43}$/u.test(value);
 const guid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/u;
 const domain = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/u;
-const googleMail = ["https://mail.google.com/"];
+const googleMail = Object.freeze(["https://mail.google.com/"]);
 const offlineAccess = "offline_access";
-const exchangeMail = [
+const exchangeMail = Object.freeze([
   "https://outlook.office.com/IMAP.AccessAsUser.All",
   "https://outlook.office.com/SMTP.Send",
-];
+]);
 
 function opaque(value: unknown, max: number): value is string {
   return (
@@ -112,6 +112,15 @@ function opaque(value: unknown, max: number): value is string {
     value.length > 0 &&
     value.length <= max &&
     /^[!-~]+$/u.test(value)
+  );
+}
+
+export function isMailboxOAuthAddress(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    opaque(value, 255) &&
+    /^[^@]+@[^@]+$/u.test(value) &&
+    domain.test(value.split("@")[1]!.toLowerCase())
   );
 }
 
@@ -141,23 +150,16 @@ function configuration(binding: MailboxOAuthScope) {
   });
   const redirect = new URL(redirectUri);
   if (
-    ![
-      tenantId,
-      actorId,
-      mailboxId,
-      clientId,
-      accountId,
-      directoryId,
-      mailboxAddress,
-    ].every((value) => opaque(value, 255)) ||
+    ![tenantId, actorId, mailboxId, clientId, accountId, directoryId].every(
+      (value) => opaque(value, 255),
+    ) ||
     !opaque(redirectUri, 2048) ||
     redirect.protocol !== "https:" ||
     redirect.href !== redirectUri ||
     redirect.username ||
     redirect.password ||
     /[?#]/u.test(redirectUri) ||
-    !/^[^@]+@[^@]+$/u.test(mailboxAddress) ||
-    !domain.test(mailboxAddress.split("@")[1]!.toLowerCase())
+    !isMailboxOAuthAddress(mailboxAddress)
   )
     throw new Error();
   if (

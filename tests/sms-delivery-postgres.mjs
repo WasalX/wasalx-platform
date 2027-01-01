@@ -42,10 +42,11 @@ async function seed(admin, tenantId, channel, provider) {
         INSERT INTO messaging_messages(tenant_id,conversation_id,external_message_id,direction,
           sender_address_id,recipient_addresses,message_type,sent_at)
         SELECT $1,thread.id,'original','INBOUND',address.id,
-          jsonb_build_array(jsonb_build_object('type','PHONE','value',$5::text)),'TEXT',now() FROM thread,address
+          jsonb_build_array(jsonb_build_object('type','PHONE','value',$5::text)),'TEXT',now() FROM thread,address RETURNING id
       )
-      SELECT gateway.id AS "connectionId",revision.id AS "revisionId",route.id AS "routeId",thread.id AS conversation
-      FROM gateway,revision,route,thread`,
+      SELECT gateway.id AS "connectionId",revision.id AS "revisionId",route.id AS "routeId",thread.id AS conversation,
+             message.id AS "sourceRecordId"
+      FROM gateway,revision,route,thread,message`,
       [tenantId, channel, provider, snapshot, sender, recipient],
     );
     await admin.query(
@@ -105,8 +106,14 @@ export async function verifySmsDelivery(admin, workerConfig, otherTenant) {
         `INSERT INTO delivery_outbox
         (id,tenant_id,zammad_ticket_id,zammad_article_id,message_body,content_type,idempotency_key,state,
          channel_type,messaging_connection_id,messaging_conversation_record_id,messaging_conversation_id,messaging_message_id)
-        VALUES ($1::uuid,$2,'17',$1::text,'Synthetic','text/plain',$1::text,'QUEUED','SMS',$3,$4,'test-thread','original')`,
-        [job.id, tenantId, connectionId, conversation],
+        VALUES ($1::uuid,$2,'17',$1::text,'Synthetic','text/plain',$1::text,'QUEUED','SMS',$3,$4,'test-thread',$5)`,
+        [
+          job.id,
+          tenantId,
+          connectionId,
+          conversation,
+          options.source ?? "original",
+        ],
       );
     await query(
       `WITH reserved AS (UPDATE delivery_outbox SET state='SENDING',attempts=attempts+1,
@@ -269,7 +276,9 @@ export async function verifySmsDelivery(admin, workerConfig, otherTenant) {
     assert.equal(admissions, 1);
     const twilio = await seed(admin, tenantId, channel, "twilio-sms");
     const sid = "SM" + "a".repeat(32);
-    const twilioId = await submit(twilio, [sid]);
+    const twilioId = await submit(twilio, [sid], {
+      source: twilio.sourceRecordId,
+    });
     const lookup = await store(twilio).resolveDelivery({
       ...twilio,
       externalMessageId: sid,
@@ -368,6 +377,21 @@ export async function verifySmsDelivery(admin, workerConfig, otherTenant) {
     assert.ok(audit.rowCount > 0);
     for (const secret of [sender, recipient, sid, externalMessageId])
       assert.ok(!JSON.stringify(audit.rows).includes(secret));
+    // A second row may use the original UUID as its external ID. Never
+    // reinterpret a receipt using that second source.
+    await withFixtureTenant(admin, tenantId, () =>
+      admin.query(
+        `INSERT INTO messaging_messages(tenant_id,conversation_id,external_message_id,direction,
+          sender_address_id,recipient_addresses,message_type,sent_at)
+        SELECT tenant_id,conversation_id,id::text,direction,sender_address_id,recipient_addresses,message_type,sent_at
+        FROM messaging_messages WHERE tenant_id=$1 AND id=$2`,
+        [tenantId, twilio.sourceRecordId],
+      ),
+    );
+    await assert.rejects(
+      store(twilio).resolveDelivery({ ...twilio, externalMessageId: sid }),
+      /Missing SMS submission/,
+    );
     await expire(twilio);
     await operate("RETENTION_SWEEP");
     assert.equal((await exportSms(recipient)).length, 10);
