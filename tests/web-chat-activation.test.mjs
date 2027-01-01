@@ -1,0 +1,79 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { WebChatActivationController } from "../services/control-api/dist/web-chat-activation.controller.js";
+
+const body = {
+  connectionId: "10000000-0000-4000-8000-000000000001",
+  expectedVersion: 1,
+  allowedOrigins: ["https://shop.example.test"],
+  allowAnonymous: true,
+};
+const request = { principal: { role: "tenant_admin" }, id: "setup" };
+const status = (code) => (error) => error.getStatus?.() === code;
+
+test("activation accepts only an explicit visitor policy and a staged connection", async () => {
+  const controller = new WebChatActivationController({}, {});
+  for (const change of [
+    { allowedOrigins: [] },
+    { allowedOrigins: ["https://*.example.test"] },
+    { allowedOrigins: ["http://shop.example.test"] },
+    { allowedOrigins: ["https://shop.example.test/path"] },
+    { allowedOrigins: [...body.allowedOrigins, "null"] },
+    { allowedOrigins: Array(256).fill("https://" + "a".repeat(300)) },
+    { allowAnonymous: undefined },
+    { allowAnonymous: "true" },
+    { sessionTtlSeconds: 86401 },
+    { publicBrand: { name: "Example", hmacKey: "injected" } },
+    { expectedVersion: 0 },
+    { connectionId: "not-a-uuid" },
+    { provider: "web-chat" },
+    { tenantId: body.connectionId },
+    { secretReference: "secret://foreign" },
+    { hmacKey: "injected" },
+    { widgetId: "injected" },
+    { capabilitySnapshot: {} },
+  ]) {
+    await assert.rejects(
+      controller.activate(request, { ...body, ...change }),
+      (error) =>
+        status(400)(error) && !JSON.stringify(error).includes("injected"),
+    );
+  }
+  await assert.rejects(
+    controller.activate(
+      { ...request, query: { allowAnonymous: "true" } },
+      body,
+    ),
+    status(400),
+  );
+});
+
+test("activation requires connection write access, a current role and recent MFA before staging secrets", async () => {
+  const controller = new WebChatActivationController({}, {});
+  for (const role of ["supervisor", "agent", "platform_admin"])
+    await assert.rejects(
+      controller.activate({ ...request, principal: { role } }, body),
+      status(403),
+    );
+
+  for (const role of [null, "tenant_owner", "tenant_admin"]) {
+    const db = {
+      withTenant: (_, run) =>
+        run({
+          async query(sql) {
+            if (sql.includes("lock_current_operator_principal"))
+              return { rows: [{ role, id: "membership" }] };
+            assert.match(sql, /privileged_reauth_minutes/u);
+            return { rows: [{ privileged_reauth_minutes: 5 }] };
+          },
+        }),
+    };
+    await assert.rejects(
+      new WebChatActivationController(db, {}).activate(request, {
+        ...body,
+        allowAnonymous: false,
+      }),
+      status(403),
+    );
+  }
+});

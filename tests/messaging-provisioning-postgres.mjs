@@ -7,6 +7,7 @@ import {
   stageMessagingConnection,
   reserveMessagingConnection,
 } from "../services/control-api/dist/messaging-provisioning.js";
+import { verifyWebChatActivation } from "./messaging-provisioning-web-chat-postgres.mjs";
 import { pollFor } from "./support/poll-for.mjs";
 import { withFixtureTenant } from "./meta-routing-fixture.mjs";
 
@@ -80,6 +81,7 @@ export async function verifyMessagingProvisioning(adminUrl, appUrl) {
     ])
       await assert.rejects(stage({ ...owner, ...change }), status(403));
 
+    await verifyWebChatActivation({ db, owner, peer, other, stage, rows });
     const [one, two, foreign, bot] = await Promise.all([
       stage(owner),
       stage(owner),
