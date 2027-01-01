@@ -541,3 +541,45 @@ for (const misdirected of [false, true]) {
     equal(read.mock.callCount(), 3);
   });
 }
+
+test("send-only X configuration has no signing key and accepts only direct text targets", async () => {
+  const { deps, verify } = wire(accepted());
+  const outbound = {
+    ...binding,
+    sendOnly: true,
+    access: {
+      ...access,
+      subscribedEventTypes: ["dm.received", "post.mention.create"],
+    },
+  };
+  const x = createAuthenticatedXAdapter(outbound, deps);
+  equal(await x.verifyWebhook({}, new Headers()), false);
+  await rejects(x.normalizeWebhookEvents({}, new Headers()), denied);
+  for (const target of [
+    mention,
+    { ...direct, mediaId: "42" },
+    { peerId: "22", route: { kind: "mention-to-dm", postId: "87" } },
+  ])
+    throws(
+      () =>
+        createAuthenticatedXAdapter(
+          { ...outbound, access: { ...outbound.access, target } },
+          deps,
+        ),
+      denied,
+    );
+  throws(
+    () => createAuthenticatedXAdapter({ ...outbound, access }, deps),
+    denied,
+  );
+  throws(
+    () =>
+      createAuthenticatedXAdapter(
+        { ...outbound, signing: config.signing },
+        deps,
+      ),
+    denied,
+  );
+  await x.sendCanonicalMessage(message);
+  verify([[dm, "POST", { text: message.text }]]);
+});

@@ -43,18 +43,33 @@ const binding = z.strictObject({
   connectionId: z.string().trim().min(1).max(256),
   accountId: xId,
 });
-const config = binding.extend({
-  signing,
-  access: z.discriminatedUnion("mode", [
-    z.strictObject({ mode: z.literal("simulation"), subscribedEventTypes }),
-    xApproval.extend({
-      mode: z.literal("approved"),
-      subscribedEventTypes,
-      target: target.optional(),
-    }),
-  ]),
+const approved = xApproval.extend({
+  mode: z.literal("approved"),
+  subscribedEventTypes,
+  target: target.optional(),
+});
+const timed = binding.extend({
   timeoutMs: z.number().int().positive().max(60_000).default(15_000),
 });
+const config = z.union([
+  timed.extend({
+    signing,
+    access: z.discriminatedUnion("mode", [
+      z.strictObject({ mode: z.literal("simulation"), subscribedEventTypes }),
+      approved,
+    ]),
+  }),
+  // Explicitly outbound only. Never substitute the user token for a signing key.
+  timed.extend({
+    sendOnly: z.literal(true),
+    access: approved.extend({
+      subscribedEventTypes: subscribedEventTypes.unwrap(),
+      target: target.omit({ mediaId: true }).extend({
+        route: z.strictObject({ kind: z.literal("dm") }),
+      }),
+    }),
+  }),
+]);
 
 export type XConfig = z.input<typeof config>;
 export type XTransport = (
@@ -297,6 +312,7 @@ export class XAdapter implements CanonicalMessagingAdapter {
   }
 
   async normalizeWebhookEvents(payload: unknown, headers: Headers) {
+    if (!("signing" in this.#config)) throw denied();
     const { accountId, signing, access } = this.#config;
     return activity(
       payload,

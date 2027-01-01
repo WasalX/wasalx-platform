@@ -40,6 +40,14 @@ For [XAA deliveries](https://docs.x.com/x-api/activity/event-payloads.md), the s
 
 Verified public Posts become `COMMENT` messages in the existing mention conversation. The incoming Post ID is `commentId`. The immediate parent is `replyToExternalId`, even when the thread root differs. Require one matching author expansion with `protected: false`. Reposts, unsupported references, restricted visibility and ambiguous [media expansions](https://docs.x.com/x-api/fundamentals/expansions.md) fail closed. Only referenced media keys and types survive. An inbound key cannot authorize an [outbound upload](x-media.md). Treat message content and IDs as personal data under the host's tenant isolation, retention, deletion, audit and export controls.
 
+## Worker private replies
+
+The [X registry factory](../services/connector-worker/src/x-registry.ts) accepts server-owned `{ apps, secrets }` and the canonical dispatcher’s `(scope, { client, job, route })` arguments. Create one registry per attempt. Setup uses the protected subscription file to project capabilities without SQL. Only the send callback may use the transaction client. It checks the pinned ticket, inbound text DM, exact peer and account, delivery text, attempt and [current grant](channel-oauth-apps.md) on both sides of one uncached primary token lookup. Public subscriptions may coexist with `dm.received`. They confer no send authority. The authenticated `sendOnly: true` path accepts only direct text targets, has no signing key and cannot receive webhooks or answer CRC challenges.
+
+Leave this factory disconnected until the shared handoff binds authenticated private ingress to the published revision, supports per-revision X capabilities separately from catalog defaults and supplies the approved destination without weakening the strict grant schema. A public or ambiguous source must never enter that handoff. The private route uses the pinned source record and requires null reply, comment and thread fields. It does not support bot sends, media or public transitions.
+
+All 429 responses are terminal here. Automatic retry requires the shared dispatcher to carry a validated provider deadline through outcome persistence, set `available_at` no earlier than both that deadline and normal backoff, and enforce it on re-claim. Compute the delay from response time, including when the transaction started earlier. Keep ambiguous outcomes quarantined.
+
 ## Outbound
 
 Construct the authorized target for each dispatch from the stored source conversation. Bind the authenticated transport to the supplied tenant, connection and X account. It must use the fixed X API origin, refuse redirects, honor the abort signal and issue one POST. Both routes require `tweet.read` and `users.read`. For XAA, public replies require a Post subscription and private sends require `dm.received`.

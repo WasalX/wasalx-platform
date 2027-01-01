@@ -4,10 +4,14 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { isDeepStrictEqual as equal } from "node:util";
 import {
   authorizeChannelGrant,
   resolveChannelInbound,
 } from "../services/connector-worker/dist/services/connector-worker/src/channel-active-grants.js";
+import { createXRegistryFactory } from "../services/connector-worker/dist/services/connector-worker/src/x-registry.js";
+import { MessagingAdapterRegistry } from "../services/connector-worker/dist/packages/connectors/src/messaging-adapter-registry.js";
+import { isOwnedSecretReference } from "../services/connector-worker/dist/packages/core/src/secret-reference.js";
 import { providerCapabilities } from "../services/connector-worker/dist/packages/core/src/messaging-providers.js";
 import { loadChannelOAuthApps } from "../services/connector-worker/dist/services/connector-worker/src/channel-oauth-apps.js";
 import { createXInboundRuntime } from "../services/connector-worker/dist/packages/connectors/src/x/runtime.js";
@@ -22,7 +26,7 @@ const denied = { message: "Channel subscription unavailable" };
 const requested =
   "message.list.read,message.list.send,message.list.manage,user.account.type";
 
-function fixture(t, provider) {
+function fixture(t, provider, options = {}) {
   t.mock.timers.enable({ apis: ["Date"], now });
   const dir = mkdtempSync(join(tmpdir(), "subscription-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -40,7 +44,7 @@ function fixture(t, provider) {
   const appId = "333";
   const accountId = "444";
   const businessId = "synthetic-business";
-  const scopes = ["tweet.read", "users.read", "dm.read"];
+  const scopes = options.scopes ?? ["tweet.read", "users.read", "dm.read"];
   const app = {
     ...owner,
     enabled: true,
@@ -110,7 +114,7 @@ function fixture(t, provider) {
     ...identity,
     provider,
     primaryId: uuid(6),
-    expiresAtMs: now + 60000,
+    expiresAtMs: now + (options.lifetime ?? 60000),
     ...(x
       ? {
           clientId: app.clientId,
@@ -149,10 +153,9 @@ function fixture(t, provider) {
           model: "XAA",
           signingKind: "oauth2",
           webhookId,
-          events: [
-            event("post.reply.create", "777"),
-            event("dm.received", "888"),
-          ],
+          events: (options.events ?? ["post.reply.create", "dm.received"]).map(
+            (type, i) => event(type, String(777 + i * 111)),
+          ),
         }
       : { level: "APP", eventType: "DIRECT_MESSAGE" }),
   };
@@ -498,8 +501,8 @@ test("TikTok app DM route requires the approved business and grants no peer perm
 
 const grantDenied = { message: "Channel grant unavailable" };
 
-function worker(t, provider) {
-  const { apps, activate, rows, save } = fixture(t, provider);
+function worker(t, provider, options) {
+  const { apps, activate, rows, save } = fixture(t, provider, options);
   const { expected, deps } = activate();
   const { context, ...configuration } = expected;
   const { oauth, routeTokenHash } = configuration;
@@ -562,6 +565,7 @@ function worker(t, provider) {
     resolveChannelInbound(client, apps, scope, secrets, signal);
   const revoke = () => save({ accounts: [{ ...rows.account, revoked: true }] });
   return {
+    client,
     authorize,
     inbound,
     revoke,
@@ -866,5 +870,465 @@ test("TikTok fails closed on an ambiguous, stale or withdrawn primary grant", as
     );
     assert.equal(reads, 2);
     db.owned = true;
+  }
+});
+
+const xScopes = [
+  "tweet.read",
+  "users.read",
+  "dm.read",
+  "dm.write",
+  "tweet.write",
+];
+const xBlocked = {
+  code: "X_SEND_BLOCKED",
+  retryable: false,
+  outcomeKnown: true,
+};
+const xAddress = (value) => ({ type: "EXTERNAL_ID", value });
+const xToken = "synthetic-user-token";
+
+function xDispatch(t, options = {}) {
+  const w = worker(t, "x", { scopes: xScopes, ...options });
+  const { active, target, apps, db } = w;
+  const {
+    configuration,
+    primaryReference: secretReference,
+    linkedId: account,
+  } = active;
+  const binding = { ...target, providerConnectionId: account };
+  const job = { id: uuid(40), lease: uuid(41), attempts: 1 };
+  const sourceRecordId = uuid(42);
+  const projected = {
+    ...binding,
+    sourceId: "33",
+    sourceTime: new Date(now - 1000).toISOString(),
+    conversationId: "x:444:dm:22",
+    direction: "INBOUND",
+    sender: xAddress("22"),
+    recipients: [xAddress(account)],
+    messageType: "TEXT",
+    commentId: null,
+    threadExternalId: null,
+  };
+  const route = { ...projected, messageId: job.id, sourceRecordId };
+  const controller = new AbortController();
+  const scope = {
+    ...binding,
+    configuration,
+    secretReference,
+    signal: controller.signal,
+    authorizeSend: async () => false,
+  };
+  const message = {
+    id: job.id,
+    externalId: job.id,
+    provider: "x",
+    direction: "OUTBOUND",
+    sender: xAddress(account),
+    recipients: [xAddress("22")],
+    conversationId: projected.conversationId,
+    type: "TEXT",
+    text: "أهلا & hello",
+    sentAt: new Date(now).toISOString(),
+    threadExternalId: undefined,
+    replyToExternalId: undefined,
+  };
+  const pinned = structuredClone({
+    route: { ...projected, configuration, secretReference },
+    message_body: "<span>أهلا &amp; hello</span>",
+    content_type: "text/html",
+    created_at: new Date(now),
+  });
+  const reads = [],
+    requests = [],
+    locks = [];
+  const io = {
+    rows: [pinned],
+    token: () => ({ accessToken: xToken }),
+    reply: () =>
+      Response.json(
+        { data: { dm_event_id: "55", dm_conversation_id: "22-444" } },
+        { status: 201 },
+      ),
+  };
+  let running = false;
+  let outside = 0;
+  const client = {
+    getTransactionStatus() {
+      if (!running) outside++;
+      return running ? db.transaction : null;
+    },
+    async query(sql, values) {
+      if (!running) outside++;
+      if (sql.includes("app.lock_canonical_delivery_route")) {
+        locks.push({ sql, values });
+        const expected = [
+          target.tenantId,
+          job.id,
+          job.lease,
+          job.attempts,
+          sourceRecordId,
+        ];
+        return {
+          rows: equal(values, expected) ? structuredClone(io.rows) : [],
+        };
+      }
+      return w.client.query(sql, values);
+    },
+  };
+  const factory = createXRegistryFactory({
+    apps,
+    secrets: {
+      async resolve(...args) {
+        reads.push({ args, locks: locks.length, queries: db.calls.length });
+        return io.token();
+      },
+    },
+    async fetchImpl(url, init) {
+      requests.push({
+        url,
+        init,
+        locks: locks.length,
+        queries: db.calls.length,
+      });
+      return io.reply();
+    },
+  });
+  async function prepare(changes = {}) {
+    const registry = await factory(
+      { ...scope, ...changes.scope },
+      {
+        client,
+        job: { ...job, ...changes.job },
+        route: { ...route, ...changes.route },
+      },
+    );
+    assert.ok(registry instanceof MessagingAdapterRegistry);
+    assert.equal(outside, 0);
+    return registry.getCanonical("x");
+  }
+  async function send(adapter, patch = {}) {
+    running = true;
+    try {
+      return await adapter.sendCanonicalMessage({ ...message, ...patch });
+    } finally {
+      running = false;
+    }
+  }
+  return {
+    ...w,
+    scope,
+    route,
+    message,
+    controller,
+    io,
+    pinned,
+    reads,
+    requests,
+    locks,
+    prepare,
+    send,
+  };
+}
+
+for (const events of [
+  ["dm.received"],
+  ["dm.received", "post.mention.create"],
+]) {
+  test(
+    "X sends one locked private reply with " + events.join(" and "),
+    async (t) => {
+      const f = xDispatch(t, { events });
+      const adapter = await f.prepare();
+      assert.deepEqual(adapter.capabilities, f.proof.capabilities);
+      assert.equal(
+        adapter.capabilities.publicCommentReplies,
+        events.length === 2,
+      );
+      assert.equal(
+        await adapter.verifyWebhook(new Uint8Array(), new Headers()),
+        false,
+      );
+      await assert.rejects(
+        adapter.normalizeWebhookEvents({}, new Headers()),
+        xBlocked,
+      );
+      assert.equal(
+        f.reads.length + f.requests.length + f.db.calls.length + f.locks.length,
+        0,
+      );
+      const ack = await f.send(adapter);
+      assert.deepEqual(ack, {
+        ...f.message,
+        externalId: "55",
+        metadata: { rate: {} },
+      });
+      await assert.rejects(f.send(adapter), xBlocked);
+      assert.equal(f.reads.length, 1);
+      const [{ args, locks, queries }] = f.reads;
+      assert.deepEqual([locks, queries], [1, 3]);
+      const [reference, owner, options] = args;
+      assert.equal(reference, f.active.primaryReference);
+      assert.equal(isOwnedSecretReference(reference, owner), true);
+      assert.equal(owner.revisionId, f.target.revisionId);
+      assert.deepEqual(options, {
+        bypassCache: true,
+        signal: f.controller.signal,
+      });
+      assert.equal(f.requests.length, 1);
+      const [request] = f.requests;
+      assert.deepEqual([request.locks, request.queries], [2, 6]);
+      assert.equal(
+        request.url,
+        "https://api.x.com/2/dm_conversations/with/22/messages",
+      );
+      assert.equal(request.init.method, "POST");
+      assert.equal(request.init.redirect, "error");
+      assert.equal(
+        request.init.headers.get("authorization"),
+        "Bearer " + xToken,
+      );
+      assert.deepEqual(JSON.parse(request.init.body), { text: f.message.text });
+      for (const fragment of [
+        "d.canonical_route_digest=pinned.binding",
+        "d.delivery_origin='TICKET'",
+        "d.bot_content IS NULL",
+        "d.lease_expires_at>clock_timestamp()",
+        "a.state='SENDING'",
+        "prior.state<>'FAILED_RETRYABLE'",
+        "m.id=$5",
+        "m.direction='INBOUND'",
+        "m.content='{}'",
+        "FOR UPDATE OF d,a FOR SHARE OF m",
+      ])
+        assert.ok(f.locks[0].sql.includes(fragment), fragment);
+    },
+  );
+}
+
+for (const [reason, options] of [
+  [
+    "read-only DM grants with identical flags",
+    { scopes: xScopes.filter((s) => s !== "dm.write") },
+  ],
+  ["public subscriptions with DM scopes", { events: ["post.mention.create"] }],
+])
+  test("X rejects " + reason, async (t) => {
+    const f = xDispatch(t, options);
+    assert.equal(await f.prepare(), undefined);
+    assert.equal(f.reads.length + f.requests.length, 0);
+  });
+
+test("X rejects public, ambiguous, unsolicited and foreign routes before reading a token", async (t) => {
+  const f = xDispatch(t);
+  for (const route of [
+    { direction: "OUTBOUND" },
+    { sender: xAddress("444") },
+    { sender: xAddress("23") },
+    { recipients: [xAddress("445")] },
+    { recipients: [xAddress("444"), xAddress("22")] },
+    { conversationId: "x:444:mention:22:33" },
+    { messageType: "COMMENT" },
+    { commentId: "33" },
+    { threadExternalId: "33" },
+    { sourceId: "post:33" },
+    { messageId: uuid(44) },
+    { tenantId: uuid(44) },
+    { connectionId: uuid(44) },
+    { revisionId: uuid(44) },
+    { connectionVersion: "4" },
+    { channelType: "SMS" },
+    { provider: "other" },
+    { providerConnectionId: "445" },
+    { intent: "dm" },
+  ])
+    assert.equal(await f.prepare({ route }), undefined);
+  for (const patch of [
+    { id: uuid(44) },
+    { externalId: uuid(44) },
+    { conversationId: "x:444:dm:23" },
+    { direction: "INBOUND" },
+    { sender: xAddress("445") },
+    { recipients: [xAddress("23")] },
+    { provider: "other" },
+    { commentId: "33" },
+    { threadExternalId: "33" },
+    { replyToExternalId: "33" },
+    { type: "COMMENT" },
+    { metadata: { intent: "dm" } },
+    { interactive: {} },
+    { mediaAttachments: [] },
+    { text: "changed" },
+    { sentAt: new Date(now - 1000).toISOString() },
+  ])
+    await assert.rejects(f.send(await f.prepare(), patch), xBlocked);
+  assert.equal(f.reads.length + f.requests.length, 0);
+});
+
+test("X verifies the exact locked projection and active primary before secret resolution", async (t) => {
+  const f = xDispatch(t);
+  for (const change of [
+    { job: { lease: uuid(70) } },
+    { job: { attempts: 2 } },
+    { route: { sourceRecordId: uuid(70) } },
+    { route: { sourceId: "34" } },
+    { route: { sourceTime: new Date(now).toISOString() } },
+    {
+      scope: {
+        secretReference: f.active.primaryReference.replace(uuid(6), uuid(70)),
+      },
+    },
+  ])
+    await assert.rejects(f.send(await f.prepare(change)), xBlocked);
+  for (const patch of [
+    { direction: "OUTBOUND" },
+    { messageType: "COMMENT" },
+    { sender: xAddress("23") },
+    { recipients: [xAddress("445")] },
+    { tenantId: uuid(70) },
+    { revisionId: uuid(70) },
+    { channelType: "SMS" },
+    { conversationId: "x:444:mention:22:33" },
+    { sourceId: "34" },
+    { commentId: "33" },
+  ]) {
+    f.io.rows = [{ ...f.pinned, route: { ...f.pinned.route, ...patch } }];
+    await assert.rejects(f.send(await f.prepare()), xBlocked);
+  }
+  for (const rows of [[], [f.pinned, f.pinned]]) {
+    f.io.rows = rows;
+    await assert.rejects(f.send(await f.prepare()), xBlocked);
+  }
+  f.io.rows = [f.pinned];
+  f.db.entries = [
+    {
+      ...f.active,
+      primaryReference: f.active.primaryReference.replace(uuid(6), uuid(70)),
+    },
+  ];
+  await assert.rejects(f.send(await f.prepare()), xBlocked);
+  assert.equal(f.reads.length + f.requests.length, 0);
+});
+
+for (const [reason, change] of [
+  ["cancelled", (f) => f.controller.abort()],
+  [
+    "out of transaction",
+    (f) => {
+      f.db.transaction = null;
+    },
+  ],
+  [
+    "a lost attempt",
+    (f) => {
+      f.io.rows = [];
+    },
+  ],
+  [
+    "a replaced source",
+    (f) => {
+      f.pinned.route.sourceId = "34";
+    },
+  ],
+  ["a revoked approval", (f) => f.revoke()],
+  [
+    "a different route",
+    (f) => {
+      f.active.routeId = uuid(47);
+    },
+  ],
+  ["an expired token", (_, t) => t.mock.timers.tick(1000)],
+  [
+    "a lost account claim",
+    (f) => {
+      f.db.owned = false;
+    },
+  ],
+  [
+    "a missing write scope",
+    (f) => {
+      f.active.configuration.oauth.scopes = xScopes.filter(
+        (s) => s !== "dm.write",
+      );
+    },
+  ],
+])
+  test("X discards the primary after " + reason, async (t) => {
+    const f = xDispatch(t, { lifetime: 1000 });
+    f.io.token = () => {
+      change(f, t);
+      return { accessToken: xToken };
+    };
+    await assert.rejects(f.send(await f.prepare()), xBlocked);
+    assert.equal(f.reads.length, 1);
+    assert.equal(f.requests.length, 0);
+  });
+
+test("X rejects ambiguous or substituted sidecar results and expired grants", async (t) => {
+  const f = xDispatch(t, { lifetime: 1000 });
+  for (const result of [
+    { value: secret },
+    { accessToken: xToken, refreshToken: "other" },
+    { accessToken: "client" },
+    { accessToken: f.active.primaryReference },
+    { accessToken: "bad token" },
+  ]) {
+    f.io.token = () => result;
+    await assert.rejects(f.send(await f.prepare()), xBlocked);
+  }
+  const adapter = await f.prepare();
+  t.mock.timers.tick(1000);
+  await assert.rejects(f.send(adapter), xBlocked);
+  assert.equal(await f.prepare(), undefined);
+  assert.equal(f.reads.length, 5);
+  assert.equal(f.requests.length, 0);
+});
+
+test("X never retries an ambiguous POST or schedules an early rate-limit retry", async (t) => {
+  const f = xDispatch(t);
+  const rate = { "x-rate-limit-remaining": "0", "retry-after": "1000" };
+  for (const [index, reply] of [
+    () => {
+      throw new Error("sensitive");
+    },
+    () => Response.json({}, { status: 503 }),
+    () =>
+      Response.json(
+        { data: { dm_event_id: "55", dm_conversation_id: "22-445" } },
+        { status: 201 },
+      ),
+    () =>
+      Response.json(
+        {
+          type: "about:blank",
+          status: 429,
+          limit_scope: "user",
+          limit_window: "24h",
+          remaining: 0,
+          retry_after: 1000,
+        },
+        { status: 429, headers: rate },
+      ),
+  ].entries()) {
+    f.io.reply = reply;
+    const adapter = await f.prepare();
+    await assert.rejects(
+      f.send(adapter),
+      index === 3
+        ? {
+            retryable: false,
+            outcomeKnown: true,
+            code: "X_RATE_LIMIT",
+            rate: { "x-rate-limit-remaining": 0, "retry-after": 1000 },
+          }
+        : {
+            retryable: false,
+            outcomeKnown: false,
+            code: index === 1 ? "X_SEND_FAILED" : "X_UNKNOWN_OUTCOME",
+          },
+    );
+    await assert.rejects(f.send(adapter), xBlocked);
+    assert.equal(f.requests.length, index + 1);
   }
 });
