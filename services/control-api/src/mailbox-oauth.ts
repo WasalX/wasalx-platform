@@ -115,6 +115,15 @@ function opaque(value: unknown, max: number): value is string {
   );
 }
 
+export function isMailboxOAuthAddress(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    opaque(value, 255) &&
+    /^[^@]+@[^@]+$/u.test(value) &&
+    domain.test(value.split("@")[1]!.toLowerCase())
+  );
+}
+
 function configuration(binding: MailboxOAuthScope) {
   const {
     tenantId,
@@ -141,23 +150,16 @@ function configuration(binding: MailboxOAuthScope) {
   });
   const redirect = new URL(redirectUri);
   if (
-    ![
-      tenantId,
-      actorId,
-      mailboxId,
-      clientId,
-      accountId,
-      directoryId,
-      mailboxAddress,
-    ].every((value) => opaque(value, 255)) ||
+    ![tenantId, actorId, mailboxId, clientId, accountId, directoryId].every(
+      (value) => opaque(value, 255),
+    ) ||
     !opaque(redirectUri, 2048) ||
     redirect.protocol !== "https:" ||
     redirect.href !== redirectUri ||
     redirect.username ||
     redirect.password ||
     /[?#]/u.test(redirectUri) ||
-    !/^[^@]+@[^@]+$/u.test(mailboxAddress) ||
-    !domain.test(mailboxAddress.split("@")[1]!.toLowerCase())
+    !isMailboxOAuthAddress(mailboxAddress)
   )
     throw new Error();
   if (
