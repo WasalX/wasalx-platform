@@ -8,7 +8,9 @@ import {
   type CanonicalMessagingEvent,
   type ParticipantAddress,
 } from "../../../core/src/messaging-contract.js";
+import { SMS_PROVIDER_IDS } from "../../../core/src/sms.js";
 import type { ConnectorConnectionContext } from "../slack/index.js";
+import { unifonicEndpoint } from "../sms/unifonic.js";
 import { ProviderError } from "../types.js";
 import {
   CUSTOM_HTTP_PROVIDER,
@@ -18,6 +20,7 @@ import {
 import type { MessagingAdapterRegistry } from "../messaging-adapter-registry.js";
 import {
   type QuarantineReason,
+  customHttpPresets,
   verifyInboundJsonWebhook,
   customHttpSignature,
   MappingError,
@@ -62,6 +65,18 @@ export type CustomHttpAdapterConfig = {
   now?: () => number;
   transport?: Parameters<typeof executeCustomOutbound>[4];
 };
+
+function destinationHost(url: string) {
+  return new URL(url).hostname.replace(/\.$/u, "");
+}
+
+const nativeSmsIds = new Set<string>(Object.values(SMS_PROVIDER_IDS));
+const nativeSmsHosts = new Set([
+  ...Object.values(customHttpPresets)
+    .filter(({ channelKind }) => channelKind === "SMS")
+    .map(({ outbound }) => destinationHost(outbound.url)),
+  destinationHost(unifonicEndpoint),
+]);
 
 function matches(scope: CustomHttpScope, binding: CustomHttpScope) {
   return (
@@ -114,6 +129,19 @@ export class CustomHttpMessagingAdapter implements CanonicalMessagingAdapter {
     private readonly local: ParticipantAddress,
     private readonly webhookSecretRef: string,
   ) {
+    // Only native SMS dispatch binds the sender and checks the actual recipient
+    // against STOP. Neither signing nor relabeling a preset supplies that proof.
+    const { auth, outbound } = definition;
+    if (
+      definition.channelKind === "SMS" ||
+      nativeSmsIds.has(definition.identity.id) ||
+      nativeSmsHosts.has(destinationHost(outbound.url)) ||
+      (auth.scheme === "OAUTH2_CLIENT_CREDENTIALS" &&
+        auth.tokenUrl &&
+        nativeSmsHosts.has(destinationHost(auth.tokenUrl)))
+    )
+      throw unavailable();
+
     // Starter definitions can be unsigned. Only a fully bound revision can
     // publish capabilities to the registry.
     const { signatureHeader, timestampHeader, hmacAlgorithm } =
