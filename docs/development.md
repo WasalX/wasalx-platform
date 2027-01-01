@@ -58,7 +58,7 @@ Use the active `WEB_CHAT` / `web-chat` revision's
 Pass that object as `configuration` alongside the `WebChatSessionStore` callbacks
 from `@wasalx/core/web-chat-session`. The connector verifies proofs before storage.
 The adapter’s `visitor-hmac` alias maps only to the locked connection’s
-UUID-versioned primary credential (`hmacKey`). Optional `publicBrand` supplies
+UUID-versioned primary credential with exactly one field, `hmacKey`. Optional `publicBrand` supplies
 the frame’s public name and welcome text. Use `revokeSession` with the same
 scoped token digest and origin for logout. Session access ends on expiry, revocation
 or a connection version change. The PostgreSQL scenario is `webChatSessions`.

@@ -38,7 +38,6 @@ const reference = prefix + version;
 const scope = { tenantId, connectionId };
 const provider = "web-chat",
   channelType = "WEB_CHAT";
-const identity = { ...scope, provider, channelType };
 const rotated = {
   routeId: "other",
   routeVersion: "4",
@@ -46,12 +45,8 @@ const rotated = {
   revisionId: version,
 };
 const bindingIds = [tenantId, connectionId, revisionId];
-const owner = messagingSecretOwner({
-  ...scope,
-  revisionId,
-  provider,
-  secretReference: reference,
-});
+const primary = { ...scope, revisionId, provider, secretReference: reference };
+const owner = messagingSecretOwner(primary);
 const hash = (v) => createHash("sha256").update(v).digest("hex");
 const body = {
   requestId: id(3),
@@ -86,7 +81,7 @@ async function fixture(t) {
     revisionId,
   };
   const state = {
-    route: { ...identity, ...versions },
+    route: { ...scope, provider, channelType, ...versions },
     row: {
       ...versions,
       secretReference: reference,
@@ -99,6 +94,7 @@ async function fixture(t) {
     lookups: [],
     reads: [],
     keys: [],
+    credential: { hmacKey: key },
     claims: new Set(),
     sessions: [],
     audits: [],
@@ -134,13 +130,16 @@ async function fixture(t) {
       });
     },
   };
-  const secrets = {
-    async resolveHmac(...args) {
-      state.keys.push(args);
-      state.onResolve?.();
-      return key;
-    },
-  };
+  t.mock.property(process, "env", {
+    SECRET_SIDECAR_URL: "https://secrets.example.invalid",
+    SECRET_SIDECAR_TOKEN: "synthetic",
+  });
+  const secrets = new WebhookSecretService();
+  t.mock.method(globalThis, "fetch", async (_, { body }) => {
+    state.keys.push(JSON.parse(body).reference);
+    state.onResolve?.();
+    return Response.json(state.credential);
+  });
   const limits = {
     webChatPerMinute: 20,
     async spend(...args) {
@@ -230,18 +229,11 @@ test("anonymous exchange scopes the locator and stores contact separately from i
   ]);
   assert.deepEqual(state.keys, []);
   const [session] = state.sessions;
-  const digests = [hash(origin), hash(token)];
+  const ids = [...bindingIds, hash(origin), hash(token), "3"];
   const contact = [body.visitor.name, body.visitor.email];
   assert.match(session[6], /^anonymous:[0-9a-f]{64}$/u);
-  assert.deepEqual(session, [
-    ...bindingIds,
-    ...digests,
-    "3",
-    session[6],
-    now,
-    now + 600,
-    ...contact,
-  ]);
+  const identity = [session[6], now, now + 600];
+  assert.deepEqual(session, [...ids, ...identity, ...contact]);
   assert.equal(state.audits[0][8], body.requestId);
   for (const value of [token, ...contact])
     assert.ok(!JSON.stringify(state.audits).includes(value));
@@ -253,12 +245,16 @@ test("signed sessions use the exact connection secret and reject replay and fore
   safe(await inject());
   safe(await inject({ payload: signed(connectionId) }));
   const payload = signed();
+  for (state.credential of [{ value: key }, { hmacKey: key, token: key }])
+    safe(await inject({ payload }));
+  assert.equal(state.sessions.length + state.claims.size, 0);
+  state.credential = { hmacKey: key };
   safe(await inject({ payload }), 200);
   safe(await inject({ payload }));
   assert.equal(state.sessions.length, 1);
   assert.match(state.sessions[0][6], /^verified:[a-f0-9]{64}$/u);
   assert.equal(state.claims.size, 1);
-  assert.deepEqual(state.keys, Array(3).fill([reference, owner]));
+  assert.deepEqual(state.keys, Array(5).fill(reference));
 });
 
 test("only the adapter alias can request the locked revision's primary credential", async (t) => {
@@ -267,6 +263,7 @@ test("only the adapter alias can request the locked revision's primary credentia
   state.row.configuration.publicBrand = publicBrand;
   const binding = await resolveWebChatBinding(database, widgetId, origin);
   assert.deepEqual(binding.configuration.publicBrand, publicBrand);
+  assert.deepEqual(binding.secretOwner, owner);
   assert.ok(isOwnedSecretReference(reference, binding.secretOwner));
   const alias = prefix + "visitor-hmac";
   const resolve = webChatSigningKeyFor(binding, secrets);
@@ -274,9 +271,11 @@ test("only the adapter alias can request the locked revision's primary credentia
     assert.equal(await resolve(scope, ref), null);
   for (const field of Object.keys(scope))
     assert.equal(await resolve({ ...scope, [field]: id(6) }, alias), null);
+  const exact = { ...owner, kind: "exact", expectedReference: reference };
   for (const mismatch of [
     { revisionId: version },
     { secretOwner: { ...owner } },
+    { secretOwner: exact },
     { secretOwner: messagingSecretOwner({ ...owner, provider: "other" }) },
   ]) {
     const wrong = webChatSigningKeyFor({ ...binding, ...mismatch }, secrets);
@@ -284,7 +283,7 @@ test("only the adapter alias can request the locked revision's primary credentia
   }
   assert.deepEqual(state.keys, []);
   assert.deepEqual(await resolve(scope, alias), Buffer.from(key));
-  assert.deepEqual(state.keys, [[reference, owner]]);
+  assert.deepEqual(state.keys, [reference]);
 });
 
 test("deny mismatched routes and credentials before any key or session access", async (t) => {

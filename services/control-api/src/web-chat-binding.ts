@@ -118,23 +118,22 @@ export type WebChatBinding = NonNullable<
 // connection's versioned primary credential can reach the secret service.
 export function webChatSigningKeyFor(
   { tenantId, connectionId, revisionId, secretOwner }: WebChatBinding,
-  secrets: Pick<WebhookSecretService, "resolveHmac">,
+  secrets: Pick<WebhookSecretService, "resolveMessagingHmac">,
 ) {
   const alias = visitorKeyReference({ tenantId, connectionId });
-  const { secretReference } = secretOwner;
   return async (scope: Scope, reference: string) => {
     if (
       scope.tenantId !== tenantId ||
       scope.connectionId !== connectionId ||
       reference !== alias ||
+      secretOwner.kind !== "messaging-connection" ||
       secretOwner.tenantId !== tenantId ||
       secretOwner.connectionId !== connectionId ||
       secretOwner.revisionId !== revisionId ||
       secretOwner.provider !== provider ||
-      !isOwnedSecretReference(secretReference, secretOwner)
+      !isOwnedSecretReference(secretOwner.secretReference, secretOwner)
     )
       return null;
-    const key = await secrets.resolveHmac(secretReference, secretOwner);
-    return Buffer.from(key, "utf8");
+    return secrets.resolveMessagingHmac(secretOwner);
   };
 }

@@ -34,6 +34,11 @@ export class WebhookSecretService implements OnModuleDestroy{
     return this.verificationCache.refresh(cacheKey,()=>this.resolveHmac(reference,owner));
   }
   async resolveHmac(reference:string,owner:SecretOwner){const value=await this.resolve(reference,owner);const secret=typeof value.hmacKey==="string"?value.hmacKey:typeof value.value==="string"?value.value:"";if(Buffer.byteLength(secret,"utf8")<16)throw invalidSecret();return secret}
+  async resolveMessagingHmac(owner: Extract<SecretOwner, { kind: "messaging-connection" }>) {
+    const record = await this.resolve(owner.secretReference, owner);
+    if (Object.keys(record).length !== 1 || typeof record.hmacKey !== "string") throw invalidSecret();
+    return Buffer.from(record.hmacKey, "utf8");
+  }
   async resolveRoutingCredential(reference:string,owner:SecretOwner){const value=await this.resolve(reference,owner);if(typeof value.hmacKey!=="string"||Buffer.byteLength(value.hmacKey,"utf8")<16)throw invalidSecret();return{hmacKey:value.hmacKey,...(typeof value.accessToken==="string"?{accessToken:value.accessToken}:{}),...(typeof value.refreshToken==="string"?{refreshToken:value.refreshToken}:{})}}
   async resolveZatcaUnit(reference:string){const {privateKey,secret,token}=await this.resolve(reference,{kind:"exact",expectedReference:reference});if(typeof privateKey!=="string"||typeof secret!=="string"||typeof token!=="string")throw invalidSecret();return{privateKey,secret,token}}
   async resolveMailboxOAuthValue(owner: { tenantId: string } & (
