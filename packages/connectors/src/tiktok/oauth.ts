@@ -9,7 +9,6 @@ import {
 
 // https://business-api.tiktok.com/portal/docs/authorization/v1.3 (Business Messaging)
 // https://business-api.tiktok.com/portal/docs/business-messaging-api-authentication/v1.3
-const API = "https://business-api.tiktok.com/open_api/v1.3/";
 const requiredScopes = [
   "message.list.read",
   "message.list.send",
@@ -130,8 +129,10 @@ function authorizationLink({ authorizationUrl, redirectUri }: Binding) {
   const link = new URL(authorizationUrl);
   const params = link.searchParams;
   requireValid(
-    authorizationUrl.startsWith("https://www.tiktok.com/v2/auth/authorize?") &&
-      !authorizationUrl.includes("#") &&
+    link.protocol === "https:" &&
+      link.host === "www.tiktok.com" &&
+      link.pathname === "/v2/auth/authorize" &&
+      authorizationUrl === link.origin + link.pathname + link.search &&
       params.size === 4 &&
       params.get("response_type") === "code" &&
       params.get("redirect_uri") === redirectUri,
@@ -143,15 +144,29 @@ function authorizationLink({ authorizationUrl, redirectUri }: Binding) {
 
 export function createTikTokBusinessOAuth({
   lifecycle,
+  apiBaseUrl,
   redirectUri,
   fetchImpl,
   now = Date.now,
 }: {
   lifecycle: TikTokOAuthLifecycle;
+  /** Server-owned v1.3 base. A tenant cannot redirect credential traffic. */
+  apiBaseUrl: string;
   redirectUri: string;
   fetchImpl?: typeof fetch;
   now?: () => number;
 }) {
+  const api = typeof apiBaseUrl === "string" ? URL.parse(apiBaseUrl) : null;
+  if (
+    !api ||
+    api.protocol !== "https:" ||
+    api.host !== "business-api.tiktok.com" ||
+    api.pathname !== "/open_api/v1.3/" ||
+    apiBaseUrl !== api.origin + api.pathname
+  ) {
+    throw new Error("TikTok OAuth API configuration invalid");
+  }
+
   async function bind(context: TikTokOAuthContext) {
     return checked("approval or configuration", async () => {
       // https://business-api.tiktok.com/portal/docs/tiktok-account-holder-redirect-url-configuration/v1.3
@@ -220,7 +235,7 @@ export function createTikTokBusinessOAuth({
   }
 
   function post(path: string, body: Record<string, string>) {
-    return request(new URL(path, API), {
+    return request(new URL(path, apiBaseUrl), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
@@ -290,7 +305,7 @@ export function createTikTokBusinessOAuth({
     await checked("account eligibility", async () => {
       // https://business-api.tiktok.com/portal/docs/get-profile-data-of-a-tiktok-account/v1.3
       // https://business-api.tiktok.com/portal/docs/send-a-message-to-a-conversation/v1.3
-      const url = new URL("business/get/", API);
+      const url = new URL("business/get/", apiBaseUrl);
       url.searchParams.set("business_id", account.businessId);
       url.searchParams.set("fields", JSON.stringify(["has_advanced_access"]));
       const profile = await request(url, {

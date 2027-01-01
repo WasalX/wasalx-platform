@@ -94,6 +94,7 @@ function fixture() {
   };
   const options = {
     lifecycle,
+    apiBaseUrl: api,
     redirectUri,
     now: () => start,
     async fetchImpl(url, init) {
@@ -226,6 +227,28 @@ test("renewal rotates credentials for the same account and accepts Advanced Acce
   assert.deepEqual(f.issued, []);
 });
 
+test("reject missing or untrusted API destinations before accessing credentials", () => {
+  for (const base of [
+    undefined,
+    api.replace("https:", "http:"),
+    api.replace(".com/", ".com.example.test/"),
+    api.replace(".com/", ".com:8443/"),
+    api.replace("business-api", "user@business-api"),
+    api.replace("v1.3", "v1.2"),
+    api.replace("open_api", "untrusted/../open_api"),
+    api + "?key=synthetic",
+    api + "#fragment",
+  ]) {
+    const f = fixture();
+    f.options.apiBaseUrl = base;
+    assert.throws(f.client, {
+      message: "TikTok OAuth API configuration invalid",
+    });
+    assert.deepEqual(f.resolutions, []);
+    assert.deepEqual(f.requests, []);
+  }
+});
+
 test("deny unapproved apps, incorrect actor bindings and unsafe or inconsistent dashboard links before state issuance", async () => {
   for (const change of [
     { approved: false },
@@ -236,6 +259,8 @@ test("deny unapproved apps, incorrect actor bindings and unsafe or inconsistent 
     { businessId: "unapproved-account" },
     ...[
       authorizationUrl.replace("www.tiktok.com", "www.tiktok.com.example.test"),
+      authorizationUrl.replace("www.tiktok.com", "user@www.tiktok.com"),
+      authorizationUrl.replace("www.tiktok.com", "www.tiktok.com:8443"),
       authorizationUrl.replace("https:", "http:"),
       authorizationUrl.replace("authorize", "login"),
       authorizationUrl.replace("message.list.read", "video.list"),
