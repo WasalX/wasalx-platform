@@ -57,27 +57,25 @@ export async function verifyInboundWebhook(
     secretResolver,
     now,
   );
-  return failure
-    ? { accepted: false, reason: failure }
-    : dedupe(definition, bytes, payload);
+  return failure ?? dedupe(definition, bytes, payload);
 }
 
 /** Authenticate a snapshot before decoding. Never trust a separately parsed body. */
 export async function verifyInboundJsonWebhook(
   definition: CustomProviderDefinition,
+  webhookSecretRef: string,
   rawBody: unknown,
   headers: Headers,
   secretResolver: SecretResolver,
   now: number,
 ): Promise<InboundVerification & { payload?: unknown }> {
-  const { auth, inbound } = definition;
-  if (
-    auth.scheme !== "HMAC" ||
-    (inbound.hmacAlgorithm && auth.algorithm !== inbound.hmacAlgorithm)
-  )
+  const { signatureHeader, timestampHeader, hmacAlgorithm } =
+    definition.inbound;
+  if (!signatureHeader || !hmacAlgorithm || !webhookSecretRef)
     return { accepted: false, reason: "MISSING_SIGNATURE" };
   if (
-    !(inbound.timestampHeader ?? auth.timestampHeader) ||
+    !timestampHeader ||
+    signatureHeader.toLowerCase() === timestampHeader.toLowerCase() ||
     !Number.isFinite(now)
   )
     return { accepted: false, reason: "INVALID_TIMESTAMP" };
@@ -92,8 +90,9 @@ export async function verifyInboundJsonWebhook(
     headers,
     secretResolver,
     now,
+    { scheme: "HMAC", algorithm: hmacAlgorithm, secret: webhookSecretRef },
   );
-  if (failure) return { accepted: false, reason: failure };
+  if (failure) return failure;
   let payload: unknown;
   try {
     payload = JSON.parse(
@@ -125,35 +124,37 @@ async function verificationFailure(
   headers: Headers | Record<string, string | undefined>,
   secretResolver: SecretResolver,
   now: number,
-): Promise<QuarantineReason | undefined> {
+  auth: CustomProviderDefinition["auth"] = definition.auth,
+): Promise<Extract<InboundVerification, { accepted: false }> | undefined> {
   if (bytes.byteLength > definition.inbound.maxBodyBytes)
-    return "BODY_TOO_LARGE";
-  const hmac = definition.auth.scheme === "HMAC" ? definition.auth : undefined;
+    return { accepted: false, reason: "BODY_TOO_LARGE" };
+  const hmac = auth.scheme === "HMAC" ? auth : undefined;
   if (definition.inbound.signatureHeader || hmac) {
     const signatureHeader =
       definition.inbound.signatureHeader ?? hmac?.signatureHeader;
     const timestampHeader =
       definition.inbound.timestampHeader ?? hmac?.timestampHeader;
     if (!signatureHeader || !hmac?.secret || !hmac.algorithm)
-      return "MISSING_SIGNATURE";
+      return { accepted: false, reason: "MISSING_SIGNATURE" };
     const signature = headerValue(headers, signatureHeader);
-    if (!signature) return "MISSING_SIGNATURE";
+    if (!signature) return { accepted: false, reason: "MISSING_SIGNATURE" };
     const timestampText = timestampHeader
       ? headerValue(headers, timestampHeader)
       : undefined;
     if (timestampHeader && timestampText === undefined)
-      return "INVALID_TIMESTAMP";
+      return { accepted: false, reason: "INVALID_TIMESTAMP" };
     const timestamp =
       timestampText === undefined
         ? now
         : Number(timestampText) *
           (String(timestampText).length > 11 ? 1 : 1000);
-    if (!Number.isFinite(timestamp)) return "INVALID_TIMESTAMP";
+    if (!Number.isFinite(timestamp))
+      return { accepted: false, reason: "INVALID_TIMESTAMP" };
     if (
       Math.abs(now - timestamp) >
       definition.inbound.replayWindowSeconds * 1000
     )
-      return "REPLAYED";
+      return { accepted: false, reason: "REPLAYED" };
     const secret = await secretResolver(hmac.secret);
     const supplied = decodeSignature(signature);
     const validSignature =
@@ -162,7 +163,8 @@ async function verificationFailure(
         supplied,
         customHttpSignature(hmac.algorithm, secret, bytes, timestampText),
       );
-    if (!validSignature) return "INVALID_SIGNATURE";
+    if (!validSignature)
+      return { accepted: false, reason: "INVALID_SIGNATURE" };
   }
   return undefined;
 }

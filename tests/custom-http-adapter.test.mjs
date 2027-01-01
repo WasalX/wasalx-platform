@@ -18,6 +18,8 @@ const sentAt = new Date(now).toISOString();
 const localAddress = { type: "EXTERNAL_ID", value: "local" };
 const sender = { type: "EXTERNAL_ID", value: "sender" };
 const secret = "synthetic-value";
+const webhookSecretRef = "secret://synthetic/webhook";
+const webhookKey = "synthetic-webhook";
 const signed = customHttpPresets.lineViberWebhookBridge;
 const bearer = customHttpPresets.genericRestWebhookChat;
 const raw = Buffer.from(
@@ -42,17 +44,27 @@ const outbound = {
   recipients: [sender],
 };
 
-function headers(body, timestamp = now / 1000) {
+function headers(
+  body,
+  timestamp = now / 1000,
+  key = webhookKey,
+  algorithm = "sha256",
+) {
   return new Headers({
     "X-Timestamp": String(timestamp),
-    "X-Signature": createHmac("sha256", secret)
+    "X-Signature": createHmac(algorithm, key)
       .update(timestamp + ".")
       .update(body)
       .digest("hex"),
   });
 }
 
-async function fixture(definition = signed, overrides = {}, requested = scope) {
+async function fixture(
+  definition = signed,
+  overrides = {},
+  requested = scope,
+  binding = {},
+) {
   const accepted = new Map();
   const quarantine = [];
   const calls = [];
@@ -61,12 +73,14 @@ async function fixture(definition = signed, overrides = {}, requested = scope) {
     resolveActive: async (context) => ({
       ...context,
       definition,
+      webhookSecretRef,
       localAddress,
+      ...binding,
     }),
     resolveSecret: async (context, reference) => ({
       ...context,
       reference,
-      value: secret,
+      value: reference === webhookSecretRef ? webhookKey : secret,
     }),
     now: () => now,
     quarantine: async (context, reason) => quarantine.push([context, reason]),
@@ -87,13 +101,8 @@ async function fixture(definition = signed, overrides = {}, requested = scope) {
     ...overrides,
   });
 
-  return {
-    adapter: registry.getCanonical("custom_http"),
-    registry,
-    accepted,
-    quarantine,
-    calls,
-  };
+  const adapter = registry.getCanonical("custom_http");
+  return { adapter, registry, accepted, quarantine, calls };
 }
 
 test("registry binds a definition snapshot and commits a verified event only once", async () => {
@@ -142,7 +151,7 @@ test("normalization independently verifies the signed bytes and quarantines only
   assert.equal(await unsigned.adapter.verifyWebhook(raw, new Headers()), false);
   const noTimestamp = structuredClone(signed);
   delete noTimestamp.inbound.timestampHeader;
-  delete noTimestamp.auth.timestampHeader;
+
   assert.equal(
     await (await fixture(noTimestamp)).adapter.verifyWebhook(raw, headers(raw)),
     false,
@@ -192,21 +201,14 @@ test("rejects invalid definitions and mismatched connection, revision or secret 
   );
   for (const key of Object.keys(scope)) {
     await assert.rejects(
-      fixture(signed, {
-        resolveActive: async () => ({
-          ...scope,
-          [key]: "other",
-          definition: signed,
-          localAddress,
-        }),
-      }),
+      fixture(signed, {}, scope, { [key]: "other" }),
       denied,
     );
     const resolveSecret = async (context, reference) => ({
       ...context,
       [key]: "other",
       reference,
-      value: secret,
+      value: reference === webhookSecretRef ? webhookKey : secret,
     });
     const { adapter } = await fixture(signed, { resolveSecret });
     await assert.rejects(
@@ -312,7 +314,7 @@ test("signed bridge sends a timestamped MAC over the final JSON through the pinn
     recipient: "sender",
     message: "hello",
   });
-  for (const [name, value] of headers(init.body))
+  for (const [name, value] of headers(init.body, now / 1000, secret))
     assert.equal(init.headers.get(name), value);
   assert.match(init.headers.get("X-Idempotency-Key"), /^[a-f0-9]{64}$/u);
   const denied = await fixture(signed, {
@@ -345,4 +347,28 @@ test("auth and idempotency headers cannot be overridden by templates", async () 
     code: "CUSTOM_HTTP_UNAVAILABLE",
   });
   assert.equal(calls.length, 0);
+});
+
+test("webhook signing is independent of outbound credentials and requires the active reference", async () => {
+  const definition = {
+    ...signed,
+    auth: bearer.auth,
+    inbound: { ...signed.inbound, hmacAlgorithm: "SHA512" },
+  };
+  const { adapter } = await fixture(definition);
+  const signature = headers(raw, now / 1000, webhookKey, "sha512");
+  assert.deepEqual(await adapter.normalizeWebhookEvents(raw, signature), [
+    { type: "MESSAGE", message },
+  ]);
+  assert.equal(await adapter.verifyWebhook(raw, headers(raw)), false);
+  const bridge = await fixture();
+  assert.equal(
+    await bridge.adapter.verifyWebhook(raw, headers(raw, now / 1000, secret)),
+    false,
+  );
+  for (const ref of [undefined, secret, signed.auth.secret])
+    await assert.rejects(
+      fixture(signed, {}, scope, { webhookSecretRef: ref }),
+      { code: "CUSTOM_HTTP_UNAVAILABLE" },
+    );
 });

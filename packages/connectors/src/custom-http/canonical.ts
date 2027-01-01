@@ -5,8 +5,7 @@ import {
   type ParticipantAddress,
 } from "../../../core/src/messaging-contract.js";
 import { ProviderError } from "../types.js";
-import type { CustomProviderDefinition } from "./schema.js";
-import { mapInbound } from "./mapping.js";
+import { type CustomProviderDefinition, mapInbound } from "./index.js";
 
 export const CUSTOM_HTTP_PROVIDER = "custom_http";
 

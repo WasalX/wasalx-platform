@@ -20,17 +20,14 @@ import {
   type QuarantineReason,
   verifyInboundJsonWebhook,
   customHttpSignature,
-} from "./inbound.js";
-import { MappingError } from "./mapping.js";
-import {
+  MappingError,
   parseCustomProviderDefinition,
+  secretReference,
   type CustomProviderDefinition,
-} from "./schema.js";
-import {
   executeCustomOutbound,
   OutboundRequestError,
   type OutboundResult,
-} from "./ssrf.js";
+} from "./index.js";
 
 export type CustomHttpScope = Readonly<
   ConnectorConnectionContext & { revisionId: string }
@@ -40,6 +37,7 @@ export type CustomHttpAdapterConfig = {
   resolveActive(scope: CustomHttpScope): Promise<
     | (CustomHttpScope & {
         definition: unknown;
+        webhookSecretRef: string;
         localAddress: ParticipantAddress;
       })
     | undefined
@@ -102,7 +100,10 @@ export class CustomHttpMessagingAdapter implements CanonicalMessagingAdapter {
     private readonly config: CustomHttpAdapterConfig,
     private readonly definition: CustomProviderDefinition,
     private readonly localAddress: ParticipantAddress,
+    private readonly webhookSecretRef: string,
   ) {
+    if (Object.values(definition.auth).includes(webhookSecretRef))
+      throw unavailable();
     this.channelType = definition.channelKind;
     const { sendText, media, groups, receipts } = definition.capabilities;
     this.capabilities = ChannelCapabilitiesSchema.parse({
@@ -149,6 +150,7 @@ export class CustomHttpMessagingAdapter implements CanonicalMessagingAdapter {
         config,
         parseCustomProviderDefinition(structuredClone(binding.definition)),
         ParticipantAddressSchema.parse(binding.localAddress),
+        secretReference.parse(binding.webhookSecretRef),
       );
     } catch {
       throw unavailable();
@@ -185,6 +187,7 @@ export class CustomHttpMessagingAdapter implements CanonicalMessagingAdapter {
     const now = (this.config.now ?? Date.now)();
     const result = await verifyInboundJsonWebhook(
       this.definition,
+      this.webhookSecretRef,
       payload,
       headers,
       this.secret,
