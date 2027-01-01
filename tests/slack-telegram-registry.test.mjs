@@ -16,6 +16,7 @@ const slack = {
   channelType: "SLACK",
   configuration: {
     installation: { teamId: "T1", appId: "A1", botUserId: "U1" },
+    stageId: uuid(51),
     zammadHandoff: { groupId: "8" },
   },
   providerConnectionId: "U1",
@@ -25,6 +26,7 @@ const telegram = {
   channelType: "TELEGRAM",
   configuration: {
     installation: { botId: "123" },
+    stageId: uuid(52),
     zammadHandoff: { groupId: "8" },
   },
   providerConnectionId: "123",
@@ -190,8 +192,9 @@ for (const target of [slack, telegram]) {
     assert.equal(message.conversationId, reply.conversationId);
     assert.doesNotMatch(
       JSON.stringify(message),
-      /installation|zammadHandoff|groupId|secret:\/\//u,
+      /installation|stageId|zammadHandoff|groupId|secret:\/\//u,
     );
+    assert.ok(!JSON.stringify(message).includes(scope.configuration.stageId));
     const wrong = isSlack ? signed("T2") : update("other");
     assert.equal(await adapter.verifyWebhook(...wrong), false);
     await assert.rejects(adapter.normalizeWebhookEvents(...wrong));
@@ -277,6 +280,10 @@ for (const target of [slack, telegram]) {
       { configuration: installation },
       { configuration: { ...installation, zammadHandoff } },
       { configuration: { zammadHandoff } },
+      ...[null, 1, "invalid", uuid(51).replace("-4000-", "-1000-")].map(
+        (stageId) => ({ configuration: { ...target.configuration, stageId } }),
+      ),
+      { configuration: { ...target.configuration, arbitrary: true } },
       {
         configuration: {
           installation: { ...installation, ...changedBot },

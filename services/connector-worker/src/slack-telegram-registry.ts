@@ -47,6 +47,7 @@ export type SlackTelegramRegistryDependencies = Pick<
 // The locked revision includes shared routing settings. Only its verified
 // installation may contribute fields to the provider adapter.
 const revision = z.strictObject({
+  stageId: z.uuidv4().optional(),
   zammadHandoff: z
     .strictObject({
       groupId: z.string().regex(/^[1-9]\d{0,9}$/u),
