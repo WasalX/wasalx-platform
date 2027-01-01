@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import {
   createXOAuth,
+  sameXOAuthScopes,
   validateXOAuthRedirect,
   xOAuthGrant,
   xOAuthConfigHash,
@@ -17,13 +18,18 @@ import {
   validateTikTokOAuthRedirect,
   type TikTokOAuthLifecycle,
 } from "../../../packages/connectors/src/tiktok/oauth.js";
+import {
+  region,
+  regionAllowed,
+} from "../../../packages/connectors/src/tiktok/authorization.js";
+import { BILLING_COUNTRIES } from "../../../packages/core/src/billing.js";
 import type { SecretResolver } from "./secrets.js";
 
 const uuid = z.uuid().lowercase();
 const connection = z.strictObject({
   tenantId: uuid,
   connectionId: uuid,
-  version: z.int().positive(),
+  version: z.int().min(2),
 });
 const stage = connection.extend({
   provider: z.enum(["x", "tiktok"]),
@@ -37,6 +43,7 @@ const pinned = stage.extend({
 const registration = connection.extend({
   enabled: z.boolean(),
   rotationId: uuid,
+  accountApprovalId: uuid.optional(),
   redirectUri: z.string(),
 });
 const x = registration.extend({
@@ -57,12 +64,41 @@ const tiktok = registration.extend({
   accountsApiApproved: z.boolean(),
   regionalEligibilityVerified: z.boolean(),
 });
+const approval = connection.extend({
+  approvalId: uuid,
+  revisionId: pinned.shape.revisionId,
+  validFromMs: z.int().positive(),
+  expiresAtMs: z.int().positive(),
+  revoked: z.boolean(),
+  consentVerified: z.boolean(),
+});
+const account = z.discriminatedUnion("provider", [
+  approval.extend({
+    provider: z.literal("x"),
+    accountId: xOAuthGrant.shape.accountId.unwrap(),
+    scopes: xOAuthGrant.shape.scopes,
+    appEntitled: z.boolean(),
+    meteredApproved: z.boolean(),
+  }),
+  approval.extend({
+    provider: z.literal("tiktok"),
+    businessId: tikTokOAuthApp.shape.businessId.unwrap(),
+    ...region.shape,
+    signupCountry: z.enum(BILLING_COUNTRIES),
+  }),
+]);
 const file = z.strictObject({
   schemaVersion: z.literal(1),
   apps: z.array(z.discriminatedUnion("provider", [x, tiktok])),
+  accounts: z.array(account).default([]),
 });
 type Row = z.infer<typeof x> | z.infer<typeof tiktok>;
-type Entry = { row: Row; revisionId: string; reference?: string };
+type Entry = {
+  row: Row;
+  revisionId: string;
+  reference?: string;
+  account?: z.infer<typeof account>;
+};
 type Stage = z.infer<typeof stage>;
 type Scope = Readonly<z.infer<typeof pinned>>;
 type Dependencies = {
@@ -102,7 +138,11 @@ function approved(row: Row) {
 }
 
 function containsReference(value: string) {
-  return /secret:\/\//iu.test(decodeURIComponent(value));
+  try {
+    return /secret:\/\//iu.test(decodeURIComponent(value));
+  } catch {
+    return unavailable();
+  }
 }
 
 function read(path: string) {
@@ -144,7 +184,95 @@ function read(path: string) {
       throw new Error(`CHANNEL_OAUTH_APPS_FILE invalid at apps.${i}`);
     }
   }
+  for (const [i, proof] of data.accounts.entries()) {
+    const entry = entries.get(key(proof));
+    if (!entry || entry.account || proof.validFromMs >= proof.expiresAtMs)
+      throw new Error(`CHANNEL_OAUTH_APPS_FILE invalid at accounts.${i}`);
+    entry.account = proof;
+  }
   return entries;
+}
+
+function xGrant(row: z.infer<typeof x>, revisionId: string) {
+  return {
+    tenantId: row.tenantId,
+    connectionId: row.connectionId,
+    revision: revisionId,
+    clientId: row.clientId,
+    mode: row.mode,
+    scopes: row.verifiedScopes,
+    accountId: row.accountId ?? undefined,
+  };
+}
+
+function projection({ row, revisionId }: Entry) {
+  if (row.provider === "x")
+    return {
+      provider: row.provider,
+      revisionId,
+      configHash: xOAuthConfigHash(xGrant(row, revisionId), row.redirectUri),
+    };
+  const { provider, appId, authorizationUrl, redirectUri, businessId } = row;
+  return {
+    provider,
+    revisionId,
+    appId,
+    authorizationUrl,
+    redirectUri,
+    businessId,
+  };
+}
+
+// Verified sign-up country only. Unknown countries fail schema validation.
+// Include EEA outermost regions with separately assigned ISO country codes.
+const excluded = new Set(
+  "AT BE BG HR CY CZ DK EE FI FR DE GR HU IS IE IT LV LI LT LU MT NL NO PL PT RO SK SI ES SE GB CH AX GF GP MQ YT RE MF".split(
+    " ",
+  ),
+);
+
+function verifiedAccount(
+  { row, revisionId, account: proof }: Entry,
+  now: number,
+  linkedId?: string,
+) {
+  if (
+    !proof ||
+    !Number.isSafeInteger(now) ||
+    proof.revoked ||
+    !proof.consentVerified ||
+    now < proof.validFromMs ||
+    now >= proof.expiresAtMs ||
+    proof.version !== row.version ||
+    proof.revisionId !== revisionId ||
+    proof.approvalId !== row.accountApprovalId
+  )
+    return unavailable();
+  if (row.provider === "x" && proof.provider === "x") {
+    if (
+      !proof.appEntitled ||
+      !proof.meteredApproved ||
+      (linkedId !== undefined && linkedId !== proof.accountId) ||
+      (row.accountId !== null && row.accountId !== proof.accountId) ||
+      !sameXOAuthScopes(row.verifiedScopes, proof.scopes)
+    )
+      return unavailable();
+  } else if (row.provider === "tiktok" && proof.provider === "tiktok") {
+    if (
+      (row.businessId !== null && row.businessId !== proof.businessId) ||
+      (linkedId !== undefined && linkedId !== proof.businessId) ||
+      containsReference(proof.businessId) ||
+      excluded.has(proof.signupCountry) ||
+      (proof.signupCountry === "US") !== (proof.signupRegion === "US") ||
+      !regionAllowed(proof)
+    )
+      return unavailable();
+  } else return unavailable();
+  return {
+    approvalId: proof.approvalId,
+    expiresAtMs: proof.expiresAtMs,
+    registrationVersion: row.version,
+  };
 }
 
 function parse<T>(schema: z.ZodType<T>, input: unknown) {
@@ -162,10 +290,14 @@ const sidecarValue = z.strictObject({
 
 // Only this module sees the registration and the resolved value together.
 // The sidecar allowlist alone does not authorize access to another app.
-async function secret(entry: Entry, deps: Dependencies, scope: Scope) {
+async function secret(
+  entry: Entry,
+  deps: Dependencies,
+  check: () => Promise<void>,
+) {
   const { reference } = entry;
   if (!reference) return unavailable();
-  await check(deps, scope);
+  await check();
   const result = await deps.secrets.resolve(
     reference,
     {
@@ -175,17 +307,8 @@ async function secret(entry: Entry, deps: Dependencies, scope: Scope) {
     { bypassCache: true },
   );
   // A stage can be superseded during the sidecar round trip.
-  await check(deps, scope);
+  await check();
   return parse(sidecarValue, result).value;
-}
-
-async function check(deps: Dependencies, scope: Scope) {
-  try {
-    const current = parse(pinned, await deps.authorize());
-    if (!isDeepStrictEqual(scope, current)) unavailable();
-  } catch {
-    unavailable();
-  }
 }
 
 /** Server only. Bind afresh per operation. Never pass a request as a receipt. */
@@ -195,7 +318,7 @@ export function loadChannelOAuthApps(
   const entries = path ? read(path) : new Map<string, Entry>();
 
   function lookup(receipt: Stage) {
-    const entry = entries.get(key(receipt));
+    const entry = path && read(path).get(key(receipt));
     if (
       !entry ||
       entry.row.provider !== receipt.provider ||
@@ -214,6 +337,24 @@ export function loadChannelOAuthApps(
     return { scope, entry };
   }
 
+  function protect(deps: Dependencies) {
+    const { scope, entry } = bind(deps.scope);
+    const now = deps.now ?? Date.now;
+    async function check(linkedId?: string) {
+      try {
+        const current = parse(pinned, await deps.authorize());
+        if (!isDeepStrictEqual(scope, current)) unavailable();
+        const live = bind(scope).entry;
+        // A freshly enabled or replaced approval cannot finish an older operation.
+        if (!isDeepStrictEqual(live.account, entry.account)) unavailable();
+        verifiedAccount(live, now(), linkedId);
+      } catch {
+        unavailable();
+      }
+    }
+    return { scope, entry, check };
+  }
+
   return Object.freeze({
     trustedExactReferences() {
       return new Set(
@@ -227,25 +368,27 @@ export function loadChannelOAuthApps(
       const { row, revisionId } = lookup(parse(stage, receipt));
       return { provider: row.provider, revisionId };
     },
+    attemptRegistration(receipt: Stage) {
+      const entry = lookup(parse(stage, receipt));
+      verifiedAccount(entry, Date.now());
+      return projection(entry);
+    },
+    // Recheck inside the caller's transaction after locking the receipt.
+    accountProof(scope: Scope, linkedId: string) {
+      if (!linkedId) return unavailable();
+      return verifiedAccount(bind(scope).entry, Date.now(), linkedId);
+    },
     x(
       deps: Dependencies & {
         store: Pick<XOAuthStore, "create" | "consume" | "commit">;
       },
     ) {
-      const { scope, entry } = bind(deps.scope);
+      const { scope, entry, check } = protect(deps);
       const { row } = entry;
       if (row.provider !== "x") return unavailable();
       const { tenantId, connectionId, actorId: userId } = scope;
       const actor = { tenantId, connectionId, userId };
-      const grant = {
-        tenantId,
-        connectionId,
-        revision: scope.revisionId,
-        clientId: row.clientId,
-        mode: row.mode,
-        scopes: row.verifiedScopes,
-        accountId: row.accountId ?? undefined,
-      };
+      const grant = xGrant(row, scope.revisionId);
       const store: XOAuthStore = {
         async loadApp(binding) {
           if (
@@ -254,14 +397,17 @@ export function loadChannelOAuthApps(
           )
             return unavailable();
           if (row.mode === "public") {
-            await check(deps, scope);
+            await check();
             return grant;
           }
-          return { ...grant, clientSecret: await secret(entry, deps, scope) };
+          return { ...grant, clientSecret: await secret(entry, deps, check) };
         },
-        create: (attempt) => deps.store.create(attempt),
+        async create(attempt) {
+          await check();
+          return deps.store.create(attempt);
+        },
         async consume(request) {
-          await check(deps, scope);
+          await check();
           const attempt = await deps.store.consume(request);
           // The protocol checks this after loadApp. Reject stale state before
           // even resolving the confidential client secret.
@@ -271,7 +417,7 @@ export function loadChannelOAuthApps(
             : null;
         },
         async commit(proof, credentials) {
-          await check(deps, scope);
+          await check(credentials.accountId);
           return deps.store.commit(proof, credentials);
         },
         claimRefresh: async () => null,
@@ -288,7 +434,7 @@ export function loadChannelOAuthApps(
       };
     },
     tiktok(deps: Dependencies & { lifecycle: TikTokSetup }) {
-      const { scope, entry } = bind(deps.scope);
+      const { scope, entry, check } = protect(deps);
       const { row } = entry;
       if (row.provider !== "tiktok") return unavailable();
       const { tenantId, connectionId, actorId, revisionId } = scope;
@@ -297,7 +443,7 @@ export function loadChannelOAuthApps(
       const lifecycle: TikTokOAuthLifecycle = {
         async loadApp(input) {
           if (!isDeepStrictEqual(input, context)) return unavailable();
-          await check(deps, scope);
+          await check();
           return {
             ...context,
             approved: true,
@@ -307,14 +453,20 @@ export function loadChannelOAuthApps(
             businessId,
           };
         },
-        issueState: (binding, ttl) => deps.lifecycle.issueState(binding, ttl),
-        consumeState: (binding, state) =>
-          deps.lifecycle.consumeState(binding, state),
-        allowsBusiness: async (account) =>
-          !containsReference(account.businessId) &&
-          deps.lifecycle.allowsBusiness(account),
+        async issueState(binding, ttl) {
+          await check();
+          return deps.lifecycle.issueState(binding, ttl);
+        },
+        async consumeState(binding, state) {
+          await check();
+          return deps.lifecycle.consumeState(binding, state);
+        },
+        async allowsBusiness(account) {
+          await check(account.businessId);
+          return deps.lifecycle.allowsBusiness(account);
+        },
         async acceptGrant(account, grant, claim) {
-          await check(deps, scope);
+          await check(account.businessId);
           return deps.lifecycle.acceptGrant(account, grant, claim);
         },
         async credentials(binding, purpose) {
@@ -330,7 +482,7 @@ export function loadChannelOAuthApps(
             revisionId,
             businessId,
             claimId,
-            clientSecret: await secret(entry, deps, scope),
+            clientSecret: await secret(entry, deps, check),
           };
         },
       };
