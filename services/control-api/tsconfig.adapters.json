@@ -1,0 +1,15 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "../../packages",
+    "outDir": "dist/adapters",
+    "declaration": true,
+    "rewriteRelativeImportExtensions": true,
+    "types": ["node"]
+  },
+  "include": [
+    "../../packages/connectors/src/web-chat/index.ts",
+    "../../packages/connectors/src/sms/staging.ts",
+    "../../packages/connectors/src/email/index.ts"
+  ]
+}

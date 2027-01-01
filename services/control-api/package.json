@@ -3,9 +3,14 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "imports": {
+    "#web-chat": "./dist/adapters/connectors/src/web-chat/index.js",
+    "#sms-staging": "./dist/adapters/connectors/src/sms/staging.js",
+    "#email-adapter": "./dist/adapters/connectors/src/email/index.js"
+  },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build": "tsc -p tsconfig.adapters.json && tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.adapters.json && tsc -p tsconfig.json --noEmit",
     "start": "node dist/cli.js serve",
     "migrate": "node dist/cli.js migrate --path migrations"
   },
@@ -26,7 +31,9 @@
     "pg": "^8.23.1",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",
-    "uqr": "0.1.3"
+    "undici": "7.30.2",
+    "uqr": "0.1.3",
+    "zod": "4.6.6"
   },
   "devDependencies": {
     "@types/pdfkit": "^0.17.7",
