@@ -2,7 +2,6 @@ const tiktok = "TikTok";
 
 export const englishChannelLabels = {
   "inboxList.channel": "Channel",
-  "channels.catalog.setup": "Set up",
   "channels.catalog.title": "Channels & providers",
   "channels.catalog.filterLabel": "Filter channels",
   "channels.catalog.filter.all": "All",

@@ -12,6 +12,7 @@ export const deployment = z
   .strictObject({
     widgetOrigin: origin,
     apiOrigin: origin,
+    recoveryScope: z.string().min(1),
   })
   .refine(({ widgetOrigin, apiOrigin }) => widgetOrigin !== apiOrigin);
 export type Deployment = z.infer<typeof deployment>;

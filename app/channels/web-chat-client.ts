@@ -1,9 +1,11 @@
 import { readBoundedJson } from "../../lib/bounded-json";
 import { operatorResponseFailure } from "../../lib/operator-ui";
-import { normalizeUiErrorCode } from "../../lib/ui-error";
-import { StageMessagingConnection } from "../../packages/core/src/messaging-providers";
+import {
+  MessagingStageReceipt,
+  StageMessagingConnection,
+} from "../../packages/core/src/messaging-providers";
 import { webChatIdentifier } from "../../packages/core/src/web-chat-session";
-import { stageMessagingConnection } from "./messaging-stage-client";
+import type { WebChatSetupProps } from "./WebChatSetup";
 import {
   activationReceipt,
   deployment,
@@ -11,13 +13,23 @@ import {
   type Deployment,
 } from "./web-chat-contract";
 
-const rejected = new Set([
-  "UNAUTHENTICATED",
-  "REAUTHENTICATION_REQUIRED",
-  "FORBIDDEN",
-  "VALIDATION_ERROR",
-  "PLAN_LIMIT_REACHED",
-]);
+export function authorizedSetup({
+  workspaceKey,
+  access,
+  onStage,
+}: WebChatSetupProps) {
+  return Boolean(
+    typeof workspaceKey === "string" &&
+    workspaceKey.trim() &&
+    access?.workspaceKey === workspaceKey &&
+    access.authorized === true &&
+    access.provider === "webchat" &&
+    typeof access.revision === "string" &&
+    access.revision.trim() &&
+    typeof onStage === "function",
+  );
+}
+
 const endpoint = "/api/messaging/connections/web-chat";
 const options = { redirect: "error", cache: "no-store" } as const;
 
@@ -32,10 +44,7 @@ export async function loadDeployment(signal: AbortSignal) {
 
 export function parseSetup(form: FormData, hosts: Deployment) {
   const text = (key: string) => String(form.get(key) ?? "").trim();
-  const stage = StageMessagingConnection.safeParse({
-    provider: "web-chat",
-    name: text("name"),
-  });
+  const stage = StageMessagingConnection.shape.name.safeParse(text("name"));
   const welcome = text("welcome");
   const sites = text("origins")
     .split(/\r?\n/u)
@@ -46,7 +55,11 @@ export function parseSetup(form: FormData, hosts: Deployment) {
     allowedOrigins: [...new Set(sites.filter(Boolean))],
   });
   if (stage.success && policy.success)
-    return { success: true, stage: stage.data, policy: policy.data } as const;
+    return {
+      success: true,
+      stage: { provider: "web-chat", name: stage.data },
+      policy: policy.data,
+    } as const;
   const fields = new Set<string>();
   if (!stage.success) fields.add("name");
   for (const { path } of policy.error?.issues ?? []) {
@@ -66,20 +79,19 @@ export function readSetup(key: string) {
 
 export async function enableChat(
   setup: Extract<ReturnType<typeof parseSetup>, { success: true }>,
-  headers: Record<string, string>,
+  props: WebChatSetupProps,
   key: string,
+  signal: AbortSignal,
 ) {
-  // Persist the fence before the first allocating POST. A lost response,
-  // reload or unmount must never send the operator back to a fresh form.
+  signal.throwIfAborted();
+  if (!authorizedSetup(props)) throw new Error("No setup access");
+  if (readSetup(key) !== null) throw new Error("Check the previous setup");
+  // The parent owns operation IDs and recovery. Do not advance on a stale,
+  // malformed or unconfirmed receipt, including after a workspace switch.
+  const staged = MessagingStageReceipt.parse(await props.onStage(setup.stage));
+  signal.throwIfAborted();
   if (readSetup(key) !== null) throw new Error("Check the previous setup");
   sessionStorage.setItem(key, "pending");
-  const staged = await stageMessagingConnection(setup.stage, headers).catch(
-    (error) => {
-      if (rejected.has(normalizeUiErrorCode(error)))
-        sessionStorage.removeItem(key);
-      throw error;
-    },
-  );
   const input = {
     connectionId: staged.connectionId,
     expectedVersion: staged.version,
@@ -88,7 +100,7 @@ export async function enableChat(
   const response = await fetch(endpoint + "/activate", {
     ...options,
     method: "POST",
-    headers: { ...headers, "content-type": "application/json" },
+    headers: { ...props.mutationHeaders, "content-type": "application/json" },
     body: JSON.stringify(input),
     signal: AbortSignal.timeout(15_000),
   });

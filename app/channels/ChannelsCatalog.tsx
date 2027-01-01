@@ -1,6 +1,6 @@
 "use client";
 
-import { lazy, memo, Suspense, useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import {
   CAPABILITY_ICONS,
   channelText,
@@ -23,10 +23,8 @@ import {
 import { useI18n } from "../I18nProvider";
 import { MarketingIcon } from "../MarketingIcon";
 import type { RecordRow } from "../tenant-ui";
-import type { WebsiteSetupProps } from "./WebChatSetup";
 import styles from "./ChannelsCatalog.module.css";
 
-const WebChatSetup = lazy(() => import("./WebChatSetup"));
 const FILTERS: CatalogFilter[] = ["all", "connected", "available"];
 const STATUS_HUE: Record<CatalogStatus, Hue> = {
   active: "teal",
@@ -37,16 +35,13 @@ const STATUS_HUE: Record<CatalogStatus, Hue> = {
 
 export const ChannelsCatalog = memo(function ChannelsCatalog({
   rows,
-  website,
   hasMore,
 }: {
-  website?: WebsiteSetupProps;
   hasMore: boolean;
   rows: readonly RecordRow[];
 }) {
   const { locale } = useI18n();
   const label = channelText[locale];
-  const [setup, setSetup] = useState(false);
   const [filter, setFilter] = useState<CatalogFilter>("all");
   const summaries = useMemo(() => summarizeCatalogConnections(rows), [rows]);
   const visible = filterCatalogSummaries(summaries, filter);
@@ -79,7 +74,6 @@ export const ChannelsCatalog = memo(function ChannelsCatalog({
           <ul className={styles.list}>
             {visible.map(
               ({
-                channel,
                 provider,
                 nameKey,
                 hue,
@@ -106,24 +100,13 @@ export const ChannelsCatalog = memo(function ChannelsCatalog({
                       <span aria-hidden="true">{count}</span>
                       <span className="sr-only">{countLabel}</span>
                     </span>
-                    {website && channel === "WEB_CHAT" ? (
-                      <button
-                        type="button"
-                        className={`button small ${styles.status}`}
-                        aria-haspopup="dialog"
-                        onClick={() => setSetup(true)}
-                      >
-                        {label("channels.catalog.setup")}
-                      </button>
-                    ) : (
-                      <Tag
-                        className={styles.status}
-                        filled={STATUS_HUE[status] !== "gray"}
-                        hue={STATUS_HUE[status]}
-                      >
-                        {label(`channels.catalog.status.${status}`)}
-                      </Tag>
-                    )}
+                    <Tag
+                      className={styles.status}
+                      filled={STATUS_HUE[status] !== "gray"}
+                      hue={STATUS_HUE[status]}
+                    >
+                      {label(`channels.catalog.status.${status}`)}
+                    </Tag>
                     {capabilities && (
                       <span className={styles.capabilities}>
                         {capabilities.map((key) => (
@@ -161,15 +144,6 @@ export const ChannelsCatalog = memo(function ChannelsCatalog({
           />
         )}
       </Card>
-      {setup && website && (
-        <Suspense fallback={null}>
-          <WebChatSetup
-            key={website.scope}
-            {...website}
-            close={() => setSetup(false)}
-          />
-        </Suspense>
-      )}
     </section>
   );
 });

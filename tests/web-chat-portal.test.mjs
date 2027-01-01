@@ -46,6 +46,7 @@ const origin = "https://portal.example.test";
 const hosts = {
   widgetOrigin: "https://widget.example.test",
   apiOrigin: "https://chat-api.example.test",
+  recoveryScope: JSON.stringify(["workspace", "admin"]),
 };
 const admin = {
   userId: "admin",
@@ -142,7 +143,8 @@ test("invalid setup, unavailable deployment and unauthorized callers make no act
     "https://shop.example.test/",
     "http://shop.example.test",
     "https://user@shop.example.test",
-    ...Object.values(hosts),
+    hosts.widgetOrigin,
+    hosts.apiOrigin,
   ])
     await post(400, { allowedOrigins: [site] });
   for (const patch of [
@@ -205,40 +207,73 @@ function setup() {
   assert.equal(parsed.success, true);
   return parsed;
 }
-test("one stage and one activation, no fallback to internal names or retry after response loss", async () => {
-  for (const loss of [1, 2, 0]) {
+const access = {
+  workspaceKey: "current",
+  provider: "webchat",
+  revision: "v1",
+  authorized: true,
+};
+const stage = { connectionId: body.connectionId, version: 1 };
+const props = {
+  workspaceKey: "current",
+  access,
+  mutationHeaders: headers,
+  onStage: async () => stage,
+};
+test("require current server access and a confirmed stage before activation", async () => {
+  const controller = new AbortController();
+  const run = (change) =>
+    enableChat(setup(), { ...props, ...change }, "scope", controller.signal);
+  for (const patch of [
+    { authorized: false },
+    { provider: "other" },
+    { workspaceKey: "other" },
+    { revision: "" },
+  ])
+    await assert.rejects(run({ access: { ...access, ...patch } }));
+  const lost = async () => {
+    throw new TypeError("lost");
+  };
+  const stale = async () => {
+    controller.abort();
+    return stage;
+  };
+  await assert.rejects(run({ onStage: lost }));
+  await assert.rejects(
+    run({ onStage: async () => ({ ...stage, version: 0 }) }),
+  );
+  await assert.rejects(run({ onStage: stale }));
+  assert.equal(calls.length, 0);
+});
+test("handoff keeps internal names private and never restages after lost activation", async () => {
+  for (const lost of [true, false]) {
     calls = [];
-    upstream = () => {
-      if (calls.length === loss) throw new TypeError("lost");
-      return Response.json(
-        calls.length === 1
-          ? { connectionId: body.connectionId, version: 1 }
-          : receipt,
-        { status: 201 },
-      );
+    const names = [];
+    const onStage = async (input) => {
+      names.push(input);
+      return stage;
     };
-    const key = "scope" + loss;
-    const first = enableChat(setup(), headers, key);
-    await assert.rejects(enableChat(setup(), headers, key));
-    if (loss) await assert.rejects(first);
-    else assert.equal(await first, receipt.widgetId);
-    await assert.rejects(enableChat(setup(), headers, key));
+    const key = String(lost);
+    const { signal } = new AbortController();
+    const run = () => enableChat(setup(), { ...props, onStage }, key, signal);
+    upstream = () => {
+      if (lost) throw new TypeError("lost");
+      return Response.json(receipt, { status: 201 });
+    };
+    if (lost) await assert.rejects(run());
+    else assert.equal(await run(), receipt.widgetId);
+    await assert.rejects(run());
+    assert.deepEqual(names, [{ provider: "web-chat", name: "Internal" }]);
     assert.deepEqual(
       readSetup(key),
-      loss ? "pending" : { widgetId: receipt.widgetId },
+      lost ? "pending" : { widgetId: receipt.widgetId },
     );
-    assert.equal(calls.length, loss || 2);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, path + "/activate");
     assert.deepEqual(JSON.parse(calls[0].init.body), {
-      provider: "web-chat",
-      name: "Internal",
+      ...body,
+      sessionTtlSeconds: 1800,
     });
-    if (loss !== 1) {
-      assert.equal(calls[1].url, path + "/activate");
-      assert.deepEqual(JSON.parse(calls[1].init.body), {
-        ...body,
-        sessionTtlSeconds: 1800,
-      });
-    }
   }
 });
 test("the website module escapes HTML delimiters and emits only public installation data", () => {

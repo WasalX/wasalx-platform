@@ -35,6 +35,7 @@ export async function withDeployment(
     const config = deployment.safeParse({
       widgetOrigin: process.env.WEB_CHAT_WIDGET_ORIGIN,
       apiOrigin: process.env.WEB_CHAT_API_ORIGIN,
+      recoveryScope: JSON.stringify([principal.tenantId, principal.userId]),
     });
     if (!config.success) return failure(503);
     const portal = new URL(portalPublicOrigin());

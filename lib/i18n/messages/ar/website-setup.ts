@@ -34,7 +34,6 @@ export const arabicWebsiteSetup = {
   unavailable:
     "محادثة الموقع غير متاحة. اطلب من المسؤول ضبط عنواني أداة المحادثة وواجهتها.",
   unknown: "ربما أُنشئ اتصال بالفعل. راجع المسؤول قبل بدء إعداد اتصال آخر.",
-  checked: "راجعت الإعداد السابق",
   another: "إعداد موقع آخر",
   storage: "اسمح بالتخزين في علامة التبويب لتجنّب تكرار إنشاء الاتصال.",
 } as const satisfies DictionaryFor<typeof englishWebsiteSetup>;

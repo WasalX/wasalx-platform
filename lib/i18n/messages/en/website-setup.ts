@@ -34,7 +34,6 @@ export const englishWebsiteSetup = {
     "Website chat is unavailable. Ask your administrator to configure the widget and chat API origins.",
   unknown:
     "Setup may already have created a connection. Check with your administrator before starting another setup.",
-  checked: "I checked the previous setup",
   another: "Set up another website",
   storage:
     "Allow tab storage so the browser can prevent duplicate connections.",
