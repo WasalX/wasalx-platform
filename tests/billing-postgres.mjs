@@ -546,9 +546,11 @@ export async function verifyBilling({
       "INSERT INTO users(id,oidc_subject,display_name,email) VALUES($1::uuid,$1::text,'Synthetic lifecycle user',$1::text||'@example.test')",
       [lifecycleUser],
     );
+    // Checkout must respect the selected workspace even for an owner of both.
     await admin.query(
-      "INSERT INTO tenant_memberships(tenant_id,user_id,role,state) VALUES($1,$2,'tenant_owner','ACTIVE')",
-      [tenant, lifecycleUser],
+      `INSERT INTO tenant_memberships(tenant_id,user_id,role,state)
+       VALUES ($1,$2,'tenant_owner','ACTIVE'),($3,$2,'tenant_owner','ACTIVE')`,
+      [tenant, lifecycleUser, foreign],
     );
     await admin.query(
       `INSERT INTO zammad_instances(tenant_id,base_url,version,state,database_reference,search_namespace,storage_prefix,service_secret_reference,privacy_secret_reference)

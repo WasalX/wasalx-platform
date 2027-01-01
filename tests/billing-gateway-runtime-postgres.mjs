@@ -217,6 +217,14 @@ export async function verifyGatewayRuntime({
       "foreign invoice even with a grant",
     );
     assert.equal(gateway.sessions.length, 0);
+    assert.deepEqual(
+      await get(
+        `SELECT target_id FROM audit_events WHERE tenant_id=$1 AND actor_type='USER'
+         AND actor_id=$2 AND action='billing.checkout_requested'`,
+        [foreign, userId],
+      ),
+      { target_id: foreign },
+    );
     await assert.rejects(
       app.query("SELECT app.consume_billing_payment($1)", [provider]),
       { code: "42501" },
