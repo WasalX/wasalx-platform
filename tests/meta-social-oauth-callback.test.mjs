@@ -370,9 +370,12 @@ test("concurrent callbacks exchange once using the initial context and query", a
   ]);
 });
 
-test("the real reservation fences callback writes and subscription reads outside SQL", async () => {
-  for (const context of [direct, linked, messenger]) {
-    const { query, deps } = await setup(context);
+for (const context of [direct, linked, messenger]) {
+  const mode = context.provider + " " + context.authMode;
+  // Deliberately unrelated to the default stage lifetime or the OAuth TTL.
+  const cutoff = now + 123_456;
+
+  function fixture() {
     const { tenantId, actorId, provider, connectionId, expectedVersion } = context;
     const receipt = {
       tenantId,
@@ -399,6 +402,7 @@ test("the real reservation fences callback writes and subscription reads outside
         if (sql.includes("INSERT INTO meta_social_setups")) {
           events.push("stage");
           reference = params[4];
+          return { rowCount: 1, rows: [{ write_before: new Date(cutoff) }] };
         }
         if (sql.includes("SET phase='CLAIMED'")) events.push("claim");
         if (sql.includes("SET phase=$7")) events.push(params[6]);
@@ -431,10 +435,11 @@ test("the real reservation fences callback writes and subscription reads outside
         return marker;
       },
       provisioning: {
-        async storeMetaCredential(ref, value) {
+        async storeMessagingCredential(ref, value, writeBefore) {
           assert(!inTransaction);
           assert.equal(ref, reference);
           assert.deepEqual(value, { accessToken: marker });
+          assert.equal(writeBefore, new Date(cutoff).toISOString());
           events.push("store");
         },
       },
@@ -457,6 +462,13 @@ test("the real reservation fences callback writes and subscription reads outside
         return true;
       },
     };
+    return { services, receipt, events };
+  }
+
+  test(mode + " fences callback writes and subscription reads outside SQL", async () => {
+    const { query, deps } = await setup(context);
+    const { services, receipt, events } = fixture();
+    const { tenantId, connectionId } = context;
     for (const field of Object.keys(receipt))
       assert.throws(
         () =>
@@ -517,8 +529,50 @@ test("the real reservation fences callback writes and subscription reads outside
       "activate",
       "adopt",
     ]);
+  });
+
+  for (const [failure, message, expected] of [
+    ["commit failure", "commit failed", ["stage"]],
+    ["expiry before dispatch", "META_SOCIAL_SETUP", ["stage", "commit"]],
+    ["late delivery", "expired", ["stage", "commit", "store"]],
+    ["lost acknowledgement", "lost ack", ["stage", "commit", "store", "persist"]],
+  ]) {
+    test(mode + " fences the credential write on " + failure, async (t) => {
+      const { services, receipt, events } = fixture();
+      const { tenantId, connectionId } = context;
+      const ref = `secret://${tenantId}/connections/${connectionId}/meta/rotations/${"b".repeat(64)}`;
+      const { withTenant } = services.db;
+      services.db.withTenant = async (...args) => {
+        const result = await withTenant(...args);
+        if (failure === "commit failure") throw new Error("commit failed");
+        events.push("commit");
+        if (failure === "expiry before dispatch") t.mock.timers.setTime(cutoff);
+        return result;
+      };
+      const { storeMessagingCredential } = services.provisioning;
+      services.provisioning.storeMessagingCredential = async (path, value, deadline) => {
+        await storeMessagingCredential(path, value, deadline);
+        // A request already in flight reaches the sidecar after cleanup.
+        if (failure === "late delivery") t.mock.timers.setTime(cutoff + 60_000);
+        if (Date.now() >= Date.parse(deadline)) throw new Error("expired");
+        events.push("persist");
+        throw new Error("lost ack");
+      };
+      services.provisioning.storeMetaCredential = async () => events.push("legacy");
+      const reservation = reserveMetaSocialSetup(services, context, receipt);
+      const store = () =>
+        reservation.secrets.storeMetaCredential(ref, { accessToken: marker });
+      await assert.rejects(store(), { message });
+      await reservation.abort();
+      await assert.rejects(store(), /META_SOCIAL_SETUP/);
+      await assert.rejects(
+        reservation.secrets.resolveToken(ref),
+        /META_SOCIAL_SETUP/,
+      );
+      assert.deepEqual(events, expected);
+    });
   }
-});
+}
 
 test("cleanup retries unacknowledged deletes and refuses unrelated references", async () => {
   const { tenantId, connectionId } = direct;

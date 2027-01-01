@@ -405,7 +405,11 @@ export function normalizeRoutingEmail(value: string) {
 }
 
 export function hasCredentialQueryParameter(url: URL) {
-  return [...url.searchParams.keys()].some((key) => {
+  return hasCredentialFields([...url.searchParams.keys()]);
+}
+
+export function hasCredentialFields(keys: string[]) {
+  return keys.some((key) => {
     const normalized = key
       .normalize("NFKC")
       .toLocaleLowerCase("en")
