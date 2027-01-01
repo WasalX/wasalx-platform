@@ -107,6 +107,7 @@ const post = content.extend({
   in_reply_to_status_id_str: xId.nullish(),
 });
 const envelope = z.object({
+  data: z.never().optional(), // Reject mixed X Activity and Account Activity envelopes.
   for_user_id: xId,
   direct_message_events: z.array(dm).max(1000).optional(),
   tweet_create_events: z.array(post).max(1000).optional(),

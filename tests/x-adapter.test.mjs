@@ -3,7 +3,9 @@ import { createHmac } from "node:crypto";
 import test from "node:test";
 import { MessagingAdapterRegistry } from "../services/connector-worker/dist/packages/connectors/src/messaging-adapter-registry.js";
 import {
-  XAdapter,
+  createXAdapter,
+  validateXConfig,
+  xChannelCapabilities,
   xCrcResponse,
 } from "../services/connector-worker/dist/packages/connectors/src/x/index.js";
 
@@ -33,7 +35,7 @@ const approved = {
 };
 
 function adapter(access = simulation, transport, options) {
-  const x = new XAdapter(
+  const x = createXAdapter(
     { ...binding, signing, access, ...options },
     transport,
   );
@@ -82,6 +84,25 @@ const post = {
   },
 };
 
+test("runtime exports preserve access checks and project only granted capabilities", () => {
+  const access = { ...approved, scopes: ["users.read", "tweet.read"] };
+  const input = { ...binding, signing, access };
+  const caps = xChannelCapabilities(input);
+  assert.deepEqual(caps, adapter(access).capabilities);
+  assert.deepEqual(
+    [caps.direct, caps.media, caps.publicCommentReplies],
+    [false, false, false],
+  );
+  assert.equal(validateXConfig(input).accountId, "10");
+  assert.throws(() => validateXConfig({ ...input, signing: undefined }), {
+    code: "X_ACCESS_DENIED",
+  });
+  assert.throws(
+    () => xChannelCapabilities({ ...input, access: { ...access, scopes: [] } }),
+    { code: "X_ACCESS_DENIED" },
+  );
+});
+
 test("CRC requires a signed, unambiguous query and strictly formatted token", () => {
   const token = "a-_1".repeat(12);
   const query = new URLSearchParams({ crc_token: token, nonce: "123" });
@@ -116,6 +137,10 @@ test("raw bytes, configured signature version, subscription and target must matc
   };
   for (const args of [
     [bytes, downgrade],
+    webhook({
+      data: { event_type: "chat.received" },
+      direct_message_events: [dm],
+    }),
     [JSON.parse(bytes), headers],
     [bytes, signed(bytes, "")],
     [bytes, new Headers()],

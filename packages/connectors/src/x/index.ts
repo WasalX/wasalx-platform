@@ -210,6 +210,49 @@ async function delivery(
   return { externalId: dm_event_id, rate };
 }
 
+export function validateXConfig(input: unknown) {
+  const validated = config.safeParse(input);
+  if (!validated.success) throw denied();
+  const { access } = validated.data;
+  if (
+    access.mode === "approved" &&
+    (!access.scopes.includes("tweet.read") ||
+      !access.scopes.includes("users.read"))
+  )
+    throw denied();
+  return validated.data;
+}
+
+export function createXAdapter(input: XConfig, transport?: XTransport) {
+  return new XAdapter(input, transport);
+}
+
+export function xChannelCapabilities(input: XConfig) {
+  return projectCapabilities(validateXConfig(input).access);
+}
+
+function projectCapabilities(access: XConfig["access"]) {
+  const simulation = access.mode === "simulation";
+  const has = (scope: string) => simulation || access.scopes.includes(scope);
+  return Object.freeze(
+    ChannelCapabilitiesSchema.parse({
+      text: true,
+      media: has("media"),
+      location: false,
+      choices: "NONE",
+      templates: false,
+      flows: false,
+      reactions: false,
+      groups: false,
+      direct: has("dm.read"),
+      publicComments: true,
+      publicCommentReplies: !simulation && has("tweet.write"),
+      customerServiceWindowSeconds: null,
+      authModes: ["OAUTH2"],
+    }),
+  );
+}
+
 export class XAdapter implements CanonicalMessagingAdapter {
   readonly provider = "x";
   readonly channelType = "X";
@@ -218,31 +261,9 @@ export class XAdapter implements CanonicalMessagingAdapter {
   readonly #transport?: XTransport;
 
   constructor(input: XConfig, transport?: XTransport) {
-    const validated = config.safeParse(input);
-    if (!validated.success) throw denied();
-    this.#config = validated.data;
+    this.#config = validateXConfig(input);
     this.#transport = transport;
-    const { access } = this.#config;
-    const simulation = access.mode === "simulation";
-    const has = (scope: string) => simulation || access.scopes.includes(scope);
-    if (!has("tweet.read") || !has("users.read")) throw denied();
-    this.capabilities = Object.freeze(
-      ChannelCapabilitiesSchema.parse({
-        text: true,
-        media: has("media"),
-        location: false,
-        choices: "NONE",
-        templates: false,
-        flows: false,
-        reactions: false,
-        groups: false,
-        direct: has("dm.read"),
-        publicComments: true,
-        publicCommentReplies: !simulation && has("tweet.write"),
-        customerServiceWindowSeconds: null,
-        authModes: ["OAUTH2"],
-      }),
-    );
+    this.capabilities = projectCapabilities(this.#config.access);
   }
 
   async verifyWebhook(payload: unknown, headers: Headers) {
