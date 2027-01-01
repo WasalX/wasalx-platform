@@ -143,7 +143,9 @@ export const CanonicalMetadataSchema = z.custom<CanonicalMetadataValue>(
 );
 export type CanonicalMetadata = z.infer<typeof CanonicalMetadataSchema>;
 
-export const ChannelCapabilitiesSchema = z
+// The original persisted shape predates capability defaults. Keep it exact so
+// historical snapshots can be compared without inventing unrecorded policy.
+export const LegacyChannelCapabilitiesSchema = z
   .object({
     text: z.boolean(),
     media: z.boolean(),
@@ -155,6 +157,14 @@ export const ChannelCapabilitiesSchema = z
     groups: z.boolean(),
     direct: z.boolean(),
     customerServiceWindowSeconds: z.number().int().nonnegative().nullable(),
+  })
+  .strict();
+export type LegacyChannelCapabilities = z.infer<
+  typeof LegacyChannelCapabilitiesSchema
+>;
+
+export const ChannelCapabilitiesSchema = LegacyChannelCapabilitiesSchema.extend(
+  {
     threads: z.boolean().default(false),
     storyReplies: z.boolean().default(false),
     publicComments: z.boolean().default(false),
@@ -174,8 +184,8 @@ export const ChannelCapabilitiesSchema = z
     messageTags: z.boolean().default(false),
     regionalAvailability: ChannelRegionalAvailabilitySchema.default("GLOBAL"),
     authModes: z.array(ChannelAuthModeSchema).max(9).default([]),
-  })
-  .strict();
+  },
+);
 export type ChannelCapabilities = z.infer<typeof ChannelCapabilitiesSchema>;
 export type ChannelCapabilitiesInput = z.input<
   typeof ChannelCapabilitiesSchema

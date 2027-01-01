@@ -147,6 +147,8 @@ The [messaging setup scenario](../tests/messaging-provisioning-postgres.mjs) sta
 
 PostgreSQL integration also checks the audit filters, people list and paging for one tenant beside another, and that the operators' log lists each operator change once, leaves out member activity and is refused to the application role. Storybook runs the operators' log in English and Arabic at 1440 and 390 px: filters, older activity, export and accessibility. [Audit log fixture](../tests/audit-log-postgres.mjs) · [Operator log](../tests/visual/design-system.spec.ts "the operators' audit log filters, pages and exports in ${locale} at ${width}px")
 
+The [client routing scenario](../tests/routing-policy-postgres.mjs) verifies plan, tenant and active member overrides through the routing capabilities API under the application role. It checks that supplied scopes, foreign users and mismatched sign-in identities cannot select a policy. Workspace-wide routing has no selected team or mailbox. System webhooks use only the stored route tenant. The product feature switch must allow external connectors before a routing policy can enable them.
+
 The [policy resolver scenario](../tests/policy-resolver-postgres.mjs) checks that direct reads expose only the current workspace’s policy heads and versions. The resolver merges active system and plan defaults for that workspace. The [foreign key check](../tests/support/tenant-foreign-keys.mjs) verifies that each tenant key matches its parent tenant or has the specific trigger guards required for global policies and notices.
 
 ### Workspace channel totals
