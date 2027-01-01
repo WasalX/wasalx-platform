@@ -9,7 +9,7 @@ import {
   type SecretCleanupStore,
   type SecretCleanupTask,
 } from "./secret-cleanup.repository.js";
-import { isTenantOwnedSecretReference, messagingCredentialReferences } from "./connection-secret-reference.js";
+import { isMetaCredentialRotation, isTenantOwnedSecretReference, messagingCredentialReferences } from "./connection-secret-reference.js";
 
 export type SecretCleanupDrainResult = {
   claimed: number;
@@ -117,6 +117,7 @@ export class SecretCleanupService implements OnApplicationBootstrap, OnModuleDes
       await this.drainOnce();
       await Promise.all([
         deleteUnusedWebhookSecrets(this.repository, this.secrets),
+        deleteMetaSocialStages(this.repository, this.secrets),
         deleteMessagingCredentials(this.repository, this.secrets),
       ]);
     } catch {
@@ -139,6 +140,17 @@ export async function deleteMessagingCredentials(
   }));
   if (outcomes.some(outcome => outcome.status === "rejected"))
     throw new Error("Messaging credential cleanup incomplete");
+}
+
+export async function deleteMetaSocialStages(
+  repository: Pick<SecretCleanupRepository, "claimMetaSocialCleanup" | "withMetaSocialCleanup">,
+  secrets: SecretWriter,
+) {
+  for (const row of await repository.claimMetaSocialCleanup(25)) {
+    if (!isMetaCredentialRotation(row.secret_reference, row.tenant_id, row.connection_id))
+      throw new Error("META_SOCIAL_CLEANUP_REFERENCE");
+    await repository.withMetaSocialCleanup(row, () => secrets.deleteSecret(row.secret_reference));
+  }
 }
 
 /** Deleting twice is harmless, so an interrupted run simply repeats. */

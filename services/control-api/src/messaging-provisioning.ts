@@ -117,12 +117,23 @@ type ReservedOperation = (
   catalog: Catalog,
 ) => Promise<void>;
 
-async function provision(
+// The digest binds the staged version, even when rechecking a reservation
+// after the connection version has advanced.
+export async function withProvisioningBinding<T>(
   db: Database,
   actor: Principal,
   requestId: string,
   input: Stage | Reservation,
-  resume?: ReservedOperation,
+  reserved: boolean,
+  work: (
+    client: import("pg").PoolClient,
+    args: string[],
+    binding: Pick<
+      ReturnType<typeof messagingProviderDescriptor>,
+      "provider" | "channelType"
+    > & { version: number },
+    catalog: Catalog,
+  ) => Promise<T>,
 ) {
   if (!isTenantRole(actor?.role) || !can(actor.role, "connection:write"))
     throw new ForbiddenException();
@@ -149,7 +160,7 @@ async function provision(
             membershipId,
             actor.role,
             connectionId,
-            resume ? version - 1 : version,
+            version,
             provider,
             channelType,
             catalog.channel_id,
@@ -177,25 +188,39 @@ async function provision(
               AND state='PROVISIONING' AND secret_reference IS NULL
               AND legacy_connection_id IS NULL AND provider_connection_id IS NULL
               AND active_revision_id IS NULL FOR UPDATE`,
-          [...args, version],
+          [...args, reserved ? version + 1 : version],
         );
         if (locked.rowCount !== 1) throw conflict();
-        if (resume) {
-          const clean = await client.query(`SELECT 1 WHERE ${noChildren}`, [
-            tenantId,
-            connectionId,
-          ]);
-          if (clean.rowCount !== 1) throw conflict();
-          await resume(client, binding, input, catalog);
-          return {
-            connectionId,
-            provider,
-            channelType,
-            version,
-            state: "PROVISIONING" as const,
-          };
-        }
       }
+      return work(client, args, { provider, channelType, version }, catalog);
+    });
+  } catch (error) {
+    if (
+      error &&
+      typeof error === "object" &&
+      "code" in error &&
+      error.code === "55P03"
+    )
+      throw conflict();
+    throw error;
+  }
+}
+
+async function provision(
+  db: Database,
+  actor: Principal,
+  requestId: string,
+  input: Stage | Reservation,
+) {
+  return withProvisioningBinding(
+    db,
+    actor,
+    requestId,
+    input,
+    false,
+    async (client, args, { provider, channelType, version }) => {
+      const [tenantId, connectionId] = args;
+      const initial = "name" in input;
       const row = initial
         ? await client.query<{ version: string }>(
             `INSERT INTO messaging_connections
@@ -228,17 +253,8 @@ async function provision(
         newValue: receipt,
       });
       return receipt;
-    });
-  } catch (error) {
-    if (
-      error &&
-      typeof error === "object" &&
-      "code" in error &&
-      error.code === "55P03"
-    )
-      throw conflict();
-    throw error;
-  }
+    },
+  );
 }
 
 /** Allocate a real ID before the provider can issue a connection-scoped credential. */
@@ -279,5 +295,20 @@ export async function withReservedMessagingConnection(
   const parsed = ReserveMessagingConnection.safeParse(input);
   if (!parsed.success || parsed.data.expectedVersion < 2)
     throw new BadRequestException("Invalid messaging reservation");
-  await provision(db, actor, requestId, parsed.data, operation);
+  const reservation = parsed.data;
+  await withProvisioningBinding(
+    db,
+    actor,
+    requestId,
+    { ...reservation, expectedVersion: reservation.expectedVersion - 1 },
+    true,
+    async (client, args, _binding, catalog) => {
+      const clean = await client.query(`SELECT 1 WHERE ${noChildren}`, [
+        actor.tenantId,
+        reservation.connectionId,
+      ]);
+      if (clean.rowCount !== 1) throw conflict();
+      await operation(client, args[4], reservation, catalog);
+    },
+  );
 }

@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
 import test, { beforeEach } from "node:test";
+import { loadMetaSocialApps } from "../packages/core/dist/meta-social-apps.js";
 import {
+  metaSocialOAuthContext,
+  resolveMetaSocialAppSecret,
   startMetaSocialOAuth as start,
   completeMetaSocialOAuth as complete,
 } from "../services/control-api/dist/meta-social-oauth-callback.js";
+import { reserveMetaSocialSetup } from "../services/control-api/dist/meta-social-setup.js";
+import { deleteMetaSocialStages } from "../services/control-api/dist/secret-cleanup.service.js";
 import { protocol } from "../services/control-api/dist/meta-social-oauth.config.js";
 import { isMetaCredentialSecretReference } from "../services/control-api/dist/connection-secret-reference.js";
 
@@ -365,6 +370,192 @@ test("concurrent callbacks exchange once using the initial context and query", a
   ]);
 });
 
+test("the real reservation fences callback writes and subscription reads outside SQL", async () => {
+  for (const context of [direct, linked, messenger]) {
+    const { query, deps } = await setup(context);
+    const { tenantId, actorId, provider, connectionId, expectedVersion } = context;
+    const receipt = {
+      tenantId,
+      actorId,
+      connectionId,
+      provider,
+      channelType: provider.toUpperCase(),
+      state: "PROVISIONING",
+      version: expectedVersion + 1,
+    };
+    const events = [];
+    let inTransaction = false,
+      reference;
+    const client = {
+      async query(sql, params) {
+        assert(inTransaction);
+        assert(!JSON.stringify(params).includes(marker));
+        if (sql.includes("lock_current_operator_principal"))
+          return { rows: [{ role: "tenant_owner", id: actorId }] };
+        if (sql.includes("FROM tenant_memberships")) return { rows: [{ id: actorId }] };
+        if (sql.includes("privileged_reauth_minutes")) return { rows: [{ privileged_reauth_minutes: 5 }] };
+        if (sql.includes("FOR SHARE OF t,a"))
+          return { rows: [{ channel_id: "channel", adapter_id: "adapter" }] };
+        if (sql.includes("INSERT INTO meta_social_setups")) {
+          events.push("stage");
+          reference = params[4];
+        }
+        if (sql.includes("SET phase='CLAIMED'")) events.push("claim");
+        if (sql.includes("SET phase=$7")) events.push(params[6]);
+        if (sql.includes("SET phase='ADOPTED'")) events.push("adopt");
+        return { rowCount: 1 };
+      },
+    };
+    const services = {
+      actor: {
+        tenantId,
+        userId: actorId,
+        role: "tenant_owner",
+        authenticationMethods: ["mfa"],
+        authenticatedAt: now / 1000,
+      },
+      db: {
+        async withTenant(tenant, work) {
+          assert.equal(tenant, tenantId);
+          inTransaction = true;
+          try {
+            return await work(client);
+          } finally {
+            inTransaction = false;
+          }
+        },
+      },
+      appSecret: async (app) => {
+        assert(!inTransaction);
+        assert.equal(app, context.appId);
+        return marker;
+      },
+      provisioning: {
+        async storeMetaCredential(ref, value) {
+          assert(!inTransaction);
+          assert.equal(ref, reference);
+          assert.deepEqual(value, { accessToken: marker });
+          events.push("store");
+        },
+      },
+      credentials: {
+        async resolveAccessToken(ref, scope) {
+          assert(!inTransaction);
+          assert.equal(ref, reference);
+          assert.deepEqual(scope, { tenantId, connectionId });
+          events.push("resolve");
+          return marker;
+        },
+      },
+      async activate(tx, locked, binding, settings) {
+        assert(inTransaction);
+        assert.equal(tx, client);
+        assert.deepEqual(locked, receipt);
+        assert.equal(binding.secretReference, reference);
+        assert.equal(settings.secretRef, reference);
+        events.push("activate");
+        return true;
+      },
+    };
+    for (const field of Object.keys(receipt))
+      assert.throws(
+        () =>
+          reserveMetaSocialSetup(services, context, {
+            ...receipt,
+            [field]: null,
+          }),
+        /META_SOCIAL_SETUP/,
+      );
+    if (context === linked) {
+      for (const lost of [1, 2]) {
+        const trial = await setup(context);
+        replies.push(...graph(context).slice(0, -lost));
+        await assert.rejects(
+          complete(context, trial.query, {
+            ...trial.deps,
+            reserve: async (attempt) => reserveMetaSocialSetup(services, attempt, receipt),
+          }),
+          error("SUBSCRIPTION"),
+        );
+        // A failed read is safe to abort. A lost POST reply retains its writer.
+        assert.deepEqual(events.splice(0), [
+          "stage",
+          "store",
+          "claim",
+          "resolve",
+          ...(lost === 1 ? ["WRITING"] : []),
+        ]);
+      }
+    }
+    replies.push(...graph(context));
+    await complete(context, query, {
+      ...deps,
+      async reserve(attempt) {
+        const reservation = reserveMetaSocialSetup(services, attempt, receipt);
+        await assert.rejects(
+          reservation.secrets.storeMetaCredential(
+            `secret://${tenantId}/connections/${connectionId}/meta`,
+            {},
+          ),
+        );
+        return {
+          ...reservation,
+          async claim(binding) {
+            for (const field of ["provider", "appId", "authMode", "accountId", "pageId", "secretReference"])
+              assert.equal(await reservation.claim({ ...binding, [field]: "wrong" }), false);
+            return reservation.claim(binding);
+          },
+        };
+      },
+    });
+    assert.deepEqual(events, [
+      "stage",
+      "store",
+      "claim",
+      "resolve",
+      ...(context === direct ? [] : ["WRITING", "CLAIMED"]),
+      "activate",
+      "adopt",
+    ]);
+  }
+});
+
+test("cleanup retries unacknowledged deletes and refuses unrelated references", async () => {
+  const { tenantId, connectionId } = direct;
+  const base = `secret://${tenantId}/connections/${connectionId}/meta`;
+  const row = {
+    id: "stage",
+    tenant_id: tenantId,
+    connection_id: connectionId,
+    secret_reference: base,
+  };
+  const events = [];
+  let held = true;
+  const repository = {
+    claimMetaSocialCleanup: async () => [row],
+    withMetaSocialCleanup: async ({ id }, remove) => {
+      if (held) return;
+      await remove();
+      events.push(id);
+    },
+  };
+  const run = () =>
+    deleteMetaSocialStages(repository, {
+      async deleteSecret(ref) {
+        events.push(ref);
+        if (events.length === 1) throw new Error("lost");
+      },
+    });
+  await assert.rejects(run(), /REFERENCE/);
+  row.secret_reference = base + "/rotations/" + "b".repeat(64);
+  await run();
+  assert.deepEqual(events, []);
+  held = false;
+  await assert.rejects(run(), /lost/);
+  await run();
+  assert.deepEqual(events, [row.secret_reference, row.secret_reference, "stage"]);
+});
+
 test("missing scope, unknown Page and wrong Instagram account cannot stage or subscribe", async () => {
   for (const context of [direct, linked, messenger]) {
     for (const missingScope of [true, false]) {
@@ -430,5 +621,74 @@ test("fail closed and redact reservation, staging, ownership, subscription, acti
     if (stage === "CLAIM") assert.equal(calls.length, 3);
     await assert.rejects(complete(direct, query, deps), error("STATE"));
     calls.length = replies.length = 0;
+  }
+});
+
+test("registered OAuth starts and exchanges with the current server app only", async () => {
+  const path = new URL("./fixtures/meta-social-apps.json", import.meta.url);
+  for (const { provider, authMode, accountId, pageId } of [
+    direct,
+    linked,
+    messenger,
+  ]) {
+    calls.length = 0;
+    const target = {
+      provider,
+      authMode,
+      accountId,
+      ...(pageId ? { pageId } : {}),
+    };
+    const authorized = { ...direct, provider };
+    const context = metaSocialOAuthContext(
+      loadMetaSocialApps(path),
+      authorized,
+      target,
+    );
+    const { url, query, deps, reservation, issued, events, result } =
+      await setup(context);
+    const login = authMode === "INSTAGRAM_LOGIN";
+    const appId = login ? direct.appId : "12345678912345602";
+    const redirect =
+      direct.portalOrigin +
+      (login ? "/oauth/instagram/callback" : direct.callbackPath);
+    assert.equal(url.searchParams.get("client_id"), appId);
+    assert.equal(url.searchParams.get("redirect_uri"), redirect);
+    assert.equal(context.graphVersion, login ? "v24.0" : "v25.0");
+    assert(!JSON.stringify(issued).includes("secret://"));
+    const apps = loadMetaSocialApps(path);
+    const callback = metaSocialOAuthContext(apps, authorized, target);
+    const reads = [];
+    reservation.secrets.appSecret = () =>
+      resolveMetaSocialAppSecret(apps, callback, {
+        async resolveHmac(ref, owner) {
+          assert.deepEqual(events.slice(0, 2), ["consume", "reserve"]);
+          assert.deepEqual(owner, { kind: "exact", expectedReference: ref });
+          reads.push(ref);
+          return marker;
+        },
+      });
+    await assert.rejects(
+      complete({ ...callback, graphVersion: "v26.0" }, query, deps),
+      error("STATE"),
+    );
+    assert.deepEqual(reads, []);
+    assert.deepEqual(events.splice(0), ["consume"]);
+    replies.push(...graph(context));
+    await complete(callback, query, deps);
+    const params = login ? calls[0].init.body : calls[0].url.searchParams;
+    assert.equal(params.get("client_id"), appId);
+    assert.equal(params.get("client_secret"), marker);
+    assert.equal(params.get("redirect_uri"), redirect);
+    assert.deepEqual(
+      reads,
+      Array(login ? 1 : 2).fill(
+        `secret://platform/meta-social/${appId}/app-secret`,
+      ),
+    );
+    assert.equal(result().activated.binding.accountId, accountId);
+    assert.equal(
+      result().activated.binding.pageId,
+      provider === "messenger" ? accountId : pageId,
+    );
   }
 });
