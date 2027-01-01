@@ -133,4 +133,35 @@ CREATE INDEX delivery_outbox_messaging_connection_idx
   ON public.delivery_outbox (tenant_id, messaging_connection_id, created_at DESC, id DESC)
   WHERE messaging_connection_id IS NOT NULL;
 
+CREATE OR REPLACE FUNCTION app.snapshot_delivery_capabilities()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path=pg_catalog,public,app,pg_temp
+AS $$
+BEGIN
+  IF NEW.messaging_capability_snapshot IS NULL THEN
+    SELECT revision.capability_snapshot
+      INTO NEW.messaging_capability_snapshot
+      FROM public.messaging_connections connection
+      JOIN public.messaging_connection_revisions revision
+        ON revision.tenant_id = connection.tenant_id
+       AND revision.connection_id = connection.id
+       AND revision.state = 'ACTIVE'
+     WHERE connection.tenant_id = NEW.tenant_id
+       AND (
+         (NEW.messaging_connection_id IS NOT NULL AND connection.id = NEW.messaging_connection_id)
+         OR (NEW.messaging_connection_id IS NULL AND connection.legacy_connection_id = NEW.connection_id)
+       )
+     ORDER BY revision.revision_no DESC
+     LIMIT 1;
+  END IF;
+  IF NEW.messaging_capability_snapshot IS NOT NULL
+     AND NOT app.is_valid_channel_capabilities(NEW.messaging_capability_snapshot) THEN
+    RAISE EXCEPTION 'delivery capability snapshot is invalid' USING ERRCODE='23514';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
 GRANT SELECT, INSERT, UPDATE ON public.delivery_outbox TO wasalx_app;
