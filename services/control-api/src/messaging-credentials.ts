@@ -115,7 +115,7 @@ async function lockStage(
   );
   return {
     refs,
-    writeBefore: row.write_before,
+    writeBefore: row.write_before.toISOString(),
     routeTokenHash: row.route_token_sha256,
   };
 }

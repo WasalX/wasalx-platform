@@ -44,15 +44,16 @@ export class SecretProvisioningService implements OnModuleDestroy {
     await this.request("/v1/store", { reference, value }, false);
   }
 
-  async storeMessagingCredential(reference: string, payload: unknown, deadline: Date, claim?: object) {
+  async storeMessagingCredential(reference: string, payload: unknown, writeBefore: string, claim?: object) {
     validateReference(reference);
     const provider = stagedProvider(reference);
     const value = messagingCredentialPayload(payload, provider, "primary", claim);
-    if (claim && (provider !== twilio || !consumeRouteClaim(claim, payload, reference, deadline)))
+    if (claim && (provider !== twilio || !consumeRouteClaim(claim, payload, reference, writeBefore)))
       throw new Error("Invalid messaging credential");
-    if (!(deadline instanceof Date) || !(deadline.getTime() > Date.now()))
+    const deadline = typeof writeBefore === "string" ? Date.parse(writeBefore) : NaN;
+    if (!(deadline > Date.now()) || new Date(deadline).toISOString() !== writeBefore)
       throw new Error("Messaging credential write window closed");
-    await this.request("/v1/store-staged", { reference, value, writeBefore: deadline.toISOString() }, false);
+    await this.request("/v1/store-staged", { reference, value, writeBefore }, false);
   }
 
   async storeBotActionCredential(reference: string, accessToken: string) {

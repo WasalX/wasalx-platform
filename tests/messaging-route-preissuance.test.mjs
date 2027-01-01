@@ -62,19 +62,14 @@ const current = {
 const denied = (error) => error.getStatus?.() === 409;
 const digest = (token) => createHash("sha256").update(token).digest("hex");
 const binding = digest("reservation");
-const args = [
-  scope.tenantId,
-  scope.connectionId,
-  scope.version,
-  scope.provider,
-  binding,
-];
+const { tenantId, connectionId, version, provider } = scope;
+const args = [tenantId, connectionId, version, provider, binding];
 
 function fixture() {
   const id = randomUUID(),
     credential = randomUUID(),
     revisionId = randomUUID();
-  const reference = `secret://${scope.tenantId}/connections/${scope.connectionId}/${scope.provider}/${credential}`;
+  const reference = `secret://${tenantId}/connections/${connectionId}/${provider}/${credential}`;
   const stored = [],
     queries = [];
   const row = {
@@ -135,14 +130,7 @@ function fixture() {
       }
       if (sql.includes("lock_current_active_tenant"))
         return live.tenant ? result(row) : result();
-      const active = [
-        scope.tenantId,
-        scope.connectionId,
-        "3",
-        revisionId,
-        scope.provider,
-        "SMS",
-      ];
+      const active = [tenantId, connectionId, "3", revisionId, provider, "SMS"];
       if (sql.includes("FOR SHARE")) {
         assert.deepEqual(params, [...active, id, row.route_token_sha256]);
         return live.route ? result(row) : result();
@@ -369,15 +357,9 @@ test("only an exact Twilio primary and the claimed destination reach the staged 
   ]) {
     const { db } = fixture();
     const { routeToken } = await issue(db, actor, "req", scope);
+    const input = named({ token, routeToken, ...change });
     await assert.rejects(
-      stage(
-        db,
-        service,
-        actor,
-        "req",
-        current,
-        named({ token, routeToken, ...change }),
-      ),
+      stage(db, service, actor, "req", current, input),
       (e) => e.getStatus() === 400,
     );
   }
@@ -399,7 +381,12 @@ test("only an exact Twilio primary and the claimed destination reach the staged 
       claim,
     );
     await rejected(ref.replace(/[^/]+$/u, randomUUID()), value, until, claim);
-    await rejected(ref, value, new Date(until.getTime() + 1), claim);
+    await rejected(
+      ref,
+      value,
+      new Date(Date.parse(until) + 1).toISOString(),
+      claim,
+    );
     assert.deepEqual(calls, []);
     await service.storeMessagingCredential(ref, value, until, claim);
     await rejected(ref, value, until, claim);

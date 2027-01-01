@@ -117,7 +117,7 @@ export function stageArgs(
 // may carry it through validation and one sidecar call, never a JSON copy.
 const grants = new WeakMap<
   object,
-  { token: string; reference: string; deadline: number; payload?: object }
+  { token: string; reference: string; deadline: string; payload?: object }
 >();
 export function matchesRouteClaim(
   claim: object | undefined,
@@ -137,15 +137,14 @@ export function consumeRouteClaim(
   claim: object,
   payload: unknown,
   reference: string,
-  deadline: Date,
+  deadline: string,
 ) {
   const proof = grants.get(claim);
   return (
     !!proof &&
     proof.payload === payload &&
     proof.reference === reference &&
-    deadline instanceof Date &&
-    proof.deadline === deadline.getTime() &&
+    proof.deadline === deadline &&
     grants.delete(claim)
   );
 }
@@ -176,7 +175,7 @@ export async function claimRouteProof(
   grants.set(claim, {
     token,
     reference: messagingCredentialReferences(row)[0],
-    deadline: row.write_before.getTime(),
+    deadline: row.write_before.toISOString(),
   });
   return claim;
 }

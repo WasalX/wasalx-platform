@@ -70,6 +70,35 @@ export class SecretCleanupRepository implements SecretCleanupStore, OnModuleDest
     await this.pool.query("SELECT app.complete_messaging_credential_cleanup($1)", [id]);
   }
 
+  async claimMetaSocialCleanup(limit: number) {
+    return (await this.pool.query<{
+      id: string; tenant_id: string; connection_id: string; secret_reference: string;
+    }>("SELECT * FROM app.claim_meta_social_cleanup($1)", [limit])).rows;
+  }
+
+  async withMetaSocialCleanup(row: { id: string; tenant_id: string; secret_reference: string }, remove: () => Promise<void>) {
+    // Match privacyAdmission's exclusive key. Use a session lock so there is no
+    // open transaction during the bounded sidecar request. Recheck in a fresh snapshot.
+    const client = await this.pool.connect();
+    const key = [`privacy:${row.tenant_id}`];
+    let reusable = false;
+    try {
+      const lock = await client.query("SELECT pg_try_advisory_lock_shared(hashtextextended($1,0)) AS acquired", key);
+      if (lock.rows[0].acquired) {
+        const current = await client.query("SELECT app.meta_social_cleanup_current($1,$2,$3) AS ok",
+          [row.id, row.tenant_id, row.secret_reference]);
+        if (current.rows[0].ok) {
+          await remove();
+          await client.query("SELECT app.finish_meta_social_cleanup($1)", [row.id]);
+        }
+        await client.query("SELECT pg_advisory_unlock_shared(hashtextextended($1,0))", key);
+      }
+      reusable = true;
+    } finally {
+      client.release(!reusable);
+    }
+  }
+
   async unusedWebhookSecrets(limit: number) {
     return (await this.pool.query<{ id: string; secret_reference: string }>(
       "SELECT id,secret_reference FROM app.list_unused_webhook_secrets($1)", [limit])).rows;

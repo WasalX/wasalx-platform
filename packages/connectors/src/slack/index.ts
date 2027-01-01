@@ -43,11 +43,26 @@ import {
   record,
   slackEvents,
   slackId,
-  userId,
   validateSend,
 } from "./canonical.js";
 
-const DEFAULT_BASE_URL = "https://slack.com/api";
+import {
+  SlackIdentitySchema,
+  SLACK_API_BASE as DEFAULT_BASE_URL,
+} from "./oauth.js";
+import {
+  checkSlackHealth,
+  type SlackLifecycleDependencies,
+  type SlackLifecycleTarget,
+} from "./lifecycle.js";
+
+export {
+  checkSlackHealth,
+  disconnectSlackBot,
+  type SlackLifecycleDependencies,
+  type SlackLifecycleTarget,
+} from "./lifecycle.js";
+
 const DEFAULT_TIMEOUT_MS = 15_000;
 const MAX_RESPONSE_BYTES = 2_000_000;
 const MAX_RETRIES = 2;
@@ -91,6 +106,9 @@ export type SlackCredentialResolver = (
 export type SlackConfig = {
   /** Trusted, per-registry Slack installation. Required for canonical operations. */
   installation?: SlackInstallation;
+  /** Server-owned revision. credentialsFor must supply its reserved bot reference. */
+  lifecycle?: Pick<SlackLifecycleTarget, "revisionId" | "connectionVersion"> &
+    Pick<SlackLifecycleDependencies, "resolve" | "withInstallationClaim">;
   connectionContextFor?: (
     connectionId: string,
   ) =>
@@ -173,9 +191,7 @@ export const SlackInstallationSchema = z
   .strictObject({
     tenantId: z.string().refine(boundedContextId),
     connectionId: z.string().refine(boundedContextId),
-    teamId: z.string().regex(/^T[A-Z0-9]{1,63}$/u),
-    appId: z.string().regex(/^A[A-Z0-9]{1,63}$/u),
-    botUserId: z.string().regex(userId),
+    ...SlackIdentitySchema.shape,
   })
   .readonly();
 export type SlackInstallation = z.infer<typeof SlackInstallationSchema>;
@@ -218,8 +234,26 @@ export class SlackAdapter
   }
 
   async getState(connectionId: string): Promise<{ state: ConnectionState }> {
-    await this.resolveBinding(connectionId);
-    return { state: "WORKING" };
+    const binding = await this.resolveBinding(connectionId);
+    const { installation, lifecycle, resolveDns, fetchImpl } = this.config;
+    if (!installation || !lifecycle) return { state: "ACTION_REQUIRED" };
+    const { state } = await checkSlackHealth(
+      {
+        ...installation,
+        secretReference: binding.botToken,
+        revisionId: lifecycle.revisionId,
+        connectionVersion: lifecycle.connectionVersion,
+      },
+      {
+        resolve: (ref, owner) => lifecycle.resolve(ref, owner),
+        withInstallationClaim: (request, work) =>
+          lifecycle.withInstallationClaim(request, work),
+        resolveDns,
+        fetchImpl,
+        timeoutMs: this.timeoutMs,
+      },
+    );
+    return { state };
   }
 
   async prepareMedia({ tenantId, connectionId, media }: SendMessage) {

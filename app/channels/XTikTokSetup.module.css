@@ -1,0 +1,49 @@
+.setup,
+.setup form,
+.setup label,
+.status {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--wx-space-3);
+  min-inline-size: 0;
+}
+
+.setup label {
+  gap: var(--wx-space-1);
+}
+
+.setup small:not(:global(.field-error)) {
+  color: var(--wx-color-text-muted);
+  font-size: var(--wx-font-size-2);
+}
+
+.status {
+  gap: var(--wx-space-2);
+  font-size: var(--wx-font-size-3);
+  overflow-wrap: anywhere;
+}
+
+.tags,
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--wx-space-2);
+}
+
+.facts {
+  font-size: var(--wx-font-size-2);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  column-gap: var(--wx-space-4);
+}
+
+.setup input {
+  min-inline-size: 0;
+  inline-size: 100%;
+  block-size: var(--wx-control-height);
+  padding-inline: var(--wx-space-3);
+  border: 1px solid var(--wx-color-border-field);
+  border-radius: var(--wx-radius-control);
+  background: var(--wx-color-surface);
+  color: var(--wx-color-text);
+}
