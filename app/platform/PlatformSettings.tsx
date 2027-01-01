@@ -16,6 +16,9 @@ import {
 } from "@wasalx/core/platform-settings";
 import { IconTile, Tag } from "../design-system/kit";
 import { useI18n } from "../I18nProvider";
+import { StatusEditor } from "./StatusEditor";
+import { supportReferenceFor } from "./support-reference.ts";
+import { kinds, readSnapshot, type RecordDraft, type Kind } from "./status-editor";
 import { MarketingIcon } from "../MarketingIcon";
 import tools from "./OperatorTools.module.css";
 import styles from "./PlatformConsole.module.css";
@@ -76,6 +79,7 @@ export function PlatformSettings({ operator }: { operator: Operator }) {
   return (
     <div className={styles.stack} id="settings">
       <PlatformRegistry operator={operator} />
+      <StatusSettings operator={operator} />
       <FeatureSettings operator={operator} />
       <MetaAppSettings operator={operator} />
     </div>
@@ -312,7 +316,7 @@ function RegistryForm({
 }
 
 /** Loads on first show and again after each save; a failed reload keeps the last list and says so. */
-function useList<T>(operator: Operator, path: string) {
+function useList<T>(operator: Operator, path: string, parse?: (raw: unknown) => T) {
   const [data, setData] = useState<T>();
   const [failed, setFailed] = useState(false);
   const reload = useCallback(
@@ -320,13 +324,13 @@ function useList<T>(operator: Operator, path: string) {
       try {
         const next = await platformRequest<T>(operator, path, { signal });
         if (signal?.aborted) return;
-        setData(next);
+        setData(parse ? parse(next) : next);
         setFailed(false);
       } catch {
         if (!signal?.aborted) setFailed(true);
       }
     },
-    [operator, path],
+    [operator, path, parse],
   );
   useEffect(() => {
     const controller = new AbortController();
@@ -813,7 +817,8 @@ function usePages<T>(
   query = "",
   version = 0,
 ) {
-  const [page, setPage] = useState<Page<T>>();
+  const [result, setPage] = useState<Page<T> & { query: string }>();
+  const page = result?.query === query ? result : undefined;
   const [failed, setFailed] = useState(false);
   const [loading, setLoading] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -828,15 +833,16 @@ function usePages<T>(
       });
       setLoading(true);
       try {
-        const next = await platformRequest<Page<T>>(
+        const next = await platformRequest<Page<T> & { next_cursor?: string }>(
           operator,
           values.size ? `${path}?${values}` : path,
           { signal: controller.signal },
         );
         if (controller.signal.aborted) return;
         setPage({
+          query,
           items: [...(previous?.items ?? []), ...next.items],
-          nextCursor: next.nextCursor,
+          nextCursor: next.nextCursor ?? next.next_cursor ?? null,
         });
         setFailed(false);
       } catch {
@@ -1141,5 +1147,154 @@ function MetaAppForm({
         </button>
       </div>
     </form>
+  );
+}
+
+function StatusSettings({ operator }: { operator: Operator }) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  return (
+    <section className={styles.panel} aria-labelledby="status-title">
+      <div className={styles.panelHeader}>
+        <h2 id="status-title">{t("platformSettings.status.title")}</h2>
+        <button type="button" className={styles.secondaryButton} aria-expanded={open} onClick={() => setOpen(!open)}>
+          {t(open ? "platformSettings.close" : "platformSettings.status.manage")}
+        </button>
+      </div>
+      {open && <StatusRecords operator={operator} />}
+    </section>
+  );
+}
+
+function StatusRecords({ operator }: { operator: Operator }) {
+  const { locale, t } = useI18n();
+  const { data, failed, reload } = useList(operator, "status", readSnapshot);
+  const [kind, setKind] = useState<Kind>("incident");
+  const [limit, setLimit] = useState(20);
+  const [draft, setDraft] = useState<RecordDraft>();
+  const [saved, setSaved] = useState(false);
+  if (!data || failed) return <ListState loading={!data} failed={failed} retry={() => void reload()} />;
+  const rows = data[kind];
+  const add = t(`platformSettings.status.add.${kind}`);
+  function edit(row: RecordDraft) {
+    setSaved(false);
+    setDraft(row);
+  }
+  const action = t("platformSettings.change");
+  return (
+    <div className={`${tools.list} ${tools.inset}`}>
+      <div className={tools.pages}>
+        <div className={styles.toolbar}>
+          <select aria-label={t("platformSettings.status.kind")} value={kind}
+            onChange={(event) => {
+              setKind(event.target.value as Kind);
+              setLimit(20);
+              setSaved(false);
+            }}
+          >
+            {kinds.map((k) => (
+              <option key={k} value={k}>
+                {t(`platformSettings.status.${k}`)} ({formatNumber(data[k].length, locale)})
+              </option>
+            ))}
+          </select>
+        </div>
+        <button type="button" className={styles.secondaryButton}
+          onClick={() => edit({ id: crypto.randomUUID(), fields: {}, ack: false })}>
+          {add}
+        </button>
+        {saved && <span role="status">{t("platformSettings.saved")}</span>}
+      </div>
+      {rows.length === 0 && <p className={styles.empty}>{t("platformSettings.status.empty")}</p>}
+      {rows.slice(0, limit).map((row) => {
+        const f = row.fields;
+        const name = f[locale === "ar" ? "titleAr" : "titleEn"] ?? f[locale === "ar" ? "nameAr" : "nameEn"]!;
+        const start = f.startedAt ?? f.startsAt;
+        const zone = f.timeZone ?? "UTC";
+        const hue = f.state === "OUTAGE" ? "coral" : ["OPERATIONAL", "RESOLVED"].includes(f.state!) ? "teal" : "amber";
+        return (
+          <article key={row.id}>
+            <span className={tools.text}>
+              <b dir="auto">{name}</b>
+              <small>
+                {f.key && <bdi>{f.key}</bdi>}
+                {f.scope && <>{t(`platformSettings.status.${f.scope}`)} <bdi>{f.recipient}</bdi> ·{" "}</>}
+                {start && formatDateTime(start + "Z", locale, { dateStyle: "medium", timeStyle: "short", timeZone: zone })}
+                {start && <> <bdi>{zone}</bdi></>}
+              </small>
+              {f.state && <Tag hue={hue}>{t(`platformSettings.status.${f.state}`)}</Tag>}
+            </span>
+            <button
+              type="button"
+              className={styles.secondaryButton}
+              aria-label={t("platformSettings.actionFor", { action, name })}
+              onClick={() => edit(row)}
+            >
+              {action}
+            </button>
+          </article>
+        );
+      })}
+      {rows.length > limit && (
+        <button type="button" className={styles.secondaryButton} onClick={() => setLimit(limit + 20)}>
+          {t("platformSettings.more")}
+        </button>
+      )}
+      {draft && (
+        <StatusEditor
+          operator={operator}
+          kind={kind}
+          title={draft.version ? t(`platformSettings.status.${kind}`) : add}
+          draft={draft}
+          components={data.component}
+          close={async (result) => {
+            if (result) await reload();
+            setSaved(result === "saved");
+            setDraft(undefined);
+          }}
+          workspace={(error) => <StatusWorkspace operator={operator} error={error} />}
+        />
+      )}
+    </div>
+  );
+}
+
+function StatusWorkspace({ operator, error }: { operator: Operator; error?: string }) {
+  const { t } = useI18n();
+  const [query, setQuery] = useState("");
+  const list = usePages<{ tenant_id: string; name: string }>(operator, "operations/tenants", query.trim());
+  const reference = supportReferenceFor(list.items?.map(({ tenant_id: id }) => ({ id })) ?? []);
+  return (
+    <div className={styles.wide}>
+      <label>
+        {t("platformSettings.workspaces.search")}
+        <input type="search" maxLength={160} value={query} onChange={(event) => setQuery(event.target.value)} />
+      </label>
+      <ListState loading={!list.items} failed={list.failed} retry={list.retry} />
+      <label>
+        <span>
+          {t("platform.tenants.columns.workspace")} <span aria-hidden="true">{t("common.forms.required")}</span>
+        </span>
+        <select
+          key={query}
+          name="tenantId"
+          required
+          aria-invalid={!!error}
+          aria-describedby={error ? "status-tenant-error" : undefined}
+          defaultValue=""
+        >
+          <option value="">{t("platformSettings.status.choose")}</option>
+          {list.items?.map((row) => (
+            <option key={row.tenant_id} value={row.tenant_id}>{row.name} (#{reference(row.tenant_id)})</option>
+          ))}
+        </select>
+      </label>
+      {error && <small className="field-error" id="status-tenant-error">{error}</small>}
+      {list.more && (
+        <button type="button" className={styles.secondaryButton} disabled={list.loading} onClick={list.more}>
+          {t("platformSettings.more")}
+        </button>
+      )}
+    </div>
   );
 }
