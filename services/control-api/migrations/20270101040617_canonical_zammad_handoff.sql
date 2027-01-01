@@ -12,6 +12,7 @@ CREATE TABLE public.messaging_handoff_intents (
   article_id text CHECK (article_id ~ '^[1-9][0-9]{0,15}$'),
   created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   completed_at timestamptz,
+  discarded_at timestamptz CHECK (discarded_at IS NULL OR attempt_id IS NULL),
   PRIMARY KEY (tenant_id,id),
   FOREIGN KEY (tenant_id,id) REFERENCES public.messaging_messages(tenant_id,id) ON DELETE CASCADE,
   FOREIGN KEY (tenant_id,conversation_id) REFERENCES public.messaging_conversations(tenant_id,id) ON DELETE CASCADE,
@@ -24,7 +25,8 @@ CREATE UNIQUE INDEX messaging_handoff_unconfirmed_idx
   ON public.messaging_handoff_intents (tenant_id,conversation_id)
   WHERE attempt_id IS NOT NULL AND completed_at IS NULL;
 CREATE INDEX messaging_handoff_intents_conversation_idx
-  ON public.messaging_handoff_intents (tenant_id,conversation_id,created_at,id);
+  ON public.messaging_handoff_intents (tenant_id,conversation_id,created_at,id)
+  WHERE completed_at IS NULL AND discarded_at IS NULL;
 CREATE INDEX messaging_handoff_intents_ticket_idx
   ON public.messaging_handoff_intents (tenant_id,handoff_id,completed_at DESC);
 ALTER TABLE public.messaging_handoff_intents ENABLE ROW LEVEL SECURITY;
@@ -33,7 +35,7 @@ CREATE POLICY tenant_isolation ON public.messaging_handoff_intents
   USING (tenant_id=app.current_tenant_id()) WITH CHECK (tenant_id=app.current_tenant_id());
 REVOKE ALL ON public.messaging_handoff_intents FROM PUBLIC;
 GRANT SELECT,INSERT (tenant_id,id,conversation_id,route_digest),
-  UPDATE (attempt_id,customer_id,ticket_id,handoff_id,article_id,completed_at)
+  UPDATE (discarded_at,attempt_id,customer_id,ticket_id,handoff_id,article_id,completed_at)
   ON public.messaging_handoff_intents TO wasalx_connector_worker;
 CREATE TRIGGER messaging_handoff_intents_audit
   AFTER INSERT OR UPDATE OR DELETE ON public.messaging_handoff_intents

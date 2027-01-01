@@ -12,7 +12,7 @@ export type ZammadAttachment={filename:string;data:string;"mime-type":string};
 export type ZammadAttachmentContent={bytes:Uint8Array;mimeType:string};
 export type ZammadArticlePreferences={wasalx_origin?:"provider"|"bot";wasalx_external_message_id?:string;wasalx_mutation_event_id?:string;wasalx_mutation_kind?:"EDITED"|"REVOKED";wasalx_mutation_target_message_id?:string;wasalx_bot_delivery_key?:string;wasalx_group_command_key?:string;wasalx_handoff_key?:string};
 export type ZammadArticle={ticket_id:number;body:string;content_type:"text/html"|"text/plain";type:"note"|"wasalx group message";internal:boolean;sender:"Customer"|"Agent"|"System";origin_by_id?:number;subject?:string;attachments?:ZammadAttachment[];preferences?:ZammadArticlePreferences};
-export type ZammadArticleSummary={id:number;ticket_id?:number;internal?:boolean;preferences?:Record<string,unknown>};
+export type ZammadArticleSummary={id:number;ticket_id?:number;internal?:boolean;sender?:string;type?:string;origin_by_id?:number;preferences?:Record<string,unknown>};
 export type ZammadTicket={id:number;number:string;state:string;group:string;title:string;group_id?:number;owner_id?:number;updated_at?:string;wasalx_correlation_key?:string};
 export type ZammadUser={id:number;login:string;firstname:string;lastname:string;email?:string;mobile?:string|null;preferences?:Record<string,unknown>};
 export type ZammadRoutingTargets={groups:Array<{id:string;active:boolean;serviceIdentityCanCreate:boolean}>;owners:Array<{id:string;active:boolean;groupIds:string[]}>};
@@ -127,17 +127,19 @@ export class ZammadClient{
   async hasTicketArticlePreference(ticketId:number,key:string,value:string){
     return Boolean(await this.findTicketArticlePreference(ticketId,key,value));
   }
-  async findTicketArticlePreference(ticketId:number,key:string,value:string,handoffKey?:string){
+  async findTicketArticlePreference(ticketId:number,key:string,value:string,expected?:{attemptId:string;customerId:number}){
     if(!Number.isSafeInteger(ticketId)||ticketId<=0)throw new ZammadError("Invalid Zammad ticket ID",false);
     if(!/^[a-z0-9_]{1,64}$/.test(key)||value.length<1||value.length>512)throw new ZammadError("Invalid Zammad article preference lookup",false);
     const result=await this.request<ZammadArticleSummary[]|{assets?:Record<string,ZammadArticleSummary>}>(`/api/v1/ticket_articles/by_ticket/${ticketId}`,{},MAX_ARTICLE_LIST_RESPONSE_BYTES);
     const articles=Array.isArray(result)?result:Object.values(result.assets??{});
-    if(handoffKey!==undefined){
+    if(expected!==undefined){
+      const {attemptId:handoffKey,customerId}=expected;
       if(!Array.isArray(result)&&!zammadRecord(result.assets))throw new ZammadError("Invalid Zammad article list",false);
       const matches=articles.filter(a=>a.preferences?.[key]===value||a.preferences?.wasalx_handoff_key===handoffKey);
       if(!matches.length)return null;
       const article=matches[0];
       if(matches.length!==1||!zammadRecord(article)||article.ticket_id!==ticketId||
+          article.origin_by_id!==customerId||article.sender!=="Customer"||article.type!=="wasalx group message"||
           article.preferences?.[key]!==value||article.preferences.wasalx_handoff_key!==handoffKey||
           article.preferences.wasalx_origin!=="provider"||article.internal!==false)
         throw new ZammadError("Zammad article identity is ambiguous",false);

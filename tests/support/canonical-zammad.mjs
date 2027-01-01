@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { providerCapabilities } from "../../packages/core/dist/messaging-providers.js";
 
 export function newWork() {
   return {
@@ -36,8 +37,10 @@ export function syntheticZammad(tenantId) {
     tickets,
     secrets,
     hidden: false,
+    requests: 0,
     lose: undefined,
     async fetchImpl(url, init) {
+      server.requests++;
       assert.equal(url.origin, "https://zammad.example.invalid");
       assert.equal(init.headers.authorization, "Token token=synthetic");
       const path = url.pathname.slice("/api/v1/".length);
@@ -72,15 +75,7 @@ export function syntheticZammad(tenantId) {
 }
 
 export const directText = {
+  ...providerCapabilities.custom_http,
   text: true,
   direct: true,
-  groups: false,
-  location: false,
-  media: false,
-  choices: "NONE",
-  templates: false,
-  flows: false,
-  reactions: false,
-  customerServiceWindowSeconds: null,
-  publicComments: false,
 };

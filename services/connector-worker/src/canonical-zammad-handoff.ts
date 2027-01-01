@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import {
@@ -32,10 +32,9 @@ type Route = {
   channel_type_id: string;
   channel_key: string;
   provider_key: string;
-  version: string;
   external_conversation_id: string;
   external_message_id: string;
-  sender_address_id: string;
+  digest: string;
   text_content: string;
   expires: string | null;
   destination: unknown;
@@ -57,6 +56,10 @@ function identifier(id: unknown) {
   return id;
 }
 
+const destructiveTargets = `(SELECT p.tenant_id,p.target_type,p.target_id FROM privacy_job_targets p
+  JOIN privacy_jobs j ON j.tenant_id=p.tenant_id AND j.id=p.job_id
+  WHERE j.job_type IN ('DELETE','RETENTION_SWEEP') AND p.state IN ('PENDING','EXTERNAL_COMPLETE','COMPLETE'))`;
+
 async function route(client: PoolClient, work: Work) {
   const { tenantId, connectionId, revisionId, conversationId, messageId } =
     work;
@@ -71,8 +74,11 @@ async function route(client: PoolClient, work: Work) {
   if (!lock.rows[0]?.acquired) uncertain();
   const { rows } = await client.query<Route>(
     `SELECT z.id AS instance_id,z.base_url,z.service_secret_reference,c.channel_type_id,
-            t.channel_key,t.provider_key,c.version,v.external_conversation_id,m.external_message_id,
-            m.sender_address_id,m.text_content,m.recipient_addresses,r.capability_snapshot,
+            t.channel_key,t.provider_key,v.external_conversation_id,m.external_message_id,
+            encode(sha256(convert_to(jsonb_build_array('canonical',c.tenant_id,c.id,r.id,v.id,c.version,
+              c.channel_type_id,t.channel_key,c.provider_adapter_id,t.provider_key,z.id,z.base_url,
+              r.configuration->'zammadHandoff'->>'groupId',v.external_conversation_id,s.id,s.address_type,
+              s.address_value)::text,'UTF8')),'hex') AS digest,m.text_content,m.recipient_addresses,r.capability_snapshot,
             r.configuration->'zammadHandoff' AS destination,
             least(v.retention_expires_at,s.retention_expires_at,m.retention_expires_at)::text AS expires
        FROM messaging_connections c
@@ -84,7 +90,8 @@ async function route(client: PoolClient, work: Work) {
          AND v.id=$4 AND v.channel_type_id=c.channel_type_id AND v.state='OPEN'
        JOIN messaging_messages m ON m.tenant_id=v.tenant_id AND m.conversation_id=v.id AND m.id=$5
        JOIN messaging_participant_addresses s ON s.tenant_id=m.tenant_id AND s.conversation_id=v.id
-         AND s.id=m.sender_address_id
+         AND s.id=m.sender_address_id AND s.address_value=btrim(s.address_value)
+         AND s.address_sha256=encode(sha256(convert_to(s.address_value,'UTF8')),'hex')
       WHERE c.tenant_id=$1 AND c.id=$2 AND c.state='WORKING' AND c.legacy_connection_id IS NULL
         AND v.legacy_whatsapp_group_id IS NULL AND m.legacy_normalized_message_id IS NULL
         AND m.direction='INBOUND' AND m.message_type='TEXT' AND m.redacted_at IS NULL
@@ -94,8 +101,7 @@ async function route(client: PoolClient, work: Work) {
         AND (t.channel_key<>'SMS' OR (s.address_type='PHONE' AND app.sms_sending_allowed($1,s.address_value)))
         AND NOT EXISTS (SELECT FROM privacy_jobs WHERE tenant_id=c.tenant_id AND job_type='DELETE'
                          AND state IN ('QUEUED','RUNNING','FAILED_RETRYABLE'))
-        AND NOT EXISTS (SELECT FROM privacy_job_targets p WHERE p.tenant_id=c.tenant_id
-          AND p.state IN ('PENDING','EXTERNAL_COMPLETE','COMPLETE')
+        AND NOT EXISTS (SELECT FROM ${destructiveTargets} p WHERE p.tenant_id=c.tenant_id
           AND (p.target_type,p.target_id) IN (('MESSAGING_CHANNEL_TYPE',c.channel_type_id::text),
             ('MESSAGING_PROVIDER_ADAPTER',c.provider_adapter_id::text),('MESSAGING_CONNECTION',c.id::text),
             ('MESSAGING_CONNECTION_REVISION',r.id::text),('MESSAGING_CONVERSATION',v.id::text),
@@ -129,14 +135,7 @@ async function route(client: PoolClient, work: Work) {
     )
   )
     return;
-  const { groupId } = group;
-  const ids = [tenantId, connectionId, revisionId, conversationId];
-  const catalog = [row.channel_type_id, row.channel_key, row.provider_key];
-  const instance = [row.instance_id, row.base_url, groupId];
-  const peer = [row.sender_address_id, row.external_conversation_id];
-  const key = ["canonical"].concat(ids, row.version, catalog, instance, peer);
-  const digest = createHash("sha256").update(JSON.stringify(key)).digest("hex");
-  return { ...work, ...row, groupId, digest };
+  return { ...work, ...row, groupId: group.groupId };
 }
 
 type Target = NonNullable<Awaited<ReturnType<typeof route>>>;
@@ -206,12 +205,21 @@ async function context(client: PoolClient, target: Target) {
   const { tenantId, messageId, connectionId, conversationId } = target;
   const { channel_type_id, instance_id, groupId, digest } = target;
   const routeIds = [tenantId, conversationId, connectionId];
+  // Never release an uncertain POST, even if its source has expired.
+  await client.query(
+    `UPDATE messaging_handoff_intents i SET discarded_at=clock_timestamp()
+      WHERE i.tenant_id=$1 AND i.conversation_id=$2 AND i.attempt_id IS NULL AND i.discarded_at IS NULL
+        AND i.completed_at IS NULL AND EXISTS (SELECT FROM messaging_messages m
+          WHERE m.tenant_id=i.tenant_id AND m.id=i.id AND m.conversation_id=i.conversation_id
+            AND (m.redacted_at IS NOT NULL OR m.retention_expires_at<=clock_timestamp()) FOR SHARE)`,
+    [tenantId, conversationId],
+  );
   const intents = await client.query<Intent>(
     `SELECT attempt_id,handoff_id,article_id,customer_id,ticket_id FROM messaging_handoff_intents i
-      WHERE tenant_id=$1 AND id=$2 AND conversation_id=$3 AND route_digest=$4
+      WHERE tenant_id=$1 AND id=$2 AND conversation_id=$3 AND route_digest=$4 AND discarded_at IS NULL
         AND NOT EXISTS (SELECT FROM messaging_handoff_intents other WHERE other.tenant_id=i.tenant_id
           AND other.conversation_id=i.conversation_id AND other.id<>i.id
-          AND i.completed_at IS NULL AND other.completed_at IS NULL
+          AND i.completed_at IS NULL AND other.completed_at IS NULL AND other.discarded_at IS NULL
           AND (other.attempt_id IS NOT NULL OR (other.created_at,other.id)<(i.created_at,i.id)))
       FOR UPDATE`,
     [tenantId, messageId, conversationId, target.digest],
@@ -222,10 +230,9 @@ async function context(client: PoolClient, target: Target) {
     `SELECT h.id,h.zammad_ticket_id,latest.customer_id,latest.previous,
        (h.messaging_connection_id=$3 AND h.channel_type_id=$4 AND h.zammad_instance_id=$5
         AND h.zammad_group_id=$6 AND h.state='OPEN'
-        AND NOT EXISTS (SELECT FROM privacy_job_targets p WHERE p.tenant_id=h.tenant_id
+        AND NOT EXISTS (SELECT FROM ${destructiveTargets} p WHERE p.tenant_id=h.tenant_id
           AND (p.target_type,p.target_id) IN (('ZAMMAD_TICKET',h.zammad_ticket_id),
-            ('ZAMMAD_USER',latest.customer_id))
-          AND p.state IN ('PENDING','EXTERNAL_COMPLETE','COMPLETE'))) AS valid
+            ('ZAMMAD_USER',latest.customer_id)))) AS valid
        FROM messaging_ticket_handoffs h
        LEFT JOIN LATERAL (
          SELECT m.external_message_id AS previous,i.customer_id FROM messaging_handoff_intents i
@@ -344,7 +351,7 @@ async function project(
   const anchor = await checkTicket(zammad, ticket, customerId, target, prior);
   const key = "wasalx_external_message_id";
   const find = () =>
-    zammad.findTicketArticlePreference(ticket, key, external, attemptId);
+    zammad.findTicketArticlePreference(ticket, key, external, attempt);
   let article = await find();
   if (binding && fresh && !article) {
     const added = await zammad.addArticle(ticket, {
@@ -414,8 +421,7 @@ export async function handoffCanonicalMessage(deps: Dependencies, work: Work) {
     if (intent.attempt_id !== prepared.attemptId || intent.article_id) deny();
     async function checkPrivacy(type: string, id: string) {
       const blocked = await client.query(
-        `SELECT FROM privacy_job_targets WHERE tenant_id=$1 AND target_type=$2
-         AND target_id=$3 AND state IN ('PENDING','EXTERNAL_COMPLETE','COMPLETE') LIMIT 1`,
+        `SELECT FROM ${destructiveTargets} p WHERE tenant_id=$1 AND target_type=$2 AND target_id=$3 LIMIT 1`,
         [tenantId, type, id],
       );
       if (blocked.rowCount) deny();

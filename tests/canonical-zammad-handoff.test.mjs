@@ -10,9 +10,8 @@ function fixture() {
     channel_type_id: randomUUID(),
     channel_key: "CHAT",
     provider_key: "synthetic",
-    version: "3",
     instance_id: randomUUID(),
-    sender_address_id: randomUUID(),
+    digest: "a".repeat(64),
     external_message_id: "msg-A",
     external_conversation_id: "conversation-A",
     text_content: "synthetic text",
@@ -28,7 +27,7 @@ function fixture() {
     getTransactionStatus: () => "T",
     release() {},
     async query(sql, params) {
-      if (sql.startsWith("SELECT FROM privacy_job_targets"))
+      if (sql.startsWith("SELECT FROM (SELECT p.tenant_id"))
         return { rowCount: 0 };
       if (sql.includes(" AS acquired")) return { rows: [{ acquired: true }] };
       if (sql.includes("lock_handoff_catalog")) return { rows: [row] };
@@ -82,41 +81,46 @@ test("a lost create response and stale search cannot repeat the POST or bind an 
   await assert.rejects(send(), /awaits confirmation/);
   server.hidden = false;
   const ticket = server.tickets[0];
-  assert.equal(ticket.wasalx_connection_id, work.connectionId);
-  assert.equal(ticket.wasalx_channel, "CHAT");
-  assert.equal(ticket.wasalx_group_id, "conversation-A");
-  assert.equal(ticket.wasalx_conversation_id, "conversation-A");
-  assert.equal(ticket.wasalx_message_id, "msg-A");
-  assert.equal(ticket.group_id, 8);
-  assert.equal(server.articles[0].sender, "Customer");
-  assert.equal(server.articles[0].content_type, "text/plain");
-  assert.equal(server.articles[0].body, "synthetic text");
-  assert.equal(server.articles[0].type, "wasalx group message");
+  const expected = {
+    wasalx_connection_id: work.connectionId,
+    wasalx_channel: "CHAT",
+    wasalx_group_id: "conversation-A",
+    wasalx_conversation_id: "conversation-A",
+    wasalx_message_id: "msg-A",
+    group_id: 8,
+    customer_id: 22,
+    state: "open",
+  };
   server.tickets.push({ ...ticket, id: 48 });
   await assert.rejects(send(), /ambiguous/);
   server.tickets.pop();
-  const fields = [
-    "connection_id",
-    "conversation_id",
-    "group_id",
-    "channel",
-    "message_id",
-  ];
-  const metadata = fields.map((name) => "wasalx_" + name);
-  for (const key of [...metadata, "group_id", "customer_id", "state"]) {
-    const original = ticket[key];
+  for (const [key, value] of Object.entries(expected)) {
+    assert.equal(ticket[key], value);
     ticket[key] = "wrong";
     await assert.rejects(send(), /unavailable/);
-    ticket[key] = original;
+    ticket[key] = value;
   }
   const article = server.articles[0];
+  assert.equal(article.sender, "Customer");
+  assert.equal(article.content_type, "text/plain");
+  assert.equal(article.body, "synthetic text");
+  assert.equal(article.type, "wasalx group message");
   server.articles.push({ ...article, id: 99 });
   await assert.rejects(send(), /ambiguous/);
   server.articles.pop();
-  const key = article.preferences.wasalx_handoff_key;
-  article.preferences.wasalx_handoff_key = randomUUID();
-  await assert.rejects(send(), /ambiguous/);
-  article.preferences.wasalx_handoff_key = key;
+  for (const change of [
+    { sender: "Agent" },
+    { origin_by_id: 99 },
+    { type: "note" },
+    {
+      preferences: { ...article.preferences, wasalx_handoff_key: randomUUID() },
+    },
+  ]) {
+    server.articles[0] = { ...article, ...change };
+    await assert.rejects(send(), /ambiguous/);
+  }
+  server.articles[0] = article;
+
   assert.deepEqual(await send(), { ticketId: "47", articleId: "61" });
   assert.deepEqual(await send(), { ticketId: "47", articleId: "61" });
   assert.deepEqual(server.writes, ["users", "tickets"]);
@@ -171,9 +175,9 @@ test("unsupported scope, untrusted route overrides, stale revisions and wrong se
   work.groupId = "9";
   await assert.rejects(send(), /unavailable/);
   delete work.groupId;
-  row.version = "4";
+  row.digest = "b".repeat(64);
   await assert.rejects(send(), /unavailable/);
-  row.version = "3";
+  row.digest = "a".repeat(64);
   row.service_secret_reference = `secret://tenants/${work.tenantId}/zammad/privacy`;
   await assert.rejects(send(), /unavailable/);
   assert.deepEqual(server.writes, []);
