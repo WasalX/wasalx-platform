@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Client } from "pg";
+import { verifySmsSuppression } from "./sms-suppression-postgres.mjs";
 import { AuditController } from "../services/control-api/dist/audit.controller.js";
 
 // Operator replay ledgers: tenant_id is a target there, and only platform roles may read them.
@@ -180,6 +181,14 @@ export async function verifyTenantIsolation({
       memberships.rows.map((row) => row.tenant_id).sort(),
       [first.tenantId, second.tenantId].sort(),
     );
+    await verifySmsSuppression({
+      admin,
+      app,
+      worker,
+      workerConfig,
+      tenantId: first.tenantId,
+      otherTenantId: second.tenantId,
+    });
     return { tables: tables.length, populated };
   } finally {
     await Promise.all([admin.end(), app.end(), worker.end()]);
