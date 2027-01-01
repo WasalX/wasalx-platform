@@ -95,6 +95,7 @@ import { verifyMetaPricingReceipts } from "../tests/meta-pricing-postgres.mjs";
 import { verifyGroupWorkspaceReceipts } from "../tests/group-workspace-receipts-postgres.mjs";
 import { verifyGroupDesignation } from "../tests/group-designation-postgres.mjs";
 import { verifyNativeMembership } from "../tests/native-membership-postgres.mjs";
+import { verifyMessagingRevisionPublication } from "../tests/messaging-revision-publication-postgres.mjs";
 import { verifyNativeRouting } from "../tests/native-routing-postgres.mjs";
 import {verifyWahaRenewal} from '../tests/waha-renewal-postgres.mjs';
 import {verifyNotionOAuthRecovery,verifyRoutingReconnect} from '../tests/routing-reconnect-postgres.mjs';
@@ -6560,6 +6561,7 @@ if (shouldRun("workspaceClosure")) {
     ["omnichannelMessagingPrivacy",()=>verifyOmnichannelMessagingPrivacy(adminUrl,appUrl)],
     ["productReleases",()=>verifyProductReleases(adminUrl,appUrl,platformOperationsUrl.toString())],
     ["qualificationFixtures", () => verifyQualificationFixtures(adminUrl, appUrl)],
+    ["messagingRevisionPublication",()=>verifyMessagingRevisionPublication(adminUrl)],
     ["accessRequests",()=>verifyAccessRequests(adminUrl,appUrl,platformOperationsUrl.toString())],
     ["metaDeletion",()=>verifyMetaDeletionPostgres(adminUrl,appUrl,connectorWorkerConfig,platformOperationsUrl.toString(),cleanupUrl.toString())],
     ["metaPricingObservations",()=>verifyMetaPricingReceipts(adminUrl,connectorWorkerConfig,appUrl)],
