@@ -8,8 +8,8 @@ import {
   reserveMessagingConnection,
 } from "../services/control-api/dist/messaging-provisioning.js";
 import {
-  stageMessagingCredentials,
-  adoptMessagingCredentials,
+  stageMessagingCredentials as stageSet,
+  adoptMessagingCredentials as adoptSet,
 } from "../services/control-api/dist/messaging-credentials.js";
 import { SecretCleanupRepository } from "../services/control-api/dist/secret-cleanup.repository.js";
 import { pollFor } from "./support/poll-for.mjs";
@@ -267,17 +267,13 @@ export async function verifyMessagingProvisioning(
       ]);
     }
 
-    await verifyCredentialStages({
-      db,
-      admin,
-      owner,
-      peer,
-      other,
-      stage,
-      claim,
-      rows,
-      cleanupUrl,
-    });
+    const actors = { owner, peer, other };
+    const reserve = async () => claim(owner, await stage(owner));
+    await verifyCredentialStages(
+      { db, admin, rows, cleanupUrl },
+      actors,
+      reserve,
+    );
 
     const sms = { channelType: "SMS" };
     const voice = { channelType: "VOICE" };
@@ -318,17 +314,11 @@ export async function verifyMessagingProvisioning(
   }
 }
 
-async function verifyCredentialStages({
-  db,
-  admin,
-  owner,
-  peer,
-  other,
-  stage,
-  claim,
-  rows,
-  cleanupUrl,
-}) {
+async function verifyCredentialStages(
+  { db, admin, rows, cleanupUrl },
+  { owner, peer, other },
+  reserveConnection,
+) {
   const previous = process.env.SECRET_CLEANUP_DATABASE_URL;
   process.env.SECRET_CLEANUP_DATABASE_URL = cleanupUrl;
   const cleanup = new SecretCleanupRepository();
@@ -337,10 +327,7 @@ async function verifyCredentialStages({
   try {
     const requestId = randomUUID();
     const reserve = async () => {
-      const { provider, connectionId, version } = await claim(
-        owner,
-        await stage(owner),
-      );
+      const { provider, connectionId, version } = await reserveConnection();
       return { provider, connectionId, expectedVersion: version };
     };
     const values = {
@@ -354,23 +341,9 @@ async function verifyCredentialStages({
       },
     };
     const store = (reservation, actor = owner, secrets = writer) =>
-      stageMessagingCredentials(
-        db,
-        secrets,
-        actor,
-        requestId,
-        reservation,
-        values,
-      );
+      stageSet(db, secrets, actor, requestId, reservation, values);
     const adopt = (reservation, id, activate, actor = owner) =>
-      adoptMessagingCredentials(
-        db,
-        actor,
-        requestId,
-        reservation,
-        id,
-        activate,
-      );
+      adoptSet(db, actor, requestId, reservation, id, activate);
     const state = async (id) =>
       (
         await rows(
@@ -467,9 +440,14 @@ async function verifyCredentialStages({
         rows: [revision],
       } = await client.query(
         `INSERT INTO messaging_connection_revisions
-           (tenant_id,connection_id,revision_no,state,capability_snapshot,activated_at)
-         VALUES ($1,$2,1,'ACTIVE',$3,now()) RETURNING id`,
-        [owner.tenantId, binding.connectionId, providerCapabilities.slack],
+           (tenant_id,connection_id,revision_no,state,capability_snapshot,activated_at,configuration)
+         VALUES ($1,$2,1,'ACTIVE',$3,now(),$4) RETURNING id`,
+        [
+          owner.tenantId,
+          binding.connectionId,
+          providerCapabilities.slack,
+          { stageId },
+        ],
       );
       await client.query(
         `UPDATE messaging_connections SET state='WORKING',active_revision_id=$2,
@@ -489,6 +467,25 @@ async function verifyCredentialStages({
       await activate(client, refs);
       assert.deepEqual(await claimCleanup(), []);
     });
+    // The active revision can point to the full set without publishing a
+    // control-only reference to the worker. Join through the exact parent.
+    const bound = await rows(
+      `SELECT c.secret_reference AS primary_ref,
+              s.credential_ids[array_position(s.fields,'signing')] AS signing_id
+         FROM messaging_connections c
+         JOIN messaging_connection_revisions r ON r.tenant_id=c.tenant_id
+           AND r.connection_id=c.id AND r.id=c.active_revision_id AND r.state='ACTIVE'
+         JOIN messaging_credential_stages s ON s.tenant_id=c.tenant_id
+           AND s.owner_id=c.id AND s.id::text=r.configuration->>'stageId'
+        WHERE c.id=$1 AND s.state='BOUND' AND s.connection_version=c.version-1`,
+      [binding.connectionId],
+    );
+    assert.deepEqual(bound, [
+      {
+        primary_ref: writes[0].ref,
+        signing_id: writes[1].ref.slice(prefix.length),
+      },
+    ]);
     await expire(stageId);
     assert.equal(await state(stageId), "BOUND");
     assert.deepEqual(await claimCleanup(), []);

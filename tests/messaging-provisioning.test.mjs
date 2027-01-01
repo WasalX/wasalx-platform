@@ -13,7 +13,7 @@ import {
   SlackOAuthV2,
   SLACK_CHANNEL_CAPABILITIES,
 } from "../services/connector-worker/dist/packages/connectors/src/slack/index.js";
-import { stageMessagingCredentials } from "../services/control-api/dist/messaging-credentials.js";
+import { stageMessagingCredentials as stageSet } from "../services/control-api/dist/messaging-credentials.js";
 import { TELEGRAM_CHANNEL_CAPABILITIES } from "../services/connector-worker/dist/packages/connectors/src/telegram/index.js";
 import { INSTAGRAM_CHANNEL_CAPABILITIES } from "../services/connector-worker/dist/packages/connectors/src/instagram/index.js";
 import { MESSENGER_CHANNEL_CAPABILITIES } from "../services/connector-worker/dist/packages/connectors/src/messenger/index.js";
@@ -234,6 +234,16 @@ test("only committed reservation metadata reaches SQL, each field gets its own s
     username: { value: "synthetic-username-for-testing" },
     webhook: { hmacKey: "synthetic-signing-key" },
   };
+  const fields = Object.keys(values);
+  const stageRow = {
+    id,
+    tenant_id: owner.tenantId,
+    connection_id: custom.connectionId,
+    provider: custom.provider,
+    credential_ids: ids,
+    write_before: deadline,
+    fields,
+  };
   const sqlArgs = [],
     stored = [];
   let commits = 0;
@@ -255,19 +265,7 @@ test("only committed reservation metadata reaches SQL, each field gets its own s
               return { rows: [{ id }] };
             }
             if (sql.includes("FROM messaging_credential_stages"))
-              return {
-                rows: [
-                  {
-                    id,
-                    tenant_id: tenant,
-                    connection_id: custom.connectionId,
-                    provider: custom.provider,
-                    credential_ids: ids,
-                    write_before: deadline,
-                    fields: Object.keys(values),
-                  },
-                ],
-              };
+              return { rows: [stageRow] };
             if (sql.includes("UPDATE messaging_credential_stages")) {
               assert.deepEqual(args, [id, "READY"]);
               return { rowCount: 1 };
@@ -288,17 +286,14 @@ test("only committed reservation metadata reaches SQL, each field gets its own s
     },
   };
   assert.deepEqual(
-    await stageMessagingCredentials(
-      database,
-      writer,
-      owner,
-      "test",
-      reservation,
-      values,
-    ),
+    await stageSet(database, writer, owner, "test", reservation, values),
     { stageId: id, version: receipt.version },
   );
   assert.equal(commits, 2);
+  assert.equal(
+    writes.filter((w) => w.sql.includes("UPDATE messaging_connections")).length,
+    1,
+  );
   assert.deepEqual(
     stored,
     Object.values(values).map((value, i) => ({
