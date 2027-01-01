@@ -195,6 +195,11 @@ function configuration(binding: MailboxOAuthScope) {
   throw new Error();
 }
 
+export {
+  configuration as mailboxOAuthConfiguration,
+  opaque as mailboxOAuthOpaque,
+};
+
 export async function beginMailboxOAuth(
   binding: MailboxOAuthScope,
   deps: Pick<MailboxOAuthDependencies, "now" | "issue">,
