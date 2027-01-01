@@ -175,8 +175,8 @@ For `WasalXBackupStale`, compare `wasalx_backup_last_success_timestamp_seconds` 
 
 ## Notification delivery failure
 
-For `WasalXNotificationDeliveryFailure`, inspect failure result codes and the notification job IDs. Check the configured provider, bounded retry state, and idempotency key handling. Correct the provider or configuration boundary, then verify a synthetic notification is delivered without duplicating an existing job.
+`WasalXNotificationDeliveryFailure` watches `wasalx_notification_email_total` for new or increasing `retrying` and `terminal` failures over 15 minutes, with a five-minute hold. Planned deferrals (`email_delivery_deferred`), stale leases and successful sends are excluded. Inspect `reason` and the mailer's `notification_mailer.delivery_finished` logs. After a monitoring gap, confirm the first observed count is recent. Check provider readiness and retry limits, then verify a synthetic delivery without replaying an uncertain send.
 
 ## Notification queue stalled
 
-For `WasalXNotificationQueueStalled`, compare queue age with claimed, retrying, and failed notification counts. Check worker readiness, lease expiry, and provider latency. Recover the worker or dependency, allow the existing idempotent jobs to drain, and verify queue age returns below five minutes.
+`WasalXNotificationQueueStalled` fires when `wasalx_work_queue_age_seconds{queue="notification_email"}` exceeds 300 seconds for ten minutes. The connector worker samples PostgreSQL even when the mailer is down. Compare `wasalx_queue_depth` for the same queue. Age starts when a pending job or retry becomes due, or when a send lease expires. Check the sampler, mailer readiness, HTTPS notification template and provider latency. Restore normal processing and verify age and depth return to zero. Reconcile expired sends with the provider before any resend.
