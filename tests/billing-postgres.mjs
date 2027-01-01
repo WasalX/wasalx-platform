@@ -5,6 +5,7 @@ import { Client } from "pg";
 import { PlatformBillingController } from "../services/control-api/dist/billing.controller.js";
 import { BillingRepository } from "../services/control-api/dist/billing.repository.js";
 import { pollFor } from "./support/poll-for.mjs";
+import { verifyDunningBatches } from "./billing-dunning-postgres.mjs";
 
 const code = (expected) => (error) => error.code === expected;
 
@@ -524,6 +525,12 @@ export async function verifyBilling({
     await admin.query(
       "UPDATE billing_invoices SET due_at=now()-interval '1 day' WHERE id=$1",
       [invoice.id],
+    );
+    await verifyDunningBatches({ admin, adminUrl, tenant, version: starterV1.id });
+    await assert.rejects(
+      clock.query("SELECT app.advance_billing_periods(NULL)"),
+      code("22023"),
+      "NULL must not remove the batch bound",
     );
     await advance();
     assert.equal((await overview()).subscription.state, "PAST_DUE");

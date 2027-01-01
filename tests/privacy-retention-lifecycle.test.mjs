@@ -447,7 +447,7 @@ test("privacy repository applies media retention, expires holds with audit, and 
   assert.match(repository, /DELETE FROM group_workspace_participants WHERE tenant_id=\$1/);
 });
 
-test("participant exports include scoped identities, roster, SMS suppressions and web chat sessions together", async () => {
+test("participant exports include scoped identities, roster, SMS deliveries, suppressions and web chat sessions together", async () => {
   const participantId = "12025550120@c.us";
   const queries = [];
   const client = {
@@ -466,12 +466,17 @@ test("participant exports include scoped identities, roster, SMS suppressions an
       if (sql.includes("FROM group_workspace_participants")) {
         return { rows: [{ whatsapp_group_id: "group-1", external_participant_id: participantId }], rowCount: 1 };
       }
+      const cursorParams = sql.includes("AS export_key") ? [null] : [];
+      if (sql.includes("FROM sms_submissions")) {
+        assert.deepEqual(values, [tenantId, "PARTICIPANT", participantId, [], ...cursorParams]);
+        return { rows: [{ delivery_id: "delivery-1", attempt_number: 1, position: 1 }], rowCount: 1 };
+      }
       if (sql.includes("FROM sms_suppressions")) {
-        assert.deepEqual(values, [tenantId, false, participantId]);
+        assert.deepEqual(values, [tenantId, false, participantId, ...cursorParams]);
         return { rows: [{ id: "suppression-1", opted_out: true }], rowCount: 1 };
       }
       if (sql.includes("FROM web_chat_sessions")) {
-        assert.deepEqual(values, [tenantId, participantId]);
+        assert.deepEqual(values, [tenantId, participantId, ...cursorParams]);
         return { rows: [{ id: "session-1", visitor_address: participantId }], rowCount: 1 };
       }
       return { rows: [], rowCount: 0 };
@@ -479,16 +484,23 @@ test("participant exports include scoped identities, roster, SMS suppressions an
     release() {},
   };
   const repository = new PrivacyRepository({ connect: async () => client });
-  const exported = await repository.exportData(job({
+  const request = job({
     jobType: "EXPORT",
     scopeType: "PARTICIPANT",
     scopeValue: participantId,
     disposition: "EXPORT_ONLY",
-  }), "lease-a");
+  });
+  const exported = await repository.exportData(request, "lease-a");
   assert.deepEqual(exported.participantIdentities, [{ id: "identity-1", external_participant_id: participantId }]);
   assert.deepEqual(exported.groupWorkspaceParticipants, [{ whatsapp_group_id: "group-1", external_participant_id: participantId }]);
+  assert.deepEqual(exported.smsDeliveries, [{ delivery_id: "delivery-1", attempt_number: 1, position: 1 }]);
   assert.deepEqual(exported.smsSuppressions, [{ id: "suppression-1", opted_out: true }]);
   assert.deepEqual(exported.webChatSessions, [{ id: "session-1", visitor_address: participantId }]);
+  const page = await repository.exportData({ ...request, exportPart: { number: 1, cursors: {} } }, "lease-a");
+  for (const list of ["smsDeliveries", "smsSuppressions", "webChatSessions"]) {
+    assert.deepEqual(page[list], exported[list]);
+    assert.equal(page.nextCursors[list], null);
+  }
   for (const table of ["participant_identities", "group_workspace_participants"]) {
     const query = queries.find((entry) => entry.sql.includes(`FROM ${table}`));
     if (table === "group_workspace_participants") {

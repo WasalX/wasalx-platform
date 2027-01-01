@@ -80,6 +80,7 @@ import {verifyMetaTemplatePreparation} from "../tests/meta-template-preparation-
 import { verifyMessageTemplates } from "../tests/message-templates-postgres.mjs";
 import { verifyNotifications } from "../tests/notifications-postgres.mjs";
 import { verifyBilling } from "../tests/billing-postgres.mjs";
+import { verifyDunningUpgrade } from "../tests/billing-dunning-postgres.mjs";
 import { verifyBillingZatca } from "../tests/billing-zatca-postgres.mjs";
 import { verifyTenantIsolation } from "../tests/tenant-isolation-postgres.mjs";
 import { verifyDatabaseScale } from "../tests/database-scale-postgres.mjs";
@@ -622,6 +623,8 @@ try{
       await writeFile(resolve(protectedPrefix, file), await readFile(new URL(file, controlMigrationsUrl)));
     }
     await migrate(protectedPrefix);
+    await verifyDunningUpgrade(admin, await readFile(
+      new URL("20270101043551_billing_dunning_progress.sql", controlMigrationsUrl), "utf8"));
     await verifyAccessRequestUpgrade(admin, await readFile(new URL(lifecycle, controlMigrationsUrl), "utf8"),
       () => migrate(controlMigrationsPath));
     await verifyHealthUpgrade(appUrl);

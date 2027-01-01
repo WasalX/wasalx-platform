@@ -179,18 +179,13 @@ function configHash(app: App, redirectUri: string) {
   );
 }
 
-export function createXOAuth({
-  store,
-  redirectUri,
-  fetchImpl,
-  now = Date.now,
-}: {
-  store: XOAuthStore;
-  /** Exact registered URI from trusted deployment config. Never from a request or tenant. */
-  redirectUri: string;
-  fetchImpl?: typeof fetch;
-  now?: () => number;
-}) {
+export {
+  grant as xOAuthGrant,
+  configHash as xOAuthConfigHash,
+  sameScopes as sameXOAuthScopes,
+};
+
+export function validateXOAuthRedirect(redirectUri: string) {
   const url =
     typeof redirectUri === "string" && redirectUri.length <= 2048
       ? URL.parse(redirectUri)
@@ -205,6 +200,21 @@ export function createXOAuth({
   ) {
     throw new Error("X OAuth redirect configuration invalid");
   }
+}
+
+export function createXOAuth({
+  store,
+  redirectUri,
+  fetchImpl,
+  now = Date.now,
+}: {
+  store: XOAuthStore;
+  /** Exact registered URI from trusted deployment config. Never from a request or tenant. */
+  redirectUri: string;
+  fetchImpl?: typeof fetch;
+  now?: () => number;
+}) {
+  validateXOAuthRedirect(redirectUri);
 
   async function load(binding: Connection) {
     const expected = {

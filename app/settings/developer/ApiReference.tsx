@@ -1,5 +1,6 @@
 "use client";
 
+import { useRef } from "react";
 import { formatNumber } from "../../../lib/i18n/format.ts";
 import {
   API_DEFAULT_PAGE_SIZE,
@@ -38,13 +39,14 @@ const typeName = (field: (typeof API_OPERATIONS)[number]["fields"][number]) =>
     .join(" | ");
 
 function Code({ value }: { value: string }) {
+  const source = useRef<HTMLPreElement>(null);
   return (
     <div className={styles.example}>
-      <pre className={styles.code} dir="ltr">
+      <pre className={styles.code} dir="ltr" ref={source}>
         {value}
       </pre>
       <div className={setup.actions}>
-        <CopyButton value={value} />
+        <CopyButton source={source} value={value} />
       </div>
     </div>
   );
