@@ -28,7 +28,8 @@ type Draft = Target & { configuration: CustomHttpBinding };
 export type CustomHttpChange = Target &
   (
     | (Draft & { action: "draft" })
-    | { action: "publish" | "activate" | "rollback"; revisionId: string }
+    | { action: "publish" | "activate"; revisionId: string }
+    | { action: "rollback"; revisionId: string }
     | { action: "pause" }
     | { action: "rotate"; field: CredentialField; reference: string }
   );
