@@ -48,6 +48,7 @@ import {
 import { useVisibleRefresh } from "../use-visible-refresh";
 import { Fact, SwitchRow, formatHours, formatRetention } from "./parts";
 import {
+  deadlineMessages,
   ExtensionHistory,
   PrivacyExtensionDialog,
   type PrivacyExtension,
@@ -3164,6 +3165,7 @@ function PrivacyRequestDetail({
   close: () => void;
 }) {
   const { locale, t } = useI18n();
+  const deadline = deadlineMessages[locale];
   const [detail, setDetail] = useState<PrivacyRequest | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -3322,7 +3324,7 @@ function PrivacyRequestDetail({
             {saved !== null ? (
               <div className={saved ? "settings-feedback success" : "settings-feedback error"}
                 role={saved ? "status" : "alert"}>
-                <p>{t(saved ? "tenant.privacy.extension.saved" : "tenant.privacy.extension.changed")}</p>
+                <p>{deadline(saved ? "tenant.privacy.extension.saved" : "tenant.privacy.extension.changed")}</p>
               </div>
             ) : null}
             <RequestProgress detail={detail} />
@@ -3397,7 +3399,7 @@ function PrivacyRequestDetail({
               </div>
               {detail.due_at ? (
                 <div>
-                  <dt>{t("tenant.privacy.extension.deadline")}</dt>
+                  <dt>{deadline("tenant.privacy.extension.deadline")}</dt>
                   <dd>
                     <time dateTime={detail.due_at}>
                       {exactTime(detail.due_at, locale, t("tenant.time.invalid"))}
@@ -3452,7 +3454,7 @@ function PrivacyRequestDetail({
             </button>
             {maxDays > 0 && !loading && !error ? (
               <Button variant="primary" onClick={() => setExtending(true)}>
-                {t("tenant.privacy.extension.action")}
+                {deadline("tenant.privacy.extension.action")}
               </Button>
             ) : null}
           </div>

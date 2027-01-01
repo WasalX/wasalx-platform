@@ -2,6 +2,9 @@
 
 import { useLayoutEffect, useRef, useState } from "react";
 import { formatNumber } from "../../lib/i18n/format.ts";
+import { arabicPrivacyDeadline } from "../../lib/i18n/messages/ar/privacy-deadline.ts";
+import { englishPrivacyDeadline } from "../../lib/i18n/messages/en/privacy-deadline.ts";
+import { createTranslator } from "../../lib/i18n/translate.ts";
 import { operatorLocalFailure } from "../../lib/operator-ui.ts";
 import {
   PRIVACY_EXTENSION,
@@ -18,6 +21,12 @@ import { ModalDialog } from "../ModalDialog";
 import { useIncrementalWindow } from "../table-window";
 import { apiError, exactTime } from "../tenant-ui";
 import styles from "./Settings.module.css";
+
+// Load these messages with Settings, outside the initial workspace bundle.
+export const deadlineMessages = {
+  en: createTranslator(englishPrivacyDeadline),
+  ar: createTranslator(arabicPrivacyDeadline),
+};
 
 export type PrivacyExtension = {
   id: string;
@@ -36,6 +45,7 @@ export function ExtensionHistory({
   reveal: boolean;
 }) {
   const { locale, t } = useI18n();
+  const deadline = deadlineMessages[locale];
   const { limit, hasMore, bindEnd } = useIncrementalWindow(entries.length);
   const time = (value: string) => (
     <time dateTime={value}>
@@ -47,7 +57,9 @@ export function ExtensionHistory({
       className="privacy-detail-summary"
       aria-labelledby="privacy-history-title"
     >
-      <b id="privacy-history-title">{t("tenant.privacy.extension.history")}</b>
+      <b id="privacy-history-title">
+        {deadline("tenant.privacy.extension.history")}
+      </b>
       <ol className={styles.list}>
         {entries
           .slice(-limit)
@@ -56,20 +68,20 @@ export function ExtensionHistory({
             <li key={entry.id} className={styles.extension}>
               <dl>
                 <div>
-                  <dt>{t("tenant.privacy.extension.previous")}</dt>
+                  <dt>{deadline("tenant.privacy.extension.previous")}</dt>
                   <dd>{time(entry.previous_due_at)}</dd>
                 </div>
                 <div>
-                  <dt>{t("tenant.privacy.extension.days")}</dt>
+                  <dt>{deadline("tenant.privacy.extension.days")}</dt>
                   <dd>{formatNumber(entry.extension_days, locale)}</dd>
                 </div>
                 <div>
-                  <dt>{t("tenant.privacy.extension.next")}</dt>
+                  <dt>{deadline("tenant.privacy.extension.next")}</dt>
                   <dd>{time(entry.extended_due_at)}</dd>
                 </div>
               </dl>
               <p className={styles.note}>
-                {t("tenant.privacy.extension.recorded")}{" "}
+                {deadline("tenant.privacy.extension.recorded")}{" "}
                 {time(entry.created_at)}
               </p>
               {reveal && entry.reason ? (
@@ -104,6 +116,7 @@ export function PrivacyExtensionDialog({
   accessDenied: (cause: unknown) => void;
 }) {
   const { locale, t } = useI18n();
+  const deadline = deadlineMessages[locale];
   const [days, setDays] = useState("");
   const [reason, setReason] = useState("");
   const [saving, setSaving] = useState(false);
@@ -159,7 +172,7 @@ export function PrivacyExtensionDialog({
         else
           setError(
             response.status >= 500
-              ? t("tenant.privacy.extension.unknown")
+              ? deadline("tenant.privacy.extension.unknown")
               : message,
           );
         return;
@@ -176,7 +189,7 @@ export function PrivacyExtensionDialog({
       reload(true);
     } catch {
       if (!controller.signal.aborted)
-        setError(t("tenant.privacy.extension.unknown"));
+        setError(deadline("tenant.privacy.extension.unknown"));
     } finally {
       pending.current = null;
       if (!controller.signal.aborted) setSaving(false);
@@ -196,7 +209,7 @@ export function PrivacyExtensionDialog({
       >
         <div className="modal-head">
           <h2 id="privacy-extend-title">
-            {t("tenant.privacy.extension.action")}
+            {deadline("tenant.privacy.extension.action")}
           </h2>
           <button
             type="button"
@@ -216,8 +229,8 @@ export function PrivacyExtensionDialog({
         <div className="privacy-dialog-fields">
           <EditorField
             className="privacy-dialog-wide"
-            label={t("tenant.privacy.extension.days")}
-            help={t("tenant.privacy.extension.current", {
+            label={deadline("tenant.privacy.extension.days")}
+            help={deadline("tenant.privacy.extension.current", {
               date: exactTime(dueAt, locale, t("tenant.time.invalid")),
               min: formatNumber(PRIVACY_EXTENSION.minDays, locale),
               max: formatNumber(maxDays, locale),
@@ -237,11 +250,11 @@ export function PrivacyExtensionDialog({
           <EditorField
             className="privacy-dialog-wide"
             label={t("tenant.privacy.table.reason")}
-            help={t("tenant.privacy.extension.help")}
+            help={deadline("tenant.privacy.extension.help")}
             problem={
               normalized
                 ? null
-                : t("tenant.privacy.extension.invalid", {
+                : deadline("tenant.privacy.extension.invalid", {
                     min: formatNumber(PRIVACY_EXTENSION.minReason, locale),
                     max: formatNumber(PRIVACY_EXTENSION.maxReason, locale),
                   })
@@ -263,7 +276,7 @@ export function PrivacyExtensionDialog({
             {t("tenant.privacy.action.cancel")}
           </Button>
           <Button type="submit" variant="primary" loading={saving}>
-            {t("tenant.privacy.extension.action")}
+            {deadline("tenant.privacy.extension.action")}
           </Button>
         </div>
       </EditorForm>

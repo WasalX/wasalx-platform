@@ -1,3 +1,4 @@
+import { englishPrivacyDeadline } from "./privacy-deadline.ts";
 import { englishAuthMessages } from "./auth.ts";
 import { englishInvitationMessages } from "./invitation.ts";
 import { englishMarketingMessages } from "./marketing.ts";
@@ -10,6 +11,7 @@ import { englishWorkspaceMessages } from "./workspace.ts";
 
 export const englishMessages = {
   ...englishWorkspaceMessages,
+  ...englishPrivacyDeadline,
   ...englishAuthMessages,
   ...englishInvitationMessages,
   ...englishMarketingMessages,

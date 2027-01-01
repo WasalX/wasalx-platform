@@ -1,3 +1,4 @@
+import { arabicPrivacyDeadline } from "./privacy-deadline.ts";
 import type { DictionaryFor } from "../../translate.ts";
 import type { englishMessages } from "../en/index.ts";
 import { arabicAuthMessages } from "./auth.ts";
@@ -12,6 +13,7 @@ import { arabicWorkspaceMessages } from "./workspace.ts";
 
 export const arabicMessages = {
   ...arabicWorkspaceMessages,
+  ...arabicPrivacyDeadline,
   ...arabicAuthMessages,
   ...arabicInvitationMessages,
   ...arabicMarketingMessages,
