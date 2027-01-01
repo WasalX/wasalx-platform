@@ -87,7 +87,7 @@ function fixture(t, provider = google) {
     instance_id: instanceId,
     native_user_id: "12",
     revision: "7",
-    membership_id: "member",
+    membership_id: "50000000-0000-4000-8000-000000000001",
     version: "3",
     role: principal.role,
     base_url: native,
@@ -133,7 +133,7 @@ function fixture(t, provider = google) {
     exchanges: [],
     audits: [],
     saves: [],
-    slot: { grant_id: null, generation: null, connection_operation_days: 37 },
+    slot: { grant_id: null, generation: null, slot_version: "0", connection_operation_days: 37 },
   };
 
   const database = {
@@ -141,8 +141,8 @@ function fixture(t, provider = google) {
       assert.equal(tenant, tenantId);
       if (sql.includes("native_membership_projections")) return [{ ...actor }];
       assert.match(sql, /retention_policies.*LEFT JOIN mailbox_oauth_grants/su);
-      assert.deepEqual(params, [tenantId, instanceId, mailboxId]);
-      return [f.slot];
+      assert.deepEqual(params, [tenantId, instanceId, mailboxId, userId]);
+      return [{ ...f.slot, membership_id: actor.membership_id, membership_version: actor.version }];
     },
     async withTenant(tenant, work) {
       assert.equal(tenant, tenantId);
@@ -172,7 +172,7 @@ function fixture(t, provider = google) {
           }
           if (sql.includes("INSERT INTO mailbox_oauth_grants")) {
             f.saves.push(values);
-            Object.assign(f.slot, { grant_id: values[4], generation: 1 });
+            Object.assign(f.slot, { grant_id: values[4], generation: 1, slot_version: String(f.saves.length) });
             return { rowCount: 1 };
           }
           throw new Error("Unexpected query");
@@ -287,6 +287,36 @@ function fixture(t, provider = google) {
 }
 
 for (const provider of [google, microsoft]) {
+  test(`${provider} rejects a delayed first connection after another tab connects and disconnects`, async (t) => {
+    const f = fixture(t, provider);
+    const delayed = await f.begin();
+    await f.finish(await f.begin(delayed.cookie), "authorized");
+    Object.assign(f.slot, { grant_id: null, generation: null });
+    await f.finish(delayed, "failed");
+    assert.equal(f.exchanges.length, 1);
+    assert.equal(f.saves.length, 1);
+    assert.equal(f.slot.grant_id, null);
+    assert.ok([...f.attempts.values()].every((row) => row.sealed_state === null));
+    f.duringExchange = () => {
+      f.slot.slot_version = "2";
+    };
+    await f.finish(await f.begin(), "failed");
+    assert.equal(f.exchanges.length, 2);
+    assert.equal(f.saves.length, 1);
+    f.duringExchange = undefined;
+    await f.finish(await f.begin(), "authorized");
+  });
+
+  test(`${provider} refuses membership version changes during exchange even with unchanged native revision`, async (t) => {
+    const f = fixture(t, provider);
+    f.duringExchange = () => {
+      f.actor.version = "4";
+    };
+    await f.finish(await f.begin(), "failed");
+    assert.equal(f.exchanges.length, 1);
+    assert.equal(f.saves.length, 0);
+  });
+
   test(`${provider} completes only once and keeps simultaneous tabs isolated`, async (t) => {
     const f = fixture(t, provider);
     const first = await f.begin();

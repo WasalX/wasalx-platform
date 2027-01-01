@@ -10,7 +10,6 @@ import {
   ServiceUnavailableException,
 } from "@nestjs/common";
 import { isDeepStrictEqual } from "node:util";
-import { isUUID } from "class-validator";
 import { EncryptJWT, jwtDecrypt } from "jose";
 import {
   mailboxOAuthComplete,
@@ -22,9 +21,11 @@ import { beginMailboxOAuth, completeMailboxOAuth } from "./mailbox-oauth.js";
 import {
   mailboxOAuthAttempts,
   mailboxRedirectKey,
-  type MailboxOAuthTarget,
 } from "./mailbox-oauth-attempts.js";
-import { mailboxOAuthGrants } from "./mailbox-oauth-grants.js";
+import {
+  mailboxOAuthGrants,
+  mailboxOAuthSlot,
+} from "./mailbox-oauth-grants.js";
 import { mailboxOAuthTargets } from "./mailbox-oauth-target.js";
 import { Requires } from "./permission.guard.js";
 import { PortalWorkspaceController } from "./portal-workspace.controller.js";
@@ -62,45 +63,6 @@ export class MailboxOAuthController {
     return { options, clientSecret, ...mailboxOAuthAttempts(options) };
   }
 
-  private async slot({ scope, instanceId }: MailboxOAuthTarget) {
-    const { tenantId, mailboxId } = scope;
-    const [row] = await this.database.rows<{
-      connection_operation_days: number;
-      grant_id: string | null;
-      generation: number | null;
-    }>(
-      tenantId,
-      `SELECT p.connection_operation_days,g.grant_id,g.generation
-        FROM retention_policies p LEFT JOIN mailbox_oauth_grants g
-          ON g.tenant_id=p.tenant_id AND g.instance_id=$2 AND g.mailbox_id=$3
-        WHERE p.tenant_id=$1`,
-      [tenantId, instanceId, mailboxId],
-    );
-    if (!row) throw unavailable();
-    const {
-      connection_operation_days: retentionDays,
-      grant_id: grantId,
-      generation,
-    } = row;
-    if (
-      !Number.isSafeInteger(retentionDays) ||
-      retentionDays < 1 ||
-      retentionDays > 3650
-    )
-      throw unavailable();
-    if (grantId === null && generation === null)
-      return { retentionDays, replaces: null };
-    if (
-      !grantId ||
-      !isUUID(grantId) ||
-      !generation ||
-      !Number.isSafeInteger(generation) ||
-      generation < 1
-    )
-      throw unavailable();
-    return { retentionDays, replaces: { grantId, generation } };
-  }
-
   @Post("start")
   @HttpCode(200)
   @Header("Cache-Control", "private, no-store")
@@ -118,7 +80,10 @@ export class MailboxOAuthController {
         !request.principal.sessionId
       )
         throw unavailable();
-      const { replaces } = await this.slot(target);
+      const { retentionDays: _, ...authorization } = await mailboxOAuthSlot(
+        this.database,
+        target,
+      );
       const now = Date.now();
       const result = await beginMailboxOAuth(target.scope, {
         issue,
@@ -132,7 +97,7 @@ export class MailboxOAuthController {
         provider,
         state,
       );
-      const context = await new EncryptJWT({ mailboxId, replaces })
+      const context = await new EncryptJWT({ mailboxId, authorization })
         .setProtectedHeader({ alg: "dir", enc: "A256GCM" })
         .setExpirationTime(Math.floor(now / 1000) + mailboxOAuthLifetimeSeconds)
         .encrypt(key);
@@ -179,10 +144,13 @@ export class MailboxOAuthController {
       if (!target || target.scope.provider !== provider) return failed;
 
       const currentSlot = async () => {
-        const slot = await this.slot(target);
-        if (!isDeepStrictEqual(slot.replaces, payload.replaces))
+        const { retentionDays, ...authorization } = await mailboxOAuthSlot(
+          this.database,
+          target,
+        );
+        if (!isDeepStrictEqual(authorization, payload.authorization))
           throw unavailable();
-        return slot;
+        return { retentionDays, ...authorization };
       };
       const callback = new URLSearchParams({ state });
       if (iss !== undefined) callback.set("iss", iss);
@@ -194,12 +162,13 @@ export class MailboxOAuthController {
         consume,
         clientSecret: async (scope) => {
           // Consume first, even on denial. Never exchange against a newer slot.
+          const secret = await clientSecret(scope);
           await currentSlot();
-          return clientSecret(scope);
+          return secret;
         },
         saveGrant: async (scope, grant) => {
-          // Refresh policy after provider I/O. The store enforces the same version
-          // atomically at commit, including insert-only for an empty slot.
+          // Refresh retention after provider I/O. The store checks the pinned
+          // membership and slot versions again under lock, even for an empty slot.
           const slot = await currentSlot();
           await mailboxOAuthGrants({ ...options, target, ...slot }).saveGrant(
             scope,
