@@ -1,3 +1,4 @@
+import { verifyMetaSocialGrants } from "./meta-social-grants-postgres.mjs";
 import { deepEqual, equal, rejects } from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { reconcileMetaSocialReceipts as reconcile } from "../services/connector-worker/dist/services/connector-worker/src/meta-social-receipts.js";
@@ -105,6 +106,7 @@ async function messages(db, scope, fixtures) {
 }
 
 export async function verifyMetaSocialReceipts(db, tenant, other) {
+  await verifyMetaSocialGrants(db, tenant, other);
   const asTenant = (id) =>
     db.query("SELECT set_config('app.tenant_id',$1,true)", [id]);
   const apply = async (scope, rows) =>
