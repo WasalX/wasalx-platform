@@ -14,6 +14,7 @@ import { promisify } from "node:util";
 import {
   createSelectionPlanner,
   planSelection,
+  postgresScenarioSelection,
   readPrDiff,
   requiresRubyToolchain,
   selectionOutput,
@@ -79,6 +80,14 @@ test("full PR outputs keep PostgreSQL coverage for new migrations and mixed chan
     [[structural, routing], `${postgresCore},clientRouting`],
     [[routing, ...added], `${postgresCore},clientRouting`],
     [
+      [
+        ...added,
+        routing,
+        { status: "M", file: "tests/workspace-closure-postgres.mjs" },
+      ],
+      `${postgresCore},clientRouting,workspaceClosure`,
+    ],
+    [
       [routing, { status: "M", file: "lib/unmapped.ts" }],
       `${postgresCore},clientRouting`,
     ],
@@ -138,6 +147,35 @@ test("selector output keeps affected PostgreSQL selection authoritative", () => 
   });
   assert.equal(output.integration, false);
   assert.equal(output.postgresScenarios, "");
+});
+
+test("workspace closure regressions run on their own and alongside a new migration", () => {
+  const scenario = {
+    status: "M",
+    file: "tests/workspace-closure-postgres.mjs",
+  };
+  assert.deepEqual(postgresScenarioSelection([scenario]), ["workspaceClosure"]);
+  const migration = {
+    status: "A",
+    file: "services/control-api/migrations/20270101000000_expiry.sql",
+  };
+  const plan = createSelectionPlanner(new Set(), ".");
+  const output = selectionOutput(
+    plan([
+      migration,
+      {
+        status: "A",
+        file: "scripts/release/migration-reviews/20270101000000_expiry.sql.json",
+      },
+      scenario,
+    ]),
+  );
+  assert.equal(output.full, true);
+  assert.equal(output.integration, true);
+  assert.equal(
+    output.postgresScenarios,
+    [...postgresScenarioSelection([migration]), "workspaceClosure"].join(","),
+  );
 });
 
 const topLevelTests = [];
@@ -330,13 +368,15 @@ concurrentTest(
       graphError.reason,
       /^selection unavailable \(missing local action manifest/u,
     );
+    const billing = "services/control-api/src/billing.ts";
+    write(join(cwd, billing), "export const amount = 1;");
+    await gitAsync(cwd, "add", "--", billing);
+    await setMergeHead(cwd, graphError.head);
     const databaseError = selectionOutputs(
-      createSelectionPlanner(
-        new Set([...tracked, ".github/actions/broken/action.yml"]),
-        cwd,
-      )([{ status: "M", file: "services/control-api/src/billing.ts" }]),
+      planSelection("pull_request", graphError.head, cwd),
     );
     assert.equal(databaseError.full, true);
+    assert.match(databaseError.reason, /missing local action manifest/u);
     assert.equal(databaseError.integration, true);
     assert.equal(databaseError.postgresScenarios, "billing,metaCostStatements");
   },
@@ -1163,6 +1203,7 @@ concurrentTest(
       "tests/helpers/synthetic-browser-trace.mjs": ["storybook"],
       "tests/helpers/tenant-lanes.mjs": [],
       "tests/helpers/tenant-portal-source.mjs": [],
+      "tests/helpers/x-mock-dispatcher.mjs": [],
     };
     await t.test("every tests/helpers file has pinned lanes", () => {
       assert.deepEqual(

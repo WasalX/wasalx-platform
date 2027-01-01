@@ -43,6 +43,8 @@ Where WasalX holds personal data, how long it is kept and how it is deleted. [AG
 
 Audit history is append-only. New audit entries in the control database store UUID target IDs in lowercase. The optional `targetId` query parameter on `/api/audit` and `/api/audit/export` filters within the signed-in tenant before the page or export limit applies. Matching a UUID ignores case, including in historical entries. Other target IDs use exact spelling. Exports retain the original spelling of historical entries.
 
+New privacy job entries identify the connector worker and use the job and attempt (or retry exhaustion) as the request and trace ID. A failed attempt records `FAILED` with a known reason code, without error text. A later success records `SUCCESS` separately. Earlier audit records remain unchanged and may show the previous default outcome of `SUCCESS` even for `privacy.job_failed`.
+
 For target IDs up to 2,048 UTF-8 bytes, `audit_target_events` holds the fields needed for list and export reads. PostgreSQL copies them in the same transaction as the audit entry. The copy has forced tenant row security, is read-only to the application, and follows the source entry’s lifetime. The original log remains the source for chain verification and oversized target lookups.
 
 The audit page and its export can also be limited by area, person or kind of actor, and date. The control API applies every filter inside the signed-in tenant. Areas come from the first part of the action name, listed once in [audit-areas.ts](../packages/core/src/audit-areas.ts). An export records the area, actor and dates it was limited to.
@@ -53,7 +55,7 @@ Security denials with a known workspace stay in its audit log. For requests with
 
 ## Retention
 
-Tenant retention settings keep resolved cases and media for 1 to 3,650 days, with a default of 90 days. Group history, with its notes, uses its own setting with the same range and default. Unmatched webhook diagnostics are eligible for purge within 24 hours, subject to legal holds. Privacy exports expire within 168 hours. The export made for closing a workspace stays available for the whole grace period, 7 to 90 days; cancelling the closing returns it to the workspace's own limit. Staff alerts are deleted 90 days after they were last raised, and with their alert choices when the member is removed.
+Tenant retention settings keep resolved cases and media for 1 to 3,650 days, with a default of 90 days. Group history, with its notes, uses its own setting with the same range and default. Unmatched webhook diagnostics are eligible for purge within 24 hours, subject to legal holds. Privacy exports expire within 168 hours. The export made for closing a workspace stays available for the whole grace period, 7 to 90 days. Cancelling starts the workspace's normal export lifetime for all files, including uploads that finish later. Earlier expiry dates still apply, and retries cannot extend access. Staff alerts are deleted 90 days after they were last raised, and with their alert choices when the member is removed.
 
 ## Closing a workspace
 

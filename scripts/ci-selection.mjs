@@ -810,6 +810,14 @@ export function postgresScenarioSelection(changes = []) {
     typeof entry === "string" ? entry : entry?.file,
   );
   const relevant = files.filter((file) => typeof file === "string");
+  const scenarios = affectedDatabaseScenarios(relevant);
+  // Keep directly edited scenarios even when migrations select the core set.
+  if (relevant.includes("tests/workspace-closure-postgres.mjs"))
+    scenarios.push("workspaceClosure");
+  return scenarios;
+}
+
+function affectedDatabaseScenarios(relevant) {
   if (
     !relevant.some(
       (file) =>
@@ -1112,7 +1120,16 @@ export function createSelectionPlanner(tracked, cwd) {
       inputs.set(key, selectionInputs(tracked, cwd, new Set(deleted)));
     return inputs.get(key);
   };
-  const graphPlan = (changes) => {
+  const plan = (changes) => {
+    // Full PR checks don't include the scheduled PostgreSQL shards. Keep
+    // affected scenarios even when a new migration or sidecar forces full CI.
+    const postgresScenarios = postgresScenarioSelection(changes);
+    const fullPlan = (reason) => ({
+      ...full(reason),
+      ...(postgresScenarios.length
+        ? { integration: true, postgresScenarios }
+        : {}),
+    });
     for (const { status, file } of changes) {
       const graphed =
         status === "M" ||
@@ -1123,14 +1140,20 @@ export function createSelectionPlanner(tracked, cwd) {
           postgresMigrationPath.test(file) ||
           controlApiDatabasePath.test(file));
       if (fullInput.test(file) || (!graphed && !dedicatedLane)) {
-        return full(`shared or structural input changed (${file})`);
+        return fullPlan(`shared or structural input changed (${file})`);
       }
     }
     const deleted = changes
       .filter(({ status }) => status === "D")
       .map(({ file }) => file)
       .sort();
-    const { jobInputs, checkInputs } = load(deleted);
+    let graphInputs;
+    try {
+      graphInputs = load(deleted);
+    } catch (error) {
+      return fullPlan(`selection unavailable (${error.code ?? error.message})`);
+    }
+    const { jobInputs, checkInputs } = graphInputs;
     const files = changes.map(({ file }) => file);
     const selects = (inputs) => files.some((file) => inputs.has(file));
     const unmapped = files.find(
@@ -1142,7 +1165,7 @@ export function createSelectionPlanner(tracked, cwd) {
         !checkInputs.has(file) &&
         !jobInputs.some(([, inputs]) => inputs.has(file)),
     );
-    if (unmapped) return full(`unmapped input (${unmapped})`);
+    if (unmapped) return fullPlan(`unmapped input (${unmapped})`);
     return {
       full: false,
       // The checks matrix guards path names, so every added or deleted path runs it.
@@ -1157,26 +1180,9 @@ export function createSelectionPlanner(tracked, cwd) {
       // dependency-graph guess. Full plans still run it through the workflow
       // output fallback below.
       devInstall: shouldRunDevInstall(changes),
-      reason: "verified diff and dependency graph",
-    };
-  };
-  const plan = (changes) => {
-    let selection;
-    try {
-      selection = graphPlan(changes);
-    } catch (error) {
-      selection = full(
-        `selection unavailable (${error.code ?? error.message})`,
-      );
-    }
-    // Full PR plans do not run the scheduled PostgreSQL matrix. Select the
-    // affected job independently whenever the changed paths are known.
-    const postgresScenarios = postgresScenarioSelection(changes);
-    if (selection.full && !postgresScenarios.length) return selection;
-    return {
-      ...selection,
       integration: postgresScenarios.length > 0,
       postgresScenarios,
+      reason: "verified diff and dependency graph",
     };
   };
   plan.unitTests = (changes) => {
@@ -1204,7 +1210,8 @@ export function planSelection(event, base, cwd = process.cwd()) {
     const provisioning =
       /^(?:services\/control-api\/src\/messaging-provisioning\.ts|packages\/core\/src\/messaging-providers\.ts|tests\/messaging-provisioning[.-]|services\/control-api\/migrations\/\d+_messaging_provisioning\.sql$)/u;
     if (!changes.some(({ file }) => provisioning.test(file))) return plan;
-    const scenarios = plan.postgresScenarios ?? [];
+    const scenarios =
+      plan.postgresScenarios ?? postgresScenarioSelection(changes);
     return {
       ...plan,
       integration: true,
