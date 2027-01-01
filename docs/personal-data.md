@@ -55,7 +55,7 @@ Security denials with a known workspace stay in its audit log. For requests with
 
 ## Retention
 
-Tenant retention settings keep resolved cases and media for 1 to 3,650 days, with a default of 90 days. Group history, with its notes, uses its own setting with the same range and default. Unmatched webhook diagnostics are eligible for purge within 24 hours, subject to legal holds. Privacy exports expire within 168 hours. The export made for closing a workspace stays available for the whole grace period, 7 to 90 days; cancelling the closing returns it to the workspace's own limit. Staff alerts are deleted 90 days after they were last raised, and with their alert choices when the member is removed.
+Tenant retention settings keep resolved cases and media for 1 to 3,650 days, with a default of 90 days. Group history, with its notes, uses its own setting with the same range and default. Unmatched webhook diagnostics are eligible for purge within 24 hours, subject to legal holds. Privacy exports expire within 168 hours. The export made for closing a workspace stays available for the whole grace period, 7 to 90 days. Cancelling starts the workspace's normal export lifetime for all files, including uploads that finish later. Earlier expiry dates still apply, and retries cannot extend access. Staff alerts are deleted 90 days after they were last raised, and with their alert choices when the member is removed.
 
 ## Closing a workspace
 
