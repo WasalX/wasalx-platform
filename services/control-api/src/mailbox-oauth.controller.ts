@@ -25,6 +25,7 @@ import {
 import {
   mailboxOAuthGrants,
   mailboxOAuthSlot,
+  type MailboxOAuthSlot,
 } from "./mailbox-oauth-grants.js";
 import { mailboxOAuthTargets } from "./mailbox-oauth-target.js";
 import { Requires } from "./permission.guard.js";
@@ -36,6 +37,11 @@ import { WebhookSecretService } from "./webhook-secret.service.js";
 const failed = { status: "failed" } as const;
 const unavailable = () =>
   new ServiceUnavailableException("Mailbox authorization is unavailable");
+
+function pins(slot: MailboxOAuthSlot) {
+  const { replaces, slotVersion, membershipId, membershipVersion } = slot;
+  return { replaces, slotVersion, membershipId, membershipVersion };
+}
 
 @Controller("v1/mailbox-oauth")
 @Requires("settings:write")
@@ -80,10 +86,7 @@ export class MailboxOAuthController {
         !request.principal.sessionId
       )
         throw unavailable();
-      const { retentionDays: _, ...authorization } = await mailboxOAuthSlot(
-        this.database,
-        target,
-      );
+      const slot = await mailboxOAuthSlot(this.database, target);
       const now = Date.now();
       const result = await beginMailboxOAuth(target.scope, {
         issue,
@@ -97,7 +100,10 @@ export class MailboxOAuthController {
         provider,
         state,
       );
-      const context = await new EncryptJWT({ mailboxId, authorization })
+      const context = await new EncryptJWT({
+        mailboxId,
+        authorization: pins(slot),
+      })
         .setProtectedHeader({ alg: "dir", enc: "A256GCM" })
         .setExpirationTime(Math.floor(now / 1000) + mailboxOAuthLifetimeSeconds)
         .encrypt(key);
@@ -144,13 +150,10 @@ export class MailboxOAuthController {
       if (!target || target.scope.provider !== provider) return failed;
 
       const currentSlot = async () => {
-        const { retentionDays, ...authorization } = await mailboxOAuthSlot(
-          this.database,
-          target,
-        );
-        if (!isDeepStrictEqual(authorization, payload.authorization))
+        const slot = await mailboxOAuthSlot(this.database, target);
+        if (!isDeepStrictEqual(pins(slot), payload.authorization))
           throw unavailable();
-        return { retentionDays, ...authorization };
+        return slot;
       };
       const callback = new URLSearchParams({ state });
       if (iss !== undefined) callback.set("iss", iss);

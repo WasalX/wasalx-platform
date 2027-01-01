@@ -133,7 +133,7 @@ function fixture(t, provider = google) {
     exchanges: [],
     audits: [],
     saves: [],
-    slot: { grant_id: null, generation: null, slot_version: "0", connection_operation_days: 37 },
+    slot: { grant_id: null, generation: null, slot_version: "60000000-0000-4000-8000-000000000001", connection_operation_days: 37 },
   };
 
   const database = {
@@ -166,13 +166,18 @@ function fixture(t, provider = google) {
             f.attempts.get(values[1]).sealed_state = null;
             return { rowCount: 1 };
           }
+          if (sql.includes("UPDATE mailbox_oauth_slots")) {
+            assert.deepEqual(values.slice(0, 3), [tenantId, instanceId, mailboxId]);
+            f.beforeSlotUpdate?.();
+            return { rowCount: Number(values[3] === f.slot.slot_version) };
+          }
           if (sql.includes("DELETE FROM mailbox_oauth_grants")) {
             f.replacement = values;
             return { rowCount: Number(values[3] === f.slot.grant_id && values[4] === f.slot.generation) };
           }
           if (sql.includes("INSERT INTO mailbox_oauth_grants")) {
             f.saves.push(values);
-            Object.assign(f.slot, { grant_id: values[4], generation: 1, slot_version: String(f.saves.length) });
+            Object.assign(f.slot, { grant_id: values[4], generation: 1, slot_version: crypto.randomUUID() });
             return { rowCount: 1 };
           }
           throw new Error("Unexpected query");
@@ -297,13 +302,13 @@ for (const provider of [google, microsoft]) {
     assert.equal(f.saves.length, 1);
     assert.equal(f.slot.grant_id, null);
     assert.ok([...f.attempts.values()].every((row) => row.sealed_state === null));
-    f.duringExchange = () => {
-      f.slot.slot_version = "2";
-    };
-    await f.finish(await f.begin(), "failed");
-    assert.equal(f.exchanges.length, 2);
-    assert.equal(f.saves.length, 1);
-    f.duringExchange = undefined;
+    for (const hook of ["duringExchange", "beforeSlotUpdate"]) {
+      f[hook] = () => { f.slot.slot_version = crypto.randomUUID(); };
+      await f.finish(await f.begin(), "failed");
+      assert.equal(f.saves.length, 1);
+      delete f[hook];
+    }
+    assert.equal(f.exchanges.length, 3);
     await f.finish(await f.begin(), "authorized");
   });
 
