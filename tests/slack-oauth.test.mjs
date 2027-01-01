@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHmac } from "node:crypto";
+import { createHmac, hkdfSync } from "node:crypto";
 import test from "node:test";
 import {
   SlackOAuthV2,
@@ -98,6 +98,27 @@ function fixture(overrides = {}, config = app) {
   };
 }
 
+function assertAttemptHash(attempt, state, installation, scopes) {
+  const key = hkdfSync(
+    "sha256",
+    state,
+    app.clientSecretReference,
+    "slack-oauth-v2",
+    32,
+  );
+  const binding = {
+    ...installation,
+    appId: app.appId,
+    clientId: app.clientId,
+    redirectUri: app.redirectUri,
+    scopes,
+  };
+  assert.equal(
+    attempt.stateHash,
+    createHmac("sha256", key).update(JSON.stringify(binding)).digest("hex"),
+  );
+}
+
 test("initial Slack install uses only registered client credentials before auth.test and stages one owned version", async () => {
   const f = fixture();
   const { url, state, callback } = await f.start();
@@ -114,19 +135,7 @@ test("initial Slack install uses only registered client credentials before auth.
   });
   const [attempt] = f.attempts.values();
   assert.match(attempt.stateHash, /^[a-f0-9]{64}$/u);
-  const registration = {
-    clientId: app.clientId,
-    redirectUri: app.redirectUri,
-    scopes: ["chat:write"],
-    appId: app.appId,
-    clientSecretReference: app.clientSecretReference,
-  };
-  assert.equal(
-    attempt.stateHash,
-    createHmac("sha256", state)
-      .update(JSON.stringify(["slack-oauth-v2", context, registration]))
-      .digest("hex"),
-  );
+  assertAttemptHash(attempt, state, context, ["chat:write"]);
   assert.deepEqual(attempt, {
     ...context,
     stateHash: attempt.stateHash,
@@ -175,25 +184,34 @@ test("initial Slack install uses only registered client credentials before auth.
   }
 });
 
-test("an unexpired pre-HMAC Slack attempt requires restarting authorization", async () => {
-  const f = fixture();
-  const state = "A".repeat(43);
-  // Captured from the previous implementation for this synthetic app and context.
-  const stateHash =
-    "f99217c6c1dcc101175baa493394703aebc30f896661fa6b0faa02456cb5fda0";
-  await f.deps.issue({
-    ...context,
-    stateHash,
-    expiresAt: f.deps.now() + 600000,
+// Captured from both previous implementations for this synthetic app and context.
+for (const [version, stateHash] of [
+  [
+    "pre-HMAC",
+    "f99217c6c1dcc101175baa493394703aebc30f896661fa6b0faa02456cb5fda0",
+  ],
+  [
+    "full-registration HMAC",
+    "84d6da7a42076d4e28a3dba560a111fd65c88c7fcbf29039917438283e0c930d",
+  ],
+]) {
+  test(`an unexpired ${version} Slack attempt requires restarting authorization`, async () => {
+    const f = fixture();
+    const state = "A".repeat(43);
+    await f.deps.issue({
+      ...context,
+      stateHash,
+      expiresAt: f.deps.now() + 600000,
+    });
+    await assert.rejects(
+      f.oauth.complete(context, new URLSearchParams({ code, state })),
+      { code: "SLACK_OAUTH_STATE" },
+    );
+    assert.equal(f.resolutions.length, 0);
+    assert.equal(f.requests.length, 0);
+    assert.equal(f.writes.length, 0);
   });
-  await assert.rejects(
-    f.oauth.complete(context, new URLSearchParams({ code, state })),
-    { code: "SLACK_OAUTH_STATE" },
-  );
-  assert.equal(f.resolutions.length, 0);
-  assert.equal(f.requests.length, 0);
-  assert.equal(f.writes.length, 0);
-});
+}
 
 test("Slack app registration and redirect reject untrusted inputs and non-messaging scopes", () => {
   for (const overrides of [
@@ -241,6 +259,7 @@ test("only the initiating tenant, actor, connection, registered app and revision
     { redirectUri: "https://other.example/" },
     { redirectUri: app.redirectUri + "/" },
     { clientSecretReference: "secret://other/app" },
+    { clientSecretReference: app.clientSecretReference + "/v2" },
     { scopes: ["chat:write", "im:history"] },
   ]) {
     await assert.rejects(
@@ -345,6 +364,48 @@ test("Slack rejects wrong grants and identity mismatches before reservation", as
     assert.equal(f.reservations.length, 0);
     assert.equal(f.writes.length, 0);
   }
+});
+
+test("reconnect binds each previous identity field and the ordered scopes before exchange", async () => {
+  const scopes = ["chat:write", "im:history"];
+  const f = fixture({}, { ...app, scopes });
+  const reconnect = {
+    ...context,
+    previous: {
+      teamId: workspace.teamId,
+      appId: app.appId,
+      botUserId: workspace.botUserId,
+    },
+  };
+  const { state, callback } = await f.start({
+    ...context,
+    previous: workspace,
+  });
+  const [attempt] = f.attempts.values();
+  assertAttemptHash(attempt, state, reconnect, scopes);
+  for (const change of [
+    { teamId: "TOTHER" },
+    { appId: "AOTHER" },
+    { botUserId: "UOTHER" },
+  ]) {
+    await assert.rejects(
+      f.oauth.complete(
+        { ...context, previous: { ...workspace, ...change } },
+        callback,
+      ),
+      { code: "SLACK_OAUTH_STATE" },
+    );
+  }
+  const reordered = new SlackOAuthV2(
+    { ...app, scopes: [...scopes].reverse() },
+    f.deps,
+  );
+  await assert.rejects(reordered.complete(reconnect, callback), {
+    code: "SLACK_OAUTH_STATE",
+  });
+  assert.equal(f.attempts.size, 1);
+  assert.equal(f.resolutions.length, 0);
+  assert.equal(f.requests.length, 0);
 });
 
 test("reconnect pins the original workspace and bot, grants exact configured scopes and writes fresh versions", async () => {
