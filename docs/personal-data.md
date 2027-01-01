@@ -72,6 +72,7 @@ What the portal added to conversations follows the ticket and the conversation:
 
 | Record | Privacy export | Deleted with |
 | --- | --- | --- |
+| Web chat sessions | `webChatSessions` in tenant and participant exports contains the scoped visitor address, record and binding IDs, and times. Credential and origin hashes stay out of exports. | Tenant or participant deletion, or the retention sweep after expiry (up to 24 hours of access). Holds preserve records without extending access. |
 | Tags | `wasalx_tags` in the ticket | The ticket |
 | Field answers | `wasalx_fields` in the ticket | The ticket, or the field |
 | Ratings | `wasalx_ratings` in the ticket | The ticket |
@@ -79,6 +80,8 @@ What the portal added to conversations follows the ticket and the conversation:
 | Availability | Not in ticket exports | The help-desk account |
 | Owner, tags and note of a group | `groupDetails` in a tenant export | The group, or tenant deletion |
 | Notes in a group chat | `groupNotes` in a tenant export | The group's history, the group, or tenant deletion |
+
+Web chat stores a separate one-use proof hash until the first sweep after proof expiry. It has no visitor link and remains effective for the signed lifetime (up to five minutes) even after session revocation or deletion.
 
 Privacy deletion and export requests stay within the tenant and can target the tenant, a ticket, a reference, a participant, or a help-desk user. Active legal holds block applicable deletions. The WhatsApp provider's data-deletion callback also accepts requests.
 

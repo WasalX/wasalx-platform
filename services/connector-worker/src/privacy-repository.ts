@@ -3,6 +3,7 @@ import { Pool, type PoolClient } from "pg";
 import { compareTicketIds, exportPartTickets, exportRows, type ExportCursors, type ExportPart } from "./privacy-export-parts.js";
 import { discoverCoexistencePrivacy, finalizeCoexistencePrivacy, exportCoexistencePrivacy } from "./meta-coexistence-privacy.js";
 import { discoverMetaRoutingPrivacy,finalizeMetaRoutingPrivacy,exportMetaRoutingPrivacy } from "./meta-routing-privacy.js";
+import { exportWebChatSessions, finalizeWebChatSessions } from "./web-chat-session-privacy.js";
 
 export type PrivacyJob = {
   id: string;
@@ -51,6 +52,7 @@ const PRIVACY_WORK_COUNTERS = [
   "metaSignupAttempts",
   "groupWorkspaceParticipants",
   "groupNotes",
+  "webChatSessions",
   "mediaObjects",
   "exportArtifacts",
   "exportObjects",
@@ -677,7 +679,8 @@ export class PrivacyRepository {
       if(!finance)throw new PrivacyRepositoryError("FINANCE_EXPORT_UNAVAILABLE","Financial privacy export is unavailable",false);
       const {metaCostStatements,metaCostSourceReviewStatus}=finance;
       const metaSignupAttempts = (firstPart ? await this.signupPrivacy(client,job,leaseId,"export") : []) as Array<Record<string,unknown>>;
-      return { ...(job.exportPart?{nextCursors}:{}), ...(whatsappMarketingPreferences.length?{whatsappMarketingPreferences}:{}), ...(groupDetails.length?{groupDetails}:{}), ...(groupNotes.length?{groupNotes}:{}), metaSignupAttempts, metaCostStatements, metaCostSourceReviewStatus, metaCostAssessments, metaCostTariffs, ticketIds, messages, participantIdentities, metaDirectAliases, metaDirectIdentityEvents, metaDirectRecipients, metaCoexistence, metaRouting, metaBillingEvidence, metaAccountPolicies, metaAccountTransitions, metaManagedAuthority, metaFinancialEffects, groupWorkspaceParticipants, correlations, botConversations, botEvents, botActions };
+      const webChatSessions = await exportWebChatSessions(job, rows, tooLarge("many web chat sessions"));
+      return { ...(webChatSessions.length ? { webChatSessions } : {}), ...(job.exportPart?{nextCursors}:{}), ...(whatsappMarketingPreferences.length?{whatsappMarketingPreferences}:{}), ...(groupDetails.length?{groupDetails}:{}), ...(groupNotes.length?{groupNotes}:{}), metaSignupAttempts, metaCostStatements, metaCostSourceReviewStatus, metaCostAssessments, metaCostTariffs, ticketIds, messages, participantIdentities, metaDirectAliases, metaDirectIdentityEvents, metaDirectRecipients, metaCoexistence, metaRouting, metaBillingEvidence, metaAccountPolicies, metaAccountTransitions, metaManagedAuthority, metaFinancialEffects, groupWorkspaceParticipants, correlations, botConversations, botEvents, botActions };
     });
   }
 
@@ -1200,7 +1203,9 @@ export class PrivacyRepository {
         [job.tenantId, job.id],
       );
       await this.assertLease(client, job, leaseId);
+      const webChatSessions = await finalizeWebChatSessions(client, job);
       const summary = {
+        ...(webChatSessions ? { webChatSessions } : {}),
         ...financeSummary,
         zammadTickets: ticketCount,
         botConversations,

@@ -34,6 +34,16 @@ How to set up, run and test WasalX locally. Release checks run in [CI](../DELIVE
 - The Zammad mobile Groups ticket-navigation diagnostic records trusted input delivery, Vue Router outcomes, and failed browser resource types and status codes. Find it in `native-mobile-public-failure.json` on failure and in the browser job log on success.
 - Run the mounted Zammad sidebar harness separately from the root suite. Use the Node.js version pinned in the [CI workflow](../.github/workflows/ci.yml). Run `pnpm run zammad:fetch` from the repository root. In `.zammad-addon/tests/zammad-sidebar-component`, run `pnpm install --frozen-lockfile` so Corepack reads the add-on's pin. Return to the repository root and run `node --test tests/zammad-sidebar-component-harness.test.mjs`.
 
+## Web chat session storage
+
+Construct `createWebChatSessionStore(db, { tenantId, connectionId, revisionId, requestId, traceId })`
+from the server-resolved binding. Use the active `WEB_CHAT` / `web-chat` revision's
+`configuration` for `allowedOrigins`, `allowAnonymous` and optional `sessionTtlSeconds`.
+Pass the store's `createSession` and `findSession` to the connector. Verify visitor
+proofs in the connector before creating sessions. Use `revokeSession` with the same
+scoped token digest and origin for logout. Session access ends on expiry, revocation
+or a connection version change. The PostgreSQL scenario is `webChatSessions`.
+
 ## Request limits
 
 The invitation mailer uses separate bounded claim budgets for invitations and

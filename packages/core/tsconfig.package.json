@@ -81,6 +81,7 @@
     "src/workspace-sizes.ts",
     "src/product-features.ts",
     "src/http-pool.ts",
+    "src/web-chat-session.ts",
     "src/messaging-contract.ts",
     "src/sms.ts",
     "src/platform-settings.ts"
