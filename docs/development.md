@@ -34,6 +34,18 @@ How to set up, run and test WasalX locally. Release checks run in [CI](../DELIVE
 - The Zammad mobile Groups ticket-navigation diagnostic records trusted input delivery, Vue Router outcomes, and failed browser resource types and status codes. Find it in `native-mobile-public-failure.json` on failure and in the browser job log on success.
 - Run the mounted Zammad sidebar harness separately from the root suite. Use the Node.js version pinned in the [CI workflow](../.github/workflows/ci.yml). Run `pnpm run zammad:fetch` from the repository root. In `.zammad-addon/tests/zammad-sidebar-component`, run `pnpm install --frozen-lockfile` so Corepack reads the add-on's pin. Return to the repository root and run `node --test tests/zammad-sidebar-component-harness.test.mjs`.
 
+## Web chat session storage
+
+Construct `createWebChatSessionStore(db, { tenantId, connectionId, revisionId, requestId, traceId })`
+from the server-resolved binding. Use the active `WEB_CHAT` / `web-chat` revision's
+`configuration` for `allowedOrigins`, `allowAnonymous` and optional `sessionTtlSeconds`.
+Pass that object as `configuration` alongside the `WebChatSessionStore` callbacks
+from `@wasalx/core/web-chat-session`. The connector verifies proofs before storage.
+Its `signingKeyFor(scope, reference)` callback must resolve only the connector's
+server-derived visitor key reference for that binding. Use `revokeSession` with the same
+scoped token digest and origin for logout. Session access ends on expiry, revocation
+or a connection version change. The PostgreSQL scenario is `webChatSessions`.
+
 ## Request limits
 
 The invitation mailer uses separate bounded claim budgets for invitations and
@@ -50,6 +62,12 @@ The control API counts requests in Redis under `wasalx:rate:*`, so its Redis ACL
 - **Public callers:** an internet address with `RATE_LIMIT_PUBLIC_FAILURES_PER_MINUTE` (120) rejected requests is blocked for the rest of the minute. Accepted requests, such as signed webhooks, do not count. Private addresses are exempt.
 
 `TRUSTED_PROXY_HOPS` (1) is the number of proxies in front of the API. Set these through `apiRateLimits` in the Helm values.
+
+## Custom provider request bodies
+
+Outbound requests use JSON by default. To send a form, set one static `Content-Type` header in `outbound.headers` to `application/x-www-form-urlencoded` with an optional `charset=utf-8`. Header names and media types are case-insensitive. Templates, authentication and idempotency headers cannot set the content type.
+
+The mapping preview shows the rendered fields. For forms, supply a nonempty flat object with nonblank field names and string, boolean or finite number values. Use an empty string for a blank value. The connector URL-encodes the fields once, checks `maxRequestBytes` against the encoded bytes before any network call and passes that same string to the signing transport.
 
 ## Custom provider draft ping
 
