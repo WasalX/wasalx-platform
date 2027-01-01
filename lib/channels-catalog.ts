@@ -48,8 +48,6 @@ function adapter(
   return { channel, icon, hue, provider, nameKey, capabilities };
 }
 
-const groupChat = ["text", "media", "groups", "direct", "interactive"] as const;
-
 // Providers without published capabilities are previews, never offered as ready.
 export const CHANNEL_CATALOG = [
   adapter(
@@ -69,10 +67,19 @@ export const CHANNEL_CATALOG = [
     "channels.catalog.entry.whatsappOfficial",
   ),
   adapter("EMAIL", "email", "sky", ["text", "media", "direct"]),
-  adapter("TELEGRAM", "send", "sky", groupChat),
-  adapter("SLACK", "at", "violet", groupChat),
+  adapter("TELEGRAM", "send", "sky"),
+  adapter("SLACK", "at", "violet"),
   adapter("INSTAGRAM", "camera", "pink"),
   adapter("MESSENGER", "message", "violet"),
+  adapter("X", "at", "gray"),
+  adapter(
+    "TIKTOK",
+    "play",
+    "pink",
+    undefined,
+    "tiktok",
+    "channels.catalog.entry.tiktokBusiness",
+  ),
   adapter("WEBCHAT", "globe", "teal"),
   adapter("SMS", "phone", "amber"),
   adapter("CUSTOM_HTTP", "plugin", "lime", ["text", "direct"]),
@@ -97,7 +104,7 @@ export function summarizeCatalogConnections(
     const key = String(
       row.provider || row.channel_type || row.channel || "",
     ).toLowerCase();
-    if (!byProvider.has(key)) continue;
+    if (!byProvider.get(key)?.capabilities) continue;
     const state = channelState(row).id;
     if (state === "disconnected" || row.state === "DISCONNECTED") continue;
     const count = counts.get(key) ?? { active: 0, configured: 0 };

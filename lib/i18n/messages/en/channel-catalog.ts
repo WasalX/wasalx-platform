@@ -1,3 +1,5 @@
+const tiktok = "TikTok";
+
 export const englishChannelLabels = {
   "inboxList.channel": "Channel",
   "channels.catalog.title": "Channels & providers",
@@ -20,12 +22,15 @@ export const englishChannelLabels = {
   "channels.catalog.emptyConnected": "No connected channels yet",
   "channels.catalog.entry.whatsappPhone": "WhatsApp (Linked phone)",
   "channels.catalog.entry.whatsappOfficial": "WhatsApp (Official API)",
+  "channels.catalog.entry.tiktokBusiness": `${tiktok} Business Messaging`,
   "channels.type.WHATSAPP": "WhatsApp",
   "channels.type.EMAIL": "Email",
   "channels.type.TELEGRAM": "Telegram",
   "channels.type.SLACK": "Slack",
   "channels.type.INSTAGRAM": "Instagram",
   "channels.type.MESSENGER": "Messenger",
+  "channels.type.X": "X",
+  "channels.type.TIKTOK": tiktok,
   "channels.type.WEBCHAT": "Web Chat",
   "channels.type.SMS": "SMS",
   "channels.type.CUSTOM_HTTP": "Custom HTTP",
