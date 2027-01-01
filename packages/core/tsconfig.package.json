@@ -60,6 +60,8 @@
     "src/direct-customer-close.ts",
     "src/direct-delivery-guards.ts",
     "src/meta-signup.ts",
+    "src/meta-social-setup.ts",
+    "src/meta-social-apps.ts",
     "src/meta-account-transition-observation.ts",
     "src/meta-account-transition-context.ts",
     "src/meta-account-transition-preview.ts",

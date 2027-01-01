@@ -52,3 +52,35 @@ comes from the server configuration. The console stores sidecar references only.
 Before it switches an app on, it checks that the sidecar can resolve both
 references. Without a file, `/webhooks/meta` keeps using the single-app
 environment configuration, and saved apps use `/webhooks/meta/apps/<appId>`.
+
+## Instagram and Messenger registrations
+
+The server-only `loadMetaSocialApps()` loader reads `META_SOCIAL_APPS_FILE`.
+Use the same read-only version 1 [JSON format](../tests/fixtures/meta-social-apps.json)
+for the control API and connector worker. An unset path exposes no modes and
+trusts no references. WhatsApp settings and console webhook rows never supply
+defaults. Loading registrations alone enables no routes, adapters or rollout.
+
+- Set one canonical HTTPS `portalOrigin`. Each unique app has an `appId`,
+  `graphVersion` and two exact sidecar references under
+  `secret://platform/meta-social/<appId>/`. Use `app-secret` for
+  `secretReference` and `verify-token` for `verifyTokenReference`.
+  Store each as a separate `hmacKey` or `value` of 16–4096 printable ASCII
+  characters without spaces. Keep plaintext out of the file.
+- Assign each provider and login mode pair at most once, including disabled
+  entries. Page modes can share an app. Set an explicit boolean `enabled` and
+  an absolute `callbackPath` for each pair. Register the exact concatenated
+  redirect URL with Meta. Invalid or ambiguous files fail as a whole.
+- Expose only `availability` to authorized setup clients, subject to the
+  separate rollout gate. Use `MetaSocialSetupSelection` from
+  `@wasalx/core/meta-social-setup` for the chosen pair and `accountId`.
+  Instagram Page OAuth also requires `pageId`. Messenger uses its Page as
+  `accountId`. Supply IDs as 5–32 decimal digits without leading zeros.
+
+Build `metaSocialOAuthContext` at start and callback from the current snapshot,
+the authorized actor and versioned tenant connection, and the original selection.
+After one-time state consumption, bind `resolveMetaSocialAppSecret` to that
+attempt for the reservation. On the worker, pass `trustedExactReferences()`
+to the sidecar resolver and use `metaSocialWebhookResolver` only after verifying
+the active grant against the route. Reload both snapshots together when config
+changes. A changed app ID or Graph version requires a fresh OAuth binding.
