@@ -83,17 +83,7 @@ export async function admitVerifiedWebhookMessage(
   input: CanonicalMessage,
   hooks: Hooks,
 ) {
-  const {
-    tenantId,
-    connectionId,
-    revisionId,
-    channelType,
-    provider,
-    routeId,
-    routeVersion,
-    connectionVersion,
-    requestId,
-  } = context;
+  const { provider, requestId } = context;
   const message = CanonicalMessageSchema.safeParse(input).data;
   if (
     client.getTransactionStatus() !== "T" ||
@@ -124,13 +114,13 @@ export async function admitVerifiedWebhookMessage(
       AND app.lock_current_active_tenant_for_event_admission()
     FOR SHARE OF w,c,r`,
     [
-      tenantId,
-      routeId,
-      routeVersion,
-      connectionId,
-      connectionVersion,
-      revisionId,
-      channelType,
+      context.tenantId,
+      context.routeId,
+      context.routeVersion,
+      context.connectionId,
+      context.connectionVersion,
+      context.revisionId,
+      context.channelType,
       provider,
     ],
   );
@@ -139,16 +129,12 @@ export async function admitVerifiedWebhookMessage(
   const stop =
     binding.channelType === "SMS" && isStop(binding.configuration, message);
   // Twilio supplies a stable SID but no send time. Vonage signs its timestamp.
-  const receipt =
+  if (
     binding.channelType === "SMS" &&
-    binding.provider === smsPresetIdentities.twilioSms?.id;
-  const result = await persistCanonicalMessage(
-    client,
-    binding,
-    message,
-    undefined,
-    receipt ? "SERVER_RECEIPT" : "PROVIDER",
-  );
+    binding.provider === smsPresetIdentities.twilioSms?.id
+  )
+    binding.timestampSource = "SERVER_RECEIPT";
+  const result = await persistCanonicalMessage(client, binding, message);
   if (result.inserted) {
     if (stop)
       await hooks.recordSmsOptOut(client, {

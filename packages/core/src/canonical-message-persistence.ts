@@ -11,6 +11,7 @@ export type Binding = {
   revisionId: string;
   channelType: string;
   validUntil?: Date;
+  timestampSource?: "SERVER_RECEIPT" | "PROVIDER";
   provider: string;
 };
 
@@ -29,27 +30,18 @@ export async function persistCanonicalMessage(
   binding: Binding,
   message: CanonicalMessage,
   conversation?: CanonicalConversation,
-  timestampSource: "PROVIDER" | "SERVER_RECEIPT" = "PROVIDER",
 ) {
   const parsed = CanonicalMessageSchema.safeParse(message);
   const thread = CanonicalConversationSchema.optional().safeParse(conversation);
   if (!parsed.success || !thread.success)
     throw new Error("Invalid canonical message or conversation");
-  const receiptTime = timestampSource === "SERVER_RECEIPT";
   if (
-    receiptTime &&
+    binding.timestampSource === "SERVER_RECEIPT" &&
     (parsed.data.direction !== "INBOUND" ||
       !["WEB_CHAT", "SMS"].includes(binding.channelType))
   )
     throw new Error("Invalid canonical timestamp source");
-  return persist(
-    client,
-    binding,
-    parsed.data,
-    thread.data,
-    undefined,
-    receiptTime,
-  );
+  return persist(client, binding, parsed.data, thread.data);
 }
 
 /** The worker validates opaque legacy identifiers without canonical trimming. */
@@ -68,7 +60,6 @@ async function persist(
   message: CanonicalMessage,
   conversation?: CanonicalConversation,
   legacy?: LegacySource,
-  receiptTime = false,
 ) {
   const { tenantId, connectionId, channelType, provider } = binding;
   if (
@@ -115,7 +106,7 @@ async function persist(
     message.text,
     content,
     // Only adapters assigning local receipt times may ignore timestamp drift.
-    receiptTime,
+    !legacy && binding.timestampSource === "SERVER_RECEIPT",
   ];
   const existing = (
     await client.query<{

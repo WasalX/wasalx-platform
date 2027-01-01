@@ -311,20 +311,18 @@ export async function verifyCanonicalMessagePersistence(client, fixture) {
       equal(tx, client);
       calls.push(ids);
     };
-    const submit = (change = {}) =>
-      worker(() =>
-        admitVerifiedWebhookMessage(
-          client,
-          { ...route, ...change },
-          canonical,
-          {
-            enqueueAutomation,
-            recordSmsOptOut: async () => {
-              throw new Error("Unexpected SMS");
-            },
-          },
-        ),
+    const hooks = {
+      enqueueAutomation,
+      recordSmsOptOut: async () => {
+        throw new Error("Unexpected SMS");
+      },
+    };
+    const submit = (change = {}) => {
+      const current = { ...route, ...change };
+      return worker(() =>
+        admitVerifiedWebhookMessage(client, current, canonical, hooks),
       );
+    };
     for (const change of [
       { routeVersion: "2" },
       { connectionVersion: "1" },
@@ -344,6 +342,7 @@ export async function verifyCanonicalMessagePersistence(client, fixture) {
     const chat = {
       ...(await bind("web-chat", null, await makeChannel("WEB_CHAT"))),
       channelType: "WEB_CHAT",
+      timestampSource: "SERVER_RECEIPT",
     };
     const input = {
       ...canonical,
@@ -353,13 +352,7 @@ export async function verifyCanonicalMessagePersistence(client, fixture) {
     };
     const submit = (change = {}, binding = chat) =>
       scoped(tenantId, "wasalx_app", () =>
-        persistCanonicalMessage(
-          client,
-          binding,
-          { ...input, ...change },
-          undefined,
-          "SERVER_RECEIPT",
-        ),
+        persistCanonicalMessage(client, binding, { ...input, ...change }),
       );
     const first = await submit();
     const later = { sentAt: "2027-01-01T00:03:00Z" };

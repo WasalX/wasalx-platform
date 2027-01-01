@@ -15,7 +15,15 @@ type Database = {
     run: (client: PoolClient) => Promise<T>,
   ): Promise<T>;
 };
-type Visitor = Pick<Binding, "tenantId" | "connectionId" | "revisionId"> & {
+type Scope = Pick<Binding, "tenantId" | "connectionId">;
+type Route = {
+  routeId: string;
+  routeVersion: string;
+  connectionVersion: string;
+};
+type Visitor = Scope & {
+  revisionId: string;
+  route: Route & { routeHash: string };
   visitorAddress: string;
   conversationId: string;
   tokenHash: string;
@@ -47,11 +55,23 @@ export async function admitVisitorMessage(
   db: Database,
   context: Visitor,
   input: CanonicalMessage,
+  lockWebChatBinding: (
+    client: PoolClient,
+    scope: Scope,
+    origin: string,
+    routeHash: string,
+  ) => Promise<{
+    routeId: string | null;
+    routeVersion: string | null;
+    connectionVersion: string;
+    revisionId: string;
+  } | null>,
 ) {
   const {
     tenantId,
     connectionId,
     revisionId,
+    route,
     origin,
     tokenHash,
     visitorAddress,
@@ -59,6 +79,10 @@ export async function admitVisitorMessage(
   } = context;
   const message = CanonicalMessageSchema.safeParse(input).data;
   if (
+    !route?.routeHash ||
+    !route.routeId ||
+    !route.routeVersion ||
+    !route.connectionVersion ||
     !message ||
     message.direction !== "INBOUND" ||
     message.provider !== "web-chat" ||
@@ -74,10 +98,24 @@ export async function admitVisitorMessage(
     denied();
 
   return db.withTenant(tenantId, async (client) => {
+    const current = await lockWebChatBinding(
+      client,
+      { tenantId, connectionId },
+      origin,
+      route.routeHash,
+    );
+    if (
+      !current ||
+      current.revisionId !== revisionId ||
+      current.routeId !== route.routeId ||
+      current.routeVersion !== route.routeVersion ||
+      current.connectionVersion !== route.connectionVersion
+    )
+      denied();
     const { rows } = await client.query<Admission>(
       `${activeBinding},s.expires_at AS "validUntil" ${connection}
       JOIN web_chat_sessions s ON s.tenant_id=c.tenant_id AND s.connection_id=c.id
-        AND s.revision_id=r.id AND s.connection_version=c.version
+        AND s.revision_id=r.id AND s.connection_version=c.version AND c.version=$7
       ${working} AND c.id=$2 AND r.id=$3 AND t.channel_key='WEB_CHAT' AND a.provider_key='web-chat'
         AND s.origin_hash=$4 AND s.token_hash=$5 AND s.visitor_address=$6
         AND s.revoked_at IS NULL AND s.issued_at<=clock_timestamp() AND s.expires_at>clock_timestamp()
@@ -89,16 +127,12 @@ export async function admitVisitorMessage(
         createHash("sha256").update(origin).digest("hex"),
         tokenHash,
         visitorAddress,
+        current.connectionVersion,
       ],
     );
     if (rows.length !== 1) denied();
-    return persistCanonicalMessage(
-      client,
-      rows[0],
-      message,
-      undefined,
-      "SERVER_RECEIPT",
-    );
+    rows[0].timestampSource = "SERVER_RECEIPT";
+    return persistCanonicalMessage(client, rows[0], message);
   });
 }
 

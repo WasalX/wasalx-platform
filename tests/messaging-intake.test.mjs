@@ -12,8 +12,16 @@ const scope = {
   connectionId: "connection",
   revisionId: "revision",
 };
+const widget = {
+  routeId: "route",
+  routeVersion: "7",
+  connectionVersion: "3",
+  routeHash: "a".repeat(64),
+};
+const live = { ...widget, revisionId: scope.revisionId };
 const visitor = {
   ...scope,
+  route: widget,
   visitorAddress: "anonymous:" + "a".repeat(64),
   conversationId: "conversation",
   origin: "https://example.invalid",
@@ -35,9 +43,7 @@ const route = {
   ...scope,
   channelType: "SMS",
   provider: "synthetic",
-  routeId: "route",
-  routeVersion: "7",
-  connectionVersion: "3",
+  ...widget,
   requestId: "a3a6478c-60d1-4ac8-b750-6d97891fb291",
 };
 const phone = { type: "PHONE", value: "+15550101001" };
@@ -50,6 +56,8 @@ const sms = {
 
 test("visitor and Zammad identities reject unbound messages before opening a transaction", async () => {
   const db = { withTenant: () => fail("unexpected transaction") };
+  const call = (input) =>
+    admitVisitorMessage(db, visitor, input, async () => live);
   for (const change of [
     { sender: phone },
     { recipients: [phone] },
@@ -58,10 +66,7 @@ test("visitor and Zammad identities reject unbound messages before opening a tra
     { provider: "other" },
     { tenantId: "other" },
   ])
-    await rejects(
-      admitVisitorMessage(db, visitor, { ...message, ...change }),
-      /intake unavailable/u,
-    );
+    await rejects(call({ ...message, ...change }), /intake unavailable/u);
   await rejects(email(db, "other"), /intake unavailable/u);
 });
 
@@ -74,7 +79,7 @@ function email(db, subject = "instance") {
   );
 }
 
-test("a missing live session or ticket mapping never reaches persistence", async () => {
+test("stale widget routes, missing sessions and unbound tickets cannot reach persistence", async () => {
   const calls = [];
   const db = {
     withTenant: async (tenant, run) => {
@@ -87,10 +92,23 @@ test("a missing live session or ticket mapping never reaches persistence", async
       });
     },
   };
-  await rejects(
-    admitVisitorMessage(db, visitor, message),
-    /intake unavailable/u,
-  );
+  const pins = ["routeId", "routeVersion", "connectionVersion", "revisionId"];
+  const stale = pins.map((key) => ({ ...live, [key]: "other" }));
+  for (const value of [null, ...stale, live]) {
+    const lock = async (_, binding, origin, hash) => {
+      deepEqual(binding, {
+        tenantId: scope.tenantId,
+        connectionId: scope.connectionId,
+      });
+      equal(origin, visitor.origin);
+      equal(hash, widget.routeHash);
+      return value;
+    };
+    await rejects(
+      admitVisitorMessage(db, visitor, message, lock),
+      /intake unavailable/u,
+    );
+  }
   await rejects(email(db), /intake unavailable/u);
   deepEqual(calls, [
     [
@@ -100,6 +118,7 @@ test("a missing live session or ticket mapping never reaches persistence", async
       createHash("sha256").update(visitor.origin).digest("hex"),
       visitor.tokenHash,
       visitor.visitorAddress,
+      widget.connectionVersion,
     ],
     ["tenant", "instance", "12", "conversation", 1],
   ]);
