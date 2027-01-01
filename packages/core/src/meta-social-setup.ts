@@ -69,3 +69,16 @@ export function metaSocialLoginEndpoint(
     ? "https://www.instagram.com/oauth/authorize"
     : `https://www.facebook.com/${MetaSocialGraphVersion.parse(graphVersion)}/dialog/oauth`;
 }
+
+// Public readback only. A verified grant says nothing about delivery readiness.
+export const MetaSocialHealth = z.discriminatedUnion("status", [
+  z.strictObject({ status: z.enum(["UNAVAILABLE", "PROBE_FAILED"]) }),
+  z.strictObject({
+    status: z.literal("VERIFIED"),
+    subscribed: z.boolean(),
+    routeActive: z.boolean(),
+    // UTC epoch seconds, through the last second of year 9999.
+    expiresAt: z.int().positive().max(253_402_300_799).nullable(),
+  }),
+]);
+export type MetaSocialHealth = z.infer<typeof MetaSocialHealth>;
