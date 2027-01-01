@@ -645,6 +645,11 @@
     "reason": "Unifonic's documented SMS API endpoint used by the provider starter preset."
   },
   {
+    "path": "packages/connectors/src/sms/unifonic.ts",
+    "literal": "https://el.cloud.unifonic.com/rest/SMS/messages",
+    "reason": "Unifonic's fixed HTTPS endpoint for native single SMS form submissions."
+  },
+  {
     "path": "packages/connectors/src/slack/index.ts",
     "literal": "https://slack.com/api",
     "reason": "Canonical Slack Web API default endpoint for the adapter."
