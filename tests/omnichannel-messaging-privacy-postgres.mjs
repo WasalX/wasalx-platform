@@ -247,7 +247,7 @@ const SEED_SQL = [
   "INSERT INTO tenant_memberships(tenant_id,user_id,role) VALUES ($1,$2,'tenant_owner')",
   "INSERT INTO messaging_channel_types(id,tenant_id,channel_key,display_name) VALUES ($1,$2,'SYNTHETIC_CHANNEL','Synthetic channel')",
   `INSERT INTO messaging_provider_adapters(id,tenant_id,channel_type_id,provider_key,display_name,capability_snapshot) VALUES ($1,$2,$3,'synthetic-adapter','Synthetic adapter','${CAPS}'::jsonb)`,
-  "INSERT INTO messaging_connections(id,tenant_id,channel_type_id,provider_adapter_id,name,secret_reference,state) VALUES ($1,$2,$3,$4,$5,$6,'WORKING')",
+  "INSERT INTO messaging_connections(id,tenant_id,channel_type_id,provider_adapter_id,name,secret_reference,state,provider_connection_id) VALUES ($1,$2,$3,$4,$5,$6,'WORKING','provider-fixture')",
   `INSERT INTO messaging_connection_revisions(id,tenant_id,connection_id,revision_no,state,configuration,capability_snapshot,created_by,activated_at) VALUES ($1,$2,$3,1,'ACTIVE','{"webhook_secret":"top-secret-config","authorization":"Bearer cfg-bearer"}'::jsonb,'${CAPS}'::jsonb,$4,clock_timestamp())`,
   "UPDATE messaging_connections SET active_revision_id=$2,version=version+1 WHERE id=$1",
   "INSERT INTO messaging_webhook_routes(id,tenant_id,connection_id,route_token_hash,provider_path) VALUES ($1,$2,$3,$4,'/webhooks/synthetic')",
@@ -464,6 +464,18 @@ async function verifyWorkerLifecycle(admin, workerConfig) {
     const dSql =
       "INSERT INTO delivery_outbox(tenant_id,messaging_connection_id,messaging_conversation_record_id,channel_type,messaging_conversation_id,zammad_ticket_id,zammad_article_id,message_body,content_type,idempotency_key,state,delivery_origin) VALUES ($1,$2,$3,'SYNTHETIC_CHANNEL','conv-foreign','9001','9002','handoff','text/plain',$4,'SENT','TICKET')";
     await q(dSql, [b.t, b.cn, cFgn, `omni-handoff-${randomUUID()}`]);
+    const scoped = await mkJob("DELETE", "REFERENCE", "conv-foreign", b.t);
+    const targets = await repo.discover(scoped, scoped.leaseId);
+    eq(targets.MESSAGING_CONVERSATION, 1);
+    eq(targets.DELIVERY, undefined);
+    await assert.rejects(repo.finalize(scoped, scoped.leaseId), {
+      code: "PRIVACY_CONVERSATION_RETAINED",
+      retryable: false,
+    });
+    eq(await cnt("messaging_messages", "id", fgn.msgId), 1);
+    const pending =
+      "SELECT state FROM privacy_job_targets WHERE job_id=$1 AND target_type='MESSAGING_CONVERSATION'";
+    eq((await q(pending, [scoped.id])).rows[0].state, "PENDING");
     const extSql =
       "UPDATE privacy_job_targets SET state='EXTERNAL_COMPLETE',external_started_at=now(),completed_at=now() WHERE job_id=$1 AND target_type='ZAMMAD_TICKET'";
     const bDel = await run("DELETE", "TENANT", b.t, b.t, (j) =>
@@ -473,6 +485,9 @@ async function verifyWorkerLifecycle(admin, workerConfig) {
     eq(bDel.messagingConversations, 1);
     eq(await cnt("messaging_conversations", "tenant_id", b.t), 0);
     eq(await cnt("messaging_connections", "tenant_id", b.t), 1);
+    const revoked =
+      "SELECT 1 FROM messaging_connections WHERE id=$1 AND state='REVOKED' AND name='[removed]' AND provider_connection_id IS NULL AND secret_reference='secret://redacted' AND active_revision_id IS NULL";
+    eq((await q(revoked, [b.cn])).rowCount, 1);
     return { workerLifecycleVerified: true };
   } finally {
     await q("SET session_replication_role = replica");

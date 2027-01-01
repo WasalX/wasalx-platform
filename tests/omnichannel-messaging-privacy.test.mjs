@@ -109,10 +109,8 @@ test("discovery enforces param parity, TENANT DELETE, holds, and ACTIVE policy",
   const paused = mkClient();
   await discover(paused.client, swJob);
   assert.equal(paused.calls.length, 1);
-  assert.match(
-    paused.calls[0].sql,
-    /FROM retention_policies .*state='ACTIVE'/u,
-  );
+  const activePolicy = /FROM retention_policies .*state='ACTIVE'/u;
+  assert.match(paused.calls[0].sql, activePolicy);
 
   const active = mkClient(() => ({ rowCount: 1 }));
   await discover(active.client, swJob);
@@ -120,7 +118,7 @@ test("discovery enforces param parity, TENANT DELETE, holds, and ACTIVE policy",
   assert.equal(inserts.length, 4);
   for (const kind of TARGET_TYPES.slice(5)) {
     const q = inserts.find((s) => s.includes(`'${kind}'`));
-    assert.match(q, /retention_policies .*state='ACTIVE'/u);
+    assert.match(q, activePolicy);
     assert.match(q, /NOT app\.messaging_privacy_hold_active/u);
   }
   for (const tbl of TABLES.slice(0, 5))
@@ -226,6 +224,14 @@ test("finalize runs ordered deletes, safe UUID hold cast, redaction, audit, and 
     "audit,messaging_receipts,messaging_messages,messaging_participant_addresses,messaging_conversations,messaging_webhook_routes,unlink,messaging_connection_revisions,messaging_connections,messaging_provider_adapters,messaging_channel_types",
   );
 
+  const retained = mkClient((sql) => ({
+    rowCount:
+      sql.startsWith("SELECT 1") && !sql.includes("hold_active") ? 1 : 0,
+  }));
+  await assert.rejects(
+    finalize(retained.client, mkJob("DELETE", "REFERENCE", "LOCAL")),
+    { code: "PRIVACY_CONVERSATION_RETAINED", retryable: false },
+  );
   const sw = mkClient((sql) => {
     if (sql.startsWith("UPDATE messaging_messages"))
       return { rows: [], rowCount: 2 };

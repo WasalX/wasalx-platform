@@ -32,10 +32,7 @@ export const emptyOmnichannelMessagingExport = () => ({
   connectionRevisions: emptyList(),
   webhookRoutes: emptyList(),
 });
-export type OmnichannelMessagingExport = ReturnType<
-  typeof emptyOmnichannelMessagingExport
->;
-type ExportKey = keyof OmnichannelMessagingExport;
+type ExportKey = keyof ReturnType<typeof emptyOmnichannelMessagingExport>;
 const emptySummary = () => ({
   messagingChannelTypes: 0,
   messagingProviderAdapters: 0,
@@ -48,9 +45,6 @@ const emptySummary = () => ({
   messagingMessagesRedacted: 0,
   messagingReceipts: 0,
 });
-export type OmnichannelMessagingFinalizeSummary = ReturnType<
-  typeof emptySummary
->;
 type ExpSpec = [ExportKey, string, string, string];
 
 const SENSITIVE_KEY =
@@ -75,19 +69,6 @@ export function sanitizeExportJsonValue(value: unknown, depth = 0): unknown {
   return out;
 }
 
-const sanitizeRows = (
-  rows: Record<string, unknown>[],
-  cols: readonly string[],
-) =>
-  cols.length === 0
-    ? rows
-    : rows.map((row) => {
-        const out: Record<string, unknown> = { ...row };
-        for (const c of cols)
-          if (c in out) out[c] = sanitizeExportJsonValue(out[c]);
-        return out;
-      });
-
 const participantMsgSql = (p: string) =>
   `((message.sender_address_id IS NOT NULL AND EXISTS (SELECT 1 FROM messaging_participant_addresses sa WHERE sa.tenant_id=message.tenant_id AND sa.id=message.sender_address_id AND sa.address_value=${p})) OR EXISTS (SELECT 1 FROM jsonb_array_elements(message.recipient_addresses) AS r(e) WHERE r.e=to_jsonb(${p}::text) OR (jsonb_typeof(r.e)='object' AND (r.e->>'address'=${p} OR r.e->>'value'=${p} OR r.e->>'address_value'=${p}))) OR (message.legacy_normalized_message_id IS NOT NULL AND EXISTS (SELECT 1 FROM normalized_messages nm WHERE nm.tenant_id=message.tenant_id AND nm.id=message.legacy_normalized_message_id AND (nm.external_participant_id=${p} OR (nm.provider_metadata->'direct'='true'::jsonb AND app.meta_direct_participant_matches(nm.connection_id,nm.external_participant_id,${p}))))))`;
 const legacyTicketMsgSql = (expr: string) =>
@@ -99,13 +80,10 @@ const legacyUserMsgSql = (p: string) =>
 const TARGETED_NORM =
   "(message.legacy_normalized_message_id IS NOT NULL AND EXISTS (SELECT 1 FROM privacy_job_targets t WHERE t.tenant_id=message.tenant_id AND t.job_id=$2 AND t.target_type='NORMALIZED_MESSAGE' AND t.target_id=message.legacy_normalized_message_id::text))";
 
-const TENANT_CANDIDATES_SQL = `WITH all_candidates(kind,id) AS (${Object.entries(
-  TABLES,
-)
-  .map(
-    ([kind, table]) => `SELECT '${kind}',id FROM ${table} WHERE tenant_id=$1`,
-  )
-  .join(" UNION ALL ")})`;
+const tenantRows = Object.entries(TABLES).map(
+  ([kind, table]) => `SELECT '${kind}',id FROM ${table} WHERE tenant_id=$1`,
+);
+const TENANT_CANDIDATES_SQL = `WITH all_candidates(kind,id) AS (${tenantRows.join(" UNION ALL ")})`;
 
 function deleteCandidatesQuery(job: PrivacyJob) {
   if (job.scopeType === "TENANT")
@@ -192,7 +170,7 @@ const pending = (kind: string, col: string) =>
 export async function finalizeOmnichannelMessagingPrivacy(
   client: PoolClient,
   job: PrivacyJob,
-): Promise<OmnichannelMessagingFinalizeSummary> {
+) {
   const summary = emptySummary();
   if (job.jobType !== "DELETE" && job.jobType !== "RETENTION_SWEEP")
     return summary;
@@ -249,9 +227,17 @@ export async function finalizeOmnichannelMessagingPrivacy(
     convW,
   );
 
-  if (job.jobType === "DELETE" && job.scopeType === "TENANT") {
+  if (job.jobType === "DELETE") {
+    const retained = `SELECT 1 FROM messaging_conversations c WHERE c.tenant_id=$1 AND ${pending("MESSAGING_CONVERSATION", "c.id")} LIMIT 1`;
+    if ((await client.query(retained, baseArgs)).rowCount)
+      throw new PrivacyRepositoryError(
+        "PRIVACY_CONVERSATION_RETAINED",
+        "Resolve remaining conversation references before deletion.",
+        false,
+      );
+    if (job.scopeType !== "TENANT") return summary;
     summary.messagingWebhookRoutes = await remove("MESSAGING_WEBHOOK_ROUTE");
-    const unlinkSql = `UPDATE messaging_connections c SET active_revision_id=NULL,version=c.version+1,updated_at=now() WHERE c.tenant_id=$1 AND c.active_revision_id IS NOT NULL AND (${pending("MESSAGING_CONNECTION", "c.id")} OR ${pending("MESSAGING_CONNECTION_REVISION", "c.active_revision_id")})`;
+    const unlinkSql = `UPDATE messaging_connections c SET active_revision_id=NULL,state='REVOKED',name='[removed]',provider_connection_id=NULL,legacy_connection_id=NULL,last_provider_event_at=NULL,secret_reference='secret://redacted',version=c.version+1,updated_at=now() WHERE c.tenant_id=$1 AND (${pending("MESSAGING_CONNECTION", "c.id")} OR ${pending("MESSAGING_CONNECTION_REVISION", "c.active_revision_id")})`;
     await client.query(unlinkSql, baseArgs);
     const removeUnused = (kind: MessagingTarget, guard: string) =>
       remove(kind, `${pending(kind, "row.id")} AND ${guard}`);
@@ -277,43 +263,30 @@ export async function finalizeOmnichannelMessagingPrivacy(
 function exportScopePredicates(job: PrivacyJob, ticketIds: string[]) {
   const msgExists = (where: string, col: string, target: string) =>
     `EXISTS (SELECT 1 FROM messaging_messages message WHERE message.tenant_id=${target}.tenant_id AND message.${col}=${target}.id AND ${where})`;
-  const mk = (values: unknown[], msg: string, addr: string, conv: string) => ({
-    values,
-    msg,
-    addr,
-    conv,
-  });
   if (job.scopeType === "TENANT")
-    return mk([job.tenantId], "true", "true", "true");
+    return { values: [job.tenantId], msg: "true", addr: "true", conv: "true" };
+  const subject = [job.tenantId, job.scopeValue];
   if (job.scopeType === "PARTICIPANT") {
     const msg = participantMsgSql("$2");
     const conv = `(EXISTS (SELECT 1 FROM messaging_participant_addresses a WHERE a.tenant_id=conversation.tenant_id AND a.conversation_id=conversation.id AND a.address_value=$2) OR ${msgExists(msg, "conversation_id", "conversation")})`;
-    return mk(
-      [job.tenantId, job.scopeValue],
-      msg,
-      "address.address_value=$2",
-      conv,
-    );
+    return { values: subject, msg, addr: "address.address_value=$2", conv };
   }
   if (job.scopeType === "REFERENCE") {
     const msg = `(EXISTS (SELECT 1 FROM messaging_conversations c WHERE c.tenant_id=message.tenant_id AND c.id=message.conversation_id AND c.external_conversation_id=$2) OR ${legacyRefMsgSql("$2")} OR ${legacyTicketMsgSql("$3::text[]")})`;
     const addr = `(EXISTS (SELECT 1 FROM messaging_conversations c WHERE c.tenant_id=address.tenant_id AND c.id=address.conversation_id AND c.external_conversation_id=$2) OR ${msgExists(msg, "sender_address_id", "address")})`;
     const conv = `(conversation.external_conversation_id=$2 OR ${msgExists(msg, "conversation_id", "conversation")})`;
-    return mk([job.tenantId, job.scopeValue, ticketIds], msg, addr, conv);
+    return { values: [...subject, ticketIds], msg, addr, conv };
   }
   const byTicket = job.scopeType === "ZAMMAD_TICKET";
   const msg = byTicket
     ? legacyTicketMsgSql("$2::text[]")
     : `(${legacyUserMsgSql("$2")} OR ${legacyTicketMsgSql("$3::text[]")})`;
-  const vals = byTicket
-    ? [job.tenantId, ticketIds.length > 0 ? ticketIds : [job.scopeValue]]
-    : [job.tenantId, job.scopeValue, ticketIds];
-  return mk(
-    vals,
-    msg,
-    msgExists(msg, "sender_address_id", "address"),
-    msgExists(msg, "conversation_id", "conversation"),
-  );
+  const values = byTicket
+    ? [job.tenantId, ticketIds.length ? ticketIds : [job.scopeValue]]
+    : [...subject, ticketIds];
+  const addr = msgExists(msg, "sender_address_id", "address");
+  const conv = msgExists(msg, "conversation_id", "conversation");
+  return { values, msg, addr, conv };
 }
 
 // Tenant config/routing exports omit secret_reference, route_token_hash, and raw configuration.
@@ -331,25 +304,22 @@ export async function exportOmnichannelMessagingPrivacy(
   job: PrivacyJob,
   ticketIds: string[],
   rows: ExportRows = exportRows(client, undefined, {}),
-): Promise<OmnichannelMessagingExport> {
+) {
   const result = emptyOmnichannelMessagingExport();
   const scope = exportScopePredicates(job, ticketIds);
-  const run = async (
-    k: ExportKey,
-    sql: string,
-    values: unknown[],
-    cols: readonly string[] = [],
-  ) => {
+  const run = async (k: ExportKey, sql: string, columns: string) => {
+    const list = `omnichannelMessaging.${k}`;
     const err = () =>
       new PrivacyRepositoryError(
         "EXPORT_SCOPE_TOO_LARGE",
         `Export contains too many omnichannel ${k}; choose a narrower scope`,
         false,
       );
-    result[k] = sanitizeRows(
-      await rows(`omnichannelMessaging.${k}`, ["id"], sql, values, err),
-      cols,
-    );
+    const records = await rows(list, ["id"], sql, scope.values, err);
+    for (const key of columns.split(",").filter(Boolean))
+      for (const row of records)
+        if (key in row) row[key] = sanitizeExportJsonValue(row[key]);
+    result[k] = records;
   };
   const scopedSpecs = [
     `conversations|SELECT conversation.id,conversation.connection_id,conversation.channel_type_id,conversation.legacy_whatsapp_group_id,conversation.external_conversation_id,conversation.state,conversation.subject,conversation.started_at,conversation.last_message_at,conversation.closed_at,conversation.retention_expires_at,conversation.version,conversation.created_at,conversation.updated_at FROM messaging_conversations conversation WHERE conversation.tenant_id=$1 AND ${scope.conv} ORDER BY conversation.created_at,conversation.id|`,
@@ -359,13 +329,13 @@ export async function exportOmnichannelMessagingPrivacy(
   ];
   for (const spec of scopedSpecs) {
     const [k, sql, col] = spec.split("|") as [ExportKey, string, string];
-    await run(k, sql, scope.values, col ? col.split(",") : []);
+    await run(k, sql, col);
   }
   if (job.scopeType === "TENANT") {
     for (const spec of CONFIG_EXPORTS) {
       const [k, tbl, cols, clean] = spec.split("|") as ExpSpec;
       const sql = `SELECT ${cols} FROM ${tbl} WHERE tenant_id=$1 ORDER BY created_at,id`;
-      await run(k, sql, [job.tenantId], clean ? clean.split(",") : []);
+      await run(k, sql, clean);
     }
   }
   return result;
