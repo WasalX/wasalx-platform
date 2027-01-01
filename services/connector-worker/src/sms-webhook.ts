@@ -3,24 +3,20 @@ import type { PoolClient } from "pg";
 import { z } from "zod";
 import { MessagingAdapterRegistry } from "../../../packages/connectors/src/messaging-adapter-registry.js";
 import { customHttpPresets } from "../../../packages/connectors/src/custom-http/presets.js";
-import {
-  createTwilioSmsAdapter,
-  twilioSmsBinding,
-} from "../../../packages/connectors/src/sms/twilio.js";
-import {
-  createUnifonicSmsAdapter,
-  unifonicSmsBinding,
-} from "../../../packages/connectors/src/sms/unifonic-adapter.js";
-import { unifonicProvider } from "../../../packages/connectors/src/sms/unifonic.js";
-import {
-  createVonageSmsAdapter,
-  vonageSmsBinding,
-} from "../../../packages/connectors/src/sms/vonage-adapter.js";
-import { vonageProvider } from "../../../packages/connectors/src/sms/vonage.js";
+import { createTwilioSmsAdapter } from "../../../packages/connectors/src/sms/twilio.js";
+import { createUnifonicSmsAdapter } from "../../../packages/connectors/src/sms/unifonic-adapter.js";
+import { createVonageSmsAdapter } from "../../../packages/connectors/src/sms/vonage-adapter.js";
 import type { MessagingWebhookContext } from "../../../packages/core/src/messaging-contract.js";
 import { createCanonicalAutomationEnqueuer } from "./canonical-automation.js";
 import { admitVerifiedWebhookMessage } from "./canonical-inbound.js";
 import { bindMessagingSecretResolver, type SecretResolver } from "./secrets.js";
+import {
+  nativeSmsBinding,
+  parseSmsSettings,
+  smsWebhookPrefix,
+  smsRouteToken,
+  smsStatusSuffix,
+} from "./sms-binding.js";
 import { createSmsWebhookStore } from "./sms-delivery.js";
 
 type Route = MessagingWebhookContext & { requestId: string };
@@ -46,19 +42,6 @@ const limits = new Map(
     preset.inbound.maxBodyBytes,
   ]),
 );
-
-// Only the revision's native settings are configurable. The adapter validates
-// the complete binding (including cross-field references) after assembly.
-const managed = { tenantId: true, connectionId: true } as const;
-const twilio = twilioSmsBinding.omit({
-  ...managed,
-  inboundUrl: true,
-  statusCallbackUrl: true,
-});
-const vonage = z
-  .strictObject(vonageSmsBinding.shape)
-  .omit({ ...managed, webhookPath: true });
-const unifonic = z.strictObject(unifonicSmsBinding.shape).omit(managed);
 
 function denied(): never {
   throw new Error("SMS webhook unavailable");
@@ -102,6 +85,7 @@ async function loadBinding(
   route: Route,
   token: string,
   secrets: SecretResolver,
+  publicOrigin: string,
 ) {
   const { tenantId, connectionId, provider, revisionId } = route;
   const { configuration, secret_reference: secretReference } = await lockRoute(
@@ -118,11 +102,8 @@ async function loadBinding(
     provider,
     secretReference,
   });
-  const twilioSettings =
-    provider === twilioProvider
-      ? twilio.safeParse(configuration).data
-      : undefined;
-  if (provider === twilioProvider && !twilioSettings) denied();
+  const settings = parseSmsSettings(provider, configuration);
+  const bound = nativeSmsBinding(route, settings, publicOrigin, token);
   const credential = await resolve(secretReference, {
     kind: "exact",
     expectedReference: secretReference,
@@ -130,13 +111,12 @@ async function loadBinding(
   // Classic Twilio signs with the account Auth Token. A configured signing
   // key must never fall back to it, even when the key is unavailable.
   const callbackKey =
-    twilioSettings && !twilioSettings.signing
+    bound.preset === "twilioSms" && !bound.config.signing
       ? credential.token
       : credential.hmacKey;
   if (!callbackKey?.trim() || /^secret:\/\//iu.test(callbackKey)) denied();
   return {
-    configuration,
-    twilioSettings,
+    bound,
     callbackKey,
     apiKey: credential.apiKey,
   };
@@ -151,15 +131,15 @@ export async function admitSmsWebhook(
   { transaction, secrets, now, publicOrigin }: Dependencies,
 ): Promise<void> {
   const route = { ...context };
-  const { tenantId, connectionId, provider } = route;
+  const { provider } = route;
   const { method, requestTarget } = request;
   const limit = limits.get(provider);
   if (typeof requestTarget !== "string") denied();
-  const path = `/webhooks/channels/${provider}/`;
-  const suffix = "?event=status";
-  const status = provider === twilioProvider && requestTarget.endsWith(suffix);
+  const path = smsWebhookPrefix(provider);
+  const status =
+    provider === twilioProvider && requestTarget.endsWith(smsStatusSuffix);
   const target = status
-    ? requestTarget.slice(0, -suffix.length)
+    ? requestTarget.slice(0, -smsStatusSuffix.length)
     : requestTarget;
   const token = target.slice(path.length);
   if (
@@ -168,7 +148,7 @@ export async function admitSmsWebhook(
     !z.uuid().safeParse(route.requestId).success ||
     method !== "POST" ||
     !target.startsWith(path) ||
-    !/^[\w-]{43}$/u.test(token) ||
+    !smsRouteToken.safeParse(token).success ||
     !(request.rawBody instanceof Uint8Array) ||
     request.rawBody.byteLength > limit ||
     !(request.headers instanceof Headers) ||
@@ -177,9 +157,9 @@ export async function admitSmsWebhook(
     denied();
   const rawBody = new Uint8Array(request.rawBody);
   const headers = new Headers(request.headers);
-  const { configuration, twilioSettings, callbackKey, apiKey } =
-    await transaction((client) => loadBinding(client, route, token, secrets));
-  const scope = { tenantId, connectionId };
+  const { bound, callbackKey, apiKey } = await transaction((client) =>
+    loadBinding(client, route, token, secrets, publicOrigin),
+  );
   const hooks = { enqueueAutomation: createCanonicalAutomationEnqueuer(route) };
   const admit: Parameters<typeof createSmsWebhookStore>[2] = (
     client,
@@ -197,55 +177,33 @@ export async function admitSmsWebhook(
   const registry = new MessagingAdapterRegistry();
   const inboundOnly = { now, authorizeSend: denied, send: denied };
   let payload: unknown = { method, requestTarget, rawBody };
-  if (provider === twilioProvider) {
-    const settings = twilioSettings;
-    if (
-      !settings ||
-      !URL.canParse(publicOrigin) ||
-      new URL(publicOrigin).origin !== publicOrigin
-    )
-      denied();
-    const inboundUrl = publicOrigin + target;
+  if (bound.preset === "twilioSms") {
     registry.registerCanonicalAdapter(
-      createTwilioSmsAdapter(
-        {
-          ...scope,
-          ...settings,
-          inboundUrl,
-          statusCallbackUrl: inboundUrl + suffix,
-        },
-        {
-          ...inboundOnly,
-          resolveSigningKey: async (input) => ({
-            ...input,
-            secret: callbackKey,
-          }),
-          resolveDelivery: store.resolveDelivery,
-        },
-      ),
+      createTwilioSmsAdapter(bound.config, {
+        ...inboundOnly,
+        resolveSigningKey: async (input) => ({
+          ...input,
+          secret: callbackKey,
+        }),
+        resolveDelivery: store.resolveDelivery,
+      }),
     );
-  } else if (provider === vonageProvider) {
-    const settings = vonage.safeParse(configuration).data;
-    if (!settings || !apiKey) denied();
+  } else if (bound.preset === "vonageSms") {
+    if (!apiKey) denied();
     registry.registerCanonicalAdapter(
-      createVonageSmsAdapter(
-        { ...scope, ...settings, webhookPath: target },
-        {
-          ...inboundOnly,
-          recordSubmission: denied,
-          persistWebhook: store.persistWebhook,
-          resolveSigningKey: async (input) => ({
-            ...input,
-            apiKey,
-            signatureSecret: callbackKey,
-          }),
-        },
-      ),
+      createVonageSmsAdapter(bound.config, {
+        ...inboundOnly,
+        recordSubmission: denied,
+        persistWebhook: store.persistWebhook,
+        resolveSigningKey: async (input) => ({
+          ...input,
+          apiKey,
+          signatureSecret: callbackKey,
+        }),
+      }),
     );
-  } else if (provider === unifonicProvider) {
-    const settings = unifonic.safeParse(configuration).data;
+  } else if (bound.preset === "unifonicSms") {
     if (
-      !settings ||
       !/^application\/json(?:\s*;\s*charset=(?:"utf-8"|utf-8))?$/iu.test(
         headers.get("content-type") ?? "",
       )
@@ -255,17 +213,14 @@ export async function admitSmsWebhook(
       rawBody,
     );
     registry.registerCanonicalAdapter(
-      createUnifonicSmsAdapter(
-        { ...scope, ...settings },
-        {
-          ...inboundOnly,
-          resolveWebhookSecret: async (input) => ({
-            ...input,
-            webhookSecret: callbackKey,
-          }),
-          persistWebhook: store.persistUnifonicWebhook(settings.accountId),
-        },
-      ),
+      createUnifonicSmsAdapter(bound.config, {
+        ...inboundOnly,
+        resolveWebhookSecret: async (input) => ({
+          ...input,
+          webhookSecret: callbackKey,
+        }),
+        persistWebhook: store.persistUnifonicWebhook(bound.config.accountId),
+      }),
     );
   } else denied();
   // Every native normalizer verifies the original request before any writes.

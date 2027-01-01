@@ -494,10 +494,7 @@ test("reject oversize data, unsigned templates and unowned native settings", asy
     { sender, inbound: { dedupePointer: "/MessageSid" } },
   ]) {
     const bad = fixture("twilio-sms", { configuration });
-    await assert.rejects(
-      bad.submit(twilio(inbound)),
-      /SMS webhook unavailable/u,
-    );
+    await assert.rejects(bad.submit(twilio(inbound)), /Invalid SMS settings/u);
     assert.deepEqual(bad.read().messages, []);
   }
   const other = fixture("vonage-sms", {
@@ -573,4 +570,14 @@ test("late Unifonic evidence stays on its original attempt and cannot overwrite 
   assert.deepEqual(f.read().effects, ["part"]);
   assert.equal(f.read().partStatus, "DELIVERED");
   assert.equal(f.read().delivery, "SENT");
+});
+
+test("inbound and outbound share carrier settings alongside a validated routing destination", async () => {
+  const configuration = {
+    ...config["twilio-sms"],
+    zammadHandoff: { groupId: "12" },
+  };
+  const f = fixture("twilio-sms", { configuration });
+  await f.submit(twilio(inbound));
+  assert.deepEqual(f.read().effects, ["automation"]);
 });

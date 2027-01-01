@@ -300,7 +300,37 @@ export async function verifySmsDelivery(admin, workerConfig, otherTenant) {
     assert.equal(await status(twilioId), "FAILED_TERMINAL");
     const unifonic = await seed(admin, tenantId, channel, "unifonic-sms");
     const externalMessageId = "923456789012345678";
-    const unifonicId = await submit(unifonic, [externalMessageId]);
+    const earlier = "923456789012345677";
+    const unifonicId = await submit(unifonic, [earlier], {
+      outcome: "UNKNOWN",
+    });
+    await submit(unifonic, [externalMessageId], { retry: unifonicId });
+    const persistDlr = store(unifonic).persistUnifonicWebhook("test-account");
+    const callback = {
+      ...unifonic,
+      externalMessageId,
+      recipient,
+      accountId: "test-account",
+      dedupeKey: "a".repeat(64),
+    };
+    const late = { ...callback, externalMessageId: earlier };
+    const report = {
+      provider: unifonic.provider,
+      externalMessageId: earlier,
+      receivedAt: at,
+    };
+    for (const result of ["DELIVERED", "FAILED"]) {
+      assert.equal(
+        await persistDlr(late, assert.fail, { ...report, status: result }),
+        false,
+      );
+      assert.equal(await status(unifonicId), "SENT");
+    }
+    const oldPart = await query(
+      "SELECT status FROM sms_delivery_parts WHERE delivery_id=$1 AND external_id=$2",
+      [unifonicId, earlier],
+    );
+    assert.deepEqual(oldPart.rows, [{ status: "DELIVERED" }]);
     const dlr = (recipient) =>
       store(unifonic).persistReceipt({
         recipient,
@@ -314,14 +344,6 @@ export async function verifySmsDelivery(admin, workerConfig, otherTenant) {
     await assert.rejects(dlr(sender), /binding/);
     assert.equal(await dlr(recipient), true);
     assert.equal(await dlr(recipient), false);
-    const persistDlr = store(unifonic).persistUnifonicWebhook("test-account");
-    const callback = {
-      ...unifonic,
-      externalMessageId,
-      recipient,
-      accountId: "test-account",
-      dedupeKey: "a".repeat(64),
-    };
     await assert.rejects(
       persistDlr({ ...callback, accountId: "different" }, assert.fail),
       /binding/,
@@ -354,7 +376,7 @@ export async function verifySmsDelivery(admin, workerConfig, otherTenant) {
       /Missing SMS submission/,
     );
     const records = await exportSms(recipient);
-    assert.equal(records.length, 11);
+    assert.equal(records.length, 12);
     const evidence = (id) => records.filter((row) => row.delivery_id === id);
     assert.deepEqual(
       evidence(unknown).map((r) => [r.attempt_number, r.external_id, r.status]),
@@ -394,17 +416,17 @@ export async function verifySmsDelivery(admin, workerConfig, otherTenant) {
     );
     await expire(twilio);
     await operate("RETENTION_SWEEP");
-    assert.equal((await exportSms(recipient)).length, 10);
+    assert.equal((await exportSms(recipient)).length, 11);
     const blocked = { code: "DELIVERY_OUTCOME_UNRESOLVED" };
     await assert.rejects(operate("DELETE", recipient), blocked);
     await expire(route);
     await assert.rejects(operate("RETENTION_SWEEP"), blocked);
-    assert.equal((await exportSms(recipient)).length, 10);
+    assert.equal((await exportSms(recipient)).length, 11);
     await query(
       "UPDATE delivery_outbox SET state='SENT' WHERE state='OUTCOME_UNKNOWN'",
     );
     await operate("RETENTION_SWEEP");
-    assert.equal((await exportSms(recipient)).length, 1);
+    assert.equal((await exportSms(recipient)).length, 2);
     await operate("DELETE", recipient);
     assert.equal(await exportSms(recipient), undefined);
     assert.equal((await transaction(parts)).rowCount, 0);
