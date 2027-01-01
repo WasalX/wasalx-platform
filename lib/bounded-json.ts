@@ -35,10 +35,10 @@ function decodeJson(bytes: Uint8Array): unknown {
 }
 
 export async function readOptionalJsonObject(
-  request: Request,
+  source: Pick<Request, "body">,
 ): Promise<Record<string, unknown>> {
-  if (request.body === null) return {};
-  const bytes = await readBoundedBody(request, jsonMaximumBytes, jsonTimeoutMs);
+  if (source.body === null) return {};
+  const bytes = await readBoundedBody(source, jsonMaximumBytes, jsonTimeoutMs);
   if (bytes.length === 0) return {};
 
   let value: unknown;

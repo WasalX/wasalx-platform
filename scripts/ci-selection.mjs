@@ -49,6 +49,7 @@ const postgresTestScenarios = [
   ["tests/direct-keep-open-postgres.mjs", "sharedCore"],
   ["tests/meta-number-release-postgres.mjs", "metaNumberRelease"],
   ["tests/meta-primary-delivery-postgres.mjs", "metaNumberRelease"],
+  ["tests/meta-social-setup-postgres.mjs", "messagingProvisioning"],
   ["tests/platform-settings-postgres.mjs", "platformSettings"],
   ["tests/platform-status-postgres.mjs", "platformStatus"],
   ["tests/workspace-closure-postgres.mjs", "workspaceClosure"],
@@ -826,7 +827,9 @@ export function postgresScenarioSelection(changes = []) {
     if (changed.has(file)) scenarios.add(scenario);
   const provisioning =
     /^(?:services\/control-api\/src\/messaging-(?:provisioning|setup|oauth-attempts)\.ts|packages\/core\/src\/messaging-providers\.ts|tests\/messaging-provisioning[.-]|services\/control-api\/migrations\/\d+_messaging_(?:provisioning|oauth_attempts)\.sql$)/u;
-  if (relevant.some((file) => provisioning.test(file)))
+  const metaSetup =
+    /^(?:services\/control-api\/(?:src\/(?:meta-social-[^/]+|secret-cleanup\.(?:repository|service))\.ts|migrations\/\d+_meta_social_setup\.sql)|tests\/meta-social-oauth-callback[.-])/u;
+  if (relevant.some((file) => provisioning.test(file) || metaSetup.test(file)))
     scenarios.add("messagingProvisioning");
   return [...scenarios];
 }
