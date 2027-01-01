@@ -580,3 +580,30 @@ test("only fixed approved destinations and public DNS answers reach the transpor
   });
   noIO(f.calls);
 });
+
+test("standalone webhook verification loses authority if the grant rotates during a sidecar read", async () => {
+  const f = fixture();
+  const handle = await f.adapter();
+  const resolve = f.deps.secrets.resolve;
+  f.deps.secrets.resolve = async (...args) => {
+    const record = await resolve(...args);
+    f.grant.refs.webhook = reference(other);
+    return record;
+  };
+  await assert.rejects(handle.verifyWebhook(raw, headers()), denied);
+  assert.deepEqual(f.calls.reads, [webhook]);
+  assert.deepEqual(f.calls.admissions, []);
+  assert.deepEqual(f.calls.quarantined, []);
+});
+
+test("a valid grant cannot turn a foreign primary credential into a connection secret", async () => {
+  const f = fixture();
+  const foreign = primary.replace(connectionId, other);
+  f.grant.refs.primary = foreign;
+  for (const binding of [f.active, f.route]) {
+    binding.secretReference = foreign;
+    binding.configuration.definition.auth.secret = foreign;
+  }
+  await assert.rejects(f.adapter(), denied);
+  noIO(f.calls);
+});
