@@ -99,7 +99,9 @@ export async function ratingExpiry(
     ORDER BY active.revision_no DESC LIMIT 1
   ) revision ON true
   WHERE app.is_valid_channel_capabilities(revision.capability_snapshot)
-    AND message.provider_metadata @> '{"direct":true}' AND message.provider_metadata->>'input_type' IN ('text','choice','location','unsupported')
+    AND message.provider_metadata @> '{"direct":true}' AND
+      (message.provider_metadata->>'input_type' IN ('text','choice','location','unsupported')
+        OR (connection.provider='META' AND message.provider_metadata->>'input_type'='flow_response'))
     AND NOT message.provider_metadata @> '{"mutations":[{"kind":"REVOKED"}]}'
     AND isfinite(message.provider_timestamp) AND message.provider_timestamp<=source.received_at
     AND message.processing_status='COMPLETE' AND message.provider_timestamp<=$7 AND $7<=clock_timestamp()

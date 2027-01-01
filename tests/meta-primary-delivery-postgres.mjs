@@ -115,6 +115,10 @@ export async function verifyMetaPrimaryDelivery({admin,db,pool,controller,reques
    assert.equal(await ratingExpiry(c,target,closedAt),null,'incomplete Meta messages do not open a rating window');
    await c.query("UPDATE normalized_messages SET processing_status='COMPLETE' WHERE tenant_id=$1 AND event_inbox_id=$2",[tenantId,id]);
    assert.equal(await ratingExpiry(c,target,closedAt),new Date((Number(message.timestamp)+86400)*1000).toISOString());
+   for(const input of ['flow_response','reaction']){
+    await c.query("UPDATE normalized_messages SET provider_metadata=provider_metadata||$3::jsonb WHERE tenant_id=$1 AND event_inbox_id=$2",[tenantId,id,{input_type:input}]);
+    assert.equal(await ratingExpiry(c,target,closedAt),input==='reaction'?null:new Date((Number(message.timestamp)+86400)*1000).toISOString());
+   }
    await c.query('ROLLBACK TO SAVEPOINT rating_source');
    await c.query('RELEASE SAVEPOINT rating_source');
   });

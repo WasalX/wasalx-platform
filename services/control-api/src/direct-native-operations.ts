@@ -10,6 +10,14 @@ function ratingDigest(rating?:Rating) {
   return rating ? createHash('sha256').update(JSON.stringify([rating.version,rating.closed_at,rating.expires_at])).digest('hex') : null;
 }
 
+export async function assertNewRating(client:PoolClient,input:{tenantId:string;ticketId:string;articleId?:string;closedAt:string}){
+  const duplicate=await client.query(`SELECT 1 FROM delivery_outbox
+    WHERE tenant_id=$1 AND zammad_ticket_id=$2 AND bot_content->>'type'='rating'
+    AND (zammad_article_id=$3 OR (bot_content#>>'{rating,closed_at}')::timestamptz=$4::timestamptz) LIMIT 1`,
+    [input.tenantId,input.ticketId,input.articleId??null,input.closedAt]);
+  if(duplicate.rowCount)throw new ConflictException("A rating already exists for this ticket closure");
+}
+
 type NativeReplyInput={rating?:Rating;tenantId:string;instanceId:string;operationId:string;connectionId:string;chatId:string;ticketId:string;
   actorId:string;nativeGroupId:string;actorFullGroupIds:string[];requestSha256:string;appId?:string};
 type DirectRow={id:string;assignment_id:string;state:string;human_ownership_epoch:string;fencing_token:string;
@@ -66,6 +74,7 @@ export async function reserveDirectNativeReply(client:PoolClient,input:NativeRep
   }
   // Re-read after the nonwaiting lock. A capability GET was not an ownership reservation.
   await assertDirectEffectsClear(client,{tenantId:input.tenantId,conversationId:current.id});
+  if(input.rating)await assertNewRating(client,{tenantId:input.tenantId,ticketId:input.ticketId,closedAt:input.rating.closed_at});
   let epoch=Number(fresh.human_ownership_epoch);
   if(fresh.state==='BOT'){
     const changed=(await client.query<{human_ownership_epoch:string}>(`UPDATE bot_conversations SET state='HUMAN',

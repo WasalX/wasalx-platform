@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import pg from 'pg';
-import { tryLockDirectConversation, assertDirectNativeBarrier, resetDirectHumanPauseForCompletedBatch } from '../packages/core/dist/direct-keep-open.js';
+import { tryLockDirectConversation, assertDirectEffectsClear, assertDirectNativeBarrier, resetDirectHumanPauseForCompletedBatch } from '../packages/core/dist/direct-keep-open.js';
 import { prepareDirectCustomerClose, directCustomerCloseAdmission, recordDirectCloseReceipt } from '../packages/core/dist/direct-customer-close.js';
 import { reserveDirectNativeReply, admitDirectReplyIntent, completeDirectReplyIntent } from '../services/control-api/dist/direct-native-operations.js';
 import { ratingExpiry } from '../packages/core/dist/direct-rating.js';
@@ -370,18 +370,39 @@ export async function verifyDirectKeepOpenConstraints(client, tenantId, fixture)
       await assert.rejects(api.nativeReplyIntent('fixture',{...intent,rating:{...rating,expires_at:closed_at.slice(0,23)+'Z'}}),/window/);
       await api.nativeReplyIntent('fixture',intent);
       await assert.rejects(api.outbound('fixture',body),/DIRECT_NATIVE_INTENT_DENIED/);
-      const submit=()=>api.outbound('fixture',{...body,rating});
-      await trial(async()=>{
-        await policy(300);
-        const expired=await submit();
+      const submit=(changes={})=>api.outbound('fixture',{...body,rating,...changes});
+      const invalidate=changes=>submit({rating_invalidated:true,...changes});
+      await assert.rejects(invalidate({native_reply_intent_id:randomUUID()}),/reservation/);
+      await assert.rejects(invalidate({group_id:'another@c.us'}),/destination/);
+      await assert.rejects(invalidate({ticket_id:'98561'}),/reservation/);
+      await assert.rejects(invalidate({rating:{...rating,expires_at:closed_at.slice(0,23)+'Z'}}),/DIRECT_NATIVE_INTENT_DENIED/);
+      const rejectDuplicate=async()=>{
+        await assert.rejects(api.nativeReplyIntent('fixture',{...intent,operation_id:randomUUID()}),/already exists/);
+        await app(()=>assertDirectEffectsClear(client,{tenantId,conversationId:route.id}));
+        assert.equal((await client.query('SELECT id FROM delivery_outbox WHERE bot_conversation_id=$1',[route.id])).rowCount,1);
+      };
+      for(const invalidated of [true,false])await trial(async()=>{
+        if(!invalidated)await policy(300);
+        const expired=await (invalidated?invalidate():submit());
         assert.equal(expired.state,'FAILED_TERMINAL');
         assert.equal((await submit()).id,expired.id);
-        await app(()=>assertDirectNativeBarrier(client,{tenantId,conversationId:route.id}));
+        assert.equal((await invalidate()).id,expired.id);
+        await assert.rejects(invalidate({article_id:'985602'}),/Idempotency/);
+        if(!invalidated)await policy(86400);
+        await rejectDuplicate();
+        assert.deepEqual((await client.query('SELECT state,native_article_id,delivery_id FROM direct_native_reply_intents WHERE id=$1',
+          [intent.operation_id])).rows[0],{state:'ADMITTED',native_article_id:body.article_id,delivery_id:expired.id});
+        await api.nativeReplyIntent('fixture',{...intent,operation_id:randomUUID(),rating:undefined});
         assert.deepEqual((await client.query('SELECT attempts,manual_retry_allowed FROM delivery_outbox WHERE id=$1',[expired.id])).rows[0],
           {attempts:0,manual_retry_allowed:false});
       });
       const receipt=await submit();
       assert.equal(receipt.state,'QUEUED');
+      assert.equal((await invalidate()).id,receipt.id,'an accepted article keeps its receipt if invalidation races with admission');
+      await trial(async()=>{
+        await client.query("UPDATE delivery_outbox SET state='SENT',external_message_id=$2 WHERE id=$1",[receipt.id,prefix+'-sent']);
+        await rejectDuplicate();
+      });
       const allowed=()=>directHumanDeliveryAllowed(client,{tenantId,conversationId:route.id,deliveryId:receipt.id});
       assert.equal(await worker(allowed),true);
       await trial(async()=>{

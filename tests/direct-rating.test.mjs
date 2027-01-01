@@ -224,6 +224,40 @@ test("the queue persists the original proof, and an exact replay after expiry re
   assert.equal(state.deliveries.length, 1);
 });
 
+test("only reserved outbound ratings accept an explicit invalidation", async (t) => {
+  clock(t);
+  const { api, state } = fixture();
+  const invalid = {
+    ...body,
+    rating,
+    native_reply_intent_id: conversationId,
+    rating_invalidated: true,
+  };
+  for (const change of [
+    { rating: undefined },
+    { rating: preview },
+    { native_reply_intent_id: undefined },
+    { native_reply_intent_id: [conversationId] },
+    ...[false, null, 1, "true"].map((rating_invalidated) => ({
+      rating_invalidated,
+    })),
+  ])
+    await assert.rejects(
+      api.outbound("signed", { ...invalid, ...change }),
+      /Invalid rating/,
+    );
+  await assert.rejects(
+    api.replyPreview("signed", { ...invalid, rating: preview }),
+    /Invalid rating/,
+  );
+  await assert.rejects(
+    api.nativeReplyIntent("signed", invalid),
+    /Invalid rating/,
+  );
+  assert.equal(state.deliveries.length, 0);
+  assert.equal(state.wake, 0);
+});
+
 test("stale or unknown proof cannot enqueue and cannot narrow ordinary WAHA replies", async (t) => {
   clock(t);
   const { api, state } = fixture();
