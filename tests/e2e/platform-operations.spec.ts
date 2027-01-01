@@ -12,6 +12,7 @@ import type {
   PlatformOverview,
   PlatformSupportQueue,
   TenantOperation,
+  WorkspaceClosure,
 } from "../../app/platform/platform-types";
 import { formatDuration, formatNativeDateValue, formatNumber } from "../../lib/i18n/format";
 import { getMessages } from "../../lib/i18n/messages/index";
@@ -493,6 +494,49 @@ test("workspace creation asks for a sign-in ID only when accounts cannot be crea
   await expect(dialog).toHaveCount(0);
   const owner = { email: "owner@example.test", displayName: "Fixture Owner" };
   expect(owners).toEqual([owner, { ...owner, oidcSubject: "fixture-owner-id" }]);
+});
+
+test("storage retry is available only when ready and targets one closure version", async ({ page }) => {
+  const path = `${api}/tenants/${process.env.WASALX_E2E_PLATFORM_TENANT_ID}/closure`;
+  let ready = false;
+  const blocked: WorkspaceClosure = {
+    id: "73000000-0000-4000-8000-000000002223",
+    state: "STORAGE_REMOVAL_BLOCKED",
+    attention: "STORAGE_REMOVAL_BLOCKED",
+    storage_removal: false,
+    grace_days: 7,
+    reason: "Contract ended",
+    created_at: createdAt,
+    version: "5",
+    can_retry: false,
+    can_cancel: false,
+  };
+  await page.route(`**${path}`, (route) =>
+    route.fulfill({ json: { closure: { ...blocked, storage_removal_ready: ready, can_retry: ready } } }),
+  );
+  const writes: unknown[] = [];
+  await page.route(`**${path}/retry`, (route) => {
+    writes.push([route.request().method(), route.request().postDataJSON()]);
+    return route.fulfill({ json: { closure: {
+      ...blocked, state: "REMOVING", attention: null, version: 6, storage_removal: true,
+    } } });
+  });
+  await openPlatformWorkspace(page, tenantName!);
+  const panel = page.getByRole("region", { name: t("operator.closing.title"), exact: true });
+  await expect(panel.getByRole("alert")).toContainText(t("operator.closing.attention.STORAGE_REMOVAL_BLOCKED"));
+  await expect(panel.getByRole("button")).toHaveCount(0);
+  await expect(panel.locator('[data-progress="done"]')).toHaveCount(4);
+  await expect(panel.locator('[data-progress="failed"]')).toContainText(t("operator.closing.step.REMOVING"));
+
+  ready = true;
+  await openPlatformPlace(page, "tenants");
+  await openPlatformWorkspace(page, tenantName!);
+  const retry = panel.getByRole("button", { name: t("operator.closing.retryStorage"), exact: true });
+  await retry.click();
+  await expect(panel.locator('[data-progress="current"]')).toContainText(t("operator.closing.step.REMOVING"));
+  await expect(panel.getByRole("alert")).toHaveCount(0);
+  await expect(retry).toHaveCount(0);
+  expect(writes).toEqual([["POST", { expectedVersion: 5 }]]);
 });
 
 test("a workspace shows its first owner's invitation and sends it again once per request", async ({
