@@ -766,7 +766,7 @@ export function PrivacySettings({
       t("tenant.privacy.policy.unmatchedDiagnostics"),
     ],
     ["exportTtlHours", 1, 168, t("tenant.privacy.policy.exportLifetime")],
-    ["privacyRequestDueDays", 1, 90, t("tenant.privacy.policy.requestDueDays")],
+    ["privacyRequestDueDays", 1, 90, t("tenant.team.invite.expiry")],
   ] as const) {
     const number = Number(policyForm[field]);
     if (!Number.isInteger(number) || number < min || number > max)
@@ -811,8 +811,7 @@ export function PrivacySettings({
           unmatchedDiagnosticHours: Number(policyForm.unmatchedDiagnosticHours),
           exportTtlHours: Number(policyForm.exportTtlHours),
           ...(policy.privacy_request_due_days !== undefined ||
-          policyForm.privacyRequestDueDays !==
-            savedPolicyForm?.privacyRequestDueDays
+          policyForm.privacyRequestDueDays !== "30"
             ? { privacyRequestDueDays: Number(policyForm.privacyRequestDueDays) }
             : {}),
           expectedVersion: policy.version,
@@ -1125,7 +1124,7 @@ export function PrivacySettings({
                   />
                 </EditorField>
                 <EditorField
-                  label={t("tenant.privacy.policy.requestDueDays")}
+                  label={t("tenant.team.invite.expiry")}
                   immediateError={policyErrors.privacyRequestDueDays}
                 >
                   <input required type="number" min={1} max={90} value={policyForm.privacyRequestDueDays}

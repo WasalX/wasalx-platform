@@ -1741,7 +1741,6 @@ export const arabicTenantMessages = {
   "tenant.audit.action.workspaceDeliveryRetry":
     "طلب إعادة إرسال رسالة من نظام الدعم",
   "tenant.audit.search": "شخص أو إجراء",
-  "tenant.audit.actionFilter": "الإجراء الدقيق",
   "tenant.audit.scope.label": "النشاط",
   "tenant.audit.scope.relevant": "النشاط المهم",
   "tenant.audit.scope.all": "كل النشاط",
@@ -1818,7 +1817,6 @@ export const arabicTenantMessages = {
   "tenant.privacy.policy.mediaDays": "الملفات (بالأيام)",
   "tenant.privacy.policy.mediaRetention": "الملفات",
   "tenant.privacy.policy.readOnly": "المالك وحده يمكنه تغيير هذا",
-  "tenant.privacy.policy.requestDueDays": "مهلة الطلب (بالأيام)",
   "tenant.privacy.policy.resolvedDays": "الرسائل (بالأيام)",
   "tenant.privacy.policy.resolvedHelp":
     "تُحسب من وقت إغلاق الحالة.",
