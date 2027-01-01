@@ -1,8 +1,14 @@
 import { z } from "zod";
 import {
-  customProviderDefinitionSchema,
-  secretReference,
-} from "../packages/connectors/src/custom-http/schema";
+  customHttpBindingSchema,
+  customHttpCredentialFields,
+  type CustomHttpBinding,
+} from "../packages/core/src/custom-http.ts";
+import {
+  hasCredentialFields,
+  hasCredentialQueryParameter,
+} from "../packages/core/src/client-routing.ts";
+import { decodePointer } from "../packages/core/src/custom-http-pointer.ts";
 import { parseListLimit } from "../packages/core/src/list-page.ts";
 import { BoundedBodyError, readBoundedJson } from "./bounded-json.ts";
 
@@ -15,56 +21,92 @@ const revisionNo = z
   .refine((value) => value.length < 19 || value <= "9223372036854775807");
 const version = z.int().positive();
 const expectedVersion = version.lt(Number.MAX_SAFE_INTEGER);
-const credentialFields = [
-  "token",
-  "key",
-  "username",
-  "password",
-  "secret",
-  "clientId",
-  "clientSecret",
-] as const;
-const field = z.enum([...credentialFields, "webhook"]);
-// The credential store accepts UUID versions 1–5 in either case.
-const referenceId = z.uuid().regex(/^[0-9a-f-]{14}[1-5]/iu);
+const credentialFields = Object.values(customHttpCredentialFields).flat();
+const selector = z.uuidv4().lowercase();
 
-function ownedReference(
+// Check the selector shape only. Authority to resolve it requires an independent grant.
+function validBinding(
   tenantId: string,
   connectionId: string,
-  name: string,
-  reference: string,
+  { definition, webhookSecretRef }: CustomHttpBinding,
 ) {
-  const prefix = `secret://tenants/${tenantId.toLowerCase()}/custom-http/${connectionId}/${name}/`;
+  const tenant = tenantId.toLowerCase();
+  if (!identifier.safeParse(tenant).success) return false;
+  const prefix = `secret://${tenant}/connections/${connectionId}/custom_http/`;
+  const { auth, outbound, mappings } = definition;
+  const required: readonly (typeof credentialFields)[number][] =
+    customHttpCredentialFields[auth.scheme];
+  const publicAuth = { ...auth };
+  const references = [webhookSecretRef];
+  for (const key of credentialFields) {
+    const value = auth[key];
+    if (value === undefined) continue;
+    if (!required.includes(key)) return false;
+    references.push(value);
+    delete publicAuth[key];
+  }
+  if (
+    new Set(references).size !== required.length + 1 ||
+    !references.every(
+      (value) =>
+        value.startsWith(prefix) &&
+        selector.safeParse(value.slice(prefix.length)).success,
+    )
+  )
+    return false;
+
+  const rules = [...mappings.inbound, ...mappings.outbound];
+  const publicDefinition = JSON.stringify({ ...definition, auth: publicAuth });
   return (
-    reference.startsWith(prefix) &&
-    referenceId.safeParse(reference.slice(prefix.length)).success
+    !/secret:\/\/|\b(?:basic|bearer)\s+\S+|-----BEGIN [A-Z ]*PRIVATE KEY/iu.test(
+      publicDefinition,
+    ) &&
+    !hasCredentialQueryParameter(new URL(outbound.url)) &&
+    (!auth.tokenUrl || !hasCredentialQueryParameter(new URL(auth.tokenUrl))) &&
+    !Object.keys(outbound.headers).some((name) =>
+      [auth.header, auth.signatureHeader].some(
+        (field) => field?.toLowerCase() === name.toLowerCase(),
+      ),
+    ) &&
+    !containsCredentialField([outbound.headers, outbound.body]) &&
+    rules.every(
+      (rule) =>
+        rule.default === undefined ||
+        (!sensitive(decodePointer(rule.target)!) &&
+          !containsCredentialField(rule.default)),
+    )
+  );
+}
+
+function sensitive(keys: string[]) {
+  return hasCredentialFields(keys) || keys.some((key) => /cookie/iu.test(key));
+}
+
+function containsCredentialField(value: unknown): boolean {
+  if (!value || typeof value !== "object") return false;
+  return (
+    sensitive(Object.keys(value)) ||
+    Object.values(value).some(containsCredentialField)
   );
 }
 
 const draft = z.strictObject({
   expectedVersion,
-  configuration: z.strictObject({
-    definition: customProviderDefinitionSchema,
-    webhookSecretRef: secretReference,
-  }),
+  expectedDefinitionNo: revisionNo,
+  configuration: customHttpBindingSchema,
 });
-const revision = z.strictObject({ expectedVersion, revisionId: identifier });
 const command = z.discriminatedUnion("action", [
-  z.strictObject({ action: z.enum(["create", "draft"]), body: draft }),
   z.strictObject({
-    action: z.enum(["publish", "activate", "rollback"]),
-    body: revision,
+    action: z.literal("create"),
+    body: draft.extend({ expectedDefinitionNo: z.literal("0") }),
   }),
+  z.strictObject({ action: z.literal("draft"), body: draft }),
   z.strictObject({
-    action: z.literal("pause"),
-    body: z.strictObject({ expectedVersion }),
-  }),
-  z.strictObject({
-    action: z.literal("rotate"),
+    action: z.literal("publish"),
     body: z.strictObject({
       expectedVersion,
-      field,
-      reference: secretReference,
+      expectedDefinitionNo: revisionNo,
+      revisionId: identifier,
     }),
   }),
 ]);
@@ -107,23 +149,12 @@ export async function providerOperation(
   const parsed = command.safeParse({ action, body: input });
   if (!parsed.success) return null;
   const data = parsed.data;
-  const owned = (name: string, value: string) =>
-    ownedReference(tenantId, connectionId, name, value);
-  if (data.action === "rotate" && !owned(data.body.field, data.body.reference))
+  if (
+    data.action !== "publish" &&
+    !validBinding(tenantId, connectionId, data.body.configuration)
+  )
     return null;
-  if (data.action === "create" || data.action === "draft") {
-    const {
-      definition: { auth },
-      webhookSecretRef,
-    } = data.body.configuration;
-    if (!owned("webhook", webhookSecretRef)) return null;
-    for (const key of credentialFields) {
-      const reference = auth[key];
-      if (reference !== undefined && !owned(key, reference)) return null;
-    }
-  }
-  // Preserve the submitted definition. The API applies defaults and validates
-  // the complete binding, including templates and the current active revision.
+  // The API applies defaults and checks the newest unpublished definition under lock.
   const body = JSON.stringify(input);
   if (new TextEncoder().encode(body).byteLength > providerJsonBytes)
     throw new BoundedBodyError(413, "The command is too large");
@@ -131,7 +162,8 @@ export async function providerOperation(
     connectionId,
     action: data.action,
     expectedVersion: data.body.expectedVersion,
-    revisionId: "revisionId" in data.body ? data.body.revisionId : undefined,
+    expectedDefinitionNo: data.body.expectedDefinitionNo,
+    revisionId: data.action === "publish" ? data.body.revisionId : undefined,
     body,
   } as const;
 }
@@ -146,18 +178,14 @@ const summary = z.strictObject({
   state: z.enum(["PROVISIONING", "WORKING", "PAUSED"]),
   activeRevisionId: identifier.nullable(),
 });
-const receipt = summary.extend({ revisionId: identifier });
+const metadata = z.strictObject({
+  revisionId: identifier,
+  revisionNo,
+  published: z.boolean(),
+});
+const receipt = summary.extend(metadata.shape);
 const page = summary.extend({
-  revisions: z
-    .array(
-      z.strictObject({
-        revisionId: identifier,
-        revisionNo,
-        state: z.enum(["DRAFT", "ACTIVE", "RETIRED"]),
-        published: z.boolean(),
-      }),
-    )
-    .max(maxPageSize),
+  revisions: z.array(metadata).max(maxPageSize),
   nextBefore: revisionNo.nullable(),
 });
 
@@ -176,7 +204,7 @@ export function providerResult(operation: ProviderOperation, input: unknown) {
     const parsed = page.safeParse(input);
     if (!parsed.success || !matchesConnection(operation, parsed.data))
       return null;
-    const { revisions, nextBefore, activeRevisionId } = parsed.data;
+    const { revisions, nextBefore } = parsed.data;
     if (
       revisions.length > operation.limit ||
       (nextBefore !== null &&
@@ -189,9 +217,7 @@ export function providerResult(operation: ProviderOperation, input: unknown) {
     for (const row of revisions) {
       if (
         seen.has(row.revisionId) ||
-        (before !== null && BigInt(row.revisionNo) >= BigInt(before)) ||
-        (row.state === "ACTIVE") !== (row.revisionId === activeRevisionId) ||
-        (row.state !== "DRAFT" && !row.published)
+        (before !== null && BigInt(row.revisionNo) >= BigInt(before))
       )
         return null;
       seen.add(row.revisionId);
@@ -203,42 +229,17 @@ export function providerResult(operation: ProviderOperation, input: unknown) {
   const parsed = receipt.safeParse(input);
   if (!parsed.success || !matchesConnection(operation, parsed.data))
     return null;
-  const { state, version, revisionId, activeRevisionId } = parsed.data;
-  if (version !== operation.expectedVersion + 1) return null;
-  switch (operation.action) {
-    case "create":
-      if (state !== "PROVISIONING") return null;
-      break;
-    case "draft":
-      if (revisionId === activeRevisionId) return null;
-      break;
-    case "publish":
-      if (
-        revisionId !== operation.revisionId ||
-        revisionId === activeRevisionId
-      )
-        return null;
-      break;
-    case "activate":
-      if (
-        state !== "WORKING" ||
-        revisionId !== operation.revisionId ||
-        revisionId !== activeRevisionId
-      )
-        return null;
-      break;
-    case "pause":
-      if (state !== "PAUSED" || revisionId !== activeRevisionId) return null;
-      break;
-    case "rollback":
-    case "rotate":
-      // Rollback copies the retired revision into a new active revision.
-      if (
-        revisionId !== activeRevisionId ||
-        revisionId === operation.revisionId
-      )
-        return null;
-      break;
-  }
-  return parsed.data;
+  const result = parsed.data;
+  const publishing = operation.action === "publish";
+  const expectedNo = publishing
+    ? operation.expectedDefinitionNo
+    : String(BigInt(operation.expectedDefinitionNo) + BigInt(1));
+  if (
+    result.version !== operation.expectedVersion ||
+    result.revisionNo !== expectedNo ||
+    result.published !== publishing ||
+    (publishing && result.revisionId !== operation.revisionId)
+  )
+    return null;
+  return result;
 }

@@ -118,13 +118,13 @@ Workspace owners and admins with `connection:write` can POST `{"url":"<outbound 
 
 HTTP 200 returns only `{status, latencyMs, code}`. `REACHABLE` means the origin replied, including 4xx and 5xx responses. It provides no assurance about credentials or message delivery. A 3xx returns `REDIRECT_BLOCKED`. Other diagnostics have null status (`INVALID_URL`, `PRIVATE_ADDRESS`, `DNS_FAILED`, `TIMEOUT`, `CONNECTION_FAILED`). The tenant audit records the same diagnostics without the URL. Malformed bodies return 400.
 
-## Custom provider revisions in the portal
+## Custom provider definitions in the portal
 
-`/api/custom-providers/{connectionId}/{action}` requires a signed-in control-plane workspace and `connection:write` for every action. Use the lowercase UUID of an existing connection. The portal sends only the matching request to `/v1/custom-providers/{connectionId}/{action}`.
+`/api/custom-providers/{connectionId}/{action}` requires a signed-in control-plane workspace and `connection:write`. Use an existing lowercase connection UUID. The portal forwards only the actions below to `/v1/custom-providers/{connectionId}/{action}`. Saving or publishing a definition leaves the parent version and runtime unchanged and grants no credential access.
 
-- POST JSON with the portal origin and CSRF token, no query parameters and at most 65,536 bytes. Every command requires a positive integer `expectedVersion` below `Number.MAX_SAFE_INTEGER`. For `create` (first draft) and `draft`, add `configuration: { definition, webhookSecretRef }`. For `publish`, `activate` and `rollback`, add a lowercase UUID `revisionId`. For `rotate`, add `field` and its tenant- and connection-owned `reference`. For `pause`, send only the version. The Control API validates the complete binding and checks privileged authentication.
+- POST JSON with the portal origin and CSRF token, no query parameters and at most 65,536 bytes. Send `expectedVersion` (positive integer below `Number.MAX_SAFE_INTEGER`) and `expectedDefinitionNo` (canonical decimal string). For `create` use `"0"`. For `draft` and `publish` use the latest positive definition number. Both `create` and `draft` take `configuration: { definition, webhookSecretRef }` and append a definition. Each credential slot for the scheme and the webhook must use a distinct `secret://{tenantId}/connections/{connectionId}/custom_http/{uuidV4}` selector with lowercase UUIDs. For `publish`, send the newest unpublished `revisionId` instead of configuration. Publishing preserves its number.
 - GET `revisions` accepts optional `limit` (1–100, default 25) and `before` (positive signed bigint decimal string). Use `nextBefore` unchanged for the next page until it is null.
-- Both return only `connectionId`, `version`, `state` and `activeRevisionId` plus either the resulting `revisionId` for writes or `revisions` and `nextBefore` for reads. Each revision contains `revisionId`, decimal string `revisionNo`, `state` and `published`. Responses are uncached. Errors contain only a stable `code`. On HTTP 409 (`VERSION_CONFLICT`), refresh history before submitting another change.
+- All successes include `connectionId`, `version`, `state` and `activeRevisionId`. Writes add `revisionId`, decimal string `revisionNo` and `published`. Reads add `revisions` containing only those three fields per entry and `nextBefore`. Responses are uncached. Errors contain only a stable `code`. On HTTP 409 (`VERSION_CONFLICT`), refresh history before submitting another change.
 
 ## Internal Instagram and Messenger setup
 
