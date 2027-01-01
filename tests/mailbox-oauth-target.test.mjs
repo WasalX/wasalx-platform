@@ -673,7 +673,8 @@ test("invalid or absent native capabilities never authorize an inferred provider
     { ...f.page, next_cursor: "invalid" },
   ]) {
     f.page = page;
-    const { oauth_providers: _, ...expected } = page;
+    const expected = { ...page };
+    delete expected.oauth_providers;
     assert.deepEqual(await f.list(), expected);
     await assert.rejects(f.create(), { status: 403 });
   }
@@ -807,11 +808,13 @@ test("uncertain native OAuth receipts disclose no details and never retry the wr
 test("password CREATE retains the single signed write and requires no registration or session", async (t) => {
   const f = enrollmentFixture(t);
   delete f.request.principal.sessionId;
-  const { oauth_provider: _, ...identity } = createInput.config;
+  const { email, name, team_id } = createInput.config;
   const input = {
     operation_id: createInput.operation_id,
     config: {
-      ...identity,
+      email,
+      name,
+      team_id,
       inbound: { host: "imap.gmail.com" },
       outbound: { host: "smtp.gmail.com" },
     },
