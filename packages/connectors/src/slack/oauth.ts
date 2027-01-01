@@ -14,6 +14,7 @@ import {
 import { secretReference } from "../custom-http/schema.js";
 import { ProviderError } from "../types.js";
 
+const AUTHORIZE_URL = "https://slack.com/oauth/v2/authorize";
 const TTL_MS = 10 * 60_000;
 const stateSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/u);
 const appId = z.string().regex(/^A[A-Z0-9]{1,63}$/u);
@@ -106,7 +107,7 @@ export function slackOAuthV2AuthorizeUrl(
   const parsed = authorizeInput.safeParse(input);
   if (!parsed.success) throw failure("CONFIG");
   const { clientId, redirectUri, scopes, state, teamId } = parsed.data;
-  const url = new URL("https://slack.com/oauth/v2/authorize");
+  const url = new URL(AUTHORIZE_URL);
   url.search = new URLSearchParams({
     client_id: clientId,
     redirect_uri: redirectUri,
@@ -358,7 +359,7 @@ export class SlackOAuthV2 {
     authorization: () => string | Promise<string>,
     body: URLSearchParams,
   ): Promise<unknown> {
-    const endpoint = new URL(method, "https://slack.com/api/");
+    const endpoint = new URL(`/api/${method}`, AUTHORIZE_URL);
     await assertPublicProviderEndpoint(endpoint, this.#deps.resolveDns);
     const response = await fetchWithPool(
       endpoint,
