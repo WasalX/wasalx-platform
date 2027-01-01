@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { createHash, randomInt, randomUUID } from "node:crypto";
 import { Client } from "pg";
 import {
-  inspectMessagingWebhookRoute,
-  issueMessagingWebhookRoute,
-  resolveActiveMessagingWebhookRoute,
-  revokeMessagingWebhookRoute,
-  rotateMessagingWebhookRoute,
+  inspectMessagingWebhookRoute as inspectRoute,
+  issueMessagingWebhookRoute as issue,
+  resolveActiveMessagingWebhookRoute as resolveRoute,
+  revokeMessagingWebhookRoute as revoke,
+  rotateMessagingWebhookRoute as rotate,
 } from "../services/control-api/dist/messaging-webhook-routes.js";
 import { withFixtureTenant } from "./meta-routing-fixture.mjs";
 
@@ -89,8 +89,7 @@ export async function verifyMessagingWebhookRoutes(
     const other = await withFixtureTenant(app, otherTenant, () =>
       seed(app, otherTenant, "synthetic"),
     );
-    const resolve = (hash) =>
-      resolveActiveMessagingWebhookRoute(app, binding.provider, hash);
+    const resolve = (hash) => resolveRoute(app, binding.provider, hash);
 
     for (const mismatch of [
       other,
@@ -101,9 +100,7 @@ export async function verifyMessagingWebhookRoutes(
       { connectionVersion: "9007199254740992" },
     ]) {
       await assert.rejects(
-        run((client) =>
-          issueMessagingWebhookRoute(client, { ...binding, ...mismatch }),
-        ),
+        run((client) => issue(client, { ...binding, ...mismatch })),
         conflict,
       );
     }
@@ -115,9 +112,7 @@ export async function verifyMessagingWebhookRoutes(
       assert.ok(conflict(failures[0].reason), failures[0].reason);
       return results.find((result) => result.status === "fulfilled").value;
     }
-    const first = await compete((client) =>
-      issueMessagingWebhookRoute(client, binding),
-    );
+    const first = await compete((client) => issue(client, binding));
     const hash = digest(first.routeToken);
     const { routeId } = first.context;
     assert.deepEqual(await resolve(hash), {
@@ -125,19 +120,13 @@ export async function verifyMessagingWebhookRoutes(
       routeId,
       routeVersion: "1",
     });
-    assert.equal(
-      await resolveActiveMessagingWebhookRoute(app, "wrong", hash),
-      null,
-    );
-    assert.deepEqual(
-      await run((client) => inspectMessagingWebhookRoute(client, binding)),
-      {
-        context: first.context,
-        routeTokenHash: hash,
-      },
-    );
+    assert.equal(await resolveRoute(app, "wrong", hash), null);
+    assert.deepEqual(await run((client) => inspectRoute(client, binding)), {
+      context: first.context,
+      routeTokenHash: hash,
+    });
     await withFixtureTenant(app, otherTenant, async () => {
-      assert.equal(await inspectMessagingWebhookRoute(app, binding), null);
+      assert.equal(await inspectRoute(app, binding), null);
       assert.equal(
         (
           await app.query(
@@ -147,14 +136,11 @@ export async function verifyMessagingWebhookRoutes(
         ).rowCount,
         0,
       );
-      await assert.rejects(
-        revokeMessagingWebhookRoute(app, first.context),
-        conflict,
-      );
+      await assert.rejects(revoke(app, first.context), conflict);
     });
     await assert.rejects(
       run((client) =>
-        revokeMessagingWebhookRoute(client, {
+        revoke(client, {
           ...first.context,
           routeId: randomUUID(),
         }),
@@ -171,9 +157,7 @@ export async function verifyMessagingWebhookRoutes(
       (error) => error.code === "23514",
     );
 
-    const rotated = await compete((client) =>
-      rotateMessagingWebhookRoute(client, first.context),
-    );
+    const rotated = await compete((client) => rotate(client, first.context));
     const nextHash = digest(rotated.routeToken);
     assert.equal(rotated.previousRouteTokenHash, hash);
     assert.equal(await resolve(hash), null);
@@ -182,19 +166,17 @@ export async function verifyMessagingWebhookRoutes(
       routeVersion: "2",
     });
     await assert.rejects(
-      run((client) => revokeMessagingWebhookRoute(client, first.context)),
+      run((client) => revoke(client, first.context)),
       conflict,
     );
-    const revoked = await compete((client) =>
-      revokeMessagingWebhookRoute(client, rotated.context),
-    );
+    const revoked = await compete((client) => revoke(client, rotated.context));
     assert.deepEqual(revoked, {
       context: { ...rotated.context, routeVersion: "3" },
       routeTokenHash: nextHash,
     });
     assert.equal(await resolve(nextHash), null);
     await assert.rejects(
-      run((client) => rotateMessagingWebhookRoute(client, rotated.context)),
+      run((client) => rotate(client, rotated.context)),
       conflict,
     );
     await assert.rejects(
@@ -218,9 +200,7 @@ export async function verifyMessagingWebhookRoutes(
     for (const secret of [first.routeToken, rotated.routeToken, hash, nextHash])
       assert.equal(JSON.stringify(audit.rows).includes(secret), false);
 
-    const renewed = await run((client) =>
-      issueMessagingWebhookRoute(client, binding),
-    );
+    const renewed = await run((client) => issue(client, binding));
     const renewedHash = digest(renewed.routeToken);
     assert.notEqual(renewed.context.routeId, routeId);
     // A second tenant cannot claim a digest even with a non-working route.
@@ -233,29 +213,29 @@ export async function verifyMessagingWebhookRoutes(
       assert.equal(await resolve(renewedHash), null);
     });
     assert.equal(await resolve(renewedHash), null);
-    assert.equal(
-      await run((client) => inspectMessagingWebhookRoute(client, binding)),
-      null,
-    );
+    assert.equal(await run((client) => inspectRoute(client, binding)), null);
 
     const active = await run((client) => seed(client, tenantId, "second"));
-    const issued = await run((client) =>
-      issueMessagingWebhookRoute(client, active),
-    );
+    const issued = await run((client) => issue(client, active));
     const lookup = () =>
-      resolveActiveMessagingWebhookRoute(
-        app,
-        active.provider,
-        digest(issued.routeToken),
-      );
+      resolveRoute(app, active.provider, digest(issued.routeToken));
     await admin.query("UPDATE tenants SET state='SUSPENDED' WHERE id=$1", [
       tenantId,
     ]);
     assert.equal(await lookup(), null);
     await assert.rejects(
-      run((client) => rotateMessagingWebhookRoute(client, issued.context)),
+      run((client) => rotate(client, issued.context)),
       conflict,
     );
+    await asTenant(app, tenantId, async () => {
+      await assert.rejects(
+        revoke(app, { ...issued.context, revisionId: binding.revisionId }),
+        conflict,
+      );
+      const result = await revoke(app, issued.context);
+      assert.equal(result.routeTokenHash, digest(issued.routeToken));
+      assert.equal(await lookup(), null);
+    });
     await admin.query("UPDATE tenants SET state='ACTIVE' WHERE id=$1", [
       tenantId,
     ]);
@@ -292,11 +272,8 @@ export async function verifyMessagingWebhookRoutes(
       await asTenant(app, tenantId, async () => {
         await app.query(sql, [id]);
         assert.equal(await lookup(), null, sql);
-        await assert.rejects(
-          rotateMessagingWebhookRoute(app, issued.context),
-          conflict,
-        );
-        await assert.rejects(issueMessagingWebhookRoute(app, active), conflict);
+        await assert.rejects(rotate(app, issued.context), conflict);
+        await assert.rejects(issue(app, active), conflict);
       });
       assert.deepEqual(await lookup(), issued.context);
     }
@@ -306,7 +283,7 @@ export async function verifyMessagingWebhookRoutes(
         [active.connectionId, binding.revisionId],
       );
       await assert.rejects(
-        issueMessagingWebhookRoute(app, {
+        issue(app, {
           ...active,
           revisionId: binding.revisionId,
           connectionVersion: "9007199254740994",
@@ -314,6 +291,21 @@ export async function verifyMessagingWebhookRoutes(
         conflict,
       );
       assert.equal(await lookup(), null);
+    });
+
+    await asTenant(app, tenantId, async () => {
+      await app.query(
+        `UPDATE messaging_provider_adapters SET capability_snapshot='{"text":true}'
+          WHERE tenant_id=$1 AND provider_key='second'`,
+        [tenantId],
+      );
+      assert.equal(await lookup(), null);
+      await assert.rejects(revoke(app, issued.context), conflict);
+      const result = await revoke(app, {
+        ...issued.context,
+        routeVersion: "2",
+      });
+      assert.equal(result.context.routeVersion, "3");
     });
 
     for (const provider of ["waha", "meta"]) {
@@ -391,31 +383,28 @@ async function verifyLegacy(client, tenantId, provider) {
     },
   ];
   assert.deepEqual((await legacy()).rows, expected);
-  assert.equal(
-    await resolveActiveMessagingWebhookRoute(client, provider, routeHash),
-    null,
-  );
+  assert.equal(await resolveRoute(client, provider, routeHash), null);
   await client.query("SAVEPOINT bound_route");
   await client.query(
     "UPDATE messaging_webhook_routes SET state='REVOKED',version=version+1 WHERE connection_id=$1",
     [binding.connectionId],
   );
-  const issued = await issueMessagingWebhookRoute(client, binding);
+  const issued = await issue(client, binding);
   const hash = digest(issued.routeToken);
   assert.deepEqual((await legacy(hash)).rows, expected);
-  assert.deepEqual(
-    await resolveActiveMessagingWebhookRoute(client, provider, hash),
-    issued.context,
-  );
+  assert.deepEqual(await resolveRoute(client, provider, hash), issued.context);
   await client.query(
     "UPDATE messaging_connections SET version=version+1 WHERE id=$1",
     [binding.connectionId],
   );
   assert.equal((await legacy(hash)).rowCount, 0);
-  assert.equal(
-    await resolveActiveMessagingWebhookRoute(client, provider, hash),
-    null,
+  assert.equal(await resolveRoute(client, provider, hash), null);
+  await client.query("ROLLBACK TO SAVEPOINT bound_route");
+  await client.query(
+    "UPDATE messaging_connections SET version=version+1 WHERE id=$1",
+    [binding.connectionId],
   );
+  assert.equal((await legacy()).rowCount, 0);
   await client.query("ROLLBACK TO SAVEPOINT bound_route");
   await client.query(
     "UPDATE webhook_routes SET state='PAUSED' WHERE connection_id=$1",

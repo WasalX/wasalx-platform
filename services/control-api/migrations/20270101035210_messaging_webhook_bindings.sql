@@ -40,6 +40,7 @@ BEGIN
      OR NEW.channel_key IS DISTINCT FROM OLD.channel_key
      OR NEW.provider_key IS DISTINCT FROM OLD.provider_key
      OR (OLD.state='REVOKED' AND NEW.state<>'REVOKED')
+     OR (OLD.connection_version IS NOT NULL AND OLD.state='PAUSED' AND NEW.state='ACTIVE')
      OR (NEW.route_token_hash<>OLD.route_token_hash
          AND (OLD.state<>'ACTIVE' OR NEW.state<>'ACTIVE')) THEN
     RAISE EXCEPTION 'invalid route ownership or state transition' USING ERRCODE='23514';
@@ -50,6 +51,41 @@ $$;
 REVOKE ALL ON FUNCTION app.preserve_messaging_route_binding() FROM PUBLIC;
 CREATE TRIGGER messaging_webhook_routes_binding BEFORE UPDATE ON public.messaging_webhook_routes
 FOR EACH ROW EXECUTE FUNCTION app.preserve_messaging_route_binding();
+
+-- Pre-upgrade WhatsApp tokens have no version pin. Invalidate them on
+-- a parent write instead of implicitly following a different revision.
+-- A catalog change must also invalidate contexts already handed to intake.
+CREATE FUNCTION app.pause_changed_messaging_routes()
+RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$
+BEGIN
+  UPDATE public.messaging_webhook_routes w
+     SET state=CASE WHEN w.connection_version IS NULL THEN 'REVOKED' ELSE 'PAUSED' END,
+         version=w.version+1,updated_at=clock_timestamp()
+    FROM public.messaging_connections c
+   WHERE c.tenant_id=OLD.tenant_id AND w.tenant_id=c.tenant_id AND w.connection_id=c.id
+     AND (w.state='ACTIVE' OR (w.state='PAUSED' AND w.connection_version IS NULL))
+     AND (w.connection_version IS NOT NULL OR c.legacy_connection_id IS NOT NULL
+       OR TG_TABLE_NAME='messaging_connections')
+     AND CASE TG_TABLE_NAME
+           WHEN 'messaging_connections' THEN c.id=OLD.id AND w.connection_version IS NULL
+           WHEN 'messaging_provider_adapters' THEN c.provider_adapter_id=OLD.id
+           WHEN 'messaging_channel_types' THEN c.channel_type_id=OLD.id
+         END;
+  RETURN NEW;
+END;
+$$;
+REVOKE ALL ON FUNCTION app.pause_changed_messaging_routes() FROM PUBLIC;
+CREATE TRIGGER messaging_unbound_route_change AFTER UPDATE ON public.messaging_connections
+FOR EACH ROW WHEN (OLD.legacy_connection_id IS NOT NULL OR NEW.legacy_connection_id IS NOT NULL)
+EXECUTE FUNCTION app.pause_changed_messaging_routes();
+CREATE TRIGGER messaging_route_adapter_change AFTER UPDATE ON public.messaging_provider_adapters
+FOR EACH ROW WHEN ((OLD.provider_key,OLD.channel_type_id,OLD.state,OLD.capability_snapshot,OLD.configuration_schema)
+  IS DISTINCT FROM (NEW.provider_key,NEW.channel_type_id,NEW.state,NEW.capability_snapshot,NEW.configuration_schema))
+EXECUTE FUNCTION app.pause_changed_messaging_routes();
+CREATE TRIGGER messaging_route_channel_change AFTER UPDATE ON public.messaging_channel_types
+FOR EACH ROW WHEN ((OLD.channel_key,OLD.state,OLD.default_capabilities)
+  IS DISTINCT FROM (NEW.channel_key,NEW.state,NEW.default_capabilities))
+EXECUTE FUNCTION app.pause_changed_messaging_routes();
 
 -- The caller has no tenant yet. Reject collisions before filtering on state
 -- or provider, so retiring one candidate cannot transfer a token to another.

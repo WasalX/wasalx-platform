@@ -4,7 +4,7 @@ import test from "node:test";
 import { inspect } from "node:util";
 import {
   issueMessagingWebhookRoute,
-  resolveActiveMessagingWebhookRoute,
+  resolveActiveMessagingWebhookRoute as resolveRoute,
   rotateMessagingWebhookRoute,
 } from "../services/control-api/dist/messaging-webhook-routes.js";
 
@@ -22,6 +22,7 @@ test("registration shares a fresh opaque token only by explicit property access"
   let stored;
   const context = { ...binding, routeId: randomUUID(), routeVersion: "1" };
   const client = {
+    getTransactionStatus: () => "T",
     async query(sql, params) {
       queries.push({ sql, params });
       if (sql.includes("lock_current_active_tenant"))
@@ -40,7 +41,7 @@ test("registration shares a fresh opaque token only by explicit property access"
       if (sql.includes("UPDATE messaging_webhook_routes")) {
         stored = params[4];
         context.routeVersion = "2";
-        return { rows: [{ version: "2" }] };
+        return { rowCount: 1 };
       }
       assert.match(sql, /resolve_active_messaging_webhook_route/u);
       assert.deepEqual(params, [binding.provider, stored]);
@@ -67,29 +68,26 @@ test("registration shares a fresh opaque token only by explicit property access"
 
 test("malformed and ambiguous lookups cannot produce a tenant context", async () => {
   const digest = "a".repeat(64);
-  const db = { query: () => assert.fail("invalid lookup reached storage") };
+  const db = {
+    getTransactionStatus: () => "I",
+    query: () => assert.fail("invalid lookup reached storage"),
+  };
   for (const [provider, hash] of [
     ["Synthetic", digest],
     ["synthetic", "raw-token"],
     ["synthetic", digest + "a"],
   ]) {
-    assert.equal(
-      await resolveActiveMessagingWebhookRoute(db, provider, hash),
-      null,
-    );
+    assert.equal(await resolveRoute(db, provider, hash), null);
   }
   const ambiguous = {
     query: async () => ({
       rows: [binding, { ...binding, tenantId: randomUUID() }],
     }),
   };
-  assert.equal(
-    await resolveActiveMessagingWebhookRoute(
-      ambiguous,
-      binding.provider,
-      digest,
-    ),
-    null,
+  assert.equal(await resolveRoute(ambiguous, binding.provider, digest), null);
+  await assert.rejects(
+    issueMessagingWebhookRoute(db, binding),
+    /binding is not current/u,
   );
   await assert.rejects(
     issueMessagingWebhookRoute(db, { ...binding, connectionVersion: 1 }),

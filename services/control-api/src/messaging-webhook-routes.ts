@@ -3,20 +3,11 @@ import { randomBytes } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { sha256Hex } from "./webhook-security.js";
 
-export type MessagingWebhookBinding = Readonly<{
-  tenantId: string;
-  connectionId: string;
-  revisionId: string;
-  connectionVersion: string;
-  channelType: string;
-  provider: string;
-}>;
-
-export type MessagingWebhookContext = MessagingWebhookBinding &
-  Readonly<{
-    routeId: string;
-    routeVersion: string;
-  }>;
+import type {
+  MessagingWebhookBinding,
+  MessagingWebhookContext,
+} from "@wasalx/core/messaging-contract";
+export type { MessagingWebhookBinding, MessagingWebhookContext };
 
 type OwnedRoute = { context: MessagingWebhookContext; routeTokenHash: string };
 const unavailable = () =>
@@ -52,17 +43,11 @@ async function lockBinding(
   client: PoolClient,
   binding: MessagingWebhookBinding,
 ) {
-  const {
-    tenantId,
-    connectionId,
-    revisionId,
-    connectionVersion,
-    provider,
-    channelType,
-  } = binding;
+  const { tenantId, connectionVersion } = binding;
   if (
     typeof connectionVersion !== "string" ||
-    !/^[1-9][0-9]{0,18}$/u.test(connectionVersion)
+    !/^[1-9][0-9]{0,18}$/u.test(connectionVersion) ||
+    client.getTransactionStatus() !== "T"
   )
     return false;
   const tenant = await client.query<{ active: boolean }>(
@@ -82,11 +67,11 @@ async function lockBinding(
       FOR UPDATE OF c FOR SHARE OF r,a,t`,
     [
       tenantId,
-      connectionId,
-      revisionId,
+      binding.connectionId,
+      binding.revisionId,
       connectionVersion,
-      provider,
-      channelType,
+      binding.provider,
+      binding.channelType,
     ],
   );
   return result.rowCount === 1;
@@ -184,10 +169,9 @@ export async function issueMessagingWebhookRoute(
   return registration({ context: issued.context }, routeToken);
 }
 
-async function changeRoute(
+export async function rotateMessagingWebhookRoute(
   client: PoolClient,
   expected: MessagingWebhookContext,
-  nextHash: string | null,
 ) {
   const current = await inspectMessagingWebhookRoute(client, expected);
   if (
@@ -196,49 +180,84 @@ async function changeRoute(
     expected.routeVersion !== current.context.routeVersion
   )
     throw unavailable();
-  const { rows } = await client.query<{ version: string }>(
+  const routeToken = randomBytes(32).toString("base64url");
+  const digest = await sha256Hex(routeToken);
+  const result = await client.query(
     `UPDATE messaging_webhook_routes
-        SET route_token_hash=COALESCE($5,route_token_hash),
-            state=CASE WHEN $5 IS NULL THEN 'REVOKED' ELSE 'ACTIVE' END,
-            version=version+1,updated_at=clock_timestamp()
-      WHERE tenant_id=$1 AND connection_id=$2 AND id=$3 AND version=$4 AND state='ACTIVE'
-      RETURNING version::text`,
+        SET route_token_hash=$5,version=version+1,updated_at=clock_timestamp()
+      WHERE tenant_id=$1 AND connection_id=$2 AND id=$3 AND version=$4 AND state='ACTIVE'`,
     [
       expected.tenantId,
       expected.connectionId,
       expected.routeId,
       expected.routeVersion,
-      nextHash,
+      digest,
     ],
   );
-  if (!rows[0]) throw unavailable();
-  return {
-    context: { ...current.context, routeVersion: rows[0].version },
-    routeTokenHash: current.routeTokenHash,
-  };
-}
-
-export async function rotateMessagingWebhookRoute(
-  client: PoolClient,
-  expected: MessagingWebhookContext,
-) {
-  const routeToken = randomBytes(32).toString("base64url");
-  const digest = await sha256Hex(routeToken);
-  const previous = await changeRoute(client, expected, digest);
+  if (result.rowCount !== 1) throw unavailable();
   const issued = await resolveOwned(client, expected, expected.routeId, digest);
   if (!issued) throw unavailable();
   return registration(
-    {
-      context: issued.context,
-      previousRouteTokenHash: previous.routeTokenHash,
-    },
+    { context: issued.context, previousRouteTokenHash: current.routeTokenHash },
     routeToken,
   );
 }
 
-export function revokeMessagingWebhookRoute(
+// An authorized disconnect must still work after suspension. Compare the
+// immutable issued identity and current route version under RLS, without
+// relaxing the active-tenant gate for inspection, rotation or ingress.
+export async function revokeMessagingWebhookRoute(
   client: PoolClient,
   expected: MessagingWebhookContext,
-) {
-  return changeRoute(client, expected, null);
+): Promise<OwnedRoute> {
+  const {
+    tenantId,
+    connectionId,
+    revisionId,
+    connectionVersion,
+    channelType,
+    provider,
+    routeId,
+    routeVersion,
+  } = expected;
+  if (
+    typeof routeVersion !== "string" ||
+    typeof connectionVersion !== "string" ||
+    client.getTransactionStatus() !== "T"
+  )
+    throw unavailable();
+  const { rows } = await client.query<{
+    version: string;
+    route_token_hash: string;
+  }>(
+    `UPDATE messaging_webhook_routes SET state='REVOKED',version=version+1,updated_at=clock_timestamp()
+      WHERE tenant_id=app.current_tenant_id() AND tenant_id=$1 AND connection_id=$2
+        AND revision_id=$3 AND connection_version::text=$4 AND channel_key=$5 AND provider_key=$6
+        AND id=$7 AND version::text=$8 AND state IN ('ACTIVE','PAUSED')
+      RETURNING version::text,route_token_hash`,
+    [
+      tenantId,
+      connectionId,
+      revisionId,
+      connectionVersion,
+      channelType,
+      provider,
+      routeId,
+      routeVersion,
+    ],
+  );
+  if (!rows[0]) throw unavailable();
+  return {
+    context: {
+      tenantId,
+      connectionId,
+      revisionId,
+      connectionVersion,
+      channelType,
+      provider,
+      routeId,
+      routeVersion: rows[0].version,
+    },
+    routeTokenHash: rows[0].route_token_hash,
+  };
 }
