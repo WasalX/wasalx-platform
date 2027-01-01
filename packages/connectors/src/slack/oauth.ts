@@ -182,6 +182,9 @@ const authTest = z.object({
   is_enterprise_install: z.literal(false).optional(),
 });
 
+export { identity as SlackIdentitySchema, authTest as SlackAuthTestSchema };
+export const SlackBotTokenSchema = grantSchema.shape.access_token;
+
 export class SlackOAuthV2 {
   readonly #app: z.output<typeof registration>;
   readonly #deps: SlackOAuthDependencies;
