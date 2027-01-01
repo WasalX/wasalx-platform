@@ -1,3 +1,4 @@
+import {parseRating} from '../../../packages/core/src/direct-rating.js';
 import { recordWhatsAppMarketingRejection, whatsappMarketingOptedOut } from "./whatsapp-marketing-preferences.js";
 import type { DirectTicketRead } from "../../../packages/core/src/delivery.js";
 import type { MetaDirectRecipient } from "../../../packages/core/src/meta-direct-identity.js";
@@ -436,9 +437,11 @@ export class OutboxRepository{
           OR EXISTS (SELECT 1 FROM bot_handoff_jobs handoff WHERE handoff.tenant_id=conversation.tenant_id
             AND handoff.conversation_id=conversation.id AND handoff.state='RUNNING'))
       RETURNING delivery.id`,[job.tenantId,job.id,leaseId,controlAllowed]);if(blocked.rowCount){await client.query("UPDATE delivery_attempts SET state='FAILED_TERMINAL',safe_error='Bot reply was cancelled because a person owns the conversation.',finished_at=now() WHERE tenant_id=$1 AND delivery_id=$2 AND attempt_number=$3",[job.tenantId,job.id,job.attempts]);await this.queueStatus(client,job,"FAILED_TERMINAL",undefined,"Bot reply was cancelled because a person owns the conversation.");return false}if(job.directOrigin==='HUMAN'&&job.botConversationId&&!await directHumanDeliveryAllowed(client,{tenantId:job.tenantId,conversationId:job.botConversationId,deliveryId:job.id})){
-      const cancelled=await client.query("UPDATE delivery_outbox SET state='FAILED_TERMINAL',manual_retry_allowed=false,safe_error='Agent reply belongs to an earlier ownership epoch.',lease_id=NULL,lease_expires_at=NULL,updated_at=now() WHERE tenant_id=$1 AND id=$2 AND lease_id=$3 AND state='CLAIMED'",[job.tenantId,job.id,leaseId]);
+      const detail=job.ratingExpiresAt!==undefined?"The rating window is unavailable.":"Agent reply belongs to an earlier ownership epoch.";
+      const cancelled=await client.query("UPDATE delivery_outbox SET state='FAILED_TERMINAL',manual_retry_allowed=false,safe_error=$4,lease_id=NULL,lease_expires_at=NULL,updated_at=now() WHERE tenant_id=$1 AND id=$2 AND lease_id=$3 AND state='CLAIMED'",[job.tenantId,job.id,leaseId,detail]);
       if(cancelled.rowCount!==1)throw new Error('Delivery lease was lost during ownership validation');
-      await client.query("UPDATE delivery_attempts SET state='FAILED_TERMINAL',safe_error='Agent reply belongs to an earlier ownership epoch.',finished_at=now() WHERE tenant_id=$1 AND delivery_id=$2 AND attempt_number=$3",[job.tenantId,job.id,job.attempts]);await this.queueStatus(client,job,'FAILED_TERMINAL',undefined,'Agent reply belongs to an earlier ownership epoch.');return false;
+      await client.query("UPDATE delivery_attempts SET state='FAILED_TERMINAL',safe_error=$4,finished_at=now() WHERE tenant_id=$1 AND delivery_id=$2 AND attempt_number=$3",[job.tenantId,job.id,job.attempts,detail]);
+      await this.queueStatus(client,job,'FAILED_TERMINAL',undefined,detail);return false;
     }if(job.provider==="waha"){if(!job.wahaWorkerId||job.wahaAssignmentFencingToken===undefined)throw new Error("WAHA worker assignment is missing");const renewed=await client.query("SELECT waha_worker_id FROM app.renew_waha_session_assignment((SELECT id FROM provider_sessions WHERE tenant_id=$1 AND connection_id=$2 AND opaque_session_id=$3 AND ownership_state='ACTIVE'),$4,$5,interval '90 seconds')",[job.tenantId,job.connectionId,job.sessionId,job.wahaWorkerId,job.wahaAssignmentFencingToken]);if(renewed.rowCount!==1)throw new Error("WAHA worker assignment was lost before send");const decision=(await client.query<{authorized:boolean;next_available_at:string|Date|null;reason_code:string}>("SELECT * FROM app.authorize_waha_outbound_send($1)",[job.id])).rows[0];if(!decision?.authorized){if(decision?.reason_code==="NO_RECENT_INBOUND_RESPONSE_WINDOW"&&wahaDeferralExpired(job)){const detail="Delivery expired before a recent inbound response opened the send window.";const expired=await client.query("UPDATE delivery_outbox SET state='FAILED_TERMINAL',manual_retry_allowed=false,safe_error=$1,lease_id=NULL,lease_expires_at=NULL,updated_at=now() WHERE tenant_id=$2 AND id=$3 AND lease_id=$4 AND state='CLAIMED'",[detail,job.tenantId,job.id,leaseId]);if(expired.rowCount!==1)throw new Error("Delivery lease was lost while expiring a stale WAHA reply");await client.query("UPDATE delivery_attempts SET state='FAILED_TERMINAL',safe_error=$1,finished_at=now() WHERE tenant_id=$2 AND delivery_id=$3 AND attempt_number=$4",[detail,job.tenantId,job.id,job.attempts]);await client.query("UPDATE group_disclosure_deliveries SET state='FAILED',updated_at=now() WHERE tenant_id=$1 AND delivery_id=$2 AND state='QUEUED'",[job.tenantId,job.id]);await this.queueStatus(client,job,"FAILED_TERMINAL",undefined,detail);return false}const availableAt=decision?.next_available_at?new Date(decision.next_available_at):new Date(Date.now()+300_000);if(!Number.isFinite(availableAt.getTime()))throw new Error("WAHA outbound safety returned an invalid schedule");await this.deferSend(client,job,leaseId,availableAt,`WAHA outbound safety deferred this delivery (${decision?.reason_code??"DENIED"})`);return false}}else{
       const control=(await client.query<{enabled:boolean|null}>("SELECT app.platform_sending_enabled() AS enabled")).rows[0];
       if(control?.enabled!==true){
@@ -656,6 +659,19 @@ export class OutboxRepository{
         JSON.stringify(metaRoutingRuntime(process.env)),job.tenantId,job.id])).rows[0];
     return started?.allowed===true;
   }
+  async ratingDispatchAllowed(job:DeliveryJob,leaseId:string){
+    if(!job.botConversationId||job.directOrigin!=="HUMAN"||job.media||!job.ratingExpiresAt)return false;
+    const conversationId=job.botConversationId;
+    return this.tenant(job.tenantId,async client=>{
+      const lease=await client.query(`SELECT 1 FROM delivery_outbox
+        WHERE tenant_id=$1 AND id=$2 AND lease_id=$3 AND state='SENDING' AND lease_expires_at>clock_timestamp()
+          AND content_redacted_at IS NULL AND NOT app.delivery_has_active_privacy_target(id)
+          AND bot_content->>'type'='rating' AND bot_content#>>'{rating,expires_at}'=$4
+          AND connection_id=$5 AND external_chat_id=$6 AND zammad_ticket_id=$7 AND zammad_article_id=$8`,
+        [job.tenantId,job.id,leaseId,job.ratingExpiresAt,job.connectionId,job.groupId,job.ticketId,job.articleId]);
+      return lease.rowCount===1&&directHumanDeliveryAllowed(client,{tenantId:job.tenantId,conversationId,deliveryId:job.id});
+    });
+  }
   async assertMetaDeliveryContextCurrent(job:DeliveryJob,leaseId:string){
     if(job.provider!=="meta")return;
     await this.tenant(job.tenantId,async client=>{
@@ -812,6 +828,12 @@ export class OutboxRepository{
               AND correlation.group_binding_id=delivery_outbox.group_binding_id)))
         AND (zammad_article_id IS NULL OR zammad_article_id=$1)`,[articleId,job.tenantId,job.id,leaseId,job.ticketEventExecutionId??null]);if(updated.rowCount!==1)throw new Error("Bot article link could not be persisted")})}
   async fail(job:DeliveryJob,leaseId:string,retryable:boolean,safeError:string,availableAt?:string,manualRetryAllowed=false,errorCode?:string,quarantineMediaCode?:string){return this.tenant(job.tenantId,async(client)=>{
+    // A failed survey must never leave the ticket awaiting a manual retry
+    // after the native close job has exhausted its own attempts.
+    if(job.ratingExpiresAt!==undefined){
+      manualRetryAllowed=false;
+      if(!availableAt||!(Date.parse(availableAt)<Date.parse(job.ratingExpiresAt)))retryable=false;
+    }
     let currentMetaAuthenticationFailure=false;
     if(!retryable&&job.provider==="meta"&&job.template&&errorCode==="META_MARKETING_OPTED_OUT"){
       const delivery=(await client.query<{meta_direct_recipient:unknown;observed_at:Date}>(`SELECT delivery.meta_direct_recipient,
@@ -940,9 +962,11 @@ export function wahaDeferralExpired(job:Pick<DeliveryJob,"createdAt"|"wahaRespon
   return Number.isFinite(createdAt)&&typeof windowSeconds==="number"&&Number.isSafeInteger(windowSeconds)&&windowSeconds>=300&&now>=createdAt+windowSeconds*1_000
 }
 
-function directContent(value:unknown):Pick<DeliveryJob,"choices"|"location"|"template"|"ticketTemplate"|"flow">{
+function directContent(value:unknown):Pick<DeliveryJob,"choices"|"location"|"template"|"ticketTemplate"|"flow"|"ratingExpiresAt">{
   if(!value||typeof value!=="object"||Array.isArray(value))return{};
   const content=value as Record<string,unknown>;
+  // Retain the marker even for damaged metadata so it cannot become plain text.
+  if(content.type==="rating")return {ratingExpiresAt:parseRating(content.rating)?.expires_at??""};
   if(content.type==="media"&&Object.keys(content).length===2&&typeof content.assetId==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(content.assetId))return{};
   if(content.type==="choices"&&Array.isArray(content.options)){
     const options=content.options.filter((option):option is {id:string;label:string}=>Boolean(option&&typeof option==="object"&&!Array.isArray(option)&&typeof (option as Record<string,unknown>).id==="string"&&typeof (option as Record<string,unknown>).label==="string"));

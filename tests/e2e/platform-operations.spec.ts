@@ -151,8 +151,11 @@ test("registry refreshes a conflicted setting before the next save", async ({ pa
   await page.route(`**${path}`, (route) => route.fulfill({
     json: { items: [{ ...current, version: mismatch }] },
   }), { times: 1 });
+  // The paused fixture clock holds React's Suspense timer for the lazy Settings screen.
+  await page.clock.resume();
   await openPlatformPlace(page, "settings");
   const registry = page.getByRole("region", { name: t("platformSettings.registry.title"), exact: true });
+  await expect(registry).toBeVisible();
   await registry.getByRole("button", {
     name: t("platformSettings.actionFor", {
       action: t("platformSettings.change"),
@@ -170,12 +173,18 @@ test("registry refreshes a conflicted setting before the next save", async ({ pa
     await save.click();
     return response;
   };
+  const refresh = page.waitForResponse((result) =>
+    new URL(result.url()).pathname === path && result.request().method() === "GET",
+  );
   const conflict = await submit();
   expect(conflict.status()).toBe(409);
   expect(conflict.request().postDataJSON()).toEqual({
     expectedVersion: mismatch, value: { ...current.value, email: !current.value.email },
   });
   await expect(registry.getByRole("alert")).toHaveText(t("platformSettings.changed"));
+  const refreshed = await refresh;
+  expect(refreshed.status()).toBe(200);
+  expect((await refreshed.json()).items).toContainEqual(current);
   await expect(email).toBeChecked({ checked: current.value.email });
   // A no-op save verifies the current version without changing other operator journeys.
   const saved = await submit();

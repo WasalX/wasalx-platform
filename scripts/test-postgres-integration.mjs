@@ -80,6 +80,7 @@ import {verifyMetaTemplatePreparation} from "../tests/meta-template-preparation-
 import { verifyMessageTemplates } from "../tests/message-templates-postgres.mjs";
 import { verifyNotifications } from "../tests/notifications-postgres.mjs";
 import { verifyBilling } from "../tests/billing-postgres.mjs";
+import { verifyDunningUpgrade } from "../tests/billing-dunning-postgres.mjs";
 import { verifyBillingZatca } from "../tests/billing-zatca-postgres.mjs";
 import { verifyTenantIsolation } from "../tests/tenant-isolation-postgres.mjs";
 import { verifyDatabaseScale } from "../tests/database-scale-postgres.mjs";
@@ -621,6 +622,8 @@ try{
       await writeFile(resolve(protectedPrefix, file), await readFile(new URL(file, controlMigrationsUrl)));
     }
     await migrate(protectedPrefix);
+    await verifyDunningUpgrade(admin, await readFile(
+      new URL("20270101043551_billing_dunning_progress.sql", controlMigrationsUrl), "utf8"));
     await verifyAccessRequestUpgrade(admin, await readFile(new URL(lifecycle, controlMigrationsUrl), "utf8"),
       () => migrate(controlMigrationsPath));
     await verifyHealthUpgrade(appUrl);
@@ -3446,6 +3449,22 @@ try{
       {extensionDays:5,reason:"Active tenant member extension proof"},
     );
     assert.equal(memberExtended.id,created.id);assert.equal(memberExtended.extension_days,5);
+    const extensionReplay=await privacyControl.extendRequest(request,created.id,"postgres-extension-member",
+      {extensionDays:5,reason:"Active tenant member extension proof"});
+    assert.equal(extensionReplay.duplicate,true);
+    const memberDetail=await privacyControl.requestDetail(request,created.id);
+    assert.equal(memberDetail.extensions.length,1);
+    assert.equal(memberDetail.extensions[0].reason,"Active tenant member extension proof");
+    assert.equal(new Date(memberDetail.extensions[0].extended_due_at).toISOString(),new Date(memberDetail.due_at).toISOString());
+    const auditorDetail=await privacyControl.requestDetail({...request,principal:{...request.principal,role:"auditor"}},created.id);
+    assert.deepEqual(auditorDetail.extensions,[{...memberDetail.extensions[0],reason:null}]);
+    const extensionAudit=await tenant(botPrincipal.tenantId,()=>app.query(
+      "SELECT previous_value,new_value FROM audit_events WHERE action='privacy.request_deadline_extended' AND target_id=$1",
+      [created.id],
+    ));
+    assert.equal(extensionAudit.rowCount,1);
+    assert.deepEqual(extensionAudit.rows[0].new_value,{due_at:new Date(memberDetail.due_at).toISOString(),extension_days:5});
+    assert.doesNotMatch(JSON.stringify(extensionAudit.rows),/Active tenant member extension proof/u);
     await tenant(botPrincipal.tenantId,()=>app.query(
       `INSERT INTO privacy_request_extensions
         (tenant_id,request_id,previous_due_at,extended_due_at,extension_days,reason,operation_key,extended_by,extended_by_operator)
