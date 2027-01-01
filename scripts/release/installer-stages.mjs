@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, readlink, stat, statfs, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, readlink, realpath, stat, statfs, writeFile } from "node:fs/promises";
 import { arch, homedir, platform } from "node:os";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -67,6 +67,7 @@ export async function buildCandidateImage(image, {
 
 export async function assertRepositoryBindMountsReadable(context) {
   const root = resolve(context.repository);
+  const canonicalRoot = await realpath(root);
   const within = (path) => { const part = relative(root, path); return !part || (!part.startsWith("..") && !isAbsolute(part)); };
   const execute = context.command ?? run;
   const interpolated = JSON.parse(await execute("docker", [...context.composeArguments, "config", "--format", "json"], context.environment));
@@ -81,18 +82,47 @@ export async function assertRepositoryBindMountsReadable(context) {
     return [resolve(root, entry.slice(separator + 1)), entry.slice(0, separator)];
   }));
   const required = new Map();
+  const requireParents = (path) => {
+    for (let parent = dirname(path); within(parent); parent = dirname(parent)) {
+      required.set(parent, (required.get(parent) ?? 0) | 0o001);
+      if (parent === root) break;
+    }
+  };
   for (const source of sources) {
-    const info = await stat(source);
-    const files = info.isDirectory() ? [...modes.keys()].filter((path) => path.startsWith(source + "/") || path.startsWith(source + "\\")) : [source];
+    const sourceLink = await lstat(source);
+    const info = sourceLink.isSymbolicLink() ? await stat(source) : sourceLink;
+    const isDirectorySource = info.isDirectory();
+    if (isDirectorySource) assert.ok(!sourceLink.isSymbolicLink(), `unsupported bind-mount symlink directory: ${source}`);
+    const files = isDirectorySource ? [...modes.keys()].filter((path) => path.startsWith(source + "/") || path.startsWith(source + "\\")) : [source];
     assert.ok(files.length, `repository bind source has no Git index entries: ${source}`);
+    const canonicalSource = isDirectorySource ? await realpath(source) : null;
     for (const path of files) {
       assert.ok(modes.has(path), `repository bind source is absent from Git index: ${path}`);
-      assert.match(modes.get(path), /^100(?:644|755) [0-9a-f]+ 0$/u, `unsupported bind-mount Git index mode: ${path}`);
-      required.set(path, modes.get(path).startsWith("100755 ") ? 0o005 : 0o004);
-      for (let parent = dirname(path); within(parent); parent = dirname(parent)) {
-        required.set(parent, 0o001);
-        if (parent === root) break;
+      const indexEntry = modes.get(path);
+      if (/^120000 [0-9a-f]+ 0$/u.test(indexEntry)) {
+        assert.ok((await lstat(path)).isSymbolicLink(), `bind-mount symlink entry is not a symbolic link: ${path}`);
+        const resolvedTarget = await realpath(path);
+        const targetPart = relative(canonicalRoot, resolvedTarget);
+        assert.ok(targetPart && !targetPart.startsWith("..") && !isAbsolute(targetPart),
+          `bind-mount symlink target escapes repository: ${path}`);
+        if (isDirectorySource) {
+          const withinSource = relative(canonicalSource, resolvedTarget);
+          assert.ok(withinSource && !withinSource.startsWith("..") && !isAbsolute(withinSource),
+            `directory bind-mount symlink escapes mounted directory: ${path}`);
+        }
+        assert.ok((await stat(resolvedTarget)).isFile(), `bind-mount symlink target is not a regular file: ${path}`);
+        const targetPath = resolve(root, targetPart);
+        assert.ok(modes.has(targetPath), `bind-mount symlink target is absent from Git index: ${path}`);
+        const targetEntry = modes.get(targetPath);
+        assert.match(targetEntry, /^100(?:644|755) [0-9a-f]+ 0$/u, `unsupported bind-mount symlink target Git index mode: ${path}`);
+        required.set(targetPath, (required.get(targetPath) ?? 0) | (targetEntry.startsWith("100755 ") ? 0o005 : 0o004));
+        requireParents(path);
+        requireParents(targetPath);
+        continue;
       }
+      assert.match(indexEntry, /^100(?:644|755) [0-9a-f]+ 0$/u, `unsupported bind-mount Git index mode: ${path}`);
+      required.set(path, (required.get(path) ?? 0) | (indexEntry.startsWith("100755 ") ? 0o005 : 0o004));
+      requireParents(path);
     }
   }
   const failures = [];

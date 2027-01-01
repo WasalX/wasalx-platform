@@ -200,6 +200,13 @@ test("billing input takes exactly the known fields and safe amounts", () => {
       JSON.stringify(change),
     );
   assert.equal(parseBillingSettings(settings).sarPerUsd, 3.75);
+  assert.equal(
+    parseBillingSettings({ ...settings, paymentProvider: "SYNTHETIC" }, [
+      "MANUAL",
+      "SYNTHETIC",
+    ]).paymentProvider,
+    "SYNTHETIC",
+  );
   const seller = {
     sellerName: "Example Seller",
     sellerTaxNumber: "310000000000003",
