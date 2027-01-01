@@ -1,0 +1,327 @@
+import { z } from "zod";
+import {
+  CanonicalMessageSchema,
+  ChannelCapabilitiesSchema,
+  type CanonicalMessage,
+  type CanonicalMessagingAdapter,
+} from "../../../core/src/messaging-contract.js";
+import {
+  cancelResponseBody,
+  readBoundedBytes,
+  UTF8_FATAL_DECODER,
+} from "../../../core/src/http-pool.js";
+import { ProviderError } from "../types.js";
+import {
+  activity,
+  dmConversation,
+  mentionConversation,
+  signing,
+  xId,
+} from "./activity.js";
+
+export {
+  xCrcResponse,
+  dmConversation,
+  mentionConversation,
+} from "./activity.js";
+
+// Resolved by the trusted dispatcher from the connection and source event.
+// Never derive send permission or the target from message metadata.
+const target = z.strictObject({
+  peerId: xId,
+  mediaId: xId.optional(),
+  route: z.discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("dm") }),
+    z.strictObject({ kind: z.literal("mention"), postId: xId }),
+    z.strictObject({ kind: z.literal("mention-to-dm"), postId: xId }),
+  ]),
+});
+const binding = z.strictObject({
+  tenantId: z.string().trim().min(1).max(256),
+  connectionId: z.string().trim().min(1).max(256),
+  accountId: xId,
+});
+const config = binding.extend({
+  signing,
+  access: z.discriminatedUnion("mode", [
+    z.strictObject({ mode: z.literal("simulation") }),
+    z.strictObject({
+      mode: z.literal("approved"),
+      meteredApproved: z.literal(true),
+      subscriptionVerified: z.literal(true),
+      scopes: z.array(z.string().min(1).max(128)).max(128),
+      target: target.optional(),
+    }),
+  ]),
+  timeoutMs: z.number().int().positive().max(60_000).default(15_000),
+});
+
+export type XConfig = z.input<typeof config>;
+export type XTransport = (
+  request: z.infer<typeof binding> & {
+    method: "POST";
+    path: string;
+    body: object;
+    signal: AbortSignal;
+  },
+) => Promise<Response>;
+
+const denied = () =>
+  new ProviderError("X access denied", false, "X_ACCESS_DENIED");
+const unknownOutcome = () =>
+  new ProviderError(
+    "X delivery outcome unknown",
+    false,
+    "X_UNKNOWN_OUTCOME",
+    undefined,
+    false,
+  );
+
+function diagnostics(headers: Headers) {
+  const result: Record<string, number> = {};
+  for (const name of [
+    "x-rate-limit-limit",
+    "x-rate-limit-remaining",
+    "x-rate-limit-reset",
+    "retry-after",
+  ]) {
+    const value = headers.get(name);
+    if (value && /^\d{1,12}$/u.test(value)) result[name] = Number(value);
+  }
+  return result;
+}
+
+function outbound(
+  message: CanonicalMessage,
+  account: string,
+  destination: z.infer<typeof target>,
+  scopes: string[],
+) {
+  const { route, peerId, mediaId } = destination;
+  const post = route.kind === "mention";
+  const [peer] = message.recipients;
+  const media = message.mediaAttachments ?? [];
+  const conversation = post
+    ? mentionConversation(account, peerId, route.postId)
+    : dmConversation(account, peerId);
+  if (
+    message.provider !== "x" ||
+    message.direction !== "OUTBOUND" ||
+    message.sender.type !== "EXTERNAL_ID" ||
+    message.sender.value !== account ||
+    message.recipients.length !== 1 ||
+    peer.type !== "EXTERNAL_ID" ||
+    peer.value !== peerId ||
+    peerId === account ||
+    message.conversationId !== conversation ||
+    message.threadExternalId ||
+    message.interactive ||
+    message.metadata
+  )
+    throw denied();
+
+  if (
+    message.commentId !== (post ? route.postId : undefined) ||
+    message.replyToExternalId !==
+      (route.kind === "dm" ? undefined : route.postId) ||
+    message.type !== (post ? "COMMENT" : mediaId ? "MEDIA" : "TEXT") ||
+    (post
+      ? !scopes.includes("tweet.write")
+      : !scopes.includes("dm.read") || !scopes.includes("dm.write"))
+  )
+    throw denied();
+
+  if (
+    media.length !== (mediaId ? 1 : 0) ||
+    (mediaId &&
+      (!scopes.includes("media") ||
+        media[0].providerMediaId !== mediaId ||
+        media[0].url ||
+        !["IMAGE", "VIDEO"].includes(media[0].type))) ||
+    (!message.text?.trim() && !mediaId)
+  ) {
+    throw denied();
+  }
+  const text = message.text?.trim() ? { text: message.text } : {};
+  return post
+    ? {
+        path: "/2/tweets",
+        body: {
+          ...text,
+          reply: { in_reply_to_tweet_id: route.postId },
+          ...(mediaId && { media: { media_ids: [mediaId] } }),
+        },
+      }
+    : {
+        path: `/2/dm_conversations/with/${peerId}/messages`,
+        body: {
+          ...text,
+          ...(mediaId && { attachments: [{ media_id: mediaId }] }),
+        },
+      };
+}
+
+const result = z.object({
+  data: z.object({ id: xId }),
+  errors: z.never().optional(),
+});
+const dmResult = result.extend({
+  data: z.object({ dm_event_id: xId, dm_conversation_id: z.string() }),
+});
+
+async function delivery(
+  response: Response,
+  account: string,
+  destination: z.infer<typeof target>,
+) {
+  const rate = diagnostics(response.headers);
+  const status = response.status;
+  if (status !== 201) {
+    cancelResponseBody(response);
+    const code =
+      status === 429
+        ? "X_RATE_LIMIT"
+        : status === 402
+          ? "X_CREDITS_REQUIRED"
+          : status === 401 || status === 403
+            ? "X_ACCESS_DENIED"
+            : "X_SEND_FAILED";
+    const known = status >= 400 && status < 500 && status !== 408;
+    // 429 can also mean the usage cap was reached. Require a retry window.
+    const retryable =
+      status === 429 &&
+      (rate["retry-after"] > 0 || rate["x-rate-limit-reset"] > 0);
+    return Object.assign(
+      new ProviderError("X send failed", retryable, code, status, known),
+      { rate },
+    );
+  }
+  const bytes = await readBoundedBytes(response, 64 * 1024, unknownOutcome);
+  const body: unknown = JSON.parse(UTF8_FATAL_DECODER.decode(bytes));
+  if (destination.route.kind === "mention")
+    return { externalId: result.parse(body).data.id, rate };
+  const { dm_event_id, dm_conversation_id } = dmResult.parse(body).data;
+  const peer = destination.peerId;
+  const pair =
+    BigInt(account) < BigInt(peer)
+      ? `${account}-${peer}`
+      : `${peer}-${account}`;
+  if (dm_conversation_id !== pair) throw unknownOutcome();
+  return { externalId: dm_event_id, rate };
+}
+
+export class XAdapter implements CanonicalMessagingAdapter {
+  readonly provider = "x";
+  readonly channelType = "X";
+  readonly capabilities;
+  readonly #config;
+  readonly #transport?: XTransport;
+
+  constructor(input: XConfig, transport?: XTransport) {
+    const validated = config.safeParse(input);
+    if (!validated.success) throw denied();
+    this.#config = validated.data;
+    this.#transport = transport;
+    const { access } = this.#config;
+    const simulation = access.mode === "simulation";
+    const has = (scope: string) => simulation || access.scopes.includes(scope);
+    if (!has("tweet.read") || !has("users.read")) throw denied();
+    this.capabilities = Object.freeze(
+      ChannelCapabilitiesSchema.parse({
+        text: true,
+        media: has("media"),
+        location: false,
+        choices: "NONE",
+        templates: false,
+        flows: false,
+        reactions: false,
+        groups: false,
+        direct: has("dm.read"),
+        publicComments: true,
+        publicCommentReplies: !simulation && has("tweet.write"),
+        customerServiceWindowSeconds: null,
+        authModes: ["OAUTH2"],
+      }),
+    );
+  }
+
+  async verifyWebhook(payload: unknown, headers: Headers) {
+    try {
+      await this.normalizeWebhookEvents(payload, headers);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async normalizeWebhookEvents(payload: unknown, headers: Headers) {
+    const { accountId, signing, access } = this.#config;
+    return activity(
+      payload,
+      headers,
+      signing,
+      accountId,
+      this.capabilities.direct,
+      access.mode === "simulation",
+    );
+  }
+
+  async sendCanonicalMessage(
+    input: CanonicalMessage,
+  ): Promise<CanonicalMessage> {
+    const { accountId, tenantId, connectionId, access, timeoutMs } =
+      this.#config;
+    const transport = this.#transport;
+    const parsed = CanonicalMessageSchema.safeParse(input);
+    if (
+      !parsed.success ||
+      access.mode !== "approved" ||
+      !access.target ||
+      !transport
+    )
+      throw denied();
+    const request = outbound(
+      parsed.data,
+      accountId,
+      access.target,
+      access.scopes,
+    );
+    // Bound the complete operation, including response reads and transports that ignore abort.
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        reject(unknownOutcome());
+      }, timeoutMs);
+    });
+    let outcome;
+    try {
+      const response = await Promise.race([
+        timeout,
+        transport({
+          tenantId,
+          connectionId,
+          accountId,
+          method: "POST",
+          ...request,
+          signal: controller.signal,
+        }),
+      ]);
+      outcome = await Promise.race([
+        timeout,
+        delivery(response, accountId, access.target),
+      ]);
+    } catch {
+      throw unknownOutcome();
+    } finally {
+      clearTimeout(timer);
+    }
+    if (outcome instanceof ProviderError) throw outcome;
+    return {
+      ...parsed.data,
+      externalId: outcome.externalId,
+      metadata: { rate: outcome.rate },
+    };
+  }
+}
