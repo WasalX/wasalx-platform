@@ -328,6 +328,8 @@ test("outbound request pins DNS and sends bounded idempotency request", async ()
   assert.equal(result.state, "SENT");
   assert.equal(received.headers["Idempotency-Key"], "idem-1");
   assert.equal(received.headers.Authorization, "Bearer token");
+  assert.equal(received.headers["content-type"], "application/json");
+  assert.equal(received.body, '{"text":"hello"}');
 });
 
 test("oversized request and unknown post-send outcome fail closed", async () => {
@@ -380,6 +382,212 @@ function sendWith(definition, fetch) {
     },
   );
 }
+
+const formType = "application/x-www-form-urlencoded";
+
+test("a static form header encodes rendered fields once for the signing transport", async () => {
+  const definition = base();
+  definition.auth = {
+    scheme: "HMAC",
+    secret: "secret://test/signing",
+    algorithm: "SHA256",
+    signatureHeader: "X-Signature",
+    timestampHeader: "X-Timestamp",
+  };
+  const type = 'Application/X-Www-Form-Urlencoded; Charset="UTF-8"';
+  definition.outbound.headers["cOnTeNt-TyPe"] = type;
+  definition.outbound.body = {
+    "a&b": "{{/payload/text}} +&=%/ س😀",
+    empty: "",
+    count: 0,
+    notify: false,
+  };
+  const requests = [];
+  const result = await sendWith(definition, async (_url, init) => {
+    requests.push(init);
+    return new Response(null, { status: 202 });
+  });
+  assert.equal(result.state, "SENT");
+  assert.equal(requests.length, 1);
+  assert.deepEqual(requests[0].headers, {
+    "X-Trace": "m",
+    "cOnTeNt-TyPe": type,
+    "Idempotency-Key": "idem",
+  });
+  assert.equal(
+    requests[0].body,
+    "a%26b=hello+%2B%26%3D%25%2F+%D8%B3%F0%9F%98%80&empty=&count=0&notify=false",
+  );
+});
+
+test("static JSON headers preserve structured bodies and the configured media type", async () => {
+  for (const type of [
+    "application/json; charset=utf-8",
+    "application/vnd.example+json",
+  ]) {
+    const definition = base();
+    definition.outbound.headers["Content-Type"] = type;
+    definition.outbound.body = { nested: ["{{/text}}", null, true] };
+    let request;
+    await sendWith(definition, async (_url, init) => {
+      request = init;
+      return new Response(null);
+    });
+    assert.equal(new Headers(request.headers).get("content-type"), type);
+    assert.equal(request.body, '{"nested":["hello",null,true]}');
+  }
+});
+
+async function rejectBeforeDispatch(definition, code = "INVALID_VALUE") {
+  const calls = [];
+  await assert.rejects(
+    executeCustomOutbound(
+      parseCustomProviderDefinition(definition),
+      { text: formType },
+      "idem",
+      () => {
+        calls.push("secret");
+        return "synthetic";
+      },
+      {
+        resolve: async () => {
+          calls.push("DNS");
+          return [{ address: "93.184.216.34", family: 4 }];
+        },
+        fetch: async () => {
+          calls.push("fetch");
+          return new Response(null);
+        },
+      },
+    ),
+    code === "INVALID_VALUE"
+      ? { name: "MappingError", code, direction: "outbound", pointer: "" }
+      : { name: "OutboundRequestError", code },
+  );
+  assert.deepEqual(calls, []);
+}
+
+test("the form byte limit applies to the final encoded string before DNS or OAuth", async () => {
+  const definition = oauthDefinition();
+  definition.outbound.headers["Content-Type"] = formType;
+  definition.outbound.body = { text: "😀😀" };
+  const encoded = "text=%F0%9F%98%80%F0%9F%98%80";
+  definition.outbound.maxRequestBytes = Buffer.byteLength(encoded);
+  const requests = [];
+  await sendWith(definition, async (url, init) => {
+    requests.push([
+      url.pathname,
+      String(init.body),
+      init.headers.Authorization,
+    ]);
+    return url.pathname === "/token"
+      ? Response.json({ access_token: "synthetic-token" })
+      : new Response(null);
+  });
+  assert.equal(requests[0][1], "grant_type=client_credentials");
+  assert.deepEqual(requests[1], [
+    "/messages",
+    encoded,
+    "Bearer synthetic-token",
+  ]);
+  definition.outbound.maxRequestBytes--;
+  await rejectBeforeDispatch(definition, "REQUEST_TOO_LARGE");
+});
+
+test("forms reject ambiguous or lossy fields before lookup or dispatch", async () => {
+  for (const body of [
+    null,
+    "text=raw",
+    [],
+    {},
+    { text: null },
+    { text: ["private"] },
+    { text: { nested: "private" } },
+    { text: Infinity },
+    { text: undefined },
+    { "": "private" },
+    { "  ": "private" },
+    { "field\n": "private" },
+    { "\ud800": "private" },
+    { text: "\udfff" },
+  ]) {
+    const definition = base();
+    definition.outbound.headers["Content-Type"] = formType;
+    definition.outbound.body = body;
+    await rejectBeforeDispatch(definition);
+  }
+});
+
+test("only one static header may choose the outbound encoding", async () => {
+  for (const headers of [
+    { "Content-Type": "" },
+    { "Content-Type": "multipart/form-data" },
+    { "Content-Type": `${formType} application/json` },
+    { "Content-Type": formType, "content-type": formType },
+    { "Content-Type": formType, "CONTENT-TYPE": "application/json" },
+    { "Content-Type": `application/json, ${formType}` },
+    { "Content-Type": "{{/text}}" },
+    { "Content-Type": `${formType}; charset={{/messageId}}` },
+    { "Content-Type": `${formType}; charset=iso-8859-1` },
+    { "Content-Type": `${formType}; charset=utf-8; charset=utf-8` },
+  ]) {
+    const definition = base();
+    definition.outbound.headers = headers;
+    await rejectBeforeDispatch(definition);
+  }
+  const definition = base();
+  definition.outbound.idempotencyHeader = "Content-Type";
+  await rejectBeforeDispatch(definition);
+  for (const auth of [
+    {
+      scheme: "API_KEY_HEADER",
+      key: "secret://test/key",
+      header: "CONTENT-TYPE",
+    },
+    {
+      scheme: "HMAC",
+      secret: "secret://test/key",
+      algorithm: "SHA256",
+      signatureHeader: "content-type",
+    },
+    {
+      scheme: "HMAC",
+      secret: "secret://test/key",
+      algorithm: "SHA256",
+      signatureHeader: "X-Signature",
+      timestampHeader: "Content-Type",
+    },
+  ]) {
+    await rejectBeforeDispatch({ ...base(), auth });
+  }
+});
+
+test("rate-limit retries reuse the encoded mapping and idempotency key", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const definition = base();
+  definition.outbound.retries = 1;
+  definition.outbound.headers["Content-Type"] = formType;
+  delete definition.outbound.body;
+  definition.mappings.outbound[0].target = "/message body";
+  const requests = [];
+  const pending = sendWith(definition, async (_url, init) => {
+    requests.push([init.body, init.headers["Idempotency-Key"]]);
+    return requests.length === 1
+      ? new Response(null, { status: 429, headers: { "Retry-After": "1" } })
+      : new Response(null, { status: 503 });
+  });
+  await new Promise(setImmediate);
+  t.mock.timers.tick(1000);
+  assert.deepEqual(await pending, {
+    state: "OUTCOME_UNKNOWN",
+    status: 503,
+    attempts: 2,
+  });
+  assert.deepEqual(requests, [
+    ["message+body=hello", "idem"],
+    ["message+body=hello", "idem"],
+  ]);
+});
 
 test("an ambiguous send cannot be replayed or masked by a later rejection", async () => {
   const definition = base();
