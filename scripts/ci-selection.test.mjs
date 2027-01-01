@@ -91,23 +91,27 @@ test("selector output keeps affected PostgreSQL selection authoritative", () => 
   assert.equal(output.postgresScenarios, "");
 });
 
-test("messaging connection lifecycle runs PostgreSQL even on structural changes", () => {
-  const plan = createSelectionPlanner(new Set(), process.cwd());
+test("messaging connection lifecycle runs PostgreSQL even on structural changes", async (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "ci-mapping-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  await gitAsync(cwd, "init", "--quiet");
+  await gitAsync(cwd, "commit", "--allow-empty", "-m", "Base");
+  const base = (await gitAsync(cwd, "rev-parse", "HEAD")).trim();
+  write(join(cwd, "packages/core/package.json"), "{}");
   for (const file of [
     "services/control-api/src/messaging-connections.controller.ts",
     "packages/core/src/messaging-connection.ts",
     "tests/messaging-connections-postgres.mjs",
   ]) {
-    const output = selectionOutput(
-      plan([
-        { status: "M", file: "packages/core/package.json" },
-        { status: "A", file },
-      ]),
-    );
+    write(join(cwd, file), "");
+    await gitAsync(cwd, "add", ".");
+    await setMergeHead(cwd, base);
+    const output = selectionOutput(planSelection("pull_request", base, cwd));
     assert.equal(output.integration, true);
-    assert.ok(
-      output.postgresScenarios.split(",").includes("messagingConnections"),
-    );
+    const scenarios = output.postgresScenarios.split(",");
+    assert.ok(scenarios.includes("messagingConnections"));
+    assert.ok(!scenarios.includes("messagingProvisioning"));
+    await gitAsync(cwd, "rm", "--quiet", file);
   }
 });
 

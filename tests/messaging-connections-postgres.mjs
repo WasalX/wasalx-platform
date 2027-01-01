@@ -145,6 +145,15 @@ export async function verifyMessagingConnections(adminUrl, appUrl) {
       items: [],
       next_cursor: null,
     });
+    // Internal provisioning rows must stay outside the legacy API.
+    const staged = await mutate(
+      `INSERT INTO messaging_connections
+        (tenant_id,channel_type_id,provider_adapter_id,name,provisioning_binding_sha256)
+        SELECT tenant_id,channel_type_id,provider_adapter_id,'Staged',repeat('a',64)
+        FROM messaging_connections WHERE tenant_id=$1 AND id=$2 RETURNING id`,
+      [tenantId, draft.id],
+    );
+    assert.equal(staged.rowCount, 1);
     const first = await api.list(owner, { limit: "1" });
     const last = await api.list(owner, {
       limit: "1",

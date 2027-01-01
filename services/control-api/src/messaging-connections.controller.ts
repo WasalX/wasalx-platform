@@ -218,7 +218,8 @@ export class MessagingConnectionsController {
          JOIN messaging_channel_types t ON t.id=c.channel_type_id AND t.tenant_id=c.tenant_id AND t.id=a.channel_type_id
          LEFT JOIN messaging_connection_revisions r ON r.tenant_id=c.tenant_id AND r.connection_id=c.id
            AND (r.id=c.active_revision_id OR (c.active_revision_id IS NULL AND r.revision_no=1))
-        WHERE c.tenant_id=$1 AND ($2::uuid IS NULL OR c.id>$2)
+        WHERE c.tenant_id=$1 AND c.legacy_connection_id IS NOT NULL
+          AND c.provisioning_binding_sha256 IS NULL AND ($2::uuid IS NULL OR c.id>$2)
         ORDER BY c.id LIMIT $3`,
       [tenantId, listCursor(query.cursor), limit + 1],
     );
@@ -313,6 +314,7 @@ export class MessagingConnectionsController {
       const locked = await client.query(
         `SELECT id FROM messaging_connections
           WHERE tenant_id=$1 AND id=$2 AND version=$3
+            AND legacy_connection_id IS NOT NULL AND provisioning_binding_sha256 IS NULL
             AND state='PROVISIONING' AND active_revision_id IS NULL FOR UPDATE`,
         [tenantId, connectionId, expectedVersion],
       );

@@ -1161,28 +1161,7 @@ export function createSelectionPlanner(tracked, cwd) {
       reason: "verified diff and dependency graph",
     };
   };
-  // The connection contract ships with a package export, so structural
-  // fallback and ordinary diffs must both include the activation races.
-  const select = (changes) => {
-    const result = plan(changes);
-    if (
-      !changes.some(({ file }) =>
-        /^(?:packages\/core\/src|services\/control-api\/src|tests)\/messaging-connections?[.-]/u.test(
-          file,
-        ),
-      )
-    )
-      return result;
-    return {
-      ...result,
-      integration: true,
-      postgresScenarios: [
-        ...(result.postgresScenarios ?? postgresScenarioSelection(changes)),
-        "messagingConnections",
-      ],
-    };
-  };
-  select.unitTests = (changes) => {
+  plan.unitTests = (changes) => {
     const moved = changes.find(({ status }) => status !== "M");
     if (moved)
       return { files: null, reason: `added or deleted file (${moved.file})` };
@@ -1196,7 +1175,7 @@ export function createSelectionPlanner(tracked, cwd) {
       };
     }
   };
-  return select;
+  return plan;
 }
 
 export function planSelection(event, base, cwd = process.cwd()) {
@@ -1206,13 +1185,20 @@ export function planSelection(event, base, cwd = process.cwd()) {
     const plan = createSelectionPlanner(tracked, cwd)(changes);
     const provisioning =
       /^(?:services\/control-api\/src\/messaging-provisioning\.ts|packages\/core\/src\/messaging-providers\.ts|tests\/messaging-provisioning[.-]|services\/control-api\/migrations\/\d+_messaging_provisioning\.sql$)/u;
-    if (!changes.some(({ file }) => provisioning.test(file))) return plan;
+    const connections =
+      /^(?:packages\/core\/src|services\/control-api\/src|tests)\/messaging-connections?[.-]/u;
+    const messaging = [];
+    if (changes.some(({ file }) => provisioning.test(file)))
+      messaging.push("messagingProvisioning");
+    if (changes.some(({ file }) => connections.test(file)))
+      messaging.push("messagingConnections");
+    if (!messaging.length) return plan;
     const scenarios =
       plan.postgresScenarios ?? postgresScenarioSelection(changes);
     return {
       ...plan,
       integration: true,
-      postgresScenarios: [...scenarios, "messagingProvisioning"],
+      postgresScenarios: [...scenarios, ...messaging],
     };
   } catch (error) {
     return full(`selection unavailable (${error.code ?? error.message})`);
