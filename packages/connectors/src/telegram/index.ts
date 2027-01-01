@@ -37,6 +37,9 @@ import {
   inlineKeyboard,
   messageId as validMessageId,
   telegramEvents,
+  messageNumber,
+  messageRef,
+  topicId,
   telegramRequest,
 } from "./canonical.js";
 
@@ -169,15 +172,17 @@ export function verifyTelegramWebhookSecret(
   const allowed = /^[A-Za-z0-9_-]{1,256}$/u;
   if (
     !actual ||
-    !allowed.test(actual) ||
     typeof expectedSecret !== "string" ||
-    !allowed.test(expectedSecret) ||
-    !timingSafeEqual(
-      Buffer.from(actual.padEnd(256, "\0")),
-      Buffer.from(expectedSecret.padEnd(256, "\0")),
-    )
-  )
+    !allowed.test(actual) ||
+    !allowed.test(expectedSecret)
+  ) {
     throw invalidWebhook("Telegram webhook secret is invalid");
+  }
+  const actualBytes = Buffer.from(actual.padEnd(256, "\0"));
+  const expectedBytes = Buffer.from(expectedSecret.padEnd(256, "\0"));
+  if (!timingSafeEqual(actualBytes, expectedBytes)) {
+    throw invalidWebhook("Telegram webhook secret is invalid");
+  }
   return true;
 }
 
@@ -394,7 +399,7 @@ export class TelegramAdapter
       binding,
     );
     const id = result.message_id;
-    if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0)
+    if (!messageNumber.safeParse(id).success)
       throw invalidResponse("Invalid Telegram message ID", false);
     return String(id);
   }
@@ -434,16 +439,15 @@ export class TelegramAdapter
   ): ProviderMessage | null {
     const chat = record(message.chat);
     const sender = record(message.from);
+    if (sender?.is_bot === true || !messageRef.safeParse(message).success)
+      return null;
     const chatId = validChatId(chat?.id);
     const messageId = integerString(message.message_id);
     const senderId = integerString(sender?.id) ?? chatId;
     const timestamp = telegramTimestamp(message.date);
     if (!chatId || !messageId || !senderId || !timestamp) return null;
-    const chatType = telegramChatType(
-      string(chat?.type),
-      message.message_thread_id !== undefined,
-    );
-    const threadId = integerString(message.message_thread_id);
+    const threadId = integerString(topicId(message));
+    const chatType = telegramChatType(string(chat?.type), !!threadId);
     const media = telegramMedia(message);
     const text =
       string(message.text) ?? string(message.caption) ?? (media ? "" : "");
@@ -479,11 +483,13 @@ export class TelegramAdapter
     callback: Record<string, unknown>,
   ): ProviderMessage | null {
     const message = record(callback.message);
+    if (!message || !messageRef.safeParse(message).success) return null;
+    const threadId = integerString(topicId(message));
     const chat = record(message?.chat);
     const sender = record(callback.from);
+    if (sender?.is_bot === true) return null;
     const chatId = validChatId(chat?.id);
-    const messageId =
-      integerString(message?.message_id) ?? integerString(callback.id);
+    const messageId = integerString(message.message_id);
     const senderId = integerString(sender?.id);
     const callbackId = string(callback.id);
     const data = string(callback.data);
@@ -501,16 +507,11 @@ export class TelegramAdapter
       text: data,
       choice: { id: data, label: data },
       quotedMessageId: messageId,
-      ...(integerString(message?.message_thread_id)
-        ? { threadId: integerString(message?.message_thread_id) }
-        : {}),
+      ...(threadId ? { threadId } : {}),
       fromApi: false,
       fromMe: false,
       timestamp,
-      chatType: telegramChatType(
-        string(chat?.type),
-        message?.message_thread_id !== undefined,
-      ),
+      chatType: telegramChatType(string(chat?.type), !!threadId),
     };
   }
 

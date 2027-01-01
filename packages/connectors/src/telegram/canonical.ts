@@ -18,10 +18,13 @@ const user = z.object({
   id: positive.max(2 ** 52 - 1),
   is_bot: z.boolean().optional(),
 });
-const messageRef = z.object({
-  message_id: positive,
+export const messageNumber = z.int32().positive();
+export const messageRef = z.object({
+  message_id: messageNumber,
   chat,
-  message_thread_id: positive.optional(),
+  is_topic_message: z.boolean().optional(),
+  message_thread_id: messageNumber.optional(),
+  reply_to_message: z.object({ message_id: messageNumber }).optional(),
 });
 const location = z.object({
   latitude: z.number().min(-90).max(90),
@@ -47,7 +50,6 @@ const message = messageRef.extend({
   from: user.optional(),
   date: positive,
   edit_date: positive.optional(),
-  reply_to_message: z.object({ message_id: positive }).optional(),
   text: z.string().max(65536).optional(),
   caption: z.string().max(65536).optional(),
   photo: z.array(file).nonempty().optional(),
@@ -85,6 +87,11 @@ function isChatId(value: number) {
   return (
     Number.isSafeInteger(value) && value !== 0 && Math.abs(value) < 2 ** 52
   );
+}
+
+// Ordinary replies also carry message_thread_id. Only topics are valid send targets.
+export function topicId(ref: Record<string, unknown>) {
+  return ref.is_topic_message === true ? ref.message_thread_id : undefined;
 }
 
 export function chatType(type: string | undefined, forum: boolean) {
@@ -149,7 +156,7 @@ export function telegramEvents(
     if (!query && !media && !point && !content?.text) return [];
     const contentType = media ? "MEDIA" : point ? "LOCATION" : "TEXT";
     const chatId = String(ref.chat.id);
-    const thread = ref.message_thread_id;
+    const thread = topicId(ref);
     const quote = query
       ? ref.message_id
       : content?.reply_to_message?.message_id;
@@ -219,7 +226,7 @@ export function inlineKeyboard(interactive: CanonicalMetadata | undefined) {
 
 export function messageId(value: string) {
   const id = Number(value);
-  if (!Number.isSafeInteger(id) || id <= 0 || String(id) !== value)
+  if (!messageNumber.safeParse(id).success || String(id) !== value)
     throw invalidRequest();
   return id;
 }
@@ -230,13 +237,11 @@ export function telegramRequest(input: CanonicalMessage) {
   const text = input.text ?? "";
   const eventKind = input.metadata?.eventKind;
   const edit = eventKind === "EDITED";
-  const validEvent =
-    eventKind === undefined ||
-    edit ||
-    eventKind === "MESSAGE" ||
-    eventKind === "CHOICE";
   if (
-    !validEvent ||
+    (eventKind !== undefined &&
+      !edit &&
+      eventKind !== "MESSAGE" &&
+      eventKind !== "CHOICE") ||
     input.provider !== "telegram" ||
     input.direction !== "OUTBOUND" ||
     input.recipients.length !== 1 ||
