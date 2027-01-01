@@ -3578,6 +3578,8 @@ async function assertSignedOwnerPhone(
     { channel: "TIKTOK", id: "44", metadata: { provider: "tiktok" } },
     { channel: "SLACK", id: "45", metadata: { provider: "slack" } },
     { channel: "TELEGRAM", id: "46", metadata: { channel: "TELEGRAM" } },
+    { channel: "WEB_CHAT", id: "47", metadata: { channel: "WEB_CHAT" } },
+    { channel: "SMS", id: "48", metadata: { provider: "twilio-sms" } },
   ];
   const openPhone = async (locale, run) => {
     const phone = await browser.newContext({
