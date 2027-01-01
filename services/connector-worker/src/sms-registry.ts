@@ -1,10 +1,9 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import { customHttpPresets } from "../../../packages/connectors/src/custom-http/presets.js";
 import { MessagingAdapterRegistry } from "../../../packages/connectors/src/messaging-adapter-registry.js";
 import {
-  smsCapabilities,
+  nativeSmsCapabilities,
   unknownOutcome,
 } from "../../../packages/connectors/src/sms/dispatch.js";
 import {
@@ -81,11 +80,6 @@ type Dependencies = Pick<NativeSmsTransport, "resolve" | "fetch"> & {
   publicOrigin: string;
 };
 type Writer = ReturnType<typeof createSmsSubmissionWriter>;
-const presets = {
-  [SMS_PROVIDER_IDS.twilio]: customHttpPresets.twilioSms,
-  [SMS_PROVIDER_IDS.vonage]: customHttpPresets.vonageSms,
-  [SMS_PROVIDER_IDS.unifonic]: customHttpPresets.unifonicSms,
-};
 
 function denied(): never {
   throw new ProviderError("SMS unavailable", false, "SMS_SEND_BLOCKED");
@@ -351,7 +345,7 @@ export function createSmsRegistryFactory(deps: Dependencies) {
     registry.registerCanonicalAdapter({
       provider,
       channelType: "SMS",
-      capabilities: smsCapabilities(presets[settings.provider]),
+      capabilities: nativeSmsCapabilities(),
       verifyWebhook: denied,
       normalizeWebhookEvents: denied,
       async sendCanonicalMessage(raw) {

@@ -109,6 +109,20 @@ Both legs require HTTPS, the same Portal login and `connection:write`.
 
 ## Instagram and Messenger grant publication
 
+Bind [`createMetaSocialOAuthControl`](../services/control-api/src/meta-social-oauth-control.ts)
+to the authenticated Control principal and request ID on each leg. Pass the
+Portal actor for comparison and the original `{ connectionId, expectedVersion,
+selection }` to both methods. Only an unreserved version 1 stage is eligible.
+`start` returns the authorization URL. Pass every callback pair to `complete`
+as `URLSearchParams`, including repeated fields and provider errors. It
+consumes state before reservation or exchange and returns no registration.
+
+Supply the current in-memory app snapshot, shared `recordAttempt` and
+`issueMessagingWebhookRoute` SQL helpers, and a trusted server-side
+`onCommitted` handler. Keep the one-time registration out of responses and
+logs. A failed handoff after commit requires route recovery. Never retry the
+OAuth code or undo the published grant. An uncertain commit releases no token.
+
 After OAuth verification, the account claim owner passes the reserved connection,
 verified binding and adapter settings to `createMetaSocialActivation(issueRoute)`
 on its existing tenant transaction. The callback issues the shared webhook

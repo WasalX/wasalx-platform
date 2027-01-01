@@ -8,6 +8,7 @@ export const smsStatusSuffix = "?event=status";
 export const smsWebhookPrefix = (provider: string) =>
   `/webhooks/channels/${provider}/`;
 export const smsRouteToken = z.string().regex(/^[\w-]{43}$/u);
+const twilioStageId = z.uuidv4().lowercase();
 
 const owned = { tenantId: true, connectionId: true } as const;
 const settings = z.discriminatedUnion("provider", [
@@ -43,6 +44,16 @@ export function parseSmsSettings(provider: string, configuration: unknown) {
     .safeParse(configuration).data;
   if (!revision) throw new Error("Invalid SMS revision");
   delete revision.zammadHandoff;
+  // Adoption binds the PostgreSQL UUID text to the active Twilio route.
+  // Keep it in the original revision for the lock comparison, never in the adapter.
+  if (
+    provider === SMS_PROVIDER_IDS.twilio &&
+    Object.hasOwn(revision, "stageId")
+  ) {
+    if (!twilioStageId.safeParse(revision.stageId).success)
+      throw new Error("Invalid SMS revision");
+    delete revision.stageId;
+  }
   const parsed = settings.safeParse({ provider, configuration: revision }).data;
   if (!parsed) throw new Error("Invalid SMS settings");
   return parsed;
