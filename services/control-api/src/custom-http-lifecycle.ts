@@ -268,6 +268,7 @@ export async function changeCustomHttpProvider(
       `UPDATE messaging_connections SET version=version+1,updated_at=now(),state=$3,active_revision_id=$4,
              secret_reference=coalesce($5,secret_reference)
        WHERE tenant_id=$1 AND id=$2 AND version=$6
+         AND (active_revision_id IS NOT NULL OR $5::text IS NULL OR secret_reference=$5)
          AND ($7::jsonb IS NULL OR app.is_valid_channel_capabilities($7) IS TRUE)
        RETURNING version`,
       [...args, state, nextActive, reference, expectedVersion, live],

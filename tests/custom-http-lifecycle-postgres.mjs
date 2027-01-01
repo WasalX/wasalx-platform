@@ -111,6 +111,9 @@ export async function verifyCustomHttpLifecycle(adminUrl) {
       [connection, reference("token")],
     );
     version++;
+    const token = reference("token").replace(/3$/, "7");
+    const unbound = provider(true, { scheme: "BEARER", token });
+    await reject(create(unbound), 409);
     const snapshot = expectedCapabilities(true);
     const inject = (n, config, published = true) => {
       const stored = { schemaVersion: 1, ...config };
@@ -144,7 +147,8 @@ export async function verifyCustomHttpLifecycle(adminUrl) {
     const draft = await create();
     assert.equal(draft.version, ++version);
     assert.equal(draft.activeRevisionId, null);
-    const first = { revisionId: draft.revisionId };
+    const firstId = draft.revisionId;
+    const first = { revisionId: firstId };
     await reject(create(), 409);
     const denied = (extra) =>
       reject(command("publish", first, { ...actor, ...extra }), 403);
@@ -165,8 +169,7 @@ export async function verifyCustomHttpLifecycle(adminUrl) {
     await reject(command("publish", { ...first, expectedVersion: 1 }), 409);
     await reject(command("activate", first), 409);
     const retargeted = provider();
-    retargeted.definition.outbound.url =
-      "https://other.example.invalid/messages";
+    retargeted.definition.outbound.url = "https://other.invalid/messages";
     const saveDraft = (configuration) => command("draft", { configuration });
     await reject(saveDraft(retargeted), 409);
     await change("publish", first);
@@ -176,7 +179,7 @@ export async function verifyCustomHttpLifecycle(adminUrl) {
     assert.equal(active.route, "ACTIVE");
     assert.equal(active.configuration.schemaVersion, 1);
     assert.deepEqual(active.capability_snapshot, snapshot);
-    assert.equal(active.active_revision_id, draft.revisionId);
+    assert.equal(active.active_revision_id, firstId);
     for (const set of [
       "state='RETIRED',activated_at=NULL",
       "configuration='{}'",
@@ -184,9 +187,7 @@ export async function verifyCustomHttpLifecycle(adminUrl) {
       "published_at=NULL",
     ]) {
       const sql = `UPDATE messaging_connection_revisions SET ${set} WHERE id=$1`;
-      const mutate = db.withTenant(tenant, () =>
-        query(sql, [draft.revisionId]),
-      );
+      const mutate = db.withTenant(tenant, () => query(sql, [firstId]));
       await assert.rejects(mutate, { code: "23514" });
     }
     await reject(saveDraft(retargeted), 409);
@@ -194,7 +195,7 @@ export async function verifyCustomHttpLifecycle(adminUrl) {
     configuration.definition.inbound.path = "/replacement";
     const { revisionId } = await change("draft", { configuration });
     await change("publish", { revisionId });
-    assert.equal((await row()).active_revision_id, draft.revisionId);
+    assert.equal((await row()).active_revision_id, firstId);
     // A route conflict is detected after the revision swap. Neither change may survive.
     await query("SAVEPOINT revoked");
     await query(
@@ -202,14 +203,13 @@ export async function verifyCustomHttpLifecycle(adminUrl) {
       [connection],
     );
     await reject(command("activate", { revisionId }), 409);
-    assert.equal((await row()).active_revision_id, draft.revisionId);
+    assert.equal((await row()).active_revision_id, firstId);
     assert.equal((await row()).version, version);
     await query("ROLLBACK TO SAVEPOINT revoked");
     await change("activate", { revisionId });
     assert.equal((await row()).provider_path, "/replacement");
     await change("pause");
     assert.equal((await row()).route, "PAUSED");
-    const token = reference("token").replace(/3$/, "7");
     const signing = reference("webhook").replace(/3$/, "8");
     const invalid = { field: "webhook", reference: token };
     await reject(command("rotate", invalid), 400);
@@ -225,23 +225,22 @@ export async function verifyCustomHttpLifecycle(adminUrl) {
     assert.equal(restored.secret_reference, token);
     assert.equal(restored.configuration.definition.auth.token, token);
     assert.equal(restored.configuration.webhookSecretRef, signing);
-    assert.notEqual(restored.active_revision_id, draft.revisionId);
+    assert.notEqual(restored.active_revision_id, firstId);
     const original = await one(
       "SELECT configuration FROM messaging_connection_revisions WHERE id=$1",
-      [draft.revisionId],
+      [firstId],
     );
     assert.deepEqual(original.configuration, active.configuration);
     await change("activate", { revisionId: rollback.revisionId });
     const resumed = await row();
     assert.equal(resumed.route, "ACTIVE");
     assert.equal(resumed.active_count, 1);
-    const oauth = provider();
-    oauth.definition.auth = {
+    const oauth = provider(true, {
       scheme: "OAUTH2_CLIENT_CREDENTIALS",
       clientId: reference("clientId"),
       clientSecret: reference("clientSecret"),
       tokenUrl: "https://example.invalid/issuer",
-    };
+    });
     await change("draft", { configuration: oauth });
     oauth.definition.auth.tokenUrl += "/changed";
     await reject(saveDraft(oauth), 409);
