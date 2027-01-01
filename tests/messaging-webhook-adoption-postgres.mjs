@@ -110,6 +110,7 @@ export async function verifyWebhookAdoption(db, actor, other, receipt) {
         claimId: mode === "other claim" ? randomUUID() : claimId,
         routeTokenHash: tokenHash,
         subscriptionDigest: hash("synthetic evidence"),
+        ...(x && { zammadHandoff: { groupId: "17" } }),
       };
       const revisionId = randomUUID();
       await c.query(

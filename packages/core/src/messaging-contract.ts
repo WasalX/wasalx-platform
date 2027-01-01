@@ -25,6 +25,10 @@ export type MessagingWebhookContext = MessagingWebhookBinding &
     routeVersion: string;
   }>;
 
+export const ZammadHandoffDestinationSchema = z.strictObject({
+  groupId: z.string().regex(/^[1-9]\d{0,9}$/u),
+});
+
 export const ParticipantAddressTypeSchema = z.enum([
   "PHONE",
   "EMAIL",

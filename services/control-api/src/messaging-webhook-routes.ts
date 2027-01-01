@@ -9,9 +9,10 @@ import { withProvisioningBinding } from "./messaging-provisioning.js";
 import type { Principal } from "./types.js";
 import { sha256Hex } from "./webhook-security.js";
 
-import type {
-  MessagingWebhookBinding,
-  MessagingWebhookContext,
+import {
+  ZammadHandoffDestinationSchema,
+  type MessagingWebhookBinding,
+  type MessagingWebhookContext,
 } from "@wasalx/core/messaging-contract";
 export type { MessagingWebhookBinding, MessagingWebhookContext };
 
@@ -378,15 +379,21 @@ export async function bindRoute(
   );
   const row = rows[0];
   if (!row) return false;
-  const { oauth, claimId, subscriptionDigest } = row.configuration;
+  // Handoff belongs only to the published revision, outside the OAuth grant
+  // and subscription evidence. Preserve strict checks on all other fields.
+  const { zammadHandoff, ...publication } = row.configuration;
+  const { oauth, claimId, subscriptionDigest } = publication;
   if (
+    (zammadHandoff !== undefined &&
+      !ZammadHandoffDestinationSchema.safeParse(zammadHandoff).success) ||
     !oauth ||
     typeof oauth !== "object" ||
     Array.isArray(oauth) ||
+    Object.hasOwn(oauth, "zammadHandoff") ||
     typeof claimId !== "string" ||
     !isUUID(claimId, "4") ||
     !isDigest(subscriptionDigest) ||
-    !isDeepStrictEqual(row.configuration, {
+    !isDeepStrictEqual(publication, {
       oauth,
       claimId,
       subscriptionDigest,

@@ -199,6 +199,39 @@ for (const provider of ["x", "tiktok"])
     assert.deepEqual(state.inserted, [routeTokenHash]);
   });
 
+test("only strict optional handoff destinations survive binding as separate revision metadata", async () => {
+  for (const provider of ["x", "tiktok"]) {
+    const { binding, client, publish, configuration } = setup(provider);
+    const { routeTokenHash } = configuration;
+    const bind = () => bindRoute(client, binding, routeTokenHash);
+    await publish(async () => {
+      for (const invalid of [
+        null,
+        {},
+        { groupId: 1 },
+        { groupId: "0" },
+        { groupId: "01" },
+        { groupId: "12345678901" },
+        { groupId: "1", extra: true },
+      ]) {
+        configuration.zammadHandoff = invalid;
+        assert.equal(await bind(), false);
+      }
+      const handoff = { groupId: provider === "x" ? "1" : "9999999999" };
+      configuration.oauth.zammadHandoff = handoff;
+      assert.equal(await bind(), false);
+      delete configuration.oauth.zammadHandoff;
+      configuration.zammadHandoff = handoff;
+      configuration.extra = true;
+      assert.equal(await bind(), false);
+      delete configuration.extra;
+      assert.equal(await bind(), true);
+      assert.deepEqual(configuration.zammadHandoff, handoff);
+      assert.equal("zammadHandoff" in configuration.oauth, false);
+    });
+  }
+});
+
 test("wrong transaction, route, workspace, revision, unpublished evidence or claim cannot consume the pin", async () => {
   const { binding, client, state, publish, configuration } = setup();
   const { routeTokenHash } = configuration;
