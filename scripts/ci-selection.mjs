@@ -819,23 +819,25 @@ export function postgresScenarioSelection(changes = []) {
     )
   )
     return [];
-  // Migration files and shared database/RLS primitives can affect every
-  // tenant boundary. Run a small, deterministic core set in that case.
-  if (relevant.some((file) => postgresMigrationPath.test(file)))
-    return [...postgresCoreScenarios];
+  // Migrations and unrecognised inputs require the core set, but other
+  // changes in the same diff can still require additional scenarios.
+  let needsCore = false;
   const selected = new Set();
   for (const file of relevant) {
+    if (postgresMigrationPath.test(file)) {
+      needsCore = true;
+      continue;
+    }
     let matched = false;
     for (const [pattern, scenarios] of postgresScenarioHints) {
       if (!pattern.test(file)) continue;
       matched = true;
       for (const scenario of scenarios) selected.add(scenario);
     }
-    // An unrecognised control-api database edit is unsafe to narrow. The core
-    // set remains the fail-closed fallback for new repository/RLS surfaces.
-    if (!matched) return [...postgresCoreScenarios];
+    if (!matched) needsCore = true;
   }
-  return selected.size ? [...selected].sort() : [...postgresCoreScenarios];
+  const hints = [...selected].sort();
+  return needsCore ? [...new Set([...postgresCoreScenarios, ...hints])] : hints;
 }
 
 export function shouldRunDevInstall(changes = [], full = false) {
@@ -1110,7 +1112,7 @@ export function createSelectionPlanner(tracked, cwd) {
       inputs.set(key, selectionInputs(tracked, cwd, new Set(deleted)));
     return inputs.get(key);
   };
-  const plan = (changes) => {
+  const graphPlan = (changes) => {
     for (const { status, file } of changes) {
       const graphed =
         status === "M" ||
@@ -1141,7 +1143,6 @@ export function createSelectionPlanner(tracked, cwd) {
         !jobInputs.some(([, inputs]) => inputs.has(file)),
     );
     if (unmapped) return full(`unmapped input (${unmapped})`);
-    const postgresScenarios = postgresScenarioSelection(changes);
     return {
       full: false,
       // The checks matrix guards path names, so every added or deleted path runs it.
@@ -1156,9 +1157,26 @@ export function createSelectionPlanner(tracked, cwd) {
       // dependency-graph guess. Full plans still run it through the workflow
       // output fallback below.
       devInstall: shouldRunDevInstall(changes),
+      reason: "verified diff and dependency graph",
+    };
+  };
+  const plan = (changes) => {
+    let selection;
+    try {
+      selection = graphPlan(changes);
+    } catch (error) {
+      selection = full(
+        `selection unavailable (${error.code ?? error.message})`,
+      );
+    }
+    // Full PR plans do not run the scheduled PostgreSQL matrix. Select the
+    // affected job independently whenever the changed paths are known.
+    const postgresScenarios = postgresScenarioSelection(changes);
+    if (selection.full && !postgresScenarios.length) return selection;
+    return {
+      ...selection,
       integration: postgresScenarios.length > 0,
       postgresScenarios,
-      reason: "verified diff and dependency graph",
     };
   };
   plan.unitTests = (changes) => {
@@ -1186,8 +1204,7 @@ export function planSelection(event, base, cwd = process.cwd()) {
     const provisioning =
       /^(?:services\/control-api\/src\/messaging-provisioning\.ts|packages\/core\/src\/messaging-providers\.ts|tests\/messaging-provisioning[.-]|services\/control-api\/migrations\/\d+_messaging_provisioning\.sql$)/u;
     if (!changes.some(({ file }) => provisioning.test(file))) return plan;
-    const scenarios =
-      plan.postgresScenarios ?? postgresScenarioSelection(changes);
+    const scenarios = plan.postgresScenarios ?? [];
     return {
       ...plan,
       integration: true,

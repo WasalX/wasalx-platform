@@ -17,6 +17,7 @@ import {
   readPrDiff,
   requiresRubyToolchain,
   selectionOutput,
+  selectionOutputs,
   selectionRecord,
 } from "./ci-selection.mjs";
 import { planLocalChecks, runCheckChanged } from "./check-changed.mjs";
@@ -52,6 +53,52 @@ async function setMergeHead(cwd, base) {
   await gitAsync(cwd, "update-ref", "HEAD", merge);
 }
 
+const postgresCore =
+  "migrations,sharedCore,tenantIsolation,nativeRouting,nativeMembership";
+
+test("full PR outputs keep PostgreSQL coverage for new migrations and mixed changes", () => {
+  const plan = createSelectionPlanner(new Set(), process.cwd());
+  const migration = "20270101000000_tenant_records.sql";
+  const added = [
+    {
+      status: "A",
+      file: `scripts/release/migration-reviews/${migration}.json`,
+    },
+    { status: "A", file: `services/control-api/migrations/${migration}` },
+    { status: "M", file: "tests/tenant-isolation-postgres.mjs" },
+    { status: "A", file: "tests/tenant-records-postgres.mjs" },
+  ];
+  const routing = {
+    status: "M",
+    file: "services/control-api/src/native-routing.repository.ts",
+  };
+  const structural = { status: "M", file: "package.json" };
+  for (const [changes, scenarios] of [
+    [added, postgresCore],
+    [[structural, ...added], postgresCore],
+    [[structural, routing], `${postgresCore},clientRouting`],
+    [[routing, ...added], `${postgresCore},clientRouting`],
+    [
+      [routing, { status: "M", file: "lib/unmapped.ts" }],
+      `${postgresCore},clientRouting`,
+    ],
+  ]) {
+    const output = selectionOutputs(plan(changes));
+    assert.equal(output.full, true, output.reason);
+    assert.equal(output.integration, true, output.reason);
+    assert.equal(output.postgresScenarios, scenarios, output.reason);
+  }
+  const narrow = selectionOutputs(plan([routing]));
+  assert.equal(narrow.full, false);
+  assert.equal(narrow.integration, true);
+  assert.equal(narrow.postgresScenarios, "clientRouting,nativeRouting");
+  for (const change of [structural, { status: "M", file: "docs/guide.md" }]) {
+    const output = selectionOutputs(plan([change]));
+    assert.equal(output.integration, false);
+    assert.equal(output.postgresScenarios, "");
+  }
+});
+
 test("package changes retain the messaging provisioning PostgreSQL races", async (t) => {
   const cwd = mkdtempSync(join(tmpdir(), "ci-provisioning-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
@@ -63,9 +110,11 @@ test("package changes retain the messaging provisioning PostgreSQL races", async
   await gitAsync(cwd, "add", ".");
   await setMergeHead(cwd, base);
   const output = selectionOutput(planSelection("pull_request", base, cwd));
+  assert.equal(output.full, true);
   assert.equal(output.integration, true);
-  assert.ok(
-    output.postgresScenarios.split(",").includes("messagingProvisioning"),
+  assert.equal(
+    output.postgresScenarios,
+    `${postgresCore},messagingProvisioning`,
   );
 });
 
@@ -281,6 +330,15 @@ concurrentTest(
       graphError.reason,
       /^selection unavailable \(missing local action manifest/u,
     );
+    const databaseError = selectionOutputs(
+      createSelectionPlanner(
+        new Set([...tracked, ".github/actions/broken/action.yml"]),
+        cwd,
+      )([{ status: "M", file: "services/control-api/src/billing.ts" }]),
+    );
+    assert.equal(databaseError.full, true);
+    assert.equal(databaseError.integration, true);
+    assert.equal(databaseError.postgresScenarios, "billing,metaCostStatements");
   },
 );
 
