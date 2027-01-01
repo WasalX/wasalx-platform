@@ -187,7 +187,7 @@ function zipEntryNames(bytes: Uint8Array) {
   return offset === directoryOffset + directorySize ? names : null;
 }
 
-function detectedMime(bytes: Uint8Array) {
+export function detectedMime(bytes: Uint8Array) {
   const text = (start: number, end: number) =>
     new TextDecoder().decode(bytes.slice(start, end));
   if (

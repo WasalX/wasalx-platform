@@ -97,6 +97,12 @@ Supply [createMetaSocialActivation(issueRoute)](../services/control-api/src/meta
 
 Use `createMetaSocialVerifier` for challenge handling and signed events. It only needs the grant and app verification dependencies. After compiling the worker, run `node --test tests/meta-social-registry.test.mjs tests/meta-social-adapter.test.mjs` against simulated Graph responses.
 
+## Telegram agent uploads
+
+For one locked dispatch, pass `outboundUpload: { signal, load }` to [createTelegramAdapter](../packages/connectors/src/telegram/index.ts). Bind `load(signal)` to the authorized message and its first attachment on the server. Verify ownership, scan status and expiry under the lock, then return the [verified file projection](../packages/connectors/src/telegram/outbound-media.ts) or `null`. Never resolve a key or URL from message metadata. The registry does not supply this dependency by default.
+
+Send one canonical `MEDIA` attachment with `type`, `fileName`, `mimeType` and `sizeBytes`. JPEG and PNG photos use `IMAGE`. Supported application files use `DOCUMENT`. Omit the upload binding for existing Telegram file IDs. Reconcile unknown outcomes before attempting another send.
+
 ## Background tenant sync
 
 Each control API replica syncs several workspaces at once, so one unreachable help desk does not hold up the rest. Work inside a workspace stays serial.
