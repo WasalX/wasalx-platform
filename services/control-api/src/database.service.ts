@@ -132,6 +132,12 @@ export class DatabaseService implements OnModuleDestroy {
     }
   }
   async resolveWahaWebhookRoute(routeHash:string){const result=await this.pool.query<WebhookRoute>("SELECT * FROM app.resolve_waha_webhook_route($1)",[routeHash]);return result.rows[0]??null}
+  async resolveMessagingWebhookRoute(provider:string,routeHash:string){
+    const result=await this.pool.query<MessagingWebhookRoute>(
+      "SELECT * FROM app.resolve_messaging_webhook_route($1,$2)",[provider,routeHash],
+    );
+    return result.rows[0]??null;
+  }
   async resolveMetaWebhookRoute(externalKey:string){const result=await this.pool.query<WebhookRoute>("SELECT * FROM app.resolve_meta_webhook_route($1)",[externalKey]);return result.rows[0]??null}
   async metaTestStatusRecipientLink(route:WebhookRoute,status:Record<string,unknown>,appId=process.env.META_APP_ID??""){
     return this.withTenant(route.tenant_id,client=>resolveMetaTestStatusRecipientLink(client,{
@@ -141,6 +147,10 @@ export class DatabaseService implements OnModuleDestroy {
   }
   async resolveMetaWebhookApp(appId:string){
     const row=(await this.pool.query<{app_id:string;secret_reference:string;verify_token_reference:string;enabled:boolean}>("SELECT * FROM app.resolve_meta_webhook_app($1)",[appId])).rows[0];
+    return row?{appId:row.app_id,secretReference:row.secret_reference,verifyTokenReference:row.verify_token_reference,enabled:row.enabled}:null;
+  }
+  async resolveMetaWebhookAppBySecretReference(reference:string){
+    const row=(await this.pool.query<{app_id:string;secret_reference:string;verify_token_reference:string;enabled:boolean}>("SELECT * FROM app.resolve_meta_webhook_app_by_secret_reference($1)",[reference])).rows[0];
     return row?{appId:row.app_id,secretReference:row.secret_reference,verifyTokenReference:row.verify_token_reference,enabled:row.enabled}:null;
   }
   async resolveMetaIdentityWebhookRoute(externalKey:string){const result=await this.pool.query<WebhookRoute>("SELECT * FROM app.resolve_meta_identity_webhook_route($1)",[externalKey]);return result.rows[0]??null}
@@ -420,6 +430,15 @@ async function decideWebhookAdmission(client:PoolClient,route:WebhookRoute,input
   return{metaDirectAsset,identityChange,transition,routingEvidence};
 }
 export type WebhookRoute={tenant_id:string;connection_id:string;provider:"WAHA"|"META";hmac_secret_reference:string};
+export type MessagingWebhookRoute={
+  tenant_id:string;
+  connection_id:string;
+  legacy_connection_id:string|null;
+  provider:"WAHA"|"META";
+  provider_path:string;
+  hmac_secret_reference:string|null;
+  legacy_route_key:string|null;
+};
 type WebhookAdmission={
   tenant_active:boolean;duplicate_id:string|null;duplicate_event_type:string|null;duplicate_payload_sha256:string|null;
   connection_provider:string|null;connection_engine:string|null;connection_state:string|null;heartbeat_due:boolean|null;

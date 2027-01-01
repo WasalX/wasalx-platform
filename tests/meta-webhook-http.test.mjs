@@ -159,6 +159,57 @@ test("Meta app callbacks isolate signatures, verification tokens and tenant rout
   }
 });
 
+test("neutral Meta ingress validates shapes and rejects cross-tenant phone variants before admission", async t => {
+  const previous = Object.fromEntries(["META_APP_ID", "META_APP_SECRET_REFERENCE", "WASALX_TEST_RECIPIENT_ALLOWLIST"].map(key => [key, process.env[key]]));
+  process.env.META_APP_ID = "10001";
+  process.env.META_APP_SECRET_REFERENCE = "secret://synthetic/meta-neutral";
+  process.env.WASALX_TEST_RECIPIENT_ALLOWLIST = "*";
+  t.after(() => { for (const [key, value] of Object.entries(previous)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } });
+  const secret = "synthetic-neutral-secret";
+  const admitted = [];
+  let neutralSecretReference = process.env.META_APP_SECRET_REFERENCE;
+  const database = {
+    resolveMessagingWebhookRoute: async () => ({ tenant_id: "tenant-a", connection_id: "neutral-a", legacy_connection_id: "legacy-a", provider: "META", provider_path: "meta", hmac_secret_reference: neutralSecretReference, legacy_route_key: "55500000001" }),
+    resolveMetaWebhookRoute: async phone => phone === "55500000001"
+      ? { tenant_id: "tenant-a", connection_id: "legacy-a", provider: "META", hmac_secret_reference: process.env.META_APP_SECRET_REFERENCE }
+      : { tenant_id: "tenant-b", connection_id: "legacy-b", provider: "META", hmac_secret_reference: process.env.META_APP_SECRET_REFERENCE },
+    acceptWebhookEvent: async (_route, input) => { admitted.push(input); return { id: "event", duplicate: false }; },
+  };
+  class TestModule {}
+  Module({ controllers: [WebhookIngressController], providers: [
+    { provide: DatabaseService, useValue: database },
+    { provide: WebhookSecretService, useValue: { resolveHmac: async () => secret } },
+    { provide: TenantDrainService, useValue: { wakeInbound: async () => {} } },
+    { provide: RoutingConnectorsConfig, useValue: {} }, { provide: SecretProvisioningService, useValue: {} },
+  ] })(TestModule);
+  const app = await NestFactory.create(TestModule, new FastifyAdapter(), { logger: false, rawBody: true });
+  t.after(() => app.close()); await app.init();
+  const send = async payload => { const body = JSON.stringify(payload); return app.inject({ method: "POST", url: "/webhooks/channels/meta/abcdefghijklmnopqrstuvwxyz0123456789", payload: body, headers: { "content-type": "application/json", "x-hub-signature-256": `sha256=${createHmac("sha256", secret).update(body).digest("hex")}` } }); };
+  const message = { id: "wamid.neutral", from: "15550000001", timestamp: String(Math.floor(Date.now() / 1000)), type: "text", text: { body: "hello" } };
+  const valid = { object: "whatsapp_business_account", entry: [{ id: "30001", changes: [{ field: "messages", value: { messaging_product: "whatsapp", metadata: { phone_number_id: "55500000001" }, messages: [message] } }] }] };
+  assert.equal((await send(valid)).statusCode, 202);
+  assert.equal(admitted.length, 1);
+  neutralSecretReference = "secret://synthetic/unknown-meta-app";
+  assert.equal((await send(valid)).statusCode, 404);
+  neutralSecretReference = process.env.META_APP_SECRET_REFERENCE;
+  assert.equal((await send({ ...valid, entry: [{ ...valid.entry[0], changes: [{ field: "messages", value: null }] }] })).statusCode, 400);
+  assert.equal((await send({ ...valid, entry: [{ ...valid.entry[0], id: "not-numeric" }] })).statusCode, 400);
+  assert.equal((await send({ ...valid, entry: [{ id: "30001", changes: [{ field: "messages", value: { messaging_product: "whatsapp", metadata: { phone_number_id: "bad-phone" }, messages: [message] } }] }] })).statusCode, 400);
+  const mixedHandover = { ...valid, entry: [...valid.entry, { id: "30002", changes: [{ field: "messaging_handovers", value: { recipient: { phone_number_id: "55500000002" }, type: "control_taken", timestamp: String(Math.floor(Date.now() / 1000)) } }] }] };
+  assert.equal((await send(mixedHandover)).statusCode, 404);
+  const mixedCamelPhone = { ...valid, entry: [...valid.entry, { id: "30002", changes: [{ field: "messages", value: { messaging_product: "whatsapp", metadata: { phoneNumberId: "55500000002" }, messages: [message] } }] }] };
+  assert.equal((await send(mixedCamelPhone)).statusCode, 404);
+  const mixedWabaAccountUpdate = { ...valid, entry: [...valid.entry, { id: "30002", changes: [{ field: "account_update", value: { event: "ACCOUNT_VIOLATION" } }] }] };
+  assert.equal((await send(mixedWabaAccountUpdate)).statusCode, 404);
+  const mixedWabaTemplate = { ...valid, entry: [...valid.entry, { id: "30002", changes: [{ field: "message_template_status_update", value: { event: "PAUSED", message_template_id: 1, metadata: { phone_number_id: "55500000001" } } }] }] };
+  assert.equal((await send(mixedWabaTemplate)).statusCode, 404);
+  const mixedMissingPhone = { ...valid, entry: [...valid.entry, { id: "30002", changes: [{ field: "messages", value: { messaging_product: "whatsapp", metadata: {}, messages: [message] } }] }] };
+  assert.equal((await send(mixedMissingPhone)).statusCode, 404);
+  const spoofedHandoverMetadata = { object: "whatsapp_business_account", entry: [{ id: "30002", changes: [{ field: "messaging_handovers", value: { metadata: { phone_number_id: "55500000001" }, type: "control_taken", timestamp: String(Math.floor(Date.now() / 1000)) } }] }] };
+  assert.equal((await send(spoofedHandoverMetadata)).statusCode, 404);
+  assert.equal(admitted.length, 1);
+});
+
 test("Meta app binding covers each webhook admission path", async t => {
   const { apps: [app, foreignApp] } = await metaAppRegistry(t);
   const account = "30001", phone = "20001", peer = "15550009999";
