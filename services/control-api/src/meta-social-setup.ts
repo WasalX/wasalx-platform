@@ -3,14 +3,15 @@ import type { PoolClient } from "pg";
 import { messagingProviderDescriptor } from "@wasalx/core/messaging-providers";
 import { isMetaCredentialRotation } from "./connection-secret-reference.js";
 import type { DatabaseService } from "./database.service.js";
-import { withProvisioningBinding, type reserveMessagingConnection } from "./messaging-provisioning.js";
+import { withProvisioningBinding } from "./messaging-provisioning.js";
+import type { createMetaSocialActivation } from "./meta-social-activation.js";
 import type { MetaCredentialService } from "./meta-credential.service.js";
-import type { Attempt, Reservation, Settings } from "./meta-social-oauth-callback.js";
+import type { Attempt, Reservation } from "./meta-social-oauth-callback.js";
 import type { MetaSocialBinding } from "./meta-social-oauth.client.js";
 import type { SecretProvisioningService } from "./secret-provisioning.service.js";
 import type { Principal } from "./types.js";
 
-type Receipt = Readonly<Awaited<ReturnType<typeof reserveMessagingConnection>>>;
+type Activate = ReturnType<typeof createMetaSocialActivation>;
 export type MetaSocialSetup = {
   db: Pick<DatabaseService, "withTenant">;
   actor: Principal;
@@ -19,12 +20,7 @@ export type MetaSocialSetup = {
   credentials: Pick<MetaCredentialService, "resolveAccessToken">;
   appSecret(appId: string): Promise<string>;
   // SQL only. Persist the verified grant and publish the connection on this client.
-  activate(
-    client: PoolClient,
-    receipt: Receipt,
-    binding: MetaSocialBinding,
-    settings: Settings,
-  ): Promise<boolean>;
+  activate: Activate;
 };
 
 function requireSetup(ok: boolean) {
@@ -39,10 +35,11 @@ function key(...values: string[]) {
 export function reserveMetaSocialSetup(
   deps: MetaSocialSetup,
   attempt: Attempt,
-  reserved: Receipt,
+  reserved: Parameters<Activate>[1],
 ): Reservation {
   const receipt = Object.freeze({ ...reserved });
-  const { tenantId, connectionId, provider, actorId, version, channelType } = receipt;
+  const { tenantId, connectionId, provider, actorId, version, channelType } =
+    receipt;
   const { accountId, appId, authMode, expectedVersion, graphVersion } = attempt;
   const { db, requestId } = deps;
   const actor = { ...deps.actor };
@@ -113,14 +110,23 @@ export function reserveMetaSocialSetup(
     secrets: {
       appSecret: () => deps.appSecret(appId),
       async storeMetaCredential(ref, value) {
-        requireSetup(reference === undefined && isMetaCredentialRotation(ref, tenantId, connectionId));
+        requireSetup(
+          reference === undefined &&
+            isMetaCredentialRotation(ref, tenantId, connectionId),
+        );
         reference = ref;
         await locked((client) =>
           client.query(
             `INSERT INTO meta_social_setups
             (tenant_id,connection_id,id,connection_version,secret_reference,provider,account_key,page_key)
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-            [...identity, ref, provider, key(appId, provider, accountId), pageId ? key(appId, pageId) : null],
+            [
+              ...identity,
+              ref,
+              provider,
+              key(appId, provider, accountId),
+              pageId ? key(appId, pageId) : null,
+            ],
           ),
         );
         await deps.provisioning.storeMetaCredential(ref, value);
@@ -175,7 +181,9 @@ export function reserveMetaSocialSetup(
         return false;
       return locked(async (client) => {
         await lockClaim(client);
-        requireSetup((await deps.activate(client, receipt, binding, settings)) === true);
+        requireSetup(
+          (await deps.activate(client, receipt, binding, settings)) === true,
+        );
         // A false or incomplete handoff must roll back even partial writes.
         const adopted = await client.query(
           `UPDATE meta_social_setups s SET phase='ADOPTED'
@@ -196,10 +204,10 @@ export function reserveMetaSocialSetup(
       // Commit uncertainty is resolved in PostgreSQL. A failed cleanup handoff
       // remains discoverable by expiry, including a lost sidecar acknowledgement.
       await db.withTenant(tenantId, async (client) => {
-        await client.query("SELECT set_config('app.actor_id',$1,true),set_config('app.request_id',$2,true)", [
-          actorId,
-          requestId,
-        ]);
+        await client.query(
+          "SELECT set_config('app.actor_id',$1,true),set_config('app.request_id',$2,true)",
+          [actorId, requestId],
+        );
         await client.query(
           `UPDATE meta_social_setups s SET phase='DISCARD'
             WHERE s.tenant_id=$1 AND s.connection_id=$2 AND s.id=$3 AND s.connection_version=$4

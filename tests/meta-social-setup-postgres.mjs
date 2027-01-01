@@ -5,41 +5,31 @@ import { SecretCleanupRepository } from "../services/control-api/dist/secret-cle
 import { deleteMetaSocialStages } from "../services/control-api/dist/secret-cleanup.service.js";
 import { withFixtureTenant } from "./meta-routing-fixture.mjs";
 import { reserveMetaSocialSetup } from "../services/control-api/dist/meta-social-setup.js";
-import { metaCredentialRotationReference } from "../services/control-api/dist/connection-secret-reference.js";
+import { metaCredentialRotationReference as rotation } from "../services/control-api/dist/connection-secret-reference.js";
 
-export async function verifyMetaSocialSetup({ db, owner, other, stage, claim, admin, cleanupUrl }) {
+export async function verifyMetaSocialSetup(fixture) {
+  const { db, owner, other, stage, claim, admin, cleanupUrl } = fixture;
+  const tenant = owner.tenantId;
+  const writeAsOwner = (sql, args) =>
+    withFixtureTenant(admin, tenant, () => admin.query(sql, args));
   const marker = "synthetic-sidecar-value";
   const appId = "110000001",
     pageId = "220000002",
     accountId = "330000003";
-  const linked = {
-    provider: "instagram",
-    authMode: "PAGE_OAUTH",
-    appId,
-    accountId,
-    pageId,
-  };
-  const messenger = {
-    provider: "messenger",
-    authMode: "PAGE_OAUTH",
-    appId,
-    accountId: pageId,
-  };
-  const direct = {
-    provider: "instagram",
-    authMode: "INSTAGRAM_LOGIN",
-    appId,
-    accountId,
-  };
+  const instagram = { provider: "instagram", appId, accountId };
+  const direct = { ...instagram, authMode: "INSTAGRAM_LOGIN" };
+  const page = { appId, authMode: "PAGE_OAUTH" };
+  const linked = { ...instagram, ...page, pageId };
+  const messenger = { ...page, provider: "messenger", accountId: pageId };
   const conflict = (error) => error.code === "23505";
-  const setupRows = (tenant, id) =>
-    db.rows(tenant, "SELECT * FROM meta_social_setups WHERE connection_id=$1", [id]);
+  const setupSql = "SELECT * FROM meta_social_setups WHERE connection_id=$1";
+  const setupRows = (scope, id) => db.rows(scope, setupSql, [id]);
 
   async function create(actor, target, scenario = "ok") {
     const staged = await stage(actor, target.provider);
     const receipt = await claim(actor, staged);
     const { tenantId, connectionId, actorId } = receipt;
-    const ref = metaCredentialRotationReference(tenantId, connectionId, randomUUID());
+    const ref = rotation(tenantId, connectionId, randomUUID());
     const attempt = {
       ...target,
       tenantId,
@@ -51,7 +41,8 @@ export async function verifyMetaSocialSetup({ db, owner, other, stage, claim, ad
     const binding = {
       ...target,
       secretReference: ref,
-      pageId: target.provider === "messenger" ? target.accountId : target.pageId,
+      pageId:
+        target.provider === "messenger" ? target.accountId : target.pageId,
     };
     const settings = { ...attempt, secretRef: ref };
     let loseAck = false;
@@ -76,8 +67,10 @@ export async function verifyMetaSocialSetup({ db, owner, other, stage, claim, ad
           const [row] = await setupRows(tenantId, connectionId);
           assert.equal(row.phase, "STAGED");
           assert.equal(row.secret_reference, ref);
-          for (const raw of [marker, appId, pageId, accountId]) assert(!JSON.stringify(row).includes(raw));
-          if (scenario === "write") throw new Error("write acknowledgement lost");
+          for (const raw of [marker, appId, pageId, accountId])
+            assert(!JSON.stringify(row).includes(raw));
+          if (scenario === "write")
+            throw new Error("write acknowledgement lost");
         },
       },
       credentials: {
@@ -100,10 +93,14 @@ export async function verifyMetaSocialSetup({ db, owner, other, stage, claim, ad
         return scenario !== "rollback";
       },
     };
-    const reservation = reserveMetaSocialSetup(deps, attempt, receipt);
-    const store = () => reservation.secrets.storeMetaCredential(ref, { accessToken: marker });
-    if (scenario === "write") await assert.rejects(store(), /write acknowledgement/);
-    else await store();
+    const reserve = () => reserveMetaSocialSetup(deps, attempt, receipt);
+    const reservation = reserve();
+    const store = ({ secrets }) =>
+      secrets.storeMetaCredential(ref, { accessToken: marker });
+    const stagedWrite = store(reservation);
+    if (scenario === "write")
+      await assert.rejects(stagedWrite, /write acknowledgement/);
+    else await stagedWrite;
     return {
       ref,
       connectionId,
@@ -114,10 +111,7 @@ export async function verifyMetaSocialSetup({ db, owner, other, stage, claim, ad
       resolve: () => reservation.secrets.resolveToken(ref),
       abort: reservation.abort,
       post: reservation.secrets.withPageWrite,
-      replay: () =>
-        reserveMetaSocialSetup(deps, attempt, receipt).secrets.storeMetaCredential(ref, {
-          accessToken: marker,
-        }),
+      replay: () => store(reserve()),
     };
   }
 
@@ -138,11 +132,13 @@ export async function verifyMetaSocialSetup({ db, owner, other, stage, claim, ad
   await assert.rejects(a.resolve(), /META_SOCIAL_SETUP/);
   // Race distinct providers from different workspaces on one Page.
   const results = await Promise.allSettled([a.claim(), b.claim()]);
+  const winners = results.filter((r) => r.status === "fulfilled");
+  const loser = results.find((r) => r.status === "rejected");
   assert.deepEqual(
-    results.filter((r) => r.status === "fulfilled").map((r) => r.value),
+    winners.map((r) => r.value),
     [true],
   );
-  assert.equal(results.find((r) => r.status === "rejected").reason.code, "23505");
+  assert.equal(loser.reason.code, "23505");
   if (results[1].status === "fulfilled") {
     await b.abort();
     assert.equal(await a.claim(), true);
@@ -166,22 +162,27 @@ export async function verifyMetaSocialSetup({ db, owner, other, stage, claim, ad
   assert.equal(await peer.activate(), true);
   await peer.abort();
   assert.equal((await peer.rows())[0].phase, "ADOPTED");
-  const independent = await create(other, { ...linked, appId: "440000004" }, "rollback");
+  const anotherApp = { ...linked, appId: "440000004" };
+  const independent = await create(other, anotherApp, "rollback");
   assert.equal(await independent.claim(), true);
   await assert.rejects(independent.activate(), /META_SOCIAL_SETUP/);
   assert.deepEqual(
-    await db.rows(other.tenantId, "SELECT secret_reference,version FROM messaging_connections WHERE id=$1", [
-      independent.connectionId,
-    ]),
+    await db.rows(
+      other.tenantId,
+      "SELECT secret_reference,version FROM messaging_connections WHERE id=$1",
+      [independent.connectionId],
+    ),
     [{ secret_reference: null, version: "2" }],
   );
   await independent.abort();
 
   const stale = await create(owner, { ...direct, accountId: "550000005" });
   assert.equal(await stale.claim(), true);
-  await db.rows(owner.tenantId, "UPDATE messaging_connections SET version=version+1 WHERE id=$1", [
-    stale.connectionId,
-  ]);
+  await db.rows(
+    tenant,
+    "UPDATE messaging_connections SET version=version+1 WHERE id=$1",
+    [stale.connectionId],
+  );
   for (const op of [stale.resolve, stale.activate])
     await assert.rejects(op(), (e) => e.getStatus?.() === 409);
   await stale.abort();
@@ -200,33 +201,25 @@ export async function verifyMetaSocialSetup({ db, owner, other, stage, claim, ad
   const contender = await create(owner, { ...messenger, appId: "770000007" });
   await assert.rejects(contender.claim(), conflict);
   const orphan = await create(owner, { ...direct, accountId: "660000006" });
-  await withFixtureTenant(admin, owner.tenantId, () =>
-    admin.query(
-      "UPDATE meta_social_setups SET expires_at=now()-interval '1 minute' WHERE tenant_id=$1 AND connection_id IN ($2,$3,$4)",
-      [owner.tenantId, orphan.connectionId, write.connectionId, uncertain.connectionId],
-    ),
+  const expired = [orphan, write, uncertain].map((row) => row.connectionId);
+  await writeAsOwner(
+    "UPDATE meta_social_setups SET expires_at=now()-interval '1 minute' WHERE tenant_id=$1 AND connection_id=ANY($2::uuid[])",
+    [tenant, expired],
   );
   assert.equal(await orphan.claim(), false);
   const sql = "SELECT * FROM app.claim_meta_social_cleanup(25)";
-  await assert.rejects(db.rows(owner.tenantId, sql), (e) => e.code === "42501");
+  await assert.rejects(db.rows(tenant, sql), (e) => e.code === "42501");
   const cleanup = new Client({ connectionString: cleanupUrl });
   await cleanup.connect();
   try {
     const hold = randomUUID();
-    await withFixtureTenant(admin, owner.tenantId, () =>
-      admin.query(
-        `INSERT INTO privacy_legal_holds(id,tenant_id,scope_type,scope_value,scope_sha256,reason,created_by)
+    const digest = createHash("sha256")
+      .update("PARTICIPANT\0" + accountId)
+      .digest("hex");
+    await writeAsOwner(
+      `INSERT INTO privacy_legal_holds(id,tenant_id,scope_type,scope_value,scope_sha256,reason,created_by)
        VALUES ($1,$2,'PARTICIPANT',$3,$4,'Synthetic setup hold',$5)`,
-        [
-          hold,
-          owner.tenantId,
-          accountId,
-          createHash("sha256")
-            .update("PARTICIPANT\0" + accountId)
-            .digest("hex"),
-          owner.userId,
-        ],
-      ),
+      [hold, tenant, accountId, digest, owner.userId],
     );
     // Replay the already claimed batch with a hold committed before deletion.
     repository.claimMetaSocialCleanup = async () => pending;
@@ -237,7 +230,7 @@ export async function verifyMetaSocialSetup({ db, owner, other, stage, claim, ad
           assert.equal(ref, late.ref);
           const lock = await admin.query(
             "SELECT pg_try_advisory_xact_lock(hashtextextended($1,0)) AS acquired",
-            ["privacy:" + owner.tenantId],
+            ["privacy:" + tenant],
           );
           assert.equal(lock.rows[0].acquired, false);
           deleted++;
@@ -248,13 +241,11 @@ export async function verifyMetaSocialSetup({ db, owner, other, stage, claim, ad
     assert.equal((await late.rows())[0].phase, "CLEANING");
     await cleanup.query("BEGIN");
     const held = await cleanup.query(sql);
-    assert(!held.rows.some((row) => row.tenant_id === owner.tenantId));
+    assert(!held.rows.some((row) => row.tenant_id === tenant));
     await cleanup.query("ROLLBACK");
-    await withFixtureTenant(admin, owner.tenantId, () =>
-      admin.query(
-        "UPDATE privacy_legal_holds SET state='RELEASED',released_at=clock_timestamp(),released_by=$2 WHERE id=$1",
-        [hold, owner.userId],
-      ),
+    await writeAsOwner(
+      "UPDATE privacy_legal_holds SET state='RELEASED',released_at=clock_timestamp(),released_by=$2 WHERE id=$1",
+      [hold, owner.userId],
     );
     await drain();
     assert.equal(deleted, 1);
@@ -266,25 +257,30 @@ export async function verifyMetaSocialSetup({ db, owner, other, stage, claim, ad
     await assert.rejects(contender.claim(), conflict);
     await contender.abort();
     assert(!refs.includes(a.ref) && !refs.includes(peer.ref));
-    for (const entry of [b, foreign, sameAccount, independent, write, orphan, stale]) {
+    const aborted = [b, foreign, sameAccount, independent, stale];
+    for (const entry of [...aborted, write, orphan]) {
       assert(refs.includes(entry.ref));
       const [row] = await entry.rows();
       assert.equal(row.phase, "CLEANING");
-      await cleanup.query("SELECT app.finish_meta_social_cleanup($1)", [row.id]);
+      await cleanup.query("SELECT app.finish_meta_social_cleanup($1)", [
+        row.id,
+      ]);
       const [clean] = await entry.rows();
       assert.equal(clean.phase, "CLEANED");
-      for (const field of ["account_key", "page_key", "secret_reference"]) assert.equal(clean[field], null);
+      for (const field of ["account_key", "page_key", "secret_reference"])
+        assert.equal(clean[field], null);
     }
     await assert.rejects(orphan.replay(), conflict);
   } finally {
     await Promise.all([cleanup.end(), repository.onModuleDestroy()]);
   }
   const audit = await db.rows(
-    owner.tenantId,
+    tenant,
     `SELECT previous_value,new_value FROM audit_events
     WHERE target_type='meta_social_setups' AND target_id=$1`,
     [(await a.rows())[0].id],
   );
   assert.equal(audit.length, 5);
-  for (const raw of [marker, a.ref, accountId, pageId, appId]) assert(!JSON.stringify(audit).includes(raw));
+  for (const raw of [marker, a.ref, accountId, pageId, appId])
+    assert(!JSON.stringify(audit).includes(raw));
 }
