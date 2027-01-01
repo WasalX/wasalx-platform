@@ -299,7 +299,7 @@ test("near misses return 404, and invalid query, tenant and mutation contexts ne
   assert.equal(calls.length, 0);
 });
 
-test("operator guard checks registry management, status read and status management independently", async () => {
+test("operator guard requires settings management even to read tenant-targeted status notices", async () => {
   const denied = [];
   let roles;
   const guard = new PlatformOperatorGuard(
@@ -310,11 +310,11 @@ test("operator guard checks registry management, status read and status manageme
       recordPlatformSecurityAudit: async ({ action }) => denied.push(action),
     },
   );
-  for (const [controller, name, method, permission] of [
-    [PlatformSettingsController, "registry", "GET", "settings:manage"],
-    [PlatformSettingsController, "setPlatformSetting", "PUT", "settings:manage"],
-    [PlatformStatusController, "snapshot", "GET", "platform:read"],
-    [PlatformStatusController, "save", "POST", "settings:manage"],
+  for (const [controller, name, method] of [
+    [PlatformSettingsController, "registry", "GET"],
+    [PlatformSettingsController, "setPlatformSetting", "PUT"],
+    [PlatformStatusController, "snapshot", "GET"],
+    [PlatformStatusController, "save", "POST"],
   ]) {
     assert.ok(Reflect.getMetadata("__guards__", controller).includes(PlatformOperatorGuard));
     const context = {
@@ -324,16 +324,13 @@ test("operator guard checks registry management, status read and status manageme
     };
     roles = ["platform_owner"];
     assert.equal(await guard.canActivate(context), true);
-    for (roles of [[], ["viewer"]]) {
-      if (roles.length && permission === "platform:read") {
-        assert.equal(await guard.canActivate(context), true);
-      } else {
-        await assert.rejects(
-          guard.canActivate(context),
-          (error) => error.getStatus() === 403 && error.message === `Missing permission ${permission}`,
-        );
-        assert.equal(denied.pop(), "operator.permission_denied");
-      }
+    for (roles of [["viewer"], ["support"], ["reviewer"], ["finance"], ["workspace_manager"], []]) {
+      await assert.rejects(
+        guard.canActivate(context),
+        (error) => error.getStatus() === 403 && error.message === "Missing permission settings:manage",
+        `${roles.join() || "unassigned"} must not access ${controller.name}.${name}`,
+      );
+      assert.equal(denied.pop(), "operator.permission_denied");
     }
   }
 });
