@@ -24,6 +24,12 @@ import {
 } from "../../../packages/connectors/src/tiktok/authorization.js";
 import { BILLING_COUNTRIES } from "../../../packages/core/src/billing.js";
 import type { SecretResolver } from "./secrets.js";
+import {
+  subscriptionAuthority,
+  subscriptionRow,
+  subscriptionScope,
+} from "./channel-subscriptions.js";
+import { xId } from "../../../packages/connectors/src/x/activity.js";
 
 const uuid = z.uuid().lowercase();
 const connection = z.strictObject({
@@ -37,7 +43,7 @@ const stage = connection.extend({
   state: z.literal("PROVISIONING"),
   actorId: uuid,
 });
-const pinned = stage.extend({
+export const pinned = stage.extend({
   revisionId: z.string().regex(/^[a-f0-9]{64}$/u),
 });
 const registration = connection.extend({
@@ -48,6 +54,7 @@ const registration = connection.extend({
 });
 const x = registration.extend({
   provider: z.literal("x"),
+  appId: xId.optional(),
   clientId: xOAuthGrant.shape.clientId,
   mode: xOAuthGrant.shape.mode,
   accountId: xOAuthGrant.shape.accountId.unwrap().nullable(),
@@ -85,19 +92,23 @@ const account = z.discriminatedUnion("provider", [
     businessId: tikTokOAuthApp.shape.businessId.unwrap(),
     ...region.shape,
     signupCountry: z.enum(BILLING_COUNTRIES),
+    consentedScope: subscriptionScope.optional(),
+    hasAdvancedAccess: z.boolean().optional(),
   }),
 ]);
 const file = z.strictObject({
   schemaVersion: z.literal(1),
   apps: z.array(z.discriminatedUnion("provider", [x, tiktok])),
   accounts: z.array(account).default([]),
+  subscriptions: z.array(subscriptionRow).default([]),
 });
 type Row = z.infer<typeof x> | z.infer<typeof tiktok>;
-type Entry = {
+export type Entry = {
   row: Row;
   revisionId: string;
   reference?: string;
   account?: z.infer<typeof account>;
+  subscription?: z.infer<typeof subscriptionRow>;
 };
 type Stage = z.infer<typeof stage>;
 type Scope = Readonly<z.infer<typeof pinned>>;
@@ -121,7 +132,10 @@ function unavailable(): never {
   throw new Error("Channel OAuth registration unavailable");
 }
 
-function key({ tenantId, connectionId }: z.infer<typeof connection>) {
+function key({
+  tenantId,
+  connectionId,
+}: Pick<Stage, "tenantId" | "connectionId">) {
   // A staged connection can have exactly one provider and current version.
   return tenantId + "/" + connectionId;
 }
@@ -189,6 +203,14 @@ function read(path: string) {
     if (!entry || entry.account || proof.validFromMs >= proof.expiresAtMs)
       throw new Error(`CHANNEL_OAUTH_APPS_FILE invalid at accounts.${i}`);
     entry.account = proof;
+  }
+  const routes = new Set<string>();
+  for (const [i, proof] of data.subscriptions.entries()) {
+    const entry = entries.get(key(proof));
+    if (!entry || entry.subscription || routes.has(proof.routeTokenHash))
+      throw new Error(`CHANNEL_OAUTH_APPS_FILE invalid at subscriptions.${i}`);
+    routes.add(proof.routeTokenHash);
+    entry.subscription = proof;
   }
   return entries;
 }
@@ -314,6 +336,7 @@ async function secret(
 /** Server only. Bind afresh per operation. Never pass a request as a receipt. */
 export function loadChannelOAuthApps(
   path = process.env.CHANNEL_OAUTH_APPS_FILE,
+  publicWebhookBaseUrl = process.env.PUBLIC_WEBHOOK_BASE_URL,
 ) {
   const entries = path ? read(path) : new Map<string, Entry>();
 
@@ -356,6 +379,16 @@ export function loadChannelOAuthApps(
   }
 
   return Object.freeze({
+    ...subscriptionAuthority(
+      publicWebhookBaseUrl,
+      pinned,
+      (target, linkedId) => {
+        const entry = path && read(path).get(key(target));
+        if (!entry || !approved(entry.row)) return unavailable();
+        verifiedAccount(entry, Date.now(), linkedId);
+        return entry;
+      },
+    ),
     trustedExactReferences() {
       return new Set(
         [...entries.values()].flatMap(({ reference }) =>
