@@ -41,6 +41,8 @@ const bindingSchema = reference.extend({
   mailboxId: nativeId,
   mailboxEmail: address,
   teamId: nativeId,
+  requesterId: nativeId,
+  requesterEmail: address,
 });
 const claimsSchema = z.object({
   tenantId: z.uuid(),
@@ -69,7 +71,9 @@ const articleSchema = z.strictObject({
     .object({ state: z.literal("SENT"), notice: z.literal(false) })
     .nullish(),
 });
-const evidenceSchema = z.strictObject({
+/** The bridge projects authenticated native records into this shape.
+ * Parsing alone does not authorize an event. Match it against EmailBinding. */
+export const EmailArticleEvidenceSchema = z.strictObject({
   tenantId: z.uuid(),
   instanceId: z.uuid(),
   instanceState: z.literal("WORKING"),
@@ -88,14 +92,16 @@ const evidenceSchema = z.strictObject({
     id: nativeId,
     channel: z.literal("email"),
     team_id: nativeId,
+    customer_id: nativeId,
+    customer_email: address,
     closed: z.literal(false),
   }),
   article: articleSchema,
 });
 
 export type EmailBinding = Readonly<z.input<typeof bindingSchema>>;
-export type EmailArticleEvidence = z.input<typeof evidenceSchema>;
-type ReadArticle = (
+export type EmailArticleEvidence = z.input<typeof EmailArticleEvidenceSchema>;
+export type EmailArticleReader = (
   scope: EmailBinding,
 ) => Promise<EmailArticleEvidence | null>;
 type VerifiedClaims = Omit<z.input<typeof claimsSchema>, "expiresAt"> & {
@@ -133,7 +139,7 @@ export function emailArticleId(binding: EmailBinding) {
 export function createEmailAdapter(
   binding: EmailBinding,
   verifiedClaims: VerifiedClaims,
-  readArticle: ReadArticle,
+  readArticle: EmailArticleReader,
 ): CanonicalMessagingAdapter {
   const scope = bindingSchema.safeParse(binding).data;
   const claims = claimsSchema.safeParse(verifiedClaims).data;
@@ -159,7 +165,7 @@ export function createEmailAdapter(
       // Native errors may carry credentials, headers or message bodies.
       unavailable();
     }
-    const current = evidenceSchema.safeParse(result).data;
+    const current = EmailArticleEvidenceSchema.safeParse(result).data;
     if (
       !current ||
       !live() ||
@@ -172,6 +178,8 @@ export function createEmailAdapter(
       current.mailbox.team_id !== pin.teamId ||
       current.ticket.team_id !== pin.teamId ||
       current.ticket.id !== pin.ticketId ||
+      current.ticket.customer_id !== pin.requesterId ||
+      current.ticket.customer_email !== pin.requesterEmail ||
       current.article.ticket_id !== pin.ticketId ||
       current.article.id !== pin.articleId
     )
@@ -181,8 +189,12 @@ export function createEmailAdapter(
     if (
       article.from === article.to ||
       (inbound
-        ? article.to !== pin.mailboxEmail || article.delivery != null
-        : article.from !== pin.mailboxEmail || !article.delivery)
+        ? article.from !== pin.requesterEmail ||
+          article.to !== pin.mailboxEmail ||
+          article.delivery != null
+        : article.from !== pin.mailboxEmail ||
+          article.to !== pin.requesterEmail ||
+          !article.delivery)
     )
       unavailable();
     const attachments = article.attachments.map(({ id: attachment }) => ({
@@ -279,7 +291,7 @@ export async function admitEmailArticle<Database, Result>(
   db: Database,
   verifiedClaims: VerifiedClaims,
   binding: EmailBinding,
-  readArticle: ReadArticle,
+  readArticle: EmailArticleReader,
   admitZammadMessage: (
     db: Database,
     claims: VerifiedClaims,

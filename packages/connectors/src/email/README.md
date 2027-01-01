@@ -8,13 +8,16 @@ stay in Zammad. The connector has no transport, token store or public webhook.
 
 1. Authenticate the service scope and bind the request body with
    `ServiceAuthService.verify`. Resolve the active tenant, working instance,
-   working messaging connection, open email handoff and active team mailbox
-   server-side.
+   working messaging connection, open email handoff, active team mailbox
+   and trusted requester (`requesterId`, `requesterEmail`) server-side.
    Use the external conversation ID. A new mailbox or ticket without a mapping
    cannot enter this path.
 2. Supply an authenticated, read-only `readArticle` that checks the current
-   binding and returns `EmailArticleEvidence` or null. Read native ticket and
-   article IDs independently. Project the complete plain text, exact public
+   binding and returns `EmailArticleEvidence` or null. The exported
+   `EmailArticleEvidenceSchema` defines the bridge projection. Read the current
+   ticket's `customer_id` and `customer_email` independently of the article.
+   The inbound sender or outbound recipient must match that requester.
+   Project the complete plain text, exact public
    email type, native sender role and single parsed addresses. Reject ambiguous
    recipients. Never pass through raw headers, a truncated Inbox preview,
    hidden attachments, credentials or the request body.

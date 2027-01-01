@@ -26,6 +26,8 @@ const binding = {
   mailboxId: "17",
   mailboxEmail,
   teamId: "5",
+  requesterId: "77",
+  requesterEmail: customer,
   ...ref,
 };
 const claims = {
@@ -46,7 +48,14 @@ const native = {
   handoffState: "OPEN",
   teamActive: true,
   mailbox: { id: "17", active: true, email: mailboxEmail, team_id: "5" },
-  ticket: { id: "42", channel: "email", team_id: "5", closed: false },
+  ticket: {
+    id: "42",
+    channel: "email",
+    team_id: "5",
+    closed: false,
+    customer_id: "77",
+    customer_email: customer,
+  },
   article: {
     id: "98",
     ticket_id: "42",
@@ -223,6 +232,8 @@ test("invalid service identity and malformed bindings are rejected without nativ
     { tenantId: other },
     { teamId: "" },
     { mailboxId: "-1" },
+    { requesterId: undefined },
+    { requesterEmail: undefined },
     { articleId: "01" },
     { ticketId: "9007199254740992" },
     { connectionId: "" },
@@ -272,6 +283,8 @@ test("every native tenant, instance, handoff, mailbox, team, ticket and article 
     ...[
       { id: "43" },
       { channel: "whatsapp" },
+      { customer_id: "78" },
+      { customer_email: "different@example.invalid" },
       { team_id: "6" },
       { closed: true },
     ].map((fields) => ({ ticket: { ...native.ticket, ...fields } })),
@@ -284,8 +297,50 @@ test("every native tenant, instance, handoff, mailbox, team, ticket and article 
   await rejectsArticle(null);
 });
 
+test("ticket reassignment or another tenant's identical native IDs cannot authorize the requester", async () => {
+  let row = native;
+  const adapter = register(async () => row);
+  assert.equal(await adapter.verifyWebhook(ref, headers), true);
+  row = { ...native, ticket: { ...native.ticket, customer_id: "78" } };
+  await assert.rejects(normalize(adapter), denied);
+  const alternate = "different@example.invalid";
+  row = {
+    ...native,
+    ticket: { ...native.ticket, customer_email: alternate },
+    article: { ...native.article, from: alternate },
+  };
+  await assert.rejects(normalize(adapter), denied);
+  const foreign = {
+    ...native,
+    tenantId: other,
+    instanceId: connectionId,
+    connectionId: instanceId,
+  };
+  row = foreign;
+  await assert.rejects(normalize(adapter), denied);
+  const second = register(
+    async () => foreign,
+    {
+      ...binding,
+      tenantId: other,
+      instanceId: connectionId,
+      connectionId: instanceId,
+    },
+    {
+      ...claims,
+      tenantId: other,
+      instanceId: connectionId,
+      subject: connectionId,
+    },
+  );
+  const [{ message }] = await normalize(second);
+  assert.equal(message.conversationId, conversationId);
+  assert.notEqual(message.externalId, id);
+});
+
 test("only complete public customer mail enters intake, with one parsed sender and the exact mailbox", async () => {
   for (const change of [
+    { from: "unrelated@example.invalid" },
     { sender: "Agent" },
     { sender: "System" },
     { type: "note" },
@@ -400,6 +455,11 @@ test("no success for a pending, unrelated, private or mismatched native delivery
     { ...sent, instanceId: other },
     { ...sent, connectionState: "REVOKED" },
     { ...sent, teamActive: false },
+    { ...sent, ticket: { ...sent.ticket, customer_id: "78" } },
+    {
+      ...sent,
+      ticket: { ...sent.ticket, customer_email: "different@example.invalid" },
+    },
     ...[
       { sender: "System" },
       { delivery: null },
@@ -420,6 +480,18 @@ test("no success for a pending, unrelated, private or mismatched native delivery
     );
   }
   const adapter = register(async () => sent);
+  const alternate = "different@example.invalid";
+  const unrelated = register(async () => ({
+    ...sent,
+    article: { ...sent.article, to: alternate },
+  }));
+  await assert.rejects(
+    unrelated.sendCanonicalMessage({
+      ...reply,
+      recipients: [{ type: "EMAIL", value: alternate }],
+    }),
+    denied,
+  );
   for (const change of [
     { id: "other" },
     { externalId: "other" },
