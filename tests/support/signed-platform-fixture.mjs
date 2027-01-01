@@ -338,6 +338,7 @@ export async function withSignedPlatformFixture(run) {
     };
     await run({
       resources,
+      controlOrigin,
       portalOrigin,
       browserExecutable,
       connectorWorkerUrl,
@@ -1069,6 +1070,16 @@ class IdentityServer {
     });
     return instance;
   }
+  signAccessToken(subject, audience, claims) {
+    return new SignJWT(claims)
+      .setProtectedHeader({ alg: "RS256", kid: this.jwk.kid })
+      .setIssuer(this.origin)
+      .setAudience(audience)
+      .setSubject(subject)
+      .setIssuedAt()
+      .setExpirationTime("10m")
+      .sign(this.privateKey);
+  }
   async handle(request, response) {
     const url = new URL(request.url, this.origin);
     if (url.pathname === "/health")
@@ -1201,18 +1212,13 @@ class IdentityServer {
           ? { platform_role: "platform_operator" }
           : {}),
       };
-      const accessToken = await new SignJWT(accessClaims)
-        .setProtectedHeader({ alg: "RS256", kid: "platform-invitation-test" })
-        .setIssuer(this.origin)
-        .setAudience(
-          record.clientId === "wasalx-platform-portal"
-            ? "wasalx-platform-api"
-            : "wasalx-control-api",
-        )
-        .setSubject(identity.subject)
-        .setIssuedAt()
-        .setExpirationTime("10m")
-        .sign(this.privateKey);
+      const accessToken = await this.signAccessToken(
+        identity.subject,
+        record.clientId === "wasalx-platform-portal"
+          ? "wasalx-platform-api"
+          : "wasalx-control-api",
+        accessClaims,
+      );
       const idToken = await new SignJWT({
         sid: record.sid,
         nonce: record.nonce,
