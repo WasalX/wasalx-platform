@@ -128,13 +128,15 @@ export async function verifyCanonicalAttemptEffect(admin, app, worker, otherTena
   const asWorker = (work) => withFixtureTenant(worker, tenant, work);
   await withFixtureTenant(admin, tenant, async () => {
     await seedRoute(admin, tenant, connection, conversation);
-    await admin.query(
+    const admitted = await admin.query(
       `INSERT INTO delivery_outbox(id,tenant_id,zammad_ticket_id,zammad_article_id,message_body,
       content_type,idempotency_key,request_sha256,state,channel_type,messaging_connection_id,
       messaging_conversation_record_id,messaging_conversation_id,messaging_message_id)
-      VALUES ($1,$2,'23','45','Reply','text/plain',$3,repeat('a',64),'QUEUED','SMS',$4,$5,'conversation','inbound')`,
+      VALUES ($1,$2,'23','45','Reply','text/plain',$3,repeat('a',64),'QUEUED','SMS',$4,$5,'conversation','inbound')
+      RETURNING connection_id,messaging_capability_snapshot`,
       [delivery, tenant, randomUUID(), connection, conversation],
     );
+    assert.deepEqual(admitted.rows, [{ connection_id: null, messaging_capability_snapshot: snapshot }]);
   });
   const attempt = await asWorker(async () => {
     assert.deepEqual((await worker.query("SELECT current_user, session_user")).rows, [
