@@ -15,9 +15,7 @@ const hooks = registerHooks({
     if (
       id.startsWith(".") &&
       (!/\.[a-z]+$/u.test(id) ||
-        ["./web-chat-brand.js", "./sms.js", "./messaging-contract.js"].includes(
-          id,
-        ))
+        (id.endsWith(".js") && context.parentURL?.endsWith(".ts")))
     )
       return next(id.replace(/\.js$/u, "") + ".ts", context);
     return next(id, context);
@@ -44,6 +42,7 @@ const { parseSetup, enableChat, readSetup } =
 const { installModule } = await import("../app/channels/web-chat-contract.ts");
 const origin = "https://portal.example.test";
 const hosts = {
+  portalOrigin: origin,
   widgetOrigin: "https://widget.example.test",
   apiOrigin: "https://chat-api.example.test",
   recoveryScope: JSON.stringify(["workspace", "admin"]),
@@ -76,16 +75,15 @@ const receipt = {
 };
 let upstream, calls;
 beforeEach((t) => {
-  const env = {
+  t.mock.property(process, "env", {
+    ...process.env,
     PORTAL_DATA_BACKEND: "control-plane",
     PORTAL_COOKIE_SECURE: "false",
     PORTAL_PUBLIC_ORIGIN: origin,
     CONTROL_API_URL: "https://control.example.test",
     WEB_CHAT_WIDGET_ORIGIN: hosts.widgetOrigin,
     WEB_CHAT_API_ORIGIN: hosts.apiOrigin,
-  };
-  const previous = Object.entries(env).map(([key]) => [key, process.env[key]]);
-  Object.assign(process.env, env);
+  });
   globalThis.sessions = { request: admin, bridge: admin };
   const storage = new Map();
   Object.defineProperty(globalThis, "sessionStorage", {
@@ -93,7 +91,6 @@ beforeEach((t) => {
     value: {
       getItem: (k) => storage.get(k) ?? null,
       setItem: (k, v) => storage.set(k, v),
-      removeItem: (k) => storage.delete(k),
     },
   });
   calls = [];
@@ -105,9 +102,6 @@ beforeEach((t) => {
   t.after(() => {
     delete globalThis.sessions;
     delete globalThis.sessionStorage;
-    for (const [key, value] of previous)
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
   });
 });
 async function post(status, patch = {}, extra = {}) {
@@ -145,6 +139,7 @@ test("invalid setup, unavailable deployment and unauthorized callers make no act
     "https://user@shop.example.test",
     hosts.widgetOrigin,
     hosts.apiOrigin,
+    origin,
   ])
     await post(400, { allowedOrigins: [site] });
   for (const patch of [
@@ -194,16 +189,13 @@ test("only exact 201 receipts pass and upstream errors preserve the MFA code alo
     );
   assert.deepEqual(await post(403), { code: "REAUTHENTICATION_REQUIRED" });
 });
-function setup() {
+function setup(resume) {
   const form = new FormData();
-  for (const [key, value] of Object.entries({
-    name: "Internal",
-    brand: body.publicBrand.name,
-    origins: body.allowedOrigins[0],
-    anonymous: "on",
-  }))
-    form.set(key, value);
-  const parsed = parseSetup(form, hosts);
+  if (!resume) form.set("name", "Internal");
+  form.set("brand", body.publicBrand.name);
+  form.set("origins", body.allowedOrigins[0]);
+  form.set("anonymous", "on");
+  const parsed = parseSetup(form, hosts, resume);
   assert.equal(parsed.success, true);
   return parsed;
 }
@@ -245,37 +237,49 @@ test("require current server access and a confirmed stage before activation", as
   await assert.rejects(run({ onStage: stale }));
   assert.equal(calls.length, 0);
 });
-test("handoff keeps internal names private and never restages after lost activation", async () => {
-  for (const lost of [true, false]) {
-    calls = [];
-    const names = [];
-    const onStage = async (input) => {
-      names.push(input);
-      return stage;
-    };
-    const key = String(lost);
+const code = "REAUTHENTICATION_REQUIRED";
+for (const outcome of ["lost", "success", "MFA", "ambiguous"]) {
+  test(`activation ${outcome} never restages or leaks internal names`, async (t) => {
+    const onStage = t.mock.fn(props.onStage);
     const { signal } = new AbortController();
-    const run = () => enableChat(setup(), { ...props, onStage }, key, signal);
-    upstream = () => {
-      if (lost) throw new TypeError("lost");
-      return Response.json(receipt, { status: 201 });
-    };
-    if (lost) await assert.rejects(run());
-    else assert.equal(await run(), receipt.widgetId);
+    const run = (resume) =>
+      enableChat(setup(resume), { ...props, onStage }, "scope", signal);
+    const success = upstream;
+    if (outcome === "lost")
+      upstream = () => Promise.reject(new TypeError("lost"));
+    if (outcome === "MFA" || outcome === "ambiguous")
+      upstream = () =>
+        Response.json({ code }, { status: outcome === "MFA" ? 403 : 503 });
+    if (outcome === "success") assert.equal(await run(), receipt.widgetId);
+    else if (outcome === "MFA") await assert.rejects(run(), { code });
+    else await assert.rejects(run());
     await assert.rejects(run());
-    assert.deepEqual(names, [{ provider: "web-chat", name: "Internal" }]);
-    assert.deepEqual(
-      readSetup(key),
-      lost ? "pending" : { widgetId: receipt.widgetId },
-    );
     assert.equal(calls.length, 1);
     assert.equal(calls[0].url, path + "/activate");
     assert.deepEqual(JSON.parse(calls[0].init.body), {
       ...body,
       sessionTtlSeconds: 1800,
     });
-  }
-});
+    if (outcome === "MFA") {
+      const saved = readSetup("scope");
+      assert.deepEqual(saved, stage);
+      upstream = success;
+      assert.equal(await run(saved), receipt.widgetId);
+      assert.equal(calls[0].init.body, calls[1].init.body);
+    }
+    const blocked = outcome === "lost" || outcome === "ambiguous";
+    assert.deepEqual(
+      readSetup("scope"),
+      blocked ? "pending" : { widgetId: receipt.widgetId },
+    );
+    await assert.rejects(run(stage));
+    assert.equal(calls.length, outcome === "MFA" ? 2 : 1);
+    assert.deepEqual(
+      onStage.mock.calls.map((c) => c.arguments),
+      [[{ provider: "web-chat", name: "Internal" }]],
+    );
+  });
+}
 test("the website module escapes HTML delimiters and emits only public installation data", () => {
   const code = installModule(hosts, '"</script>&', "ar");
   assert.doesNotMatch(code, /[<>&]/u);

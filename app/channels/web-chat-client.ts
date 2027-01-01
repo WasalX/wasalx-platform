@@ -42,9 +42,15 @@ export async function loadDeployment(signal: AbortSignal) {
   return deployment.parse(await readBoundedJson(response));
 }
 
-export function parseSetup(form: FormData, hosts: Deployment) {
+export function parseSetup(
+  form: FormData,
+  hosts: Deployment,
+  resume?: ReturnType<typeof MessagingStageReceipt.parse>,
+) {
   const text = (key: string) => String(form.get(key) ?? "").trim();
-  const stage = StageMessagingConnection.shape.name.safeParse(text("name"));
+  const name = text("name");
+  const valid =
+    !!resume || StageMessagingConnection.shape.name.safeParse(name).success;
   const welcome = text("welcome");
   const sites = text("origins")
     .split(/\r?\n/u)
@@ -54,14 +60,14 @@ export function parseSetup(form: FormData, hosts: Deployment) {
     allowAnonymous: form.get("anonymous") === "on",
     allowedOrigins: [...new Set(sites.filter(Boolean))],
   });
-  if (stage.success && policy.success)
+  if (valid && policy.success)
     return {
       success: true,
-      stage: { provider: "web-chat", name: stage.data },
+      stage: resume ?? { provider: "web-chat" as const, name },
       policy: policy.data,
     } as const;
   const fields = new Set<string>();
-  if (!stage.success) fields.add("name");
+  if (!valid) fields.add("name");
   for (const { path } of policy.error?.issues ?? []) {
     if (path[0] === "publicBrand")
       fields.add(path[1] === "welcome" ? "welcome" : "brand");
@@ -72,9 +78,11 @@ export function parseSetup(form: FormData, hosts: Deployment) {
 
 export function readSetup(key: string) {
   const record = sessionStorage.getItem(key);
-  if (record === null) return null;
-  if (record === "pending") return "pending";
-  return { widgetId: webChatIdentifier.parse(JSON.parse(record)) };
+  if (record === null || record === "pending") return record;
+  const saved = JSON.parse(record);
+  return typeof saved === "string"
+    ? { widgetId: webChatIdentifier.parse(saved) }
+    : MessagingStageReceipt.parse(saved);
 }
 
 export async function enableChat(
@@ -83,14 +91,19 @@ export async function enableChat(
   key: string,
   signal: AbortSignal,
 ) {
-  signal.throwIfAborted();
   if (!authorizedSetup(props)) throw new Error("No setup access");
-  if (readSetup(key) !== null) throw new Error("Check the previous setup");
-  // The parent owns operation IDs and recovery. Do not advance on a stale,
-  // malformed or unconfirmed receipt, including after a workspace switch.
-  const staged = MessagingStageReceipt.parse(await props.onStage(setup.stage));
-  signal.throwIfAborted();
-  if (readSetup(key) !== null) throw new Error("Check the previous setup");
+  const { stage } = setup;
+  const prior = "connectionId" in stage ? JSON.stringify(stage) : null;
+  function guard() {
+    signal.throwIfAborted();
+    if (sessionStorage.getItem(key) !== prior) throw new Error("Setup changed");
+  }
+  guard();
+  const staged =
+    "connectionId" in stage
+      ? stage
+      : MessagingStageReceipt.parse(await props.onStage(stage));
+  guard();
   sessionStorage.setItem(key, "pending");
   const input = {
     connectionId: staged.connectionId,
@@ -104,7 +117,13 @@ export async function enableChat(
     body: JSON.stringify(input),
     signal: AbortSignal.timeout(15_000),
   });
-  if (!response.ok) throw await operatorResponseFailure(response, "");
+  if (!response.ok) {
+    const failure = await operatorResponseFailure(response, "");
+    // Only a definitive MFA refusal proves activation did not run.
+    if (response.status === 403 && failure.code === "REAUTHENTICATION_REQUIRED")
+      sessionStorage.setItem(key, JSON.stringify(staged));
+    throw failure;
+  }
   if (response.status !== 201) throw new Error("Invalid activation status");
   const { widgetId } = activationReceipt(input).parse(
     await readBoundedJson(response),

@@ -1,5 +1,5 @@
-import { success, withDeployment } from "./setup";
+import { reply, withDeployment } from "./setup";
 
 export async function GET(request: Request) {
-  return withDeployment(request, async (hosts) => success(hosts, 200));
+  return withDeployment(request, async (hosts) => reply(hosts, 200));
 }

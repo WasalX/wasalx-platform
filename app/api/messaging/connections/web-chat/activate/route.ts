@@ -4,7 +4,7 @@ import {
   activation,
   activationReceipt,
 } from "../../../../../channels/web-chat-contract";
-import { failure, success, withDeployment } from "../setup";
+import { failure, reply, withDeployment } from "../setup";
 
 export async function POST(request: Request) {
   return withDeployment(request, async (hosts, principal) => {
@@ -15,6 +15,6 @@ export async function POST(request: Request) {
     const receipt = activationReceipt(input.data).safeParse(
       await requestWebChatActivation(principal, input.data),
     );
-    return receipt.success ? success(receipt.data, 201) : failure(502);
+    return receipt.success ? reply(receipt.data, 201) : failure(502);
   });
 }

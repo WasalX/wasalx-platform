@@ -19,6 +19,7 @@ import { focusFirstProblem } from "../settings/conversation-setup-ui";
 import { InfoHint } from "../design-system/kit";
 import { Button } from "../design-system/primitives";
 import { useI18n } from "../I18nProvider";
+import developer from "../settings/developer/Developer.module.css";
 import { CopyButton } from "../settings/developer/developer-ui";
 import { privilegedStepUpHref } from "../tenant-ui";
 import {
@@ -60,12 +61,8 @@ export type WebChatSetupProps = {
 
 export function WebChatSetup(props: WebChatSetupProps) {
   if (!authorizedSetup(props)) return null;
-  return (
-    <Setup
-      key={JSON.stringify([props.workspaceKey, props.access.revision])}
-      {...props}
-    />
-  );
+  const key = JSON.stringify([props.workspaceKey, props.access.revision]);
+  return <Setup key={key} {...props} />;
 }
 export default WebChatSetup;
 
@@ -80,11 +77,12 @@ function Setup(props: WebChatSetupProps) {
   const [fields, setFields] = useState(new Set<string>());
   const posting = useRef<AbortController | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  const reauth = error === "REAUTHENTICATION_REQUIRED";
 
   useLayoutEffect(() => () => posting.current?.abort(), []);
   useLayoutEffect(() => {
     if (hosts || blocked) heading.current?.focus();
-  }, [record, blocked, hosts]);
+  }, [record, blocked, hosts, reauth]);
   const code = useRef<HTMLElement>(null);
 
   useEffect(() => {
@@ -107,11 +105,13 @@ function Setup(props: WebChatSetupProps) {
   }, []);
 
   const pending = record === "pending";
+  const saved = pending ? null : record;
+  const resume = saved && "connectionId" in saved ? saved : undefined;
   const snippet =
-    hosts && record && record !== "pending"
-      ? installModule(hosts, record.widgetId, locale)
+    hosts && saved && "widgetId" in saved
+      ? installModule(hosts, saved.widgetId, locale)
       : null;
-  const editable = hosts && !record && !blocked;
+  const editable = hosts && !pending && !snippet && !blocked && !reauth;
   function reset() {
     try {
       if (hosts) sessionStorage.removeItem(storageKey(hosts));
@@ -127,7 +127,7 @@ function Setup(props: WebChatSetupProps) {
     if (posting.current || !editable || !hosts) return;
     const key = storageKey(hosts);
     const form = event.currentTarget;
-    const setup = parseSetup(new FormData(form), hosts);
+    const setup = parseSetup(new FormData(form), hosts, resume);
     setError(undefined);
     if (!setup.success) {
       setFields(setup.fields);
@@ -166,8 +166,10 @@ function Setup(props: WebChatSetupProps) {
   }
 
   function renderField(name: (typeof inputs)[number]) {
+    if (resume && name === "name") return null;
     const invalid = fields.has(name);
     const id = "website-" + name;
+    const anonymous = name === "anonymous";
     const input = {
       name,
       id,
@@ -176,28 +178,22 @@ function Setup(props: WebChatSetupProps) {
       "aria-invalid": invalid || undefined,
       "aria-describedby": invalid ? id + "-error" : undefined,
     };
-    const label = (
-      <label htmlFor={id}>
-        {m[name]}
-        {input.required && (
-          <span aria-hidden="true"> {t("common.forms.required")}</span>
-        )}
-      </label>
-    );
+    const required = t("common.forms.required");
     return (
       <div
         key={name}
-        className={name === "anonymous" ? undefined : setupStyles.field}
+        className={anonymous ? setupStyles.teams : setupStyles.field}
       >
         <div className={setupStyles.withIcon}>
-          {name === "anonymous" && <input {...input} type="checkbox" />}
-          {label}
+          {anonymous && <input {...input} type="checkbox" />}
+          <label htmlFor={id}>
+            {m[name]}
+            {input.required && <span aria-hidden="true"> {required}</span>}
+          </label>
           {name === "origins" && (
             <InfoHint label={m.origins}>{m.originsHelp}</InfoHint>
           )}
-          {name === "anonymous" && (
-            <InfoHint label={m.access}>{m.accessHelp}</InfoHint>
-          )}
+          {anonymous && <InfoHint label={m.access}>{m.accessHelp}</InfoHint>}
         </div>
         {name === "origins" ? (
           <textarea
@@ -208,7 +204,7 @@ function Setup(props: WebChatSetupProps) {
             placeholder={m.example}
           />
         ) : (
-          name !== "anonymous" && (
+          !anonymous && (
             <input
               {...input}
               dir="auto"
@@ -225,11 +221,10 @@ function Setup(props: WebChatSetupProps) {
     );
   }
 
-  const title = snippet ? m.install : m.title;
-  const reauth = error === "REAUTHENTICATION_REQUIRED";
+  const title = snippet ? m.install : resume ? m.resume : m.title;
   return (
     <form
-      className={styles.form}
+      className={`${styles.form} ${setupStyles.screen}`}
       noValidate
       onSubmit={submit}
       aria-labelledby="website-title"
@@ -247,7 +242,7 @@ function Setup(props: WebChatSetupProps) {
         ) : snippet ? (
           <>
             <span>{m.files}</span>
-            <pre dir="ltr" className={styles.code}>
+            <pre dir="ltr" className={developer.code}>
               <code ref={code}>{snippet}</code>
             </pre>
             <details>
@@ -256,14 +251,14 @@ function Setup(props: WebChatSetupProps) {
             </details>
           </>
         ) : (
-          inputs.map(renderField)
+          !reauth && inputs.map(renderField)
         )}
-        {error && !blocked && (!pending || reauth) && (
+        {error && !blocked && !pending && (
           <span role="alert" className="field-error">
             {uiErrorMessage(locale, error)}
           </span>
         )}
-        {reauth && (
+        {reauth && !pending && (
           <a href={privilegedStepUpHref("/app?view=connections")}>
             {t("tenant.support.actions.reauthenticate")}
           </a>

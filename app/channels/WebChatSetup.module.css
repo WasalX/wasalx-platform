@@ -6,9 +6,6 @@
 .form {
   max-inline-size: 40rem;
   margin-inline: auto;
-  display: grid;
-  gap: var(--wx-space-4);
-  grid-template-columns: minmax(0, 1fr);
 }
 
 .form summary {
@@ -17,26 +14,7 @@
 }
 
 [dir="rtl"] .form :placeholder-shown {
-  text-align: right;
-}
-
-.form input[type="checkbox"] {
-  flex: none;
-  inline-size: var(--wx-space-4);
-  block-size: var(--wx-space-4);
-  min-block-size: 0;
-  margin: 0;
-  accent-color: var(--accent);
-}
-
-.code {
-  margin: 0;
-  border-radius: var(--wx-radius-control);
-  background: var(--surface-2);
-  padding: var(--wx-space-3);
-  font-size: var(--wx-font-size-2);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  text-align: match-parent;
 }
 
 @media (width <= 760px) {

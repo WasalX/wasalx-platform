@@ -2,6 +2,7 @@ import { englishWebChat } from "./web-chat";
 
 export const englishWebsiteSetup = {
   title: "Set up website chat",
+  resume: "Finish setting up this connection",
   name: "Internal connection name",
   brand: "Name visitors see",
   welcome: "Greeting (optional)",
@@ -16,7 +17,7 @@ export const englishWebsiteSetup = {
     "Enter a public name of up to 128 characters without control characters.",
   welcomeError: "Use up to 512 characters without control characters.",
   originsError:
-    "Enter up to 256 exact HTTPS origins, separate from the widget and chat API. Shorten long lists.",
+    "Enter up to 256 exact HTTPS origins, separate from the portal, widget and chat API. Shorten long lists.",
   anonymous: "Allow visitors to chat without signing in",
   anonymousError:
     "Allow anonymous chat to continue. Verified chat requires a server-side identity service.",

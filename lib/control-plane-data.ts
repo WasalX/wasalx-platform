@@ -128,7 +128,7 @@ export async function requestProviderPing(expected: SessionIdentity, url: string
 }
 
 export async function requestWebChatActivation(
-  expected: Pick<PortalSession, "userId" | "tenantId">,
+  expected: SessionIdentity,
   input: import("../app/channels/web-chat-contract").Activation,
 ) {
   const session = await matchingPortalSession(expected);
