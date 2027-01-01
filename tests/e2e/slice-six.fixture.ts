@@ -79,6 +79,76 @@ export function registerSliceSixJourneys(
     });
   }
 
+  if (role === "tenant_owner" || role === "tenant_admin") {
+    test("workspace appearance follows member policy without changing editable defaults", async ({
+      page,
+      request,
+    }) => {
+      const response = await request.get(profilePath);
+      expect(response.ok()).toBe(true);
+      const profile = {
+        ...(await response.json()),
+        accent_color: "#123456",
+        default_theme: "LIGHT",
+        logo_sha256: null,
+        presentation: { accent_color: "#AABBCC", default_theme: "DARK" },
+      };
+      const writes: Record<string, unknown>[] = [];
+      await page.route(`**${profilePath}`, async (route) => {
+        if (route.request().method() === "PUT") {
+          const input = route.request().postDataJSON();
+          writes.push(input);
+          profile.name = input.name;
+          profile.version++;
+        }
+        await route.fulfill({ json: profile });
+      });
+      await open(page, "settings");
+      await expect(
+        page.locator('[data-application-ready="true"]'),
+      ).toHaveAttribute("dir", localeMetadata[locale].direction);
+      const panel = tenantWorkspace(page).locator("#settings-panel");
+      const avatar = panel
+        .getByRole("group", {
+          name: t("tenant.settings.general.logo"),
+          exact: true,
+        })
+        .locator(".workspace-avatar");
+      await expect(avatar).toBeVisible();
+      await expect(avatar).toHaveCSS("background-color", "rgb(170, 187, 204)");
+      const accent = panel.locator("#workspace-accent");
+      const theme = panel.getByLabel(t("tenant.settings.general.theme"), {
+        exact: true,
+      });
+      if (role === "tenant_admin") {
+        await expect(accent).toHaveText(profile.presentation.accent_color);
+        await expect(theme).toBeDisabled();
+        await expect(theme).toHaveValue(profile.presentation.default_theme);
+        expect(writes).toEqual([]);
+        return;
+      }
+      await expect(accent).toHaveValue("#123456");
+      await expect(theme).toHaveValue(profile.default_theme);
+      const name = panel.getByRole("textbox", {
+        name: t("tenant.settings.general.name"),
+        exact: true,
+      });
+      await name.fill("Updated workspace");
+      await page.locator('button[form="settings-form"]').click();
+      await expect(
+        page.getByText(t("tenant.settings.notice.saved"), { exact: true }),
+      ).toBeVisible();
+      expect(writes).toHaveLength(1);
+      expect(writes[0]).toMatchObject({
+        name: "Updated workspace",
+        accentColor: "#123456",
+        defaultTheme: "LIGHT",
+      });
+      expect(writes[0]).not.toHaveProperty("presentation");
+      await expect(avatar).toHaveCSS("background-color", "rgb(170, 187, 204)");
+    });
+  }
+
   if (role === "tenant_admin") {
     test.describe("Group business hours", () => {
       const saveCalendar = async ({

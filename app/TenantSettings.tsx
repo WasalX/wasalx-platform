@@ -44,6 +44,8 @@ type WorkspaceSettings = {
   slug: string;
   accent_color: string;
   default_theme: "LIGHT" | "DARK" | "SYSTEM";
+  /** Effective appearance is separate from the tenant defaults being edited. */
+  presentation?: Pick<WorkspaceSettings, "accent_color" | "default_theme">;
   group_disclosure_enabled: boolean;
   group_disclosure_message: string;
   mfa_required_roles: string[];
@@ -97,12 +99,16 @@ type WorkspaceForm = {
   contactEmail: string;
 };
 
-function workspaceForm(settings: WorkspaceSettings): WorkspaceForm {
+function workspaceForm(
+  settings: WorkspaceSettings,
+  editable: boolean,
+): WorkspaceForm {
+  const appearance = editable ? settings : (settings.presentation ?? settings);
   return {
     name: settings.name,
     slug: settings.slug,
-    accentColor: settings.accent_color,
-    defaultTheme: settings.default_theme,
+    accentColor: appearance.accent_color,
+    defaultTheme: appearance.default_theme,
     groupDisclosureEnabled: settings.group_disclosure_enabled,
     groupDisclosureMessage: settings.group_disclosure_message,
     mfaRequiredRoles: settings.mfa_required_roles,
@@ -213,7 +219,7 @@ export function Settings({
         });
         if (!response.ok) throw operatorLocalFailure(await apiError(response));
         const next = (await response.json()) as WorkspaceSettings;
-        const nextForm = workspaceForm(next);
+        const nextForm = workspaceForm(next, editable);
         setSettings(next);
         setForm(nextForm);
         setSavedForm(nextForm);
@@ -230,7 +236,7 @@ export function Settings({
         if (!background) setLoading(false);
       }
     },
-    [isPrivateDemo, t],
+    [editable, isPrivateDemo, t],
   );
 
   useEffect(() => {
@@ -324,7 +330,7 @@ export function Settings({
       });
       if (!response.ok) throw operatorLocalFailure(await apiError(response));
       const updated = (await response.json()) as WorkspaceSettings;
-      const nextForm = workspaceForm(updated);
+      const nextForm = workspaceForm(updated, editable);
       setSettings({ ...settings, ...updated });
       setForm(nextForm);
       setSavedForm(nextForm);
@@ -596,7 +602,9 @@ export function Settings({
                 </div>
                 <WorkspaceLogo
                   name={settings.name}
-                  accent={settings.accent_color}
+                  accent={
+                    settings.presentation?.accent_color ?? settings.accent_color
+                  }
                   logo={settings.logo_sha256 ?? null}
                   editable={editable}
                   mutationHeaders={mutationHeaders}

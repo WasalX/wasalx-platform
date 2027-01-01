@@ -31,6 +31,7 @@ import { IdentityOffboardingService } from "./identity-offboarding.service.js";
 import { identityOffboardingMaxAttemptsFromEnvironment } from "./identity-offboarding-policy.js";
 import { HelpDeskTimeZoneService } from "./help-desk-time-zone.service.js";
 import { NativeMembershipService } from "./native-membership.service.js";
+import { memberPolicyQuery } from "./policy-resolver.service.js";
 import { Requires } from "./permission.guard.js";
 import { requirePrivilegedAuthentication } from "./privileged-auth.js";
 import { LimitsInvitationEmail } from "./rate-limit.js";
@@ -50,6 +51,7 @@ import { workspaceContactEmailValid, workspaceTimeZoneValid } from "@wasalx/core
 
 const IDENTITY_OFFBOARDING_MAX_ATTEMPTS = identityOffboardingMaxAttemptsFromEnvironment();
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+const ACCENT_COLOR = /^#[0-9A-F]{6}$/iu;
 const THEMES = new Set(["LIGHT", "DARK", "SYSTEM"]);
 const LOCALES = new Set(["en", "ar"]);
 
@@ -128,48 +130,42 @@ export class TenantAdministrationController {
   @Get("settings/workspace")
   @Requires("settings:read")
   async workspace(@Req() request: AuthenticatedRequest) {
-    const row = (await this.database.rows<Record<string, unknown>>(
-      request.principal.tenantId,
-      `SELECT t.id,t.name,t.slug,t.state,
-              COALESCE(policy.value->>'accent_color',s.accent_color) AS accent_color,
-              COALESCE(policy.value->>'default_theme',s.default_theme) AS default_theme,
-              s.group_disclosure_enabled,s.group_disclosure_message,
-              s.mfa_required_roles,s.session_timeout_minutes,
-              s.privileged_reauth_minutes,s.support_access_requires_approval,
-              s.security_policy_state,s.policy_verified_at,
-              s.policy_verification_evidence_sha256,
-              s.default_locale,s.time_zone,s.contact_email,s.version,s.updated_at,
-              ${HELP_DESK_TIME_ZONE_PENDING} AS help_desk_time_zone_pending,
-              (SELECT logo.sha256 FROM workspace_logos logo WHERE logo.tenant_id=t.id) AS logo_sha256
-         FROM tenants t
-         JOIN tenant_settings s ON s.tenant_id=t.id
-         LEFT JOIN LATERAL app.resolve_policy_configuration('workspace.settings',NULL,t.id,NULL,NULL,NULL) policy ON true
-        WHERE t.id=$1`,
-      [request.principal.tenantId],
-    ))[0];
-    if (!row) throw new NotFoundException("Workspace settings were not found");
-    return row;
+    const { settings, presentation } = await this.readWorkspace(request.principal, true);
+    // A settings form round-trips these top-level fields on every edit, even
+    // when only the name changed. Never seed it with a member or plan overlay.
+    return { ...settings, presentation };
   }
 
   /** What the portal needs to present the workspace to every member, whatever their role. */
   @Get("workspace/presentation")
   @Requires("connection:read")
   async presentation(@Req() request: AuthenticatedRequest) {
-    const row = (await this.database.rows<Record<string, unknown>>(
-      request.principal.tenantId,
-      `SELECT t.name,
-              COALESCE(policy.value->>'accent_color',s.accent_color) AS accent_color,
-              COALESCE(policy.value->>'default_theme',s.default_theme) AS default_theme,
-              s.default_locale,s.time_zone,s.contact_email,
-              logo.sha256 AS logo_sha256
+    const { settings, presentation } = await this.readWorkspace(request.principal, false);
+    return { ...settings, ...presentation };
+  }
+
+  private async readWorkspace(principal: AuthenticatedRequest["principal"], includeSettings: boolean) {
+    const { sql, values } = memberPolicyQuery(principal, "workspace.settings");
+    const [row] = await this.database.rows<Record<string, unknown>>(
+      principal.tenantId,
+      `SELECT t.name,s.accent_color,s.default_theme,s.default_locale,s.time_zone,s.contact_email,
+              logo.sha256 AS logo_sha256,policy.value AS policy
+              ${includeSettings ? `,t.id,t.slug,t.state,
+              s.group_disclosure_enabled,s.group_disclosure_message,
+              s.mfa_required_roles,s.session_timeout_minutes,
+              s.privileged_reauth_minutes,s.support_access_requires_approval,
+              s.security_policy_state,s.policy_verified_at,
+              s.policy_verification_evidence_sha256,s.version,s.updated_at,
+              ${HELP_DESK_TIME_ZONE_PENDING} AS help_desk_time_zone_pending` : ""}
          FROM tenants t JOIN tenant_settings s ON s.tenant_id=t.id
-         LEFT JOIN LATERAL app.resolve_policy_configuration('workspace.settings',NULL,t.id,NULL,NULL,NULL) policy ON true
+         LEFT JOIN (${sql}) policy ON true
          LEFT JOIN workspace_logos logo ON logo.tenant_id=t.id
-        WHERE t.id=$1`,
-      [request.principal.tenantId],
-    ))[0];
+        WHERE t.id=$2`,
+      values,
+    );
     if (!row) throw new NotFoundException("Workspace settings were not found");
-    return row;
+    const { policy, ...settings } = row;
+    return { settings, presentation: workspacePresentation(settings, policy) };
   }
 
   @Put("settings/workspace")
@@ -227,11 +223,17 @@ export class TenantAdministrationController {
           requestId: String(request.id),
           ...changedFields(previous, updated),
         });
-        const helpDesk = (await client.query<{ pending: boolean }>(
-          `SELECT ${HELP_DESK_TIME_ZONE_PENDING} AS pending FROM tenant_settings s WHERE s.tenant_id=$1`,
-          [request.principal.tenantId],
-        )).rows[0];
-        return { ...updated, help_desk_time_zone_pending: helpDesk?.pending === true };
+        const { sql, values } = memberPolicyQuery(request.principal, "workspace.settings");
+        const [helpDesk] = (await client.query<{ pending: boolean; policy: unknown }>(
+          `SELECT ${HELP_DESK_TIME_ZONE_PENDING} AS pending,policy.value AS policy
+             FROM tenant_settings s LEFT JOIN (${sql}) policy ON true WHERE s.tenant_id=$2`,
+          values,
+        )).rows;
+        return {
+          ...updated,
+          presentation: workspacePresentation(updated, helpDesk?.policy),
+          help_desk_time_zone_pending: helpDesk?.pending === true,
+        };
       });
       if (saved.help_desk_time_zone_pending) this.helpDeskTimeZone.wake(request.principal.tenantId);
       return saved;
@@ -775,6 +777,18 @@ export class TenantAdministrationController {
   }
 }
 
+function workspacePresentation(settings: Record<string, unknown>, policy: unknown) {
+  if (!policy || typeof policy !== "object")
+    throw new ForbiddenException("An active tenant membership is required");
+  const { accent_color, default_theme } = policy as Record<string, unknown>;
+  return {
+    accent_color: typeof accent_color === "string" && ACCENT_COLOR.test(accent_color)
+      ? accent_color : settings.accent_color,
+    default_theme: typeof default_theme === "string" && THEMES.has(default_theme)
+      ? default_theme : settings.default_theme,
+  };
+}
+
 /** Branding saves stay a single step; anything that changes how people sign in or re-verify does not. */
 function changesSecurityPolicy(previous: Record<string, unknown>, input: ReturnType<typeof validateWorkspace>) {
   const roles = (value: unknown) => JSON.stringify(Array.isArray(value) ? [...value].sort() : value);
@@ -792,7 +806,7 @@ function validateWorkspace(body: WorkspaceInput) {
     throw new BadRequestException("Workspace slug must use lowercase letters, numbers, and single hyphens");
   }
   const accentColor = String(body.accentColor ?? "").toUpperCase();
-  if (!/^#[0-9A-F]{6}$/u.test(accentColor)) throw new BadRequestException("Accent color must be a six-digit hex color");
+  if (!ACCENT_COLOR.test(accentColor)) throw new BadRequestException("Accent color must be a six-digit hex color");
   const defaultTheme = String(body.defaultTheme ?? "").toUpperCase();
   if (!THEMES.has(defaultTheme)) throw new BadRequestException("Default theme is invalid");
   if (typeof body.groupDisclosureEnabled !== "boolean") throw new BadRequestException("Group disclosure setting is required");

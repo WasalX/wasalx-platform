@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { verifyWorkspacePolicy } from "./workspace-policy-postgres.mjs";
 import { BotFlowsService } from "../services/control-api/dist/bot-flows.service.js";
 import { PolicyResolverService } from "../services/control-api/dist/policy-resolver.service.js";
 import { RoutingConnectorsConfig } from "../services/control-api/dist/routing-connectors.config.js";
@@ -92,6 +93,7 @@ export async function verifyRoutingPolicy(client, tenant, other) {
       true,
       "system route is tenant-only",
     );
+    await verifyWorkspacePolicy(client, database, tenant, other, planId);
     await save("TENANT", tenantId, true);
     assert.equal(await enabled(tenant), true, "tenant overrides plan");
     await save("USER", userId, false);

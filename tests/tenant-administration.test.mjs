@@ -115,7 +115,7 @@ test("workspace updates use optimistic concurrency and append immutable audit ev
             assert.deepEqual(values.slice(11, 14), [null, "Asia/Riyadh", "help@example.test"], "a field left out keeps its saved value");
             return { rows: [{ tenant_id: tenantId, name: "After", slug: "before", time_zone: "Asia/Riyadh", contact_email: "help@example.test", version: 5 }] };
           }
-          if (sql.includes("AS pending")) return { rows: [{ pending: true }] };
+          if (sql.includes("AS pending")) return { rows: [{ pending: true, policy: {} }] };
           if (sql.includes("INSERT INTO audit_events")) { calls.push(values); return { rows: [] }; }
           throw new Error(`Unexpected SQL ${sql}`);
         },
@@ -194,7 +194,7 @@ test("security policy changes need a fresh sign-in but branding does not", async
     if (readsReauthenticationPolicy(sql)) return reauthenticationPolicy;
     if (sql.includes("FROM tenants t JOIN tenant_settings")) return { rows: [stored] };
     if (sql.includes("app.save_tenant_workspace")) { writes += 1; return { rows: [{ version: 2 }] }; }
-    if (sql.includes("AS pending")) return { rows: [{ pending: false }] };
+    if (sql.includes("AS pending")) return { rows: [{ pending: false, policy: {} }] };
     if (sql.includes("INSERT INTO audit_events")) return { rows: [] };
     assert.fail(`Unexpected SQL ${sql}`);
   } }) }, {}, {});
