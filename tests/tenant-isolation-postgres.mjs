@@ -1,3 +1,4 @@
+import { verifyWebChatUploads } from "./web-chat-upload-postgres.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Client } from "pg";
@@ -183,6 +184,14 @@ export async function verifyTenantIsolation({
       [first.tenantId, second.tenantId].sort(),
     );
     await verifySmsSuppression({
+      admin,
+      app,
+      worker,
+      workerConfig,
+      tenantId: first.tenantId,
+      otherTenantId: second.tenantId,
+    });
+    await verifyWebChatUploads({
       admin,
       app,
       worker,

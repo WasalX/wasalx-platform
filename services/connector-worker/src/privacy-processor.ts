@@ -289,6 +289,7 @@ export class PrivacyProcessor {
       local: {
         messages: local.messages,
         participantIdentities: local.participantIdentities,
+        ...(local.webChatUploads ? { webChatUploads: local.webChatUploads } : {}),
         ...(local.smsSuppressions ? { smsSuppressions: local.smsSuppressions } : {}),
         ...(local.whatsappMarketingPreferences ? { whatsappMarketingPreferences: local.whatsappMarketingPreferences } : {}),
         ...(local.groupDetails ? { groupDetails: local.groupDetails } : {}),

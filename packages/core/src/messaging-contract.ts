@@ -206,6 +206,8 @@ export type CanonicalMediaAttachment = z.infer<
   typeof CanonicalMediaAttachmentSchema
 >;
 
+export const MAX_MESSAGE_ATTACHMENTS = 16;
+
 export const CanonicalMessageSchema = z
   .object({
     id: z.string().trim().min(1).max(256),
@@ -223,7 +225,7 @@ export const CanonicalMessageSchema = z
     commentId: z.string().trim().min(1).max(512).optional(),
     mediaAttachments: z
       .array(CanonicalMediaAttachmentSchema)
-      .max(16)
+      .max(MAX_MESSAGE_ATTACHMENTS)
       .optional(),
     interactive: CanonicalMetadataSchema.optional(),
     metadata: CanonicalMetadataSchema.optional(),

@@ -257,6 +257,31 @@ async function sha256(bytes: Uint8Array): Promise<string> {
   return cachedCreateHash("sha256").update(bytes).digest("hex");
 }
 
+export function validateMediaBytes(bytes: Uint8Array, declaredMime: string) {
+  const declared = normalizeMediaMime(declaredMime);
+  const maximum = MEDIA_LIMITS[declared];
+  if (!Object.hasOwn(MEDIA_LIMITS, declared))
+    throw new MediaValidationError(
+      "Unsupported media type",
+      "UNSUPPORTED_MIME",
+    );
+  if (bytes.length === 0 || bytes.length > maximum) {
+    throw new MediaValidationError(
+      "Media size is outside the allowed range",
+      "INVALID_SIZE",
+    );
+  }
+  const detected = detectedMime(bytes);
+  if (!mimeMatches(declared, detected)) {
+    throw new MediaValidationError(
+      "Declared media type does not match detected content",
+      "MIME_MISMATCH",
+    );
+  }
+
+  return declared;
+}
+
 export class MediaService {
   private readonly scanner: MediaScanner;
   private readonly storage: MediaStorage;
@@ -280,13 +305,7 @@ export class MediaService {
     retentionDays: number;
     issueSignedUrl?: boolean;
   }) {
-    const declared = normalizeMediaMime(input.declaredMime);
-    const maximum = MEDIA_LIMITS[declared];
-    if (!maximum)
-      throw new MediaValidationError(
-        "Unsupported media type",
-        "UNSUPPORTED_MIME",
-      );
+    const declared = validateMediaBytes(input.bytes, input.declaredMime);
     if (
       !Number.isInteger(input.retentionDays) ||
       input.retentionDays < 1 ||
@@ -297,20 +316,6 @@ export class MediaService {
         "INVALID_RETENTION",
       );
     }
-    if (input.bytes.length === 0 || input.bytes.length > maximum) {
-      throw new MediaValidationError(
-        "Media size is outside the allowed range",
-        "INVALID_SIZE",
-      );
-    }
-    const detected = detectedMime(input.bytes);
-    if (!mimeMatches(declared, detected)) {
-      throw new MediaValidationError(
-        "Declared media type does not match detected content",
-        "MIME_MISMATCH",
-      );
-    }
-
     const digest = await sha256(input.bytes);
     const expiresAt = new Date(
       Date.now() + input.retentionDays * 86_400_000,

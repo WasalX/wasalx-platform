@@ -102,12 +102,13 @@ function finishJob(admin, id) {
   );
 }
 
-async function privacyOperation(
+export async function privacyOperation(
   admin,
   privacy,
   tenantId,
   jobType,
   participant,
+  external,
 ) {
   const id = randomUUID();
   const leaseId = randomUUID();
@@ -153,12 +154,13 @@ async function privacyOperation(
     exportTtlHours: 24,
   };
   await privacy.discover(job, leaseId);
+  if (external) await external(job, leaseId);
   if (jobType !== "EXPORT")
     return privacy.finalize({ ...job, stage: "EXTERNAL" }, leaseId);
 
   const data = await privacy.exportData({ ...job, stage: "EXPORT" }, leaseId);
   await withFixtureTenant(admin, tenantId, () => finishJob(admin, id));
-  return data.smsSuppressions;
+  return data;
 }
 
 /** Uses the migration gate's tenant isolation fixtures and real service roles. */
@@ -412,8 +414,10 @@ export async function verifySmsSuppression({
     observed_at: latest,
   };
   const privacy = new PrivacyRepository(new Pool(workerConfig));
-  const run = (type, phone) =>
-    privacyOperation(admin, privacy, tenantId, type, phone);
+  const run = async (type, phone) => {
+    const data = await privacyOperation(admin, privacy, tenantId, type, phone);
+    return type === "EXPORT" ? data.smsSuppressions : data;
+  };
   try {
     await record({ recipient: another, requestId: randomUUID() });
     assert.deepEqual(await run("EXPORT", recipient), [stored]);

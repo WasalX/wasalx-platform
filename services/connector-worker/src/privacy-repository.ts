@@ -1,3 +1,4 @@
+import { exportWebChatUploads, finalizeWebChatUploads } from "./web-chat-upload-privacy.js";
 import { createHash } from "node:crypto";
 import { Pool, type PoolClient } from "pg";
 import { compareTicketIds, exportPartTickets, exportRows, type ExportCursors, type ExportPart } from "./privacy-export-parts.js";
@@ -51,6 +52,7 @@ const PRIVACY_WORK_COUNTERS = [
   "metaSignupAttempts",
   "groupWorkspaceParticipants",
   "groupNotes",
+  "webChatUploads",
   "mediaObjects",
   "exportArtifacts",
   "exportObjects",
@@ -677,6 +679,7 @@ export class PrivacyRepository {
         ORDER BY assessment.created_at,assessment.id`,[job.tenantId,job.scopeType,job.scopeValue,ticketIds],tooLarge("much cost history"));
       const metaCostTariffs=job.scopeType==='TENANT'?await rows("metaCostTariffs",["id"],
         'SELECT * FROM meta_cost_tariff_versions WHERE tenant_id=$1 ORDER BY created_at,id',[job.tenantId],tooLarge("much cost history")):[];
+      const webChatUploads = await exportWebChatUploads(job, rows, tooLarge("many web chat uploads"));
       // These two are small and returned whole, so only the first part has them.
       const firstPart = !job.exportPart || job.exportPart.number === 1;
       const finance=!firstPart?{metaCostStatements:[],metaCostSourceReviewStatus:[]}:(await client.query<{value:{metaCostStatements:Array<Record<string,unknown>>;metaCostSourceReviewStatus:Array<Record<string,unknown>>}}>(
@@ -684,7 +687,7 @@ export class PrivacyRepository {
       if(!finance)throw new PrivacyRepositoryError("FINANCE_EXPORT_UNAVAILABLE","Financial privacy export is unavailable",false);
       const {metaCostStatements,metaCostSourceReviewStatus}=finance;
       const metaSignupAttempts = (firstPart ? await this.signupPrivacy(client,job,leaseId,"export") : []) as Array<Record<string,unknown>>;
-      return { ...(job.exportPart?{nextCursors}:{}), ...(smsSuppressions.length?{smsSuppressions}:{}), ...(whatsappMarketingPreferences.length?{whatsappMarketingPreferences}:{}), ...(groupDetails.length?{groupDetails}:{}), ...(groupNotes.length?{groupNotes}:{}), metaSignupAttempts, metaCostStatements, metaCostSourceReviewStatus, metaCostAssessments, metaCostTariffs, ticketIds, messages, participantIdentities, metaDirectAliases, metaDirectIdentityEvents, metaDirectRecipients, metaCoexistence, metaRouting, metaBillingEvidence, metaAccountPolicies, metaAccountTransitions, metaManagedAuthority, metaFinancialEffects, groupWorkspaceParticipants, correlations, botConversations, botEvents, botActions };
+      return { ...(job.exportPart?{nextCursors}:{}), ...(webChatUploads.length?{webChatUploads}:{}), ...(smsSuppressions.length?{smsSuppressions}:{}), ...(whatsappMarketingPreferences.length?{whatsappMarketingPreferences}:{}), ...(groupDetails.length?{groupDetails}:{}), ...(groupNotes.length?{groupNotes}:{}), metaSignupAttempts, metaCostStatements, metaCostSourceReviewStatus, metaCostAssessments, metaCostTariffs, ticketIds, messages, participantIdentities, metaDirectAliases, metaDirectIdentityEvents, metaDirectRecipients, metaCoexistence, metaRouting, metaBillingEvidence, metaAccountPolicies, metaAccountTransitions, metaManagedAuthority, metaFinancialEffects, groupWorkspaceParticipants, correlations, botConversations, botEvents, botActions };
     });
   }
 
@@ -1174,6 +1177,7 @@ export class PrivacyRepository {
             )`,
         [job.tenantId, job.id],
       );
+      const webChatUploads = await finalizeWebChatUploads(client, job);
       await client.query(
         `DELETE FROM media_objects media
           WHERE media.tenant_id=$1 AND media.id::text IN (
@@ -1216,6 +1220,7 @@ export class PrivacyRepository {
       await this.assertLease(client, job, leaseId);
       const summary = {
         ...financeSummary,
+        ...(webChatUploads ? { webChatUploads } : {}),
         ...(smsSuppressionsMinimized ? { smsSuppressionsMinimized } : {}),
         zammadTickets: ticketCount,
         botConversations,
@@ -1689,6 +1694,15 @@ export class PrivacyRepository {
               WHERE descriptor.tenant_id=media.tenant_id AND descriptor.media_object_id=media.id
             )
             OR $3::boolean
+            OR EXISTS (
+              SELECT FROM web_chat_uploads u WHERE u.tenant_id=media.tenant_id
+                AND u.content_sha256=media.sha256 AND u.visitor_address=$4
+            )
+          )
+          AND NOT EXISTS (
+            SELECT FROM web_chat_uploads u WHERE u.tenant_id=media.tenant_id
+              AND u.content_sha256=media.sha256 AND NOT $3::boolean
+              AND u.visitor_address IS DISTINCT FROM $4
           )
           AND NOT EXISTS (
             SELECT 1 FROM bot_media_assets asset
@@ -1741,7 +1755,7 @@ export class PrivacyRepository {
               )
           )
        ON CONFLICT (tenant_id,job_id,target_type,target_sha256) DO NOTHING`,
-      [job.tenantId, job.id,tenantDeletion],
+      [job.tenantId, job.id,tenantDeletion,job.jobType==="DELETE" && job.scopeType==="PARTICIPANT" ? job.scopeValue : null],
     );
     if (job.jobType !== "RETENTION_SWEEP") {await this.fenceBotMediaTargets(client,job);return}
 
@@ -1766,6 +1780,9 @@ export class PrivacyRepository {
                  FROM delivery_media descriptor
                 WHERE descriptor.tenant_id=media.tenant_id AND descriptor.media_object_id=media.id
                UNION ALL
+               SELECT u.created_at FROM web_chat_uploads u
+                WHERE u.tenant_id=media.tenant_id AND u.content_sha256=media.sha256
+               UNION ALL
                SELECT asset.created_at
                  FROM bot_media_assets asset
                 WHERE asset.tenant_id=media.tenant_id AND asset.media_object_id=media.id
@@ -1776,6 +1793,11 @@ export class PrivacyRepository {
             media.expires_at<=$3::timestamptz
             OR COALESCE(latest_reference.latest_at,media.created_at)
                  <= $3::timestamptz-make_interval(days=>policy.media_days)
+          )
+          AND NOT EXISTS (
+            SELECT FROM web_chat_uploads u WHERE u.tenant_id=media.tenant_id
+              AND u.content_sha256=media.sha256
+              AND app.has_applicable_privacy_hold('PARTICIPANT',u.visitor_address)
           )
           AND NOT EXISTS (
             SELECT 1 FROM bot_media_assets asset
