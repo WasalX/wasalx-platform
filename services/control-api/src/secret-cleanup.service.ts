@@ -9,7 +9,7 @@ import {
   type SecretCleanupStore,
   type SecretCleanupTask,
 } from "./secret-cleanup.repository.js";
-import { isTenantOwnedSecretReference } from "./connection-secret-reference.js";
+import { isMetaCredentialRotation, isTenantOwnedSecretReference } from "./connection-secret-reference.js";
 
 export type SecretCleanupDrainResult = {
   claimed: number;
@@ -116,10 +116,23 @@ export class SecretCleanupService implements OnApplicationBootstrap, OnModuleDes
     try {
       await this.drainOnce();
       await deleteUnusedWebhookSecrets(this.repository, this.secrets);
+      await deleteMetaSocialStages(this.repository, this.secrets);
     } catch {
       // References and provider details are intentionally excluded from logs.
       process.stderr.write(`${JSON.stringify({ level: "error", event: "secret-cleanup.tick.failed" })}\n`);
     }
+  }
+}
+
+export async function deleteMetaSocialStages(
+  repository: Pick<SecretCleanupRepository, "claimMetaSocialCleanup" | "finishMetaSocialCleanup">,
+  secrets: SecretWriter,
+) {
+  for (const row of await repository.claimMetaSocialCleanup(25)) {
+    if (!isMetaCredentialRotation(row.secret_reference, row.tenant_id, row.connection_id))
+      throw new Error("META_SOCIAL_CLEANUP_REFERENCE");
+    await secrets.deleteSecret(row.secret_reference);
+    await repository.finishMetaSocialCleanup(row.id);
   }
 }
 

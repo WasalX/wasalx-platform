@@ -97,6 +97,69 @@ async function lockCatalog(
 type Stage = ReturnType<typeof StageMessagingConnection.parse>;
 type Reservation = ReturnType<typeof ReserveMessagingConnection.parse>;
 
+// Reuse the original membership and catalog proof after reservation. Only the
+// connection version advances, the digest still binds the original version.
+export async function lockProvisioningBinding(
+  client: PoolClient,
+  actor: Principal,
+  requestId: string,
+  descriptor: Descriptor,
+  connectionId: string,
+  version: number,
+  lockedVersion: number | null,
+) {
+  if (!isTenantRole(actor?.role) || !can(actor.role, "connection:write"))
+    throw new ForbiddenException();
+  const initial = lockedVersion === null;
+  const { tenantId, userId } = actor;
+  const { provider, channelType, capabilities } = descriptor;
+  const membershipId = await authorize(client, actor, requestId);
+  const catalog = await lockCatalog(client, tenantId, descriptor, initial);
+  // A stage is bound to this membership incarnation and exact server policy.
+  // The digest is not a credential. Advancing the version consumes it once.
+  const binding = createHash("sha256")
+    .update(
+      JSON.stringify([
+        tenantId,
+        userId,
+        membershipId,
+        actor.role,
+        connectionId,
+        version,
+        provider,
+        channelType,
+        catalog.channel_id,
+        catalog.channel_version,
+        catalog.adapter_id,
+        catalog.adapter_version,
+        capabilities,
+      ]),
+    )
+    .digest("hex");
+  const args = [
+    tenantId,
+    connectionId,
+    catalog.channel_id,
+    catalog.adapter_id,
+    binding,
+  ];
+  if (!initial) {
+    // Wait for child FK locks before taking the READ COMMITTED snapshot
+    // used by both NOT EXISTS checks. Hold the parent until commit.
+    const locked = await client.query(
+      `SELECT id FROM messaging_connections
+            WHERE tenant_id=$1 AND id=$2 AND channel_type_id=$3 AND provider_adapter_id=$4
+              AND provisioning_binding_sha256=$5 AND version=$6
+              AND state='PROVISIONING' AND secret_reference IS NULL
+              AND legacy_connection_id IS NULL AND provider_connection_id IS NULL
+              AND active_revision_id IS NULL FOR UPDATE`,
+      [...args, lockedVersion],
+    );
+    if (locked.rowCount !== 1) throw conflict();
+  }
+  return args;
+}
+
 async function provision(
   db: Database,
   actor: Principal,
@@ -105,61 +168,26 @@ async function provision(
 ) {
   if (!isTenantRole(actor?.role) || !can(actor.role, "connection:write"))
     throw new ForbiddenException();
-  const { tenantId, userId } = actor;
+  const { tenantId } = actor;
   const descriptor = messagingProviderDescriptor({
     provider: input.provider,
     channelType: input.channelType,
   });
-  const { provider, channelType, capabilities } = descriptor;
+  const { provider, channelType } = descriptor;
   const initial = "name" in input;
   const connectionId = initial ? randomUUID() : input.connectionId;
   const version = initial ? 1 : input.expectedVersion;
   try {
     return await db.withTenant(tenantId, async (client) => {
-      const membershipId = await authorize(client, actor, requestId);
-      const catalog = await lockCatalog(client, tenantId, descriptor, initial);
-      // A stage is bound to this membership incarnation and exact server policy.
-      // The digest is not a credential. Advancing the version consumes it once.
-      const binding = createHash("sha256")
-        .update(
-          JSON.stringify([
-            tenantId,
-            userId,
-            membershipId,
-            actor.role,
-            connectionId,
-            version,
-            provider,
-            channelType,
-            catalog.channel_id,
-            catalog.channel_version,
-            catalog.adapter_id,
-            catalog.adapter_version,
-            capabilities,
-          ]),
-        )
-        .digest("hex");
-      const args = [
-        tenantId,
+      const args = await lockProvisioningBinding(
+        client,
+        actor,
+        requestId,
+        descriptor,
         connectionId,
-        catalog.channel_id,
-        catalog.adapter_id,
-        binding,
-      ];
-      if (!initial) {
-        // Wait for child FK locks before taking the READ COMMITTED snapshot
-        // used by both NOT EXISTS checks. Hold the parent until commit.
-        const locked = await client.query(
-          `SELECT id FROM messaging_connections
-            WHERE tenant_id=$1 AND id=$2 AND channel_type_id=$3 AND provider_adapter_id=$4
-              AND provisioning_binding_sha256=$5 AND version=$6
-              AND state='PROVISIONING' AND secret_reference IS NULL
-              AND legacy_connection_id IS NULL AND provider_connection_id IS NULL
-              AND active_revision_id IS NULL FOR UPDATE`,
-          [...args, version],
-        );
-        if (locked.rowCount !== 1) throw conflict();
-      }
+        version,
+        initial ? null : version,
+      );
       const row = initial
         ? await client.query<{ version: string }>(
             `INSERT INTO messaging_connections

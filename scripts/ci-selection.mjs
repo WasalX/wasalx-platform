@@ -1184,7 +1184,7 @@ export function planSelection(event, base, cwd = process.cwd()) {
     const { changes, tracked } = readPrDiff(cwd, base);
     const plan = createSelectionPlanner(tracked, cwd)(changes);
     const provisioning =
-      /^(?:services\/control-api\/src\/messaging-provisioning\.ts|packages\/core\/src\/messaging-providers\.ts|tests\/messaging-provisioning[.-]|services\/control-api\/migrations\/\d+_messaging_provisioning\.sql$)/u;
+      /^(?:services\/control-api\/src\/(?:messaging-provisioning|meta-social-[^/]+|secret-cleanup\.(?:repository|service))\.ts|packages\/core\/src\/messaging-providers\.ts|tests\/(?:messaging-provisioning|meta-social-setup)[.-]|services\/control-api\/migrations\/\d+_(?:messaging_provisioning|meta_social_setup)\.sql$)/u;
     if (!changes.some(({ file }) => provisioning.test(file))) return plan;
     const scenarios =
       plan.postgresScenarios ?? postgresScenarioSelection(changes);

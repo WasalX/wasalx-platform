@@ -7,6 +7,7 @@ import {
   stageMessagingConnection,
   reserveMessagingConnection,
 } from "../services/control-api/dist/messaging-provisioning.js";
+import { verifyMetaSocialSetup } from "./meta-social-setup-postgres.mjs";
 import { pollFor } from "./support/poll-for.mjs";
 import { withFixtureTenant } from "./meta-routing-fixture.mjs";
 
@@ -46,7 +47,11 @@ async function operator(admin, existing) {
 }
 
 const status = (code) => (error) => error.getStatus?.() === code;
-export async function verifyMessagingProvisioning(adminUrl, appUrl) {
+export async function verifyMessagingProvisioning(
+  adminUrl,
+  appUrl,
+  cleanupUrl,
+) {
   const admin = new Client({ connectionString: adminUrl });
   const previous = process.env.DATABASE_URL;
   process.env.DATABASE_URL = appUrl;
@@ -207,6 +212,15 @@ export async function verifyMessagingProvisioning(adminUrl, appUrl) {
       ]);
     }
 
+    await verifyMetaSocialSetup({
+      db,
+      owner,
+      other,
+      stage,
+      claim,
+      admin,
+      cleanupUrl,
+    });
     const sms = { channelType: "SMS" };
     const voice = { channelType: "VOICE" };
     const custom = await stage(owner, "custom_http", sms);

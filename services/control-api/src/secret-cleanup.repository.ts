@@ -59,6 +59,16 @@ export class SecretCleanupRepository implements SecretCleanupStore, OnModuleDest
     }));
   }
 
+  async claimMetaSocialCleanup(limit: number) {
+    return (await this.pool.query<{
+      id: string; tenant_id: string; connection_id: string; secret_reference: string;
+    }>("SELECT * FROM app.claim_meta_social_cleanup($1)", [limit])).rows;
+  }
+
+  async finishMetaSocialCleanup(id: string) {
+    await this.pool.query("SELECT app.finish_meta_social_cleanup($1)", [id]);
+  }
+
   async unusedWebhookSecrets(limit: number) {
     return (await this.pool.query<{ id: string; secret_reference: string }>(
       "SELECT id,secret_reference FROM app.list_unused_webhook_secrets($1)", [limit])).rows;
