@@ -25,7 +25,13 @@ await apps.refresh({
 });
 ```
 
-- Derive `scope` from the authorized published revision. Each `authorize()` must independently reauthorize the actor and read the locked current `{ scope, oauth }` or return null. Never echo job fields or cached data. The binder separately checks the actual locked grant in its transactions.
+### Required server inputs
+
+1. **Live authorization.** Derive `scope` from the authorized published revision. Provide a separate `authorize()` reader that reauthorizes the actor and returns the locked current `{ scope, oauth }` or null on each call. Never echo job fields or cached data. The binder’s internal `current()` runs inside claim and replacement transactions and is unavailable as a standalone reader.
+2. **Independent account evidence.** At initial TikTok adoption, use the provider-verified account and grant passed to `acceptGrant` for identity, granted scope, advanced access and token lifetimes. Store credentials only in owned slots. Separately obtain current `consentedScope` and `hasAdvancedAccess` from the account approval authority. Even a verified provider grant cannot authorize refresh if either field is missing. Request fresh approval before rotation.
+
+### Refresh checks
+
 - The connector rereads the app and account at each boundary. Only token lifetimes and credential UUIDs come from the active grant. The approved account supplies identity even when the original registration did not yet specify it. Changes to the approval, consent, actor, registration or active revision invalidate the operation. TikTok needs independent scope and advanced-access evidence before refresh and fresh provider verification afterward.
 - Pass the supplied `scope`, synchronous `evidence` and `clientSecret` callbacks unchanged into the binder. A confidential X app resolves its exact client secret after the claim. Public X needs none. The TikTok binder calls the resolver after claiming the refresh slot. Setup, callback exchange and delivery cannot be used as refresh fallbacks.
 

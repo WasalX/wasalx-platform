@@ -189,13 +189,14 @@ function fixture(t, row, overrides = {}) {
               }
             : { data: { id: "1234" } },
         );
+      const initial = String(url).endsWith("/oauth2/token/");
       return Response.json({
         code: 0,
         data: [
           {
             token_type: "Bearer",
-            access_token: "fixture-access",
-            refresh_token: "fixture-refresh",
+            access_token: initial ? "fixture-initial" : "fixture-access",
+            refresh_token: initial ? "fixture-old" : "fixture-refresh",
             expires_in: 86400,
             refresh_token_expires_in: 864000,
             open_id: "fixture-business",
@@ -949,7 +950,7 @@ const offline = {
   verifiedScopes: [...x.verifiedScopes, "offline.access"],
 };
 const refreshDenied = { message: "Channel OAuth refresh unavailable" };
-function rotation(t, app) {
+function rotation(t, app, refreshToken = "fixture-old") {
   const isX = app.provider === "x";
   const f = fixture(
     t,
@@ -1024,7 +1025,7 @@ function rotation(t, app) {
       assert.deepEqual(flags, { bypassCache: true });
       assert.match(row.refresh_claim_sha256, /^[a-f0-9]{64}$/u);
       claims.push(reference);
-      return { value: "fixture-old" };
+      return { value: refreshToken };
     },
     async stage(receipt, pair) {
       stages.push({ receipt, pair });
@@ -1066,8 +1067,34 @@ function rotation(t, app) {
 
 test("TikTok rotates through the real binder, with separate publication, registration and credential identities", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now });
-  const f = rotation(t, tiktok);
+  const setup = fixture(t, tiktok);
+  const complete = await flow(setup);
+  await complete();
+  const [[account, grant]] = setup.writes;
+  assert.equal(grant.refreshToken, "fixture-old");
+  const proof = setup.apps.accountProof(setup.pinned, account.businessId);
+  const f = rotation(t, tiktok, grant.refreshToken);
   const { oauth } = f.locked;
+  // Adopt only the verified grant metadata. The approval is independent.
+  Object.assign(oauth, {
+    registrationVersion: proof.registrationVersion,
+    approvalId: proof.approvalId,
+    registrationDigest: account.revisionId,
+    appId: account.appId,
+    businessId: account.businessId,
+    scope: grant.scope,
+    expiresAtMs: grant.expiresAtMs,
+    refreshTokenExpiresAtMs: grant.refreshTokenExpiresAtMs,
+    hasAdvancedAccess: grant.hasAdvancedAccess,
+  });
+  f.row.oauth = structuredClone(oauth);
+  for (const missing of ["consentedScope", "hasAdvancedAccess"]) {
+    f.replace({ [missing]: undefined });
+    await assert.rejects(f.refresh(), refreshDenied);
+    assert.equal(f.row.refresh_claim_sha256, null);
+    assert.deepEqual([f.claims, f.reads, f.requests], [[], [], []]);
+  }
+  f.replace();
   assert.deepEqual(await f.refresh(), { businessId: oauth.businessId });
   assert.equal(f.claims.length, 1);
   assert.deepEqual(f.reads, [
