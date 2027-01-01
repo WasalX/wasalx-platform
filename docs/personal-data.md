@@ -66,6 +66,10 @@ Security denials with a known workspace stay in its audit log. For requests with
 
 Tenant retention settings keep resolved cases and media for 1 to 3,650 days, with a default of 90 days. Group history, with its notes, uses its own setting with the same range and default. Unmatched webhook diagnostics are eligible for purge within 24 hours, subject to legal holds. Privacy exports expire within 168 hours. The export made for closing a workspace stays available for the whole grace period, 7 to 90 days. Cancelling starts the workspace's normal export lifetime for all files, including uploads that finish later. Earlier expiry dates still apply, and retries cannot extend access. Staff alerts are deleted 90 days after they were last raised, and with their alert choices when the member is removed.
 
+A Telegram bot or Slack app and workspace pair can belong to only one connection. The control API derives a digest from provider-verified IDs. The reservation contains no token or raw provider ID. It is internal routing state, excluded from participant exports. Audit events record the connection, actor, request and operation without the digest or claim ID.
+
+Pausing, rotating credentials or losing a provider response keeps the reservation. Before deleting the connection or closing its workspace, reconcile pending operations and confirm removal with the provider while the workspace is active. Applicable legal holds block release. Confirmation clears the digest. The last operation ID and version remain with the connection to reject stale requests and are removed with it.
+
 ## Closing a workspace
 
 A platform owner closes a workspace from the console. The steps run on their own:
