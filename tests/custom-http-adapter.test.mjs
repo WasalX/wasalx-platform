@@ -418,6 +418,8 @@ test("media support requires the configured body to carry the attachment URL", a
   definition.outbound.body.photo = "{{/payload/photo.url}}";
   const enabled = await fixture(definition);
   assert.equal(enabled.adapter.capabilities.media, true);
+  definition.capabilities.media = false;
+  assert.equal((await fixture(definition)).adapter.capabilities.media, false);
   await enabled.adapter.sendCanonicalMessage(media);
   assert.equal(JSON.parse(enabled.calls[0][1].body).photo, url);
 });
