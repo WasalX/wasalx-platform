@@ -5,6 +5,7 @@ import { LISTED_PROBLEMS, dashboardCovers, scopeDashboard, type DashboardScope }
 import { LIST_CURSOR_HEADER, type ListPage } from "../packages/core/src/list-page.ts";
 import type { AlertPreference, StoredAlertPage } from "./notifications.ts";
 import type { ProductRelease } from "../packages/core/src/product-release.ts";
+import type { MessagingStageInput } from "../packages/core/src/messaging-providers.ts";
 import { listPagePath, type ListQuery } from "./list-page.ts";
 import type { DeveloperMethod } from "./developer-contract.ts";
 import {metaTariffQueryString,type MetaTariffQuery,type MetaTariffPage,type MetaPolicySelection} from '../packages/core/src/meta-billing-policy-contract';
@@ -93,27 +94,45 @@ export async function getMetaBillingDiagnostic(id: string) {
   return call<MetaBillingDiagnosticView>(await currentPortalSession(), `/v1/connections/${encodeURIComponent(id)}/meta/billing-diagnostic`);
 }
 
-export async function mailboxOAuthRequest(
-  expected: { userId: string; tenantId: string },
-  operation: "start" | "complete",
-  body: unknown,
-) {
+type SessionIdentity = Pick<PortalSession, "userId" | "tenantId">;
+
+async function matchingPortalSession(expected: SessionIdentity) {
   const session = await currentPortalSession();
   if (session.userId !== expected.userId || session.tenantId !== expected.tenantId)
     throw new ControlPlaneError("Session context changed", 403);
+  return session;
+}
+
+export async function mailboxOAuthRequest(
+  expected: SessionIdentity,
+  operation: "start" | "complete",
+  body: unknown,
+) {
+  const session = await matchingPortalSession(expected);
   return call<unknown>(session, `/v1/mailbox-oauth/${operation}`, {
     method: "POST",
     body: JSON.stringify(body),
   });
 }
 
-export async function requestProviderPing(
-  expected: { userId: string; tenantId: string },
-  url: string,
+export async function requestMessagingStage(
+  expected: SessionIdentity,
+  input: MessagingStageInput,
 ) {
-  const session = await currentPortalSession();
-  if (session.userId !== expected.userId || session.tenantId !== expected.tenantId)
-    throw new ControlPlaneError("Session context changed", 403);
+  const session = await matchingPortalSession(expected);
+  return call<unknown>(
+    session,
+    "/v1/messaging/connections/stage",
+    { method: "POST", body: JSON.stringify(input) },
+    (_headers, status) => {
+      if (status !== 201)
+        throw new ControlPlaneError("Unexpected messaging stage status", 502);
+    },
+  );
+}
+
+export async function requestProviderPing(expected: SessionIdentity, url: string) {
+  const session = await matchingPortalSession(expected);
   return call<unknown>(session, "/v1/custom-providers/test-ping", {
     method: "POST",
     body: JSON.stringify({ url }),
@@ -1297,7 +1316,7 @@ async function call<T>(
   session: PortalSession,
   path: string,
   init: RequestInit = {},
-  onHeaders?: (headers: Headers) => void,
+  onSuccess?: (headers: Headers, status: number) => void,
   timeoutMs = 15_000,
 ) {
   const base = process.env.CONTROL_API_URL?.replace(/\/$/, "");
@@ -1353,7 +1372,7 @@ async function call<T>(
       workspaceProof,
     );
   }
-  onHeaders?.(response.headers);
+  onSuccess?.(response.headers, response.status);
   return body as T;
 }
 

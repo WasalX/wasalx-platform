@@ -25,6 +25,11 @@ export function isMetaCredentialSecretReference(
   return isOwnedSecretReference(reference,{kind:"meta-connection",tenantId,connectionId});
 }
 
+export function isMetaCredentialRotation(reference: string, tenantId: string, connectionId: string) {
+  return isMetaCredentialSecretReference(reference, tenantId, connectionId)
+    && reference !== metaCredentialSecretReference(tenantId, connectionId);
+}
+
 export function isTenantOwnedSecretReference(reference: string, tenantId: string) {
   const connectionPrefix = `secret://${tenantId}/connections/`;
   if (reference.startsWith(connectionPrefix)) {
