@@ -1,9 +1,5 @@
-import {
-  createHash,
-  createHmac,
-  randomBytes,
-  timingSafeEqual,
-} from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { scopedId, sha256 } from "../../../core/src/web-chat-identity.ts";
 import { z } from "zod";
 import type { ConnectorConnectionContext } from "../slack/index.js";
 
@@ -76,25 +72,7 @@ export type WebChatSessionConfig = ConnectorConnectionContext & {
   findSession(key: SessionKey): Promise<WebChatSession | null>;
 };
 
-function sha256(input: string) {
-  return createHash("sha256").update(input).digest("hex");
-}
-
-export function scopedId(
-  scope: ConnectorConnectionContext,
-  purpose: string,
-  ...parts: string[]
-) {
-  return sha256(
-    JSON.stringify([
-      "web-chat:v1",
-      scope.tenantId,
-      scope.connectionId,
-      purpose,
-      ...parts,
-    ]),
-  );
-}
+export { scopedId };
 
 function denied(): never {
   throw new Error("Web chat session denied");

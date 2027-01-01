@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import {
+  isWebChatVisitorMessage,
   persistCanonicalMessage,
   type Binding,
 } from "@wasalx/core/canonical-message-persistence";
@@ -76,18 +77,9 @@ export async function admitVisitorMessage(
     !route.routeVersion ||
     !route.connectionVersion ||
     !message ||
-    message.direction !== "INBOUND" ||
-    message.provider !== "web-chat" ||
-    message.sender.type !== "EXTERNAL_ID" ||
     message.sender.value !== visitorAddress ||
     message.conversationId !== conversationId ||
-    message.recipients.length !== 1 ||
-    message.recipients[0].type !== "EXTERNAL_ID" ||
-    message.recipients[0].value !== connectionId ||
-    message.id !== message.externalId ||
-    message.type !== "TEXT" ||
-    !message.text?.trim() ||
-    message.mediaAttachments !== undefined
+    !isWebChatVisitorMessage({ tenantId, connectionId }, message)
   )
     denied();
 
@@ -106,27 +98,23 @@ export async function admitVisitorMessage(
       current.connectionVersion !== route.connectionVersion
     )
       denied();
-    const { rows } = await client.query<Admission>(
-      `${activeBinding},s.expires_at AS "validUntil" ${connection}
-      JOIN web_chat_sessions s ON s.tenant_id=c.tenant_id AND s.connection_id=c.id
-        AND s.revision_id=r.id AND s.connection_version=c.version AND c.version=$7
-      ${working} AND c.id=$2 AND r.id=$3 AND t.channel_key='WEB_CHAT' AND a.provider_key='web-chat'
-        AND s.origin_hash=$4 AND s.token_hash=$5 AND s.visitor_address=$6
-        AND s.revoked_at IS NULL AND s.issued_at<=clock_timestamp() AND s.expires_at>clock_timestamp()
-      FOR SHARE OF c,r,t,a,s`,
-      [
+    return persistCanonicalMessage(
+      client,
+      {
         tenantId,
         connectionId,
         revisionId,
-        createHash("sha256").update(origin).digest("hex"),
-        tokenHash,
-        visitorAddress,
-        current.connectionVersion,
-      ],
+        channelType: "WEB_CHAT",
+        provider: message.provider,
+        timestampSource: "SERVER_RECEIPT",
+        webChatSession: {
+          connectionVersion: current.connectionVersion,
+          originHash: createHash("sha256").update(origin).digest("hex"),
+          tokenHash,
+        },
+      },
+      message,
     );
-    if (rows.length !== 1) denied();
-    rows[0].timestampSource = "SERVER_RECEIPT";
-    return persistCanonicalMessage(client, rows[0], message);
   });
 }
 

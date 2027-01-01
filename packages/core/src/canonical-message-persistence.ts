@@ -1,3 +1,4 @@
+import { scopedId } from "./web-chat-identity.ts";
 import type { TicketEventTransaction as Transaction } from "./ticket-event-runtime.js";
 import {
   CanonicalConversationSchema,
@@ -13,6 +14,11 @@ export type Binding = {
   validUntil?: Date;
   timestampSource?: "SERVER_RECEIPT" | "PROVIDER";
   provider: string;
+  webChatSession?: {
+    connectionVersion: string;
+    originHash: string;
+    tokenHash: string;
+  };
 };
 
 type LegacySource = {
@@ -54,6 +60,65 @@ export function persistLegacyProjection(
   return persist(client, binding, message, undefined, legacy);
 }
 
+// Check before opening the intake transaction and again for direct callers.
+// Media must stay disabled until the write can verify clean session grants.
+export function isWebChatVisitorMessage(
+  scope: Pick<Binding, "tenantId" | "connectionId">,
+  message: CanonicalMessage,
+) {
+  return (
+    message.direction === "INBOUND" &&
+    message.provider === "web-chat" &&
+    message.sender.type === "EXTERNAL_ID" &&
+    message.recipients.length === 1 &&
+    message.recipients[0].type === "EXTERNAL_ID" &&
+    message.recipients[0].value === scope.connectionId &&
+    message.id === message.externalId &&
+    message.type === "TEXT" &&
+    Boolean(message.text?.trim()) &&
+    message.mediaAttachments === undefined &&
+    message.conversationId ===
+      scopedId(scope, "conversation", message.sender.value)
+  );
+}
+
+// The session UUID never comes from a message or a caller-supplied marker.
+// Lock the authenticated row through commit, then recheck expiry after waiting
+// for the conversation lock in resolveScope.
+async function lockWebChatSession(
+  client: Transaction,
+  binding: Binding,
+  message: CanonicalMessage,
+) {
+  const { tenantId, connectionId, revisionId, webChatSession } = binding;
+  if (!webChatSession || !isWebChatVisitorMessage(binding, message))
+    throw new Error("Canonical intake unavailable");
+  const { rows } = await client.query<{ id: string; validUntil: Date }>(
+    `SELECT s.id,s.expires_at AS "validUntil"
+       FROM web_chat_sessions s
+       JOIN messaging_connections c ON c.tenant_id=s.tenant_id AND c.id=s.connection_id
+         AND c.active_revision_id=s.revision_id AND c.version=s.connection_version
+      WHERE s.tenant_id=$1 AND s.connection_id=$2 AND s.revision_id=$3
+        AND s.origin_hash=$4 AND s.token_hash=$5 AND s.visitor_address=$6
+        AND s.connection_version=$7 AND s.revoked_at IS NULL
+        AND s.issued_at<=clock_timestamp() AND s.expires_at>clock_timestamp()
+        AND app.lock_current_active_tenant_for_event_admission()
+      FOR SHARE OF c,s`,
+    [
+      tenantId,
+      connectionId,
+      revisionId,
+      webChatSession.originHash,
+      webChatSession.tokenHash,
+      message.sender.value,
+      webChatSession.connectionVersion,
+    ],
+  );
+  if (rows.length !== 1 || !rows[0].id)
+    throw new Error("Canonical intake unavailable");
+  return rows[0];
+}
+
 async function persist(
   client: Transaction,
   binding: Binding,
@@ -70,10 +135,20 @@ async function persist(
         conversation.channelType !== channelType))
   )
     throw new Error("Canonical message scope mismatch");
+  const chat = channelType === "WEB_CHAT";
+  if (chat && (conversation || legacy))
+    throw new Error("Canonical message scope mismatch");
+  const session = chat
+    ? await lockWebChatSession(client, binding, message)
+    : undefined;
   const external = conversation?.externalId ?? message.conversationId;
+  const validUntil =
+    session && (!binding.validUntil || session.validUntil < binding.validUntil)
+      ? session.validUntil
+      : binding.validUntil;
   const scope = await resolveScope(
     client,
-    binding,
+    session ? { ...binding, validUntil } : binding,
     external,
     message.externalId,
     legacy,
@@ -81,6 +156,7 @@ async function persist(
 
   // Persist only allowlisted references. Never copy provider JSON, transport URLs or credentials.
   const content = {
+    ...(session && { webChat: { sessionId: session.id } }),
     replyToExternalId: message.replyToExternalId,
     threadExternalId: message.threadExternalId,
     commentId: message.commentId,

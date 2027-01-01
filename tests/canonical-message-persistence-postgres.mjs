@@ -1,5 +1,7 @@
 import { equal, deepEqual, rejects } from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
+import { admitVisitorMessage } from "../services/control-api/dist/messaging-intake.js";
+import { scopedId } from "../packages/core/src/web-chat-identity.ts";
 import { channelCapabilitiesForProvider } from "../services/connector-worker/dist/packages/core/src/messaging-contract.js";
 import { InboundRepository } from "../services/connector-worker/dist/services/connector-worker/src/inbound-repository.js";
 import { smsSendingAllowed } from "../services/connector-worker/dist/services/connector-worker/src/sms-suppression.js";
@@ -364,34 +366,184 @@ export async function verifyCanonicalMessagePersistence(client, fixture) {
       channelType: "WEB_CHAT",
       timestampSource: "SERVER_RECEIPT",
     };
-    const input = {
-      ...canonical,
-      provider: chat.provider,
-      type: "TEXT",
-      sender: { type: "EXTERNAL_ID", value: "visitor" },
+    const hash = (value) => createHash("sha256").update(value).digest("hex");
+    const origin = "https://chat.example.invalid";
+    const visitorAddress = "verified:" + hash("visitor");
+    const route = {
+      routeId: randomUUID(),
+      routeVersion: "1",
+      connectionVersion: "2",
+      routeHash: hash("widget"),
     };
-    const submit = (change = {}, binding = chat) =>
+    const conversationId = scopedId(chat, "conversation", visitorAddress);
+    const session = async (key, expired = false) => {
+      const tokenHash = hash(key);
+      const [{ id }] = await read(
+        `INSERT INTO web_chat_sessions
+          (tenant_id,connection_id,revision_id,connection_version,origin_hash,token_hash,visitor_address,issued_at,expires_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,now()-interval '1 hour',
+           CASE WHEN $8 THEN now()-interval '1 minute' ELSE now()+interval '1 hour' END)
+         RETURNING id`,
+        [
+          tenantId,
+          chat.connectionId,
+          chat.revisionId,
+          route.connectionVersion,
+          hash(origin),
+          tokenHash,
+          visitorAddress,
+          expired,
+        ],
+      );
+      return { id, tokenHash };
+    };
+    const firstSession = await session("first");
+    const secondSession = await session("second");
+    const expired = await session("expired", true);
+    const id = scopedId(chat, "message", visitorAddress, "first");
+    const input = {
+      id,
+      externalId: id,
+      conversationId,
+      provider: chat.provider,
+      direction: "INBOUND",
+      type: "TEXT",
+      sender: { type: "EXTERNAL_ID", value: visitorAddress },
+      recipients: [{ type: "EXTERNAL_ID", value: chat.connectionId }],
+      sentAt: canonical.sentAt,
+      text: "Hello",
+      metadata: {
+        webChat: { sessionId: secondSession.id, visibility: "PUBLIC" },
+      },
+    };
+    const db = {
+      withTenant: (tenant, run) =>
+        scoped(tenant, "wasalx_app", () => run(client)),
+    };
+    const visitor = {
+      ...chat,
+      origin,
+      route,
+      visitorAddress,
+      conversationId,
+      tokenHash: firstSession.tokenHash,
+      sessionId: secondSession.id,
+    };
+    const submit = (change = {}, context = {}) =>
+      admitVisitorMessage(
+        db,
+        { ...visitor, ...context },
+        { ...input, ...change },
+        async () => ({ ...route, revisionId: chat.revisionId }),
+      );
+    const directBinding = {
+      ...chat,
+      webChatSession: {
+        tokenHash: firstSession.tokenHash,
+        originHash: hash(origin),
+        connectionVersion: route.connectionVersion,
+      },
+    };
+    const directWrite = (change, binding = directBinding) =>
       scoped(tenantId, "wasalx_app", () =>
         persistCanonicalMessage(client, binding, { ...input, ...change }),
       );
+    // Use a live session and vary one field at a time before any replay exists.
+    await rejects(
+      directWrite({ conversationId: hash("unrelated") }),
+      /intake unavailable/u,
+    );
+    await rejects(
+      directWrite({
+        recipients: [{ type: "EXTERNAL_ID", value: randomUUID() }],
+      }),
+      /intake unavailable/u,
+    );
+    await rejects(directWrite({ type: "MEDIA" }), /intake unavailable/u);
+    await checkRows(
+      "SELECT id FROM messaging_conversations WHERE tenant_id=$1 AND connection_id=$2",
+      [tenantId, chat.connectionId],
+      [],
+    );
     const first = await submit();
+    equal(first.inserted, true);
+    const duplicate = { ...first, inserted: false };
+    deepEqual(await submit(), duplicate);
+    deepEqual(await directWrite({}), duplicate);
     const later = { sentAt: "2027-01-01T00:03:00Z" };
-    deepEqual(await submit(later), { ...first, inserted: false });
+    deepEqual(await submit(later), duplicate);
     await rejects(submit({ ...later, text: "conflict" }), /identity conflict/u);
+    await rejects(submit({}, secondSession), /identity conflict/u);
+    const next = scopedId(chat, "message", visitorAddress, "second");
+    const second = await submit({ id: next, externalId: next }, secondSession);
+    equal(second.inserted, true);
+    equal(second.conversationId, first.conversationId);
+    await rejects(submit({ id: next, externalId: next }), /identity conflict/u);
+    await client.query(
+      `INSERT INTO messaging_messages
+        (tenant_id,conversation_id,external_message_id,direction,sender_address_id,recipient_addresses,message_type,sent_at,text_content)
+       SELECT tenant_id,conversation_id,'unbound',direction,sender_address_id,recipient_addresses,message_type,sent_at,text_content
+       FROM messaging_messages WHERE id=$1`,
+      [first.messageId],
+    );
+    await rejects(
+      submit({ id: "unbound", externalId: "unbound" }),
+      /identity conflict/u,
+    );
     await copyRedacted(first);
     await rejects(
       submit({ id: "removed", externalId: "removed", text: "changed" }),
       /identity conflict/u,
     );
     await rejects(
-      submit({}, { ...chat, validUntil: new Date(0) }),
+      directWrite({}, { ...directBinding, validUntil: new Date(0) }),
       /binding unavailable/u,
     );
-    await checkRows(
-      "SELECT sent_at=$2 AS original FROM messaging_messages WHERE id=$1",
-      [first.messageId, input.sentAt],
-      [{ original: true }],
+    const other = "verified:" + hash("other");
+    const otherThread = scopedId(chat, "conversation", other);
+    await rejects(
+      submit(
+        {
+          sender: { ...input.sender, value: other },
+          conversationId: otherThread,
+        },
+        { visitorAddress: other, conversationId: otherThread },
+      ),
+      /intake unavailable/u,
     );
+    await rejects(submit({}, expired), /intake unavailable/u);
+    const foreign = { tenantId: foreignTenantId };
+    const foreignThread = scopedId(
+      { ...chat, ...foreign },
+      "conversation",
+      visitorAddress,
+    );
+    await rejects(
+      submit(
+        { conversationId: foreignThread },
+        { ...foreign, conversationId: foreignThread },
+      ),
+      /intake unavailable/u,
+    );
+    await client.query(
+      "UPDATE web_chat_sessions SET revoked_at=clock_timestamp() WHERE tenant_id=$1 AND id=$2",
+      [tenantId, firstSession.id],
+    );
+    await rejects(submit(), /intake unavailable/u);
+    deepEqual(await submit({ id: next, externalId: next }, secondSession), {
+      ...second,
+      inserted: false,
+    });
+    for (const [message, owner] of [
+      [first, firstSession],
+      [second, secondSession],
+    ]) {
+      await checkRows(
+        "SELECT sent_at=$2 AS original,content FROM messaging_messages WHERE id=$1",
+        [message.messageId, input.sentAt],
+        [{ original: true, content: { webChat: { sessionId: owner.id } } }],
+      );
+    }
   });
   const conversation = {
     id: canonical.conversationId,
