@@ -563,9 +563,7 @@ export async function verifyClientRoutingPostgres(adminUrl, appUrl) {
     };
   } finally {
     await app.query("ROLLBACK").catch(() => {});
-    await admin
-      .query("DELETE FROM tenants WHERE id=ANY($1::uuid[])", [tenants])
-      .catch(() => {});
+    // Tenant creation writes immutable history in the disposable scenario database.
     await Promise.all([admin.end(), app.end()]);
   }
 }
