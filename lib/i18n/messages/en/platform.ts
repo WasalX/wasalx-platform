@@ -194,7 +194,7 @@ export const englishPlatformMessages = {
   "platform.support.newRequest": "Ask",
   "platform.support.empty": "No operator support requests.",
   "platform.support.inspect": "Review",
-  "platform.support.inspectLabel": "{tenant}, review support request",
+  "platform.support.inspectLabel": "{tenant}, review support request #{code}",
   "platform.support.workspaceFallback": "Support request",
   "platform.support.requested": "Requested {time}",
   "platform.support.state": "Authorization",

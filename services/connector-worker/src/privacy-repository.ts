@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { Pool, type PoolClient } from "pg";
+import { safePrivacyFailureCode, type PrivacyFailureReason } from "./privacy-failure-code.js";
 import { compareTicketIds, exportPartTickets, exportRows, type ExportCursors, type ExportPart } from "./privacy-export-parts.js";
 import { discoverCoexistencePrivacy, finalizeCoexistencePrivacy, exportCoexistencePrivacy } from "./meta-coexistence-privacy.js";
 import { discoverMetaRoutingPrivacy,finalizeMetaRoutingPrivacy,exportMetaRoutingPrivacy } from "./meta-routing-privacy.js";
@@ -199,7 +200,8 @@ const NON_TARGET_DELIVERY_REFERENCE_SQL = `(
   )
 )`;
 
-// Earlier parts wait for the last one; the closing then sets the real date.
+// Earlier parts wait for the last one. The database sets the grace deadline
+// or caps late writes under the tenant privacy lock taken by persistArtifact.
 const EXPORT_PART_TTL_HOURS = 90 * 24;
 const PRIVACY_TARGET_BATCH_SIZE = 100;
 
@@ -1241,7 +1243,7 @@ export class PrivacyRepository {
           [job.id,leaseId,job.fencingToken,JSON.stringify({...summary,...targetCounts})],
         )).rows[0]?.completed===true;
         if(!completed)throw new Error("Privacy job lease was lost during finalization");
-        if(shouldAuditPrivacySuccess(job,{...summary,...targetCounts}))await this.audit(client,job,"privacy.job_succeeded",{...summary,...targetCounts});
+        if(shouldAuditPrivacySuccess(job,{...summary,...targetCounts}))await this.audit(client,job,{...summary,...targetCounts});
       return summary;
     });
   }
@@ -1260,7 +1262,7 @@ export class PrivacyRepository {
         )
       ).rows[0]?.completed === true;
       if (completed && job.exportPart) await client.query("SELECT app.continue_export_parts($1)", [job.requestId]);
-      if (completed && shouldAuditPrivacySuccess(job, summary)) await this.audit(client, job, "privacy.job_succeeded", summary);
+      if (completed && shouldAuditPrivacySuccess(job, summary)) await this.audit(client, job, summary);
       return completed;
     });
   }
@@ -1276,13 +1278,14 @@ export class PrivacyRepository {
 
   async fail(job: PrivacyJob, leaseId: string, failure: { retryable: boolean; code: string; safeError: string; retryAt?: string; legalHold?: boolean }) {
     return this.tenant(job.tenantId, async (client) => {
+      const code = safePrivacyFailureCode(failure.code);
       const failed = (
         await client.query<{ failed: boolean }>(
           "SELECT app.fail_privacy_job($1,$2,$3,$4,$5,$6,$7,$8) AS failed",
-          [job.id, leaseId, job.fencingToken, failure.retryable, failure.code, failure.safeError, failure.retryAt ?? null, failure.legalHold ?? false],
+          [job.id, leaseId, job.fencingToken, failure.retryable, code, failure.safeError, failure.retryAt ?? null, failure.legalHold ?? false],
         )
       ).rows[0]?.failed === true;
-      if (failed) await this.audit(client, job, "privacy.job_failed", { code: failure.code, retryable: failure.retryable, legal_hold: failure.legalHold ?? false });
+      if (failed) await this.audit(client, job, { retryable: failure.retryable, legal_hold: failure.legalHold ?? false }, code);
       return failed;
     });
   }
@@ -2117,12 +2120,19 @@ export class PrivacyRepository {
     if (row.rowCount !== 1) throw new Error("Privacy job lease was lost");
   }
 
-  private async audit(client: PoolClient, job: PrivacyJob, action: string, value: Record<string, unknown>) {
+  private async audit(client: PoolClient, job: PrivacyJob, value: Record<string, unknown>, failureCode: string | null = null) {
+    const failed = failureCode !== null;
+    const requestId = `privacy:${job.id}:${job.fencingToken}`;
     await client.query(
       `INSERT INTO audit_events
-         (tenant_id,actor_type,actor_id,action,target_type,target_id,new_value,request_id)
-       VALUES ($1,'SYSTEM','privacy-worker',$2,'privacy_job',$3,$4,$5)`,
-      [job.tenantId, action, job.id, value, `privacy:${job.id}:${job.fencingToken}`],
+         (tenant_id,actor_type,actor_id,action,target_type,target_id,new_value,request_id,
+          trace_id,outcome,failure_code,event_source)
+       VALUES ($1,'SYSTEM','privacy-worker',$2,'privacy_job',$3,$4,$5,$5,$6,$7,'connector_worker')`,
+      [
+        job.tenantId, failed ? "privacy.job_failed" : "privacy.job_succeeded", job.id,
+        failed ? { ...value, code: failureCode } : value,
+        requestId, failed ? "FAILED" : "SUCCESS", failureCode,
+      ],
     );
   }
 
@@ -2145,7 +2155,7 @@ export class PrivacyRepository {
 }
 
 export class PrivacyRepositoryError extends Error {
-  constructor(readonly code: string, message: string, readonly retryable: boolean) {
+  constructor(readonly code: PrivacyFailureReason, message: string, readonly retryable: boolean) {
     super(message);
     this.name = "PrivacyRepositoryError";
   }

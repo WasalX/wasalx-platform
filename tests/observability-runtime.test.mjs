@@ -287,5 +287,5 @@ test("deployment wiring uses privacy-safe WasalX resources and actionable WAHA a
     connector,
     /recordMetric\("wasalx_worker_heartbeat", ready \? 1 : 0, \{ component: "connector_worker" \}\)/u,
   );
-  assert.match(webhook,/function rejectWaha\(reason:"route"\|"algorithm"\|"timestamp"\|"stale"\|"signature"\|"ownership"\|"event",error:Error\):never\{recordWebhook\("waha","rejected",reason\);throw error\}/u);
+  assert.match(webhook,/function rejectWaha\(reason:"route"\|"algorithm"\|"timestamp"\|"stale"\|"signature"\|"ownership"\|"event",error:Error\):never \{\s*recordWebhookRejection\(request, "waha", reason\);\s*throw error;\s*\}/u);
 });

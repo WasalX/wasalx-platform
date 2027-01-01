@@ -1,3 +1,10 @@
+// Shared with the validated presets so the Inbox needs no transport definitions.
+export const SMS_PROVIDER_IDS = Object.freeze({
+  twilio: "twilio-sms",
+  vonage: "vonage-sms",
+  unifonic: "unifonic-sms",
+});
+
 /**
  * Require an explicit international prefix and the platform's 6–15 digits.
  * This checks syntax only. Never guess a country or strip a trunk prefix.

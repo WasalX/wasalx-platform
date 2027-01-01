@@ -14,6 +14,7 @@ import { promisify } from "node:util";
 import {
   createSelectionPlanner,
   planSelection,
+  postgresScenarioSelection,
   readPrDiff,
   requiresRubyToolchain,
   selectionOutput,
@@ -113,6 +114,35 @@ test("messaging connection lifecycle runs PostgreSQL even on structural changes"
     assert.ok(!scenarios.includes("messagingProvisioning"));
     await gitAsync(cwd, "rm", "--quiet", file);
   }
+});
+
+test("workspace closure regressions run on their own and alongside a new migration", () => {
+  const scenario = {
+    status: "M",
+    file: "tests/workspace-closure-postgres.mjs",
+  };
+  assert.deepEqual(postgresScenarioSelection([scenario]), ["workspaceClosure"]);
+  const migration = {
+    status: "A",
+    file: "services/control-api/migrations/20270101000000_expiry.sql",
+  };
+  const plan = createSelectionPlanner(new Set(), ".");
+  const output = selectionOutput(
+    plan([
+      migration,
+      {
+        status: "A",
+        file: "scripts/release/migration-reviews/20270101000000_expiry.sql.json",
+      },
+      scenario,
+    ]),
+  );
+  assert.equal(output.full, true);
+  assert.equal(output.integration, true);
+  assert.equal(
+    output.postgresScenarios,
+    [...postgresScenarioSelection([migration]), "workspaceClosure"].join(","),
+  );
 });
 
 const topLevelTests = [];
@@ -1129,6 +1159,7 @@ concurrentTest(
       "tests/helpers/synthetic-browser-trace.mjs": ["storybook"],
       "tests/helpers/tenant-lanes.mjs": [],
       "tests/helpers/tenant-portal-source.mjs": [],
+      "tests/helpers/x-mock-dispatcher.mjs": [],
     };
     await t.test("every tests/helpers file has pinned lanes", () => {
       assert.deepEqual(

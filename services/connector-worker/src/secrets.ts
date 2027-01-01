@@ -1,5 +1,10 @@
 import type { ResolvedSecret } from "./types.js";
-import { isOwnedSecretReference, type SecretOwner } from "../../../packages/core/src/secret-reference.js";
+import {
+  isOwnedSecretReference,
+  messagingSecretOwner,
+  type MessagingSecretBinding,
+  type SecretOwner,
+} from "../../../packages/core/src/secret-reference.js";
 
 const MAX_SECRET_BYTES=16_384;
 const MAX_SECRET_FIELDS=16;
@@ -17,6 +22,34 @@ export interface SecretResolver{
   invalidate?(reference:string,owner?:SecretOwner):void;
 }
 export class SecretResolutionError extends Error{readonly retryable:boolean;constructor(message:string,retryable:boolean){super(message);this.name="SecretResolutionError";this.retryable=retryable}}
+
+/** Create once per locked active binding. The provider's exact request only
+ * confirms the reference. It never supplies the owner passed to the worker. */
+export function bindMessagingSecretResolver(
+  resolver: SecretResolver,
+  binding: MessagingSecretBinding & { readonly signal?: AbortSignal },
+) {
+  const owner = messagingSecretOwner(binding);
+  const { signal } = binding;
+  return async (reference: string, request: Extract<SecretOwner, { kind: "exact" }>) => {
+    if (
+      !isPlainObject(request) ||
+      Object.keys(request).length !== 2 ||
+      !Object.hasOwn(request, "kind") ||
+      request.kind !== "exact" ||
+      !Object.hasOwn(request, "expectedReference") ||
+      request.expectedReference !== reference ||
+      !isOwnedSecretReference(reference, owner)
+    ) {
+      throw new SecretResolutionError("Secret request does not match the active messaging binding", false);
+    }
+    signal?.throwIfAborted();
+    const secret = await resolver.resolve(reference, owner);
+    signal?.throwIfAborted();
+    return secret;
+  };
+}
+
 export function isBotActionSecretReference(tenantId:string,kind:string,reference:string|undefined,actionKey:string){
   return Boolean(reference&&actionKey&&isOwnedSecretReference(reference,{kind:"bot-action",tenantId,actionKey,actionKind:kind}));
 }
