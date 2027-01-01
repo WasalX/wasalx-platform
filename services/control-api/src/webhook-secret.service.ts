@@ -1,4 +1,5 @@
 import { Injectable, OnModuleDestroy } from "@nestjs/common";
+import { isUUID } from "class-validator";
 import { createHmac } from "node:crypto";
 import { isOwnedSecretReference, type SecretOwner } from "@wasalx/core/secret-reference";
 import {
@@ -45,6 +46,13 @@ export class WebhookSecretService implements OnModuleDestroy{
     if (![owner.tenantId, ...parts].every(part => typeof part === "string" && /^[a-z0-9][a-z0-9._-]*$/iu.test(part)))
       throw invalidSecret();
     const reference = `secret://tenants/${owner.tenantId}/mailbox-oauth/${parts.join("/")}`;
+    return this.resolveValue(reference);
+  }
+  async resolveSmsSenderApproval({ tenantId, connectionId }: { tenantId: string; connectionId: string }) {
+    if (!isUUID(tenantId) || !isUUID(connectionId)) throw invalidSecret();
+    return this.resolveValue(`secret://tenants/${tenantId}/sms-senders/${connectionId}`);
+  }
+  private async resolveValue(reference: string) {
     const record = await this.resolve(reference, { kind: "exact", expectedReference: reference });
     if (Object.keys(record).length !== 1 || typeof record.value !== "string") throw invalidSecret();
     return record.value;

@@ -43,3 +43,36 @@ Provision two records under `secret://tenants/{tenantId}/mailbox-oauth/` through
 
 - `targets/{instanceId}/{mailboxId}` holds compact JSON with exactly `schema` (1), `approved` (true), `revision` (approval UUID), `tenantId`, `instanceId`, `mailboxId`, `teamId`, `mailboxVersion` (native version covering the sender and transports), `provider`, `clientId`, `directoryId`, `accountId` and `redirectUri`. Obtain immutable account and directory identifiers from verified provider administration. Register the exact HTTPS callback `{PUBLIC_PORTAL_BASE_URL}/api/mailbox-oauth/{provider}/callback` at the portal origin, with `google_workspace` or `microsoft_365` as the provider.
 - `clients/{provider}/{clientId}` holds the client secret. Rotate it separately from the approval and the attempt and grant keys. Remove the approval to revoke the target.
+
+## Native SMS sender approvals
+
+The [SMS verifier](packages/connectors/src/sms/sender-verification.ts) reads one audited secret at
+`secret://tenants/{tenantId}/sms-senders/{connectionId}`. Only independent provisioning identities
+may write these records. Confirm tenant ownership and the exact sending account, authorized number,
+callback mode and credentials from trusted provider administration. A login or balance check cannot
+establish sender rights or possession of a separate callback secret. Leave the record absent if any
+part is unknown. Delete it on revocation and issue a fresh revision for every approval or rotation.
+
+Store a single string field `value` containing compact JSON in `JSON.stringify` format. Require
+`schema` (1), `revision` (new UUIDv4), `tenantId`, `connectionId`, `provider`, `sender` (canonical E.164),
+`credentialSha256` and exactly the applicable fields below. Keep approving identity, time and reason
+in the provisioning audit under that revision.
+
+| Provider | Additional approval fields | Independently verified credential values |
+| --- | --- | --- |
+| [Twilio](https://www.twilio.com/docs/usage/webhooks/webhooks-security) `twilio-sms` | `accountSid`, `signing` (explicit null for account-token callbacks, otherwise `{keyId, algorithm}`) | Auth token and, for shared-key signatures, the matching HMAC key |
+| [Vonage](https://developer.vonage.com/en/getting-started/concepts/signing-messages) `vonage-sms` | `signedWebhooks` (`HMAC_SHA256`) | API secret as token, exact account API key and signature secret |
+| [Unifonic](https://docs.unifonic.com/articles/products-documentation/sms-03-sending-api) `unifonic-sms` | `accountId`, registered `senderId`, `deliveryReportsOnly` (true) | AppSid as token and dedicated report header secret |
+
+Compute `credentialSha256` as the lowercase hex SHA-256 of the UTF-8 bytes of
+`JSON.stringify([provider, token, apiKey ?? null, hmacKey ?? null])` from the verified values.
+Never obtain this digest, an approval flag or a secret reference from the setup form.
+
+Create one `smsSenderVerifier(webhookSecretService)` per authenticated reservation. Pass its
+`verifySender` to staging. Keep the proof private, including the Vonage API key used for comparison.
+Immediately before adoption call `recheckForAdoption(scope, settings, credentials)` on the same instance
+with the current reservation and the validated provider fields of the actual staged revision and primary
+secret. Exclude generated reference aliases and the separately verified Twilio route token. This one-use
+check requires an unchanged approval, actor and reservation version. Abort on false or loss of the
+in-memory handoff. The lifecycle must still authorize the actor, lock and compare the exact stage and
+route, and adopt atomically. This verifier alone enables no traffic.
