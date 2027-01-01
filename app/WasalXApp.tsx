@@ -1652,7 +1652,7 @@ function TenantWasalXApp({
                 mutationHeaders={mutationHeaders}
                 saved={() => void refreshDashboard()}
                 mailboxAdministration={canWriteSettings ? <Suspense fallback={<SectionLoading />}>
-                  <MailboxAdministration key={inboxScope} execute={executeWorkspace} scope={inboxRecoveryScope} />
+                  <MailboxAdministration key={inboxScope} mutationHeaders={mutationHeaders} execute={executeWorkspace} scope={inboxRecoveryScope} />
                 </Suspense> : null}
               />
               </WorkspaceView>

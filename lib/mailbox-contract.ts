@@ -17,6 +17,7 @@ export type MailboxConfig = {
   };
 };
 export type MailboxRow = {
+  oauth_provider?: MailboxProvider;
   id: string;
   config: MailboxConfig;
   version: string;
@@ -70,3 +71,46 @@ export type MailboxExecute = <T>(
   input: Record<string, unknown>,
   signal?: AbortSignal,
 ) => Promise<T>;
+
+export const mailboxProviders = ["google_workspace", "microsoft_365"] as const;
+export type MailboxProvider = (typeof mailboxProviders)[number];
+
+export type MailboxPage = {
+  items: MailboxRow[];
+  next_cursor: string | null;
+  can_create: boolean;
+  mail_ready: boolean;
+  /** Intersection of allowed native enrollment and configured portal OAuth. */
+  oauth_providers?: MailboxProvider[];
+};
+
+export function availableMailboxProviders(value: unknown): MailboxProvider[] {
+  if (!Array.isArray(value) || value.length > mailboxProviders.length)
+    return [];
+  const supported = mailboxProviders.filter((provider) =>
+    value.includes(provider),
+  );
+  return supported.length === value.length ? supported : [];
+}
+
+/** Only the verified SHOW projection identifies a provider. Never infer it from an address or host. */
+export function mailboxProvider(row: MailboxRow): MailboxProvider | null {
+  if (
+    row.editable !== false ||
+    row.inbound_credential_configured !== false ||
+    row.outbound_credential_configured !== false ||
+    typeof row.id !== "string" ||
+    !/^[1-9][0-9]{0,15}$/u.test(row.id)
+  )
+    return null;
+  return (
+    mailboxProviders.find((provider) => row.oauth_provider === provider) ?? null
+  );
+}
+
+export function mailboxEnrollment(
+  { email, name, team_id }: MailboxConfig,
+  oauth_provider: MailboxProvider,
+) {
+  return { config: { email, name, team_id, oauth_provider } };
+}

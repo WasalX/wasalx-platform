@@ -8,12 +8,15 @@ import { PageActions, PageRecord } from "./PageActions";
 import { Button } from "./design-system/primitives";
 import { Card } from "./design-system/kit";
 import { Field, PendingChange } from "./teams/AdminParts";
+import { EditorField, EditorForm } from "./EditorForm";
+import { MailboxAuthorization } from "./email-setup/MailboxAuthorization";
+import { mailboxReturn, mailboxStepUp, startMailboxOAuth } from "./email-setup/oauth";
 import { MailboxList } from "./email-setup/MailboxList";
 import { MailboxSignature, type Signature } from "./email-setup/MailboxSignature";
 import { MailboxTest } from "./email-setup/MailboxTest";
 import { withAddress, withTeam } from "./email-setup/defaults";
 import styles from "./teams/AdminPages.module.css";
-import { keepsSavedPassword, type MailboxConfig, type MailboxExecute, type MailboxRow } from "../lib/mailbox-contract";
+import { availableMailboxProviders, mailboxEnrollment, type MailboxPage, type MailboxProvider, keepsSavedPassword, type MailboxConfig, type MailboxExecute, type MailboxRow } from "../lib/mailbox-contract";
 
 type Receipt = { state: "APPLIED" | "CANCELLED" | "UNKNOWN"; mailbox_id?: string };
 type Intent = { operation_id: string; kind: string; mailbox_id?: string; team_id?: string };
@@ -37,7 +40,7 @@ const empty = (team_id: string): MailboxConfig => ({ email: "", name: "", team_i
   inbound: { host: "", port: 993, user: "", folder: "INBOX", security: "TLS" },
   outbound: { host: "", port: 587, user: "", security: "STARTTLS" } });
 
-export function MailboxSettings({ execute, scope, teams }: { execute: MailboxExecute; scope: string; teams: Array<{ id: string; name: string }> }) {
+export function MailboxSettings({ execute, scope, teams, mutationHeaders }: { mutationHeaders?: Record<string, string>; execute: MailboxExecute; scope: string; teams: Array<{ id: string; name: string }> }) {
   const { t } = useI18n();
   // A new address starts with the first team and its name as the sender.
   const blank = withTeam(empty(""), teams, teams[0]?.id ?? "");
@@ -45,6 +48,13 @@ export function MailboxSettings({ execute, scope, teams }: { execute: MailboxExe
   const [selected, setSelected] = useState<MailboxRow | null>(null);
   const [editing, setEditing] = useState(false);
   const [config, setConfig] = useState<MailboxConfig>(() => empty(""));
+  const [providers, setProviders] = useState<MailboxProvider[]>([]);
+  const [method, setMethod] = useState<MailboxProvider | null>(null);
+  const [authorizing, setAuthorizing] = useState(false);
+  const [authorizationFailed, setAuthorizationFailed] = useState(false);
+  const [returned, setReturned] = useState<ReturnType<typeof mailboxReturn>>(null);
+  const authorization = useRef<AbortController | null>(null);
+  const stepUpLink = useRef<HTMLAnchorElement>(null);
   const [passwords, setPasswords] = useState({ inbound: "", outbound: "" });
   const [pending, setPending] = useState<Intent | null>(null);
   const [busy, setBusy] = useState(false);
@@ -82,7 +92,12 @@ export function MailboxSettings({ execute, scope, teams }: { execute: MailboxExe
   const listFence = useRef(createLatestRequestFence());
   const selectionFence = useRef(createLatestRequestFence());
   const storageKey = `wasalx:mailbox-operation:${scope}`;
-  const dirty = editing && (JSON.stringify(config) !== JSON.stringify(selected?.config ?? blank) || Boolean(passwords.inbound || passwords.outbound)) || Boolean(signature && signatureDraft !== signature.body);
+  const enrollment = selected ? null : method;
+  const oauthRow = selected && selected.oauth_provider !== undefined ? selected : null;
+  useLayoutEffect(() => {
+    if (!oauthRow?.oauth_provider || !providers.includes(oauthRow.oauth_provider)) authorization.current?.abort();
+  }, [oauthRow, providers]);
+  const dirty = editing && (Boolean(enrollment) || JSON.stringify(config) !== JSON.stringify(selected?.config ?? blank) || Boolean(passwords.inbound || passwords.outbound)) || Boolean(signature && signatureDraft !== signature.body);
   const disabled = busy || Boolean(pending) || recoveryCorrupt || !recoveryReady || denied;
   const feedbackError = recoveryCorrupt ? t("mailboxes.corruptRecovery") : error;
   const dirtyRef = useRef(dirty);
@@ -93,27 +108,36 @@ export function MailboxSettings({ execute, scope, teams }: { execute: MailboxExe
       setReauthenticate(true); setError(t("mailboxes.failed")); return;
     }
     if ([401, 403].includes((cause as { status?: number } | null)?.status ?? 0)) {
-      lifecycle.current.generation++; active.current = false; setDenied(true); setBusy(false); setLoading(false); setCursor(null); setCanCreate(false); setMailReady(false);
+      lifecycle.current.generation++; active.current = false; setDenied(true); setBusy(false); setLoading(false); setCursor(null); setCanCreate(false); setMailReady(false); setProviders([]); setMethod(null); setReturned(null); setAuthorizing(false);
       listFence.current.invalidate(); selectionFence.current.invalidate();
       setRows([]); setSelected(null); setConfig(empty("")); setSignature(null); setSignatureDraft(""); setEditing(false); setPasswords({ inbound: "", outbound: "" });
     }
     setError(t((cause as { status?: number } | null)?.status === 503 ? "inbox.serviceUnavailable" : "mailboxes.failed"));
   }, [t]);
+  const readProviders = useCallback((page: MailboxPage) => {
+    setProviders(page.can_create === true && mutationHeaders?.["x-wasalx-csrf"] ? availableMailboxProviders(page.oauth_providers) : []);
+  }, [mutationHeaders]);
   const load = useCallback(async (signal?: AbortSignal, before?: string) => {
     const generation = lifecycle.current.generation;
     const execution = listFence.current.begin();
-    const result = await request<{ items: MailboxRow[]; next_cursor: string | null; can_create: boolean; mail_ready: boolean }>("MAILBOX_LIST", before ? { before } : {}, signal).catch(cause => { if (!listFence.current.isCurrent(execution)) throw new DOMException("Stale list", "AbortError"); throw cause; });
-    if (live(generation) && !signal?.aborted && listFence.current.isCurrent(execution)) { setRows(current => before ? [...current, ...result.items.filter(row => !current.some(existing => existing.id === row.id))] : result.items); setCursor(result.next_cursor); setCanCreate(result.can_create); setMailReady(result.mail_ready); setDenied(false); }
-  }, [live, request]);
+    const result = await request<MailboxPage>("MAILBOX_LIST", before ? { before } : {}, signal).catch(cause => { if (!listFence.current.isCurrent(execution)) throw new DOMException("Stale list", "AbortError"); throw cause; });
+    if (live(generation) && !signal?.aborted && listFence.current.isCurrent(execution)) { setRows(current => before ? [...current, ...result.items.filter(row => !current.some(existing => existing.id === row.id))] : result.items); setCursor(result.next_cursor); setCanCreate(result.can_create); setMailReady(result.mail_ready); readProviders(result); setDenied(false); }
+  }, [live, readProviders, request]);
   useEffect(() => {
     const state = lifecycle.current, list = listFence.current, selection = selectionFence.current;
     state.mounted = true;
-    return () => { state.mounted = false; state.generation++; list.invalidate(); selection.invalidate(); };
+    return () => { state.mounted = false; state.generation++; authorization.current?.abort(); list.invalidate(); selection.invalidate(); };
   }, []);
   useEffect(() => {
     if (hydratedStorage.current === storageKey) return;
     const timer = window.setTimeout(() => {
       hydratedStorage.current = storageKey;
+      const url = new URL(window.location.href);
+      if (url.searchParams.has("mailboxOAuth")) {
+        setReturned(mailboxReturn(url));
+        url.searchParams.delete("mailboxOAuth");
+        window.history.replaceState(window.history.state, "", url);
+      }
       try { setPending(parseMailboxRecovery(sessionStorage.getItem(storageKey))); setRecoveryReady(true); }
       catch { setRecoveryCorrupt(true); }
     }, 0);
@@ -137,6 +161,11 @@ export function MailboxSettings({ execute, scope, teams }: { execute: MailboxExe
     finally { if (live(generation)) { active.current = false; setBusy(false); setLoading(false); } }
   };
 
+  const show = async (id: string) => {
+    const row = await request<MailboxRow>("MAILBOX_SHOW", { mailbox_id: id });
+    if (row.id !== id) throw new Error("Mailbox changed");
+    return row;
+  };
   const open = async (row: MailboxRow | null) => {
     if (active.current || disabled || dirty && !window.confirm(t("mailboxes.discard"))) return;
     const generation = lifecycle.current.generation;
@@ -144,8 +173,9 @@ export function MailboxSettings({ execute, scope, teams }: { execute: MailboxExe
     active.current = true;
     setBusy(true); setError(null); setMessage(null);
     try {
-      const next = row ? await request<MailboxRow>("MAILBOX_SHOW", { mailbox_id: row.id }) : null;
+      const next = row ? await show(row.id) : null;
       if (!selectionFence.current.isCurrent(execution)) return;
+      setMethod(null); setReturned(null); setAuthorizationFailed(false);
       setSelected(next); setConfig(next?.config ?? blank); setPasswords({ inbound: "", outbound: "" }); setEditing(true); setSignature(null); setReplaceFormatting(false);
     } catch (cause) { if (selectionFence.current.isCurrent(execution)) failure(cause); } finally { if (live(generation)) { active.current = false; setBusy(false); } }
   };
@@ -165,13 +195,25 @@ export function MailboxSettings({ execute, scope, teams }: { execute: MailboxExe
       setPasswords({ inbound: "", outbound: "" });
       await load();
       if (!live(generation)) return;
-      if (result.mailbox_id) { const row = await request<MailboxRow>("MAILBOX_SHOW", { mailbox_id: result.mailbox_id }); if (!live(generation)) return; setSelected(row); setConfig(row.config); }
+      if (result.mailbox_id) {
+        const row = await show(result.mailbox_id);
+        if (!live(generation)) return;
+        setSelected(row); setConfig(row.config);
+      } else if (kind === "MAILBOX_CREATE") {
+        throw new Error("Missing mailbox receipt target");
+      }
       if (kind === "MAILBOX_SIGNATURE_SAVE") {
         const next = await request<Signature>("MAILBOX_SIGNATURE_SHOW", { team_id: input.team_id });
         if (!live(generation)) return;
         setSignature(next); setSignatureDraft(next.body); setReplaceFormatting(false);
       }
-    } catch (cause) { if (confirmed || (cause as { code?: string }).code === "REAUTHENTICATION_REQUIRED" || [401, 403].includes((cause as { status?: number }).status ?? 0)) failure(cause); else if (live(generation)) { setPasswords({ inbound: "", outbound: "" }); setError(t("mailboxes.unknown")); } }
+    } catch (cause) {
+      if (!live(generation)) return;
+      // A confirmed draft must not be submitted twice if the following list or detail read fails.
+      if (confirmed && kind === "MAILBOX_CREATE") { setEditing(false); setMethod(null); }
+      if (confirmed || (cause as { code?: string })?.code === "REAUTHENTICATION_REQUIRED" || [401, 403].includes((cause as { status?: number })?.status ?? 0)) failure(cause);
+      else { setPasswords({ inbound: "", outbound: "" }); setError(t("mailboxes.unknown")); }
+    }
     finally { if (live(generation)) { active.current = false; setBusy(false); } }
   };
   const reconcile = async (cancel = false) => {
@@ -182,10 +224,12 @@ export function MailboxSettings({ execute, scope, teams }: { execute: MailboxExe
       const result = await request<Receipt>("MAILBOX_RECEIPT", { ...pending, cancel_if_missing: cancel });
       if (!live(generation)) return;
       if (result.state !== "APPLIED" && result.state !== "CANCELLED") { setError(t("mailboxes.unknown")); return; }
-      sessionStorage.removeItem(storageKey); setPending(null); setError(null); setMessage(t(result.state === "APPLIED" ? "mailboxes.saved" : "mailboxes.cancelled")); await load();
+      sessionStorage.removeItem(storageKey); setPending(null); setError(null); setMessage(t(result.state === "APPLIED" ? "mailboxes.saved" : "mailboxes.cancelled"));
+      if (result.state === "APPLIED" && pending.kind === "MAILBOX_CREATE") { setEditing(false); setMethod(null); }
+      await load();
       if (!live(generation)) return;
       if (result.state === "APPLIED" && result.mailbox_id) {
-        const row = await request<MailboxRow>("MAILBOX_SHOW", { mailbox_id: result.mailbox_id });
+        const row = await show(result.mailbox_id);
         if (!live(generation)) return;
         setSelected(row); setConfig(row.config); setEditing(true); setPasswords({ inbound: "", outbound: "" });
       }
@@ -197,11 +241,11 @@ export function MailboxSettings({ execute, scope, teams }: { execute: MailboxExe
     } catch (cause) { failure(cause); } finally { if (live(generation)) { active.current = false; setBusy(false); } }
   };
   useVisibleRefresh(async signal => {
-    try { await request("MAILBOX_LIST", {}, signal); }
-    catch (cause) { if (!signal?.aborted) failure(cause); }
+    try { readProviders(await request<MailboxPage>("MAILBOX_LIST", {}, signal)); }
+    catch (cause) { if (!signal?.aborted) { setProviders([]); failure(cause); } }
   });
   const checkTest = async (signal?: AbortSignal) => {
-    if (active.current || !selected || selected.verification !== "RUNNING" || dirty) return;
+    if (active.current || !selected || oauthRow || selected.verification !== "RUNNING" || dirty) return;
     const execution = selectionFence.current.begin();
     try { const row = await request<MailboxRow>("MAILBOX_VERIFY_STATUS", { mailbox_id: selected.id, operation_id: selected.verification_operation_id }, signal); if (!signal?.aborted && selectionFence.current.isCurrent(execution) && !dirtyRef.current) { setSelected(row); await load(signal); } }
     catch (cause) { if (!signal?.aborted && selectionFence.current.isCurrent(execution)) failure(cause); }
@@ -220,7 +264,7 @@ export function MailboxSettings({ execute, scope, teams }: { execute: MailboxExe
   const close = () => {
     if (active.current || dirty && !window.confirm(t("mailboxes.discard"))) return;
     selectionFence.current.invalidate(); returnTo.current = selected?.id ?? null;
-    setEditing(false); setSelected(null); setConfig(empty("")); setPasswords({ inbound: "", outbound: "" }); setError(null); setMessage(null);
+    setMethod(null); setAuthorizationFailed(false); setEditing(false); setSelected(null); setConfig(empty("")); setPasswords({ inbound: "", outbound: "" }); setError(null); setMessage(null);
   };
   // Opening an address moves focus to its name; going back returns it to the address's line.
   useEffect(() => {
@@ -231,13 +275,50 @@ export function MailboxSettings({ execute, scope, teams }: { execute: MailboxExe
     }
   }, [editing, selected?.id]);
   const settle = (cancel: boolean) => { setChecking(true); void reconcile(cancel).finally(() => setChecking(false)); };
+  const authorize = async () => {
+    if (!oauthRow || !mutationHeaders || active.current || disabled || dirty || reauthenticate) return;
+    const generation = lifecycle.current.generation;
+    const controller = new AbortController();
+    const trigger = document.activeElement;
+    authorization.current = controller;
+    active.current = true; setBusy(true); setAuthorizing(true);
+    setAuthorizationFailed(false); setError(null); setMessage(null);
+    try {
+      const url = await startMailboxOAuth(oauthRow, providers, mutationHeaders, window.location.origin, controller.signal);
+      if (!live(generation) || controller.signal.aborted) return;
+      if (url) window.location.assign(url);
+      else setAuthorizationFailed(true);
+    } catch (cause) {
+      if (!live(generation) || controller.signal.aborted) return;
+      if ((cause as { code?: string })?.code === "REAUTHENTICATION_REQUIRED") {
+        setReauthenticate(true);
+        window.requestAnimationFrame(() => {
+          if (document.activeElement === trigger || document.activeElement === document.body) stepUpLink.current?.focus();
+        });
+      } else if ([401, 403].includes((cause as { status?: number })?.status ?? 0)) failure(cause);
+      else setAuthorizationFailed(true);
+    } finally {
+      if (live(generation)) {
+        authorization.current = null;
+        active.current = false; setAuthorizing(false); setBusy(false);
+      }
+    }
+  };
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    if (locked) return;
+    if (enrollment) {
+      void mutate("MAILBOX_CREATE", mailboxEnrollment(config, enrollment));
+      return;
+    }
     void mutate(selected ? "MAILBOX_SAVE" : "MAILBOX_CREATE", { config,
       ...(selected ? { mailbox_id: selected.id, expected_version: selected.version } : {}),
       credentials: { ...(passwords.inbound ? { inbound: passwords.inbound } : {}), ...(passwords.outbound ? { outbound: passwords.outbound } : {}) } });
   };
-  const locked = disabled || Boolean(selected?.active) || selected?.editable === false;
+  const unavailable = enrollment && (!canCreate || !providers.includes(enrollment));
+  const locked = disabled || Boolean(selected && (selected.active || oauthRow || selected.editable !== true)) || Boolean(unavailable);
+  const Form = enrollment ? EditorForm : "form";
+  const IdentityField = enrollment ? EditorField : Field;
   const setServer = (direction: "inbound" | "outbound", value: Partial<MailboxConfig["inbound"]>) => setConfig(current => ({ ...current, [direction]: { ...current[direction], ...value } }));
   const fields = (direction: "inbound" | "outbound") => {
     const configured = direction === "inbound" ? selected?.inbound_credential_configured : selected?.outbound_credential_configured;
@@ -268,25 +349,37 @@ export function MailboxSettings({ execute, scope, teams }: { execute: MailboxExe
   return <section className={styles.page} aria-labelledby="mailboxes-heading" data-unsaved={dirty || undefined}>
     <h2 id="mailboxes-heading" className="sr-only">{t("mailboxes.title")}</h2>
     <PageActions>{editing
-      ? selected?.active ? null : <Button form="mailbox-form" type="submit" variant="primary" loading={busy} disabled={locked}>{t("mailboxes.saveDraft")}</Button>
+      ? selected?.active || oauthRow ? null : <Button form="mailbox-form" type="submit" variant="primary" loading={busy} disabled={locked}>{t("mailboxes.saveDraft")}</Button>
       : <button type="button" className={`wx-button wx-button-primary ${styles.create}`} disabled={disabled || !canCreate} onClick={() => void open(null)}><MarketingIcon name="plus" /><span>{t("mailboxes.create")}</span></button>}</PageActions>
     {editing ? <PageRecord back={t("mailboxes.title")} disabled={busy} onBack={close} title={selected?.config.email ?? t("mailboxes.create")} titleRef={headingRef} /> : null}
     {!canCreate && !loading && !feedbackError ? <Card><p className="workspace-access-state" role="status">{t("mailboxes.setupRequired")}</p></Card> : null}
     {!mailReady && !loading && !feedbackError ? <Card><p className="workspace-access-state" role="status">{t("mailboxes.templateReview")}</p></Card> : null}
     {feedbackError && !(pending && feedbackError === t("mailboxes.unknown")) ? <div className={`settings-feedback error ${styles.feedback}`}><p role="alert">{feedbackError}</p><Button disabled={busy || !recoveryReady || recoveryCorrupt} onClick={() => void reload()}>{t("common.actions.retry")}</Button></div> : null}
-    {reauthenticate ? <a className="button secondary wx-button" href="/auth/login?step_up=privileged&return_to=%2Fapp%3Fview%3Dsettings">{t("tenant.privacy.action.reauthenticate")}</a> : null}
+    {reauthenticate ? <a ref={stepUpLink} className="button secondary wx-button" href={mailboxStepUp}>{t("tenant.privacy.action.reauthenticate")}</a> : null}
+    {returned && providers.length > 0 && !feedbackError ? <p className={returned === "authorized" ? "settings-feedback" : "settings-feedback error"} role="status">{t(`emailSetup.${returned}`)}</p> : null}
+    {authorizationFailed && !feedbackError ? <p role="alert" className="settings-feedback error">{t("emailSetup.startFailed")}</p> : null}
     {message ? <p className="settings-feedback success" role="status">{message}</p> : null}
     {pending && (!busy || checking) ? <PendingChange busy={busy} message={t("mailboxes.unknown")} check={t("mailboxes.check")} cancel={t("mailboxes.cancelMissing")} onCheck={() => settle(false)} onCancel={() => settle(true)} /> : null}
     {editing ? <>
-      <form id="mailbox-form" className={styles.form} onSubmit={submit}>
+      {!selected && (providers.length > 0 || enrollment) ? <Field label={t("emailSetup.method")}>
+        <select disabled={disabled} value={enrollment ?? ""} onChange={event => {
+          setMethod(providers.find(provider => provider === event.target.value) ?? null);
+          setPasswords({ inbound: "", outbound: "" });
+        }}>
+          <option value="">{t("emailSetup.password")}</option>
+          {providers.map(provider => <option key={provider} value={provider}>{t(`emailSetup.${provider}`)}</option>)}
+          {unavailable ? <option disabled value={enrollment}>{t("emailSetup.unavailable")}</option> : null}
+        </select>
+      </Field> : null}
+      <Form id="mailbox-form" className={styles.form} onSubmit={submit}>
         <Card as="div"><fieldset className={styles.plainSet} disabled={locked}><div className={`${styles.fields} ${styles.pair}`}>
-          <Field label={t("mailboxes.address")}><input required dir="ltr" type="email" maxLength={320} value={config.email} onChange={event => setConfig(current => selected ? { ...current, email: event.target.value } : withAddress(current, event.target.value))}/></Field>
-          <Field label={t("mailboxes.team")}><select required value={config.team_id} onChange={event => setConfig(current => selected ? { ...current, team_id: event.target.value } : withTeam(current, teams, event.target.value))}><option value="">{t("mailboxes.chooseTeam")}</option>{selected && !teams.some(team => team.id === selected.config.team_id) ? <option value={selected.config.team_id}>{selected.team_name || t("mailboxes.currentTeam")}</option> : null}{teams.map(team => <option key={team.id} value={team.id}>{team.name}</option>)}</select></Field>
-          <Field label={t("mailboxes.name")}><input required maxLength={160} value={config.name} onChange={event => setConfig(current => ({ ...current, name: event.target.value }))}/></Field>
+          <IdentityField className={styles.field} label={t("mailboxes.address")} formatError={t("emailSetup.emailInvalid")}><input required dir="ltr" type="email" maxLength={enrollment ? 255 : 320} value={config.email} onChange={event => setConfig(current => selected ? { ...current, email: event.target.value } : withAddress(current, event.target.value))}/></IdentityField>
+          <IdentityField className={styles.field} label={t("mailboxes.team")}><select required value={config.team_id} onChange={event => setConfig(current => selected ? { ...current, team_id: event.target.value } : withTeam(current, teams, event.target.value))}><option value="">{t("mailboxes.chooseTeam")}</option>{selected && !teams.some(team => team.id === selected.config.team_id) ? <option value={selected.config.team_id}>{selected.team_name || t("mailboxes.currentTeam")}</option> : null}{teams.map(team => <option key={team.id} value={team.id}>{team.name}</option>)}</select></IdentityField>
+          <IdentityField className={styles.field} label={t("mailboxes.name")}><input required maxLength={160} value={config.name} onChange={event => setConfig(current => ({ ...current, name: event.target.value }))}/></IdentityField>
         </div></fieldset></Card>
-        {fields("inbound")}{fields("outbound")}
-      </form>
-      {selected ? <MailboxTest dirty={dirty} disabled={disabled} mailReady={mailReady} onActivate={() => void mutate("MAILBOX_ACTIVATE", version)} onCheck={() => void checkTest()} onPause={() => void mutate("MAILBOX_PAUSE", version)} onRecheck={() => void mutate("MAILBOX_VERIFY_RECHECK", version)} onTest={() => void mutate("MAILBOX_VERIFY_START", version)} row={selected} /> : null}
+        {!enrollment && !oauthRow ? <>{fields("inbound")}{fields("outbound")}</> : null}
+      </Form>
+      {oauthRow ? <MailboxAuthorization row={oauthRow} providers={providers} disabled={disabled || reauthenticate} authorizing={authorizing} onAuthorize={() => void authorize()} onPause={() => void mutate("MAILBOX_PAUSE", version)} /> : selected ? <MailboxTest dirty={dirty} disabled={disabled} mailReady={mailReady} onActivate={() => void mutate("MAILBOX_ACTIVATE", version)} onCheck={() => void checkTest()} onPause={() => void mutate("MAILBOX_PAUSE", version)} onRecheck={() => void mutate("MAILBOX_VERIFY_RECHECK", version)} onTest={() => void mutate("MAILBOX_VERIFY_START", version)} row={selected} /> : null}
     </> : <>
       {rows.length || loading || !feedbackError ? <MailboxList disabled={disabled} loading={loading} onOpen={row => void open(row)} rows={rows} teams={teams} /> : null}
       {cursor ? <Button className={styles.more} disabled={disabled} onClick={() => void reload(cursor)}>{t("mailboxes.more")}</Button> : null}

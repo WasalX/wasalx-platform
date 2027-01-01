@@ -142,7 +142,7 @@ test("corrupt recovery feedback survives a successful list followed by a 503", a
       listFence: { current: createLatestRequestFence() },
       request: async () => ({ items: [], next_cursor: null, can_create: true, mail_ready: true }),
       setTeams: () => {}, setRows: () => {}, setCursor: () => {},
-      setCanCreate: () => {}, setMailReady: () => {},
+      setCanCreate: () => {}, setMailReady: () => {}, readProviders: () => {},
       setError: value => { error = value; },
     };
     const feedback = (recoveryCorrupt, error) => callback(name, "feedbackError", { recoveryCorrupt, error, t: key => key });
@@ -249,7 +249,7 @@ test("the complete mailbox team options preserve order and a non-default choice 
   const saveAndRecover = (submittedConfig, operation_id) => {
     let applied;
     callback("MailboxSettings", "submit", {
-      config: submittedConfig, selected: null, passwords: syntheticCredentials,
+      config: submittedConfig, selected: null, passwords: syntheticCredentials, locked: false, enrollment: null,
       mutate: (kind, input) => { applied = fixture.execute(kind, { ...input, operation_id }); },
     })({ preventDefault: () => {} });
     const receipt = fixture.execute("MAILBOX_RECEIPT", { operation_id });
@@ -268,6 +268,7 @@ function mutationFixture(name, request, load = async () => undefined) {
   const bindings = { ...fixture, detail: null, selected: null, pending: null, blocked: false, disabled: false, request, load,
     storageKey: "synthetic-recovery", sessionStorage: { setItem: (...args) => calls.push(["persist", ...args]), removeItem: (...args) => calls.push(["remove", ...args]) },
     setPending: value => calls.push(["pending", value]), setBusy: value => calls.push(["busy", value]), setError: value => calls.push(["error", value]),
+    setMethod: value => calls.push(["method", value]), setEditing: value => calls.push(["editing", value]),
     setNotice: value => calls.push(["notice", value]), setMessage: value => calls.push(["notice", value]), setPasswords: value => calls.push(["passwords", value]),
   };
   if (name === "SupportTeams") bindings.finish = callback(name, "finish", bindings);
@@ -280,6 +281,7 @@ test("a confirmed save remains known when its follow-up read fails", async () =>
     const prefix = name === "SupportTeams" ? "teamsAdmin" : "mailboxes";
     assert.ok(fixture.calls.some(([kind, value]) => kind === "notice" && value === `${prefix}.saved`));
     assert.ok(fixture.calls.some(([kind]) => kind === "remove"));
+    if (name === "MailboxSettings") assert.ok(fixture.calls.some(([kind, value]) => kind === "editing" && value === false));
     assert.ok(!fixture.calls.some(([kind, value]) => kind === "error" && value === `${prefix}.unknown`));
     assert.ok(fixture.calls.some(([kind, value]) => kind === "busy" && value === false));
   }
@@ -361,4 +363,32 @@ test("support-team refresh recovers an initial list failure without disturbing d
   }
   const stale = await run({}, lifecycle => { lifecycle.current.generation++; });
   assert.deepEqual(stale, [["request", "TEAM_LIST", { limit: 50 }]]);
+});
+
+test("mailbox authorization runs once and never redirects after access is withdrawn or the editor unmounts", async () => {
+  for (const end of ["complete", "denied", "unmounted", "provider removed"]) {
+    const { lifecycle, live } = boundary("MailboxSettings");
+    const active = { current: false }, authorization = { current: null };
+    const redirects = [];
+    let resolve, starts = 0;
+    const authorize = callback("MailboxSettings", "authorize", {
+      oauthRow: { id: "15", oauth_provider: "microsoft_365", active: true },
+      mutationHeaders: {}, providers: ["microsoft_365"],
+      lifecycle, live, active, authorization, disabled: false, dirty: false, reauthenticate: false,
+      document: { activeElement: {} },
+      window: { location: { origin: "https://portal.example.invalid", assign: url => redirects.push(url) } },
+      setBusy: () => {}, setAuthorizing: () => {}, setAuthorizationFailed: () => {},
+      setError: () => {}, setMessage: () => {},
+      startMailboxOAuth: () => new Promise(done => { starts++; resolve = done; }),
+    });
+    const result = authorize();
+    await authorize();
+    assert.equal(starts, 1);
+    if (end === "denied") lifecycle.current.generation++;
+    if (end === "unmounted") lifecycle.current.mounted = false;
+    if (end === "provider removed") authorization.current.abort();
+    resolve("synthetic-destination");
+    await result;
+    assert.deepEqual(redirects, end === "complete" ? ["synthetic-destination"] : []);
+  }
 });

@@ -8,6 +8,7 @@ import { arabicTenantMessages as ar } from "../../lib/i18n/messages/ar/tenant.ts
 import type { MetaSignupAttemptView } from "../../lib/meta-signup-contract.ts";
 import "./provider-mapping";
 import "./provider-review";
+import "./mailbox-oauth";
 
 const { entries } = JSON.parse(readFileSync("storybook-static/index.json", "utf8")) as {
   entries: Record<string, { type: "story" | "docs"; title: string }>;
