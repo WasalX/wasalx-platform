@@ -1173,6 +1173,7 @@ function StatusRecords({ operator }: { operator: Operator }) {
   if (!data || failed) return <ListState loading={!data} failed={failed} retry={() => void reload()} />;
   const rows = data[kind];
   const title = t(`platformSettings.status.${kind}`);
+  const action = t("platformSettings.change");
   return (
     <div className={`${tools.list} ${tools.inset}`}>
       <div className={tools.pages}>
@@ -1236,13 +1237,13 @@ function StatusRecords({ operator }: { operator: Operator }) {
             <button
               type="button"
               className={styles.secondaryButton}
-              aria-label={t("platformSettings.actionFor", { action: t("platformSettings.change"), name })}
+              aria-label={t("platformSettings.actionFor", { action, name })}
               onClick={() => {
                 setSaved(false);
                 setDraft(row);
               }}
             >
-              {t("platformSettings.change")}
+              {action}
             </button>
           </article>
         );

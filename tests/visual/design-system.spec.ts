@@ -899,7 +899,9 @@ for (const locale of ["en", "ar"] as const) for (const width of [1216, 390]) {
     const input = (name: string) => dialog.locator(`[name="${name}"]`);
     const button = (name:string) => page.getByRole("button", { name, exact: true });
     await panel.getByRole("button", {name:t("platformSettings.status.manage")}).click();
-    await panel.getByRole("article").getByRole("button").click();
+    const change = panel.getByRole("article").getByRole("button");
+    await expect(change).toHaveAccessibleName(`${t("platformSettings.change")}: ${locale === "ar" ? incident.title_ar : incident.title_en}`);
+    await change.click();
     await expect(dialog).toHaveCSS("direction", locale === "ar" ? "rtl" : "ltr");
     await expect(input("startedAt")).toHaveValue("2027-01-01T12:00");
     await input("state").selectOption("RESOLVED");
