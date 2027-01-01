@@ -5,7 +5,7 @@ import { MediaUploadAdmission, WORKSPACE_INLINE_MEDIA_TYPES } from "@wasalx/core
 import { readWorkspaceUpload, validateWorkspaceUpload, WORKSPACE_UPLOAD_TYPE } from "./workspace-binary.js";
 import { appendAudit, appendOperationAudit } from "./audit.js";
 import { addGroupNote, withGroupNotes } from "./group-notes.js";
-import { nativeOAuthMailbox } from "./mailbox-oauth-target.js";
+import { isNativeMailboxLookupId, isNativeOAuthMailbox, managedTeamVersion, type NativeMailboxLookupId } from "./mailbox-oauth-target.js";
 import { requireFeature } from "./feature.guard.js";
 import { DatabaseService } from "./database.service.js";
 import { Requires } from "./permission.guard.js";
@@ -41,6 +41,9 @@ function writesWorkspace(body: WorkspaceRequest) {
     || ["TEAM_RECEIPT", "MAILBOX_RECEIPT"].includes(body.operation) && body.input.cancel_if_missing === true || changesWorkspaceSetup(body);
 }
 type WorkspaceRequest = { operation: string; input: Record<string, unknown> };
+type MailboxSourceRead =
+  | { operation: "MAILBOX_SHOW"; input: { mailbox_id: NativeMailboxLookupId } }
+  | { operation: "TEAM_SHOW"; input: { team_id: NativeMailboxLookupId } };
 type SetupActor = Omit<Actor, "native_user_id"> & { native_user_id: string | null };
 type Actor = { instance_id: string; base_url: string; service_secret_reference: string; privacy_secret_reference: string; native_user_id: string; revision: string | number };
 
@@ -93,13 +96,19 @@ export class PortalWorkspaceController {
     if (!can(principal.role, "ticket:read") || !can(principal.role, "ticket:write"))
       throw new ForbiddenException("Workspace access is unavailable");
     await this.requireMailboxWrite(principal);
+    if (!isNativeMailboxLookupId(mailboxId)) return null;
     const actor = await this.actor(principal, true);
-    const mailbox = nativeOAuthMailbox(await this.run(request, {
-      operation: "MAILBOX_SHOW", input: { mailbox_id: mailboxId },
-    }, actor), mailboxId);
-    if (!mailbox) return null;
-    const team = await this.run(request, { operation: "TEAM_SHOW", input: { team_id: mailbox.teamId } }, actor);
-    return { instanceId: actor.instance_id, membershipRevision: Number(actor.revision), ...mailbox, team };
+    const read = (body: MailboxSourceRead) => this.run(request, body, actor);
+    const mailbox = await read({ operation: "MAILBOX_SHOW", input: { mailbox_id: mailboxId } });
+    if (!isNativeOAuthMailbox(mailbox, mailboxId)) return null;
+    const { team_id: teamId, email: mailboxAddress } = mailbox.config;
+    const team = await read({ operation: "TEAM_SHOW", input: { team_id: teamId } });
+    const teamVersion = managedTeamVersion(team, teamId);
+    if (!teamVersion) return null;
+    return {
+      instanceId: actor.instance_id, membershipRevision: Number(actor.revision),
+      provider: mailbox.oauth_provider, mailboxVersion: mailbox.version, mailboxAddress, teamId, teamVersion,
+    };
   }
 
   private async requireMailboxWrite(principal: Principal) {
