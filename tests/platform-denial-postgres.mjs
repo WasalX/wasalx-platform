@@ -222,13 +222,22 @@ async function verifyRateLimitTargets(
   }
   const { rows } = await f.tx(f.app, tenantId, (client) =>
     client.query(
-      `SELECT id,actor_type,target_id FROM audit_events
+      `SELECT id,actor_type,target_id,trace_id,outcome,failure_code,event_source,
+              previous_value,new_value FROM audit_events
        WHERE tenant_id=$1 AND request_id=$2 AND actor_id=$3 AND action='rate_limit.denied'
        ORDER BY created_at DESC,id DESC`,
       [tenantId, requestId, actorId],
     ),
   );
   assert.equal(rows.length, 2);
+  for (const row of rows) {
+    assert.equal(row.trace_id, requestId);
+    assert.equal(row.outcome, "DENIED");
+    assert.equal(row.failure_code, "rate_limited");
+    assert.equal(row.event_source, "control_api");
+    assert.equal(row.previous_value, null);
+    assert.equal(row.new_value, null);
+  }
   const targets = [`member:${actorId}`, `api_key:${actorId}`];
   assert.deepEqual(
     Object.fromEntries(rows.map((row) => [row.actor_type, row.target_id])),

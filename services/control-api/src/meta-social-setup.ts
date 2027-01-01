@@ -8,7 +8,6 @@ import type { createMetaSocialActivation } from "./meta-social-activation.js";
 import type { MetaCredentialService } from "./meta-credential.service.js";
 import type { Attempt, Reservation } from "./meta-social-oauth-callback.js";
 import type { MetaSocialBinding } from "./meta-social-oauth.client.js";
-import type { SecretProvisioningService } from "./secret-provisioning.service.js";
 import type { Principal } from "./types.js";
 
 type Activate = ReturnType<typeof createMetaSocialActivation>;
@@ -16,7 +15,13 @@ export type MetaSocialSetup = {
   db: Pick<DatabaseService, "withTenant">;
   actor: Principal;
   requestId: string;
-  provisioning: Pick<SecretProvisioningService, "storeMetaCredential">;
+  provisioning: {
+    storeMessagingCredential(
+      reference: string,
+      payload: unknown,
+      writeBefore: string,
+    ): Promise<void>;
+  };
   credentials: Pick<MetaCredentialService, "resolveAccessToken">;
   appSecret(appId: string): Promise<string>;
   // SQL only. Persist the verified grant and publish the connection on this client.
@@ -115,11 +120,14 @@ export function reserveMetaSocialSetup(
             isMetaCredentialRotation(ref, tenantId, connectionId),
         );
         reference = ref;
-        await locked((client) =>
-          client.query(
+        // Freeze the deadline on the original receipt. Cleanup can later
+        // replace expires_at with its own lease. Allow one minute for skew.
+        const stage = await locked((client) =>
+          client.query<{ write_before: Date }>(
             `INSERT INTO meta_social_setups
             (tenant_id,connection_id,id,connection_version,secret_reference,provider,account_key,page_key)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+           RETURNING expires_at - interval '1 minute' AS write_before`,
             [
               ...identity,
               ref,
@@ -129,7 +137,16 @@ export function reserveMetaSocialSetup(
             ],
           ),
         );
-        await deps.provisioning.storeMetaCredential(ref, value);
+        const writeBefore = stage.rows[0]?.write_before;
+        requireSetup(
+          writeBefore instanceof Date && writeBefore.getTime() > Date.now(),
+        );
+        // The sidecar must enforce the same cutoff if delivery is delayed.
+        await deps.provisioning.storeMessagingCredential(
+          ref,
+          value,
+          writeBefore.toISOString(),
+        );
         stored = true;
       },
       async withPageWrite(post) {

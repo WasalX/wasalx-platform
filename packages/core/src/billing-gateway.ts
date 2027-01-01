@@ -41,6 +41,10 @@ export type CheckoutSession = {
   expiresAt: string | null;
 };
 export type PaymentWebhook = {
+  /** Verified provider metadata, never inferred from the inbound route. */
+  tenantId: string;
+  provider: BillingProvider;
+  providerSessionId: string;
   eventId: string;
   kind: PaymentWebhookKind;
   providerPaymentId: string;
@@ -63,7 +67,7 @@ export type RefundResult = {
 
 export interface PaymentGateway {
   readonly provider: BillingProvider;
-  createCheckoutSession(input: PaymentGatewayInput): Promise<CheckoutSession>;
+  createCheckoutSession(input: PaymentGatewayInput, signal?: AbortSignal): Promise<CheckoutSession>;
   verifyWebhook(payload: Uint8Array, signature: string): PaymentWebhook;
   refund(input: RefundInput): Promise<RefundResult>;
 }
