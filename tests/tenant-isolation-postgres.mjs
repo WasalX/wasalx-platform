@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Client } from "pg";
 import { verifySmsSuppression } from "./sms-suppression-postgres.mjs";
+import { verifyTikTokReply } from "./tiktok-reply-postgres.mjs";
 import { AuditController } from "../services/control-api/dist/audit.controller.js";
 
 // Operator replay ledgers: tenant_id is a target there, and only platform roles may read them.
@@ -190,6 +191,7 @@ export async function verifyTenantIsolation({
       tenantId: first.tenantId,
       otherTenantId: second.tenantId,
     });
+    await verifyTikTokReply(admin, workerConfig, second.tenantId);
     return { tables: tables.length, populated };
   } finally {
     await Promise.all([admin.end(), app.end(), worker.end()]);
