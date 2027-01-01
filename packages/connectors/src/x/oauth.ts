@@ -63,14 +63,15 @@ const transaction = key.extend({
   configHash: digest,
   expiresAt: z.number().int().positive(),
 });
-const refreshClaim = grant.extend({
-  accountId,
+export const xOAuthBoundGrant = grant.extend({ accountId });
+export const xOAuthAccessToken = opaque.regex(/^[A-Za-z0-9._~+/-]+=*$/u);
+const refreshClaim = xOAuthBoundGrant.extend({
   claimId: id,
   refreshToken: resolvedSecret,
 });
 const tokens = z.object({
   token_type: z.string().regex(/^bearer$/iu),
-  access_token: opaque.regex(/^[A-Za-z0-9._~+/-]+=*$/u),
+  access_token: xOAuthAccessToken,
   expires_in: z.number().int().positive(),
   refresh_token: resolvedSecret.optional(),
   scope: z
@@ -91,7 +92,7 @@ type Connection = z.infer<typeof connection>;
 type Actor = z.infer<typeof actor>;
 type App = z.infer<typeof app>;
 type Proof = { callback: z.infer<typeof key> } | { claimId: string };
-type BoundGrant = z.infer<typeof grant> & { accountId: string };
+type BoundGrant = z.infer<typeof xOAuthBoundGrant>;
 type Credentials = BoundGrant & {
   accessToken: string;
   refreshToken?: string;
@@ -151,6 +152,17 @@ function grantIdentity(client: App) {
 function sameScopes(left: App["scopes"], right: App["scopes"]) {
   return (
     left.length === right.length && left.every((value) => right.includes(value))
+  );
+}
+
+export function sameXGrant(expected: App, current: BoundGrant) {
+  return (
+    sameConnection(expected, current) &&
+    current.accountId === expected.accountId &&
+    current.clientId === expected.clientId &&
+    current.mode === expected.mode &&
+    current.revision === expected.revision &&
+    sameScopes(expected.scopes, current.scopes)
   );
 }
 
@@ -389,14 +401,7 @@ export function createXOAuth({
         await persisted(() => store.claimRefresh(expected)),
         "X OAuth refresh unavailable",
       );
-      if (
-        !sameConnection(client, claim) ||
-        claim.accountId !== client.accountId ||
-        claim.clientId !== client.clientId ||
-        claim.mode !== client.mode ||
-        claim.revision !== client.revision ||
-        !sameScopes(client.scopes, claim.scopes)
-      ) {
+      if (!sameXGrant(client, claim)) {
         throw new Error("X OAuth refresh mismatch");
       }
       return exchange(
