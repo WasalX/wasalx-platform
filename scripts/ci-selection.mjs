@@ -43,9 +43,9 @@ const postgresCoreScenarios = [
   "nativeRouting",
   "nativeMembership",
 ];
-// A test helper can run inside a larger registered scenario. Select its
-// parent even when no migration or database source file changed.
-const postgresTestScenarios = [
+// Select the registered parent for test helpers and provider sources
+// even when no migration or control API database file changed.
+const directPostgresScenarios = [
   ["tests/custom-http-lifecycle-postgres.mjs", "customHttpLifecycle"],
   ["tests/direct-keep-open-postgres.mjs", "sharedCore"],
   ["tests/meta-number-release-postgres.mjs", "metaNumberRelease"],
@@ -54,6 +54,11 @@ const postgresTestScenarios = [
   ["tests/platform-settings-postgres.mjs", "platformSettings"],
   ["tests/platform-status-postgres.mjs", "platformStatus"],
   ["tests/workspace-closure-postgres.mjs", "workspaceClosure"],
+  ["tests/access-requests-postgres.mjs", "accessRequests"],
+  ["tests/workspace-provider-rollback-postgres.mjs", "sharedCore"],
+  ["services/workspace-provider/src/migrate.ts", "sharedCore"],
+  ["services/workspace-provider/src/repository.ts", "sharedCore"],
+  ["services/workspace-provider/src/service.ts", "sharedCore"],
 ];
 const postgresScenarioHints = [
   [/routing/iu, ["nativeRouting", "clientRouting"]],
@@ -824,8 +829,13 @@ export function postgresScenarioSelection(changes = []) {
   const relevant = files.filter((file) => typeof file === "string");
   const scenarios = new Set(affectedDatabaseScenarios(relevant));
   const changed = new Set(relevant);
-  for (const [file, scenario] of postgresTestScenarios)
+  for (const [file, scenario] of directPostgresScenarios)
     if (changed.has(file)) scenarios.add(scenario);
+  if (changed.has("services/control-api/src/audit.ts")) {
+    scenarios.add("platformOperatorAudit");
+    scenarios.add("auditChains");
+    scenarios.add("listPaging");
+  }
   const metaSetup =
     /^(?:services\/control-api\/(?:src\/(?:meta-social-[^/]+|secret-cleanup\.(?:repository|service))\.ts|migrations\/\d+_meta_social_setup\.sql)|tests\/meta-social-oauth-callback[.-])/u;
   if (relevant.some((file) => metaSetup.test(file)))
