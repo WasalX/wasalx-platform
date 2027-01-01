@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import test from "node:test";
 import { inspect } from "node:util";
 import {
-  issueMessagingWebhookRoute,
+  issueMessagingWebhookRoute as issue,
   resolveActiveMessagingWebhookRoute as resolveRoute,
   rotateMessagingWebhookRoute,
 } from "../services/control-api/dist/messaging-webhook-routes.js";
@@ -48,7 +48,7 @@ test("registration shares a fresh opaque token only by explicit property access"
       return { rows: [{ ...context }] };
     },
   };
-  const first = await issueMessagingWebhookRoute(client, binding);
+  const first = await issue(client, binding);
   const digest = (token) => createHash("sha256").update(token).digest("hex");
   assert.equal(stored, digest(first.routeToken));
   assert.deepEqual(JSON.parse(JSON.stringify(first)), { context });
@@ -85,12 +85,8 @@ test("malformed and ambiguous lookups cannot produce a tenant context", async ()
     }),
   };
   assert.equal(await resolveRoute(ambiguous, binding.provider, digest), null);
-  await assert.rejects(
-    issueMessagingWebhookRoute(db, binding),
-    /binding is not current/u,
-  );
-  await assert.rejects(
-    issueMessagingWebhookRoute(db, { ...binding, connectionVersion: 1 }),
-    /binding is not current/u,
-  );
+  const stale = /binding is not current/u;
+  await assert.rejects(issue(db, binding), stale);
+  db.getTransactionStatus = () => "T";
+  await assert.rejects(issue(db, { ...binding, connectionVersion: 1 }), stale);
 });

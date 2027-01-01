@@ -1,5 +1,6 @@
 import { ConflictException } from "@nestjs/common";
 import { randomBytes } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import type { Pool, PoolClient } from "pg";
 import { sha256Hex } from "./webhook-security.js";
 
@@ -35,6 +36,17 @@ export async function resolveActiveMessagingWebhookRoute(
   return rows.length === 1 ? rows[0]! : null;
 }
 
+function bindingValues(b: MessagingWebhookBinding) {
+  return [
+    b.tenantId,
+    b.connectionId,
+    b.revisionId,
+    b.connectionVersion,
+    b.provider,
+    b.channelType,
+  ];
+}
+
 // Only authorized lifecycle code calls these helpers inside withTenant, after
 // establishing the provider account claim and actor/request audit context.
 // Lock the parent even on first issue, then read routes in a fresh snapshot
@@ -65,18 +77,12 @@ async function lockBinding(
       WHERE c.tenant_id=$1 AND c.id=$2 AND r.id=$3 AND c.version::text=$4
         AND a.provider_key=$5 AND t.channel_key=$6 AND c.state='WORKING'
       FOR UPDATE OF c FOR SHARE OF r,a,t`,
-    [
-      tenantId,
-      binding.connectionId,
-      binding.revisionId,
-      connectionVersion,
-      binding.provider,
-      binding.channelType,
-    ],
+    bindingValues(binding),
   );
   return result.rowCount === 1;
 }
 
+// A version change must revoke the prior binding before issuing a new one.
 async function currentRoute(
   client: PoolClient,
   binding: MessagingWebhookBinding,
@@ -84,9 +90,8 @@ async function currentRoute(
   const { rows } = await client.query<{ id: string; route_token_hash: string }>(
     `SELECT id,route_token_hash FROM messaging_webhook_routes
       WHERE tenant_id=$1 AND connection_id=$2 AND state<>'REVOKED'
-        AND (connection_version IS NULL OR connection_version::text=$3 OR state='PAUSED')
       LIMIT 2 FOR UPDATE`,
-    [binding.tenantId, binding.connectionId, binding.connectionVersion],
+    [binding.tenantId, binding.connectionId],
   );
   if (rows.length > 1) throw unavailable();
   return rows[0];
@@ -105,12 +110,7 @@ async function resolveOwned(
   );
   if (
     !context ||
-    context.tenantId !== binding.tenantId ||
-    context.connectionId !== binding.connectionId ||
-    context.revisionId !== binding.revisionId ||
-    context.connectionVersion !== binding.connectionVersion ||
-    context.channelType !== binding.channelType ||
-    context.provider !== binding.provider ||
+    !isDeepStrictEqual(bindingValues(context), bindingValues(binding)) ||
     context.routeId !== routeId
   )
     return null;
@@ -152,17 +152,9 @@ export async function issueMessagingWebhookRoute(
   const digest = await sha256Hex(routeToken);
   const { rows } = await client.query<{ id: string }>(
     `INSERT INTO messaging_webhook_routes
-       (tenant_id,connection_id,revision_id,connection_version,channel_key,provider_key,provider_path,route_token_hash)
-     VALUES ($1,$2,$3,$4,$5,$6,$6,$7) RETURNING id`,
-    [
-      binding.tenantId,
-      binding.connectionId,
-      binding.revisionId,
-      binding.connectionVersion,
-      binding.channelType,
-      binding.provider,
-      digest,
-    ],
+       (tenant_id,connection_id,revision_id,connection_version,provider_key,channel_key,provider_path,route_token_hash)
+     VALUES ($1,$2,$3,$4,$5,$6,$5,$7) RETURNING id`,
+    [...bindingValues(binding), digest],
   );
   const issued = await resolveOwned(client, binding, rows[0]!.id, digest);
   if (!issued) throw unavailable();
@@ -210,54 +202,26 @@ export async function revokeMessagingWebhookRoute(
   client: PoolClient,
   expected: MessagingWebhookContext,
 ): Promise<OwnedRoute> {
-  const {
-    tenantId,
-    connectionId,
-    revisionId,
-    connectionVersion,
-    channelType,
-    provider,
-    routeId,
-    routeVersion,
-  } = expected;
+  const { routeId, routeVersion, connectionVersion } = expected;
   if (
     typeof routeVersion !== "string" ||
     typeof connectionVersion !== "string" ||
     client.getTransactionStatus() !== "T"
   )
     throw unavailable();
-  const { rows } = await client.query<{
-    version: string;
-    route_token_hash: string;
-  }>(
+  const { rows } = await client.query<
+    MessagingWebhookContext & { routeTokenHash: string }
+  >(
     `UPDATE messaging_webhook_routes SET state='REVOKED',version=version+1,updated_at=clock_timestamp()
       WHERE tenant_id=app.current_tenant_id() AND tenant_id=$1 AND connection_id=$2
-        AND revision_id=$3 AND connection_version::text=$4 AND channel_key=$5 AND provider_key=$6
+        AND revision_id=$3 AND connection_version::text=$4 AND provider_key=$5 AND channel_key=$6
         AND id=$7 AND version::text=$8 AND state IN ('ACTIVE','PAUSED')
-      RETURNING version::text,route_token_hash`,
-    [
-      tenantId,
-      connectionId,
-      revisionId,
-      connectionVersion,
-      channelType,
-      provider,
-      routeId,
-      routeVersion,
-    ],
+      RETURNING tenant_id AS "tenantId", connection_id AS "connectionId", revision_id AS "revisionId",
+                connection_version::text AS "connectionVersion", id AS "routeId", version::text AS "routeVersion",
+                channel_key AS "channelType", provider_key AS provider, route_token_hash AS "routeTokenHash"`,
+    [...bindingValues(expected), routeId, routeVersion],
   );
   if (!rows[0]) throw unavailable();
-  return {
-    context: {
-      tenantId,
-      connectionId,
-      revisionId,
-      connectionVersion,
-      channelType,
-      provider,
-      routeId,
-      routeVersion: rows[0].version,
-    },
-    routeTokenHash: rows[0].route_token_hash,
-  };
+  const { routeTokenHash, ...context } = rows[0];
+  return { context, routeTokenHash };
 }

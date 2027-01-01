@@ -16,9 +16,11 @@ import { withFixtureTenant } from "./meta-routing-fixture.mjs";
 const digest = (token) => createHash("sha256").update(token).digest("hex");
 const conflict = (error) => error.getStatus?.() === 409;
 const connectionVersion = "9007199254740993";
+const denied = (promise) => assert.rejects(promise, conflict);
 
 async function seed(client, tenantId, provider, legacyId = null) {
   const channelType = legacyId ? "WHATSAPP" : "SYNTHETIC";
+  const catalog = [tenantId, channelType, provider];
   const connectionId = randomUUID();
   const revisionId = randomUUID();
   await client.query(
@@ -26,19 +28,16 @@ async function seed(client, tenantId, provider, legacyId = null) {
      VALUES ($1,$2,'Fixture') ON CONFLICT (tenant_id,channel_key) DO NOTHING`,
     [tenantId, channelType],
   );
-  const {
-    rows: [adapter],
-  } = await client.query(
-    `INSERT INTO messaging_provider_adapters(tenant_id,channel_type_id,provider_key,display_name,capability_snapshot)
-     SELECT tenant_id,id,$3,'Fixture','{}' FROM messaging_channel_types
-      WHERE tenant_id=$1 AND channel_key=$2 RETURNING id,channel_type_id`,
-    [tenantId, channelType, provider],
-  );
   await client.query(
-    `INSERT INTO messaging_connections
+    `WITH adapter AS (
+       INSERT INTO messaging_provider_adapters(tenant_id,channel_type_id,provider_key,display_name,capability_snapshot)
+       SELECT tenant_id,id,$3,'Fixture','{}' FROM messaging_channel_types
+        WHERE tenant_id=$1 AND channel_key=$2 RETURNING id,channel_type_id
+     )
+     INSERT INTO messaging_connections
        (tenant_id,id,channel_type_id,provider_adapter_id,legacy_connection_id,name,secret_reference,version)
-     VALUES ($1,$2,$3,$4,$5,'Fixture','secret://synthetic/binding',$6::bigint-1)`,
-    [tenantId, connectionId, adapter.channel_type_id, adapter.id, legacyId, connectionVersion],
+     SELECT $1,$4,channel_type_id,id,$5,'Fixture','secret://synthetic/binding',$6::bigint-1 FROM adapter`,
+    [...catalog, connectionId, legacyId, connectionVersion],
   );
   await client.query(
     `INSERT INTO messaging_connection_revisions
@@ -51,32 +50,34 @@ async function seed(client, tenantId, provider, legacyId = null) {
       WHERE tenant_id=$1 AND id=$2`,
     [tenantId, connectionId, revisionId],
   );
-  return {
-    tenantId,
-    connectionId,
-    revisionId,
-    connectionVersion,
-    channelType,
-    provider,
-  };
+  const owner = { tenantId, connectionId, channelType, provider };
+  return { ...owner, revisionId, connectionVersion };
 }
 
 // Run in the migration-selected tenantIsolation scenario using real application
 // transactions. The second client competes for the same route under RLS.
-export async function verifyMessagingWebhookRoutes(admin, app, appUrl, asTenant) {
+export async function verifyMessagingWebhookRoutes(
+  admin,
+  app,
+  appUrl,
+  asTenant,
+) {
   const tenantId = randomUUID();
   const otherTenant = randomUUID();
   for (const id of [tenantId, otherTenant])
-    await admin.query("INSERT INTO tenants(id,name,slug,state) VALUES ($1,'Webhook fixture',$2,'ACTIVE')", [
-      id,
-      `route-${id}`,
-    ]);
+    await admin.query(
+      "INSERT INTO tenants(id,name,slug,state) VALUES ($1,'Webhook fixture',$2,'ACTIVE')",
+      [id, `route-${id}`],
+    );
   const rival = new Client({ connectionString: appUrl });
   await rival.connect();
-  const run = (work, client = app) => withFixtureTenant(client, tenantId, () => work(client));
+  const run = (work, client = app) =>
+    withFixtureTenant(client, tenantId, () => work(client));
   try {
     const binding = await run((client) => seed(client, tenantId, "synthetic"));
-    const other = await withFixtureTenant(app, otherTenant, () => seed(app, otherTenant, "synthetic"));
+    const other = await withFixtureTenant(app, otherTenant, () =>
+      seed(app, otherTenant, "synthetic"),
+    );
     const resolve = (hash) => resolveRoute(app, binding.provider, hash);
 
     for (const mismatch of [
@@ -87,10 +88,7 @@ export async function verifyMessagingWebhookRoutes(admin, app, appUrl, asTenant)
       { channelType: "OTHER" },
       { connectionVersion: "9007199254740992" },
     ]) {
-      await assert.rejects(
-        run((client) => issue(client, { ...binding, ...mismatch })),
-        conflict,
-      );
+      await denied(run((c) => issue(c, { ...binding, ...mismatch })));
     }
 
     async function compete(work) {
@@ -103,11 +101,8 @@ export async function verifyMessagingWebhookRoutes(admin, app, appUrl, asTenant)
     const first = await compete((client) => issue(client, binding));
     const hash = digest(first.routeToken);
     const { routeId } = first.context;
-    assert.deepEqual(await resolve(hash), {
-      ...binding,
-      routeId,
-      routeVersion: "1",
-    });
+    const original = { ...binding, routeId, routeVersion: "1" };
+    assert.deepEqual(await resolve(hash), original);
     assert.equal(await resolveRoute(app, "wrong", hash), null);
     assert.deepEqual(await run((client) => inspectRoute(client, binding)), {
       context: first.context,
@@ -115,55 +110,41 @@ export async function verifyMessagingWebhookRoutes(admin, app, appUrl, asTenant)
     });
     await withFixtureTenant(app, otherTenant, async () => {
       assert.equal(await inspectRoute(app, binding), null);
-      assert.equal((await app.query("SELECT 1 FROM messaging_webhook_routes WHERE id=$1", [routeId])).rowCount, 0);
-      await assert.rejects(revoke(app, first.context), conflict);
+      const visible = await app.query(
+        "SELECT 1 FROM messaging_webhook_routes WHERE id=$1",
+        [routeId],
+      );
+      assert.equal(visible.rowCount, 0);
+      await denied(revoke(app, first.context));
     });
-    await assert.rejects(
-      run((client) =>
-        revoke(client, {
-          ...first.context,
-          routeId: randomUUID(),
-        }),
-      ),
-      conflict,
+    const wrong = { ...first.context, routeId: randomUUID() };
+    await denied(run((c) => revoke(c, wrong)));
+    const invalidUpdate = (sql) =>
+      assert.rejects(
+        run((c) => c.query(sql, [routeId])),
+        { code: "23514" },
+      );
+    await invalidUpdate(
+      "UPDATE messaging_webhook_routes SET connection_id=gen_random_uuid(),version=version+1 WHERE id=$1",
     );
-    await assert.rejects(
-      run((client) =>
-        client.query("UPDATE messaging_webhook_routes SET connection_id=$2,version=version+1 WHERE id=$1", [
-          routeId,
-          randomUUID(),
-        ]),
-      ),
-      (error) => error.code === "23514",
-    );
-
     const rotated = await compete((client) => rotate(client, first.context));
     const nextHash = digest(rotated.routeToken);
     assert.equal(rotated.previousRouteTokenHash, hash);
     assert.equal(await resolve(hash), null);
     assert.deepEqual(await resolve(nextHash), {
-      ...first.context,
+      ...original,
       routeVersion: "2",
     });
-    await assert.rejects(
-      run((client) => revoke(client, first.context)),
-      conflict,
-    );
+    await denied(run((c) => revoke(c, first.context)));
     const revoked = await compete((client) => revoke(client, rotated.context));
     assert.deepEqual(revoked, {
       context: { ...rotated.context, routeVersion: "3" },
       routeTokenHash: nextHash,
     });
     assert.equal(await resolve(nextHash), null);
-    await assert.rejects(
-      run((client) => rotate(client, rotated.context)),
-      conflict,
-    );
-    await assert.rejects(
-      run((client) =>
-        client.query("UPDATE messaging_webhook_routes SET state='ACTIVE',version=version+1 WHERE id=$1", [routeId]),
-      ),
-      (error) => error.code === "23514",
+    await denied(run((c) => rotate(c, rotated.context)));
+    await invalidUpdate(
+      "UPDATE messaging_webhook_routes SET state='ACTIVE',version=version+1 WHERE id=$1",
     );
     const audit = await admin.query(
       "SELECT * FROM audit_events WHERE tenant_id=$1 AND target_type='messaging_webhook_routes' AND target_id=$2",
@@ -194,73 +175,97 @@ export async function verifyMessagingWebhookRoutes(admin, app, appUrl, asTenant)
 
     const active = await run((client) => seed(client, tenantId, "second"));
     const issued = await run((client) => issue(client, active));
-    const lookup = () => resolveRoute(app, active.provider, digest(issued.routeToken));
-    await admin.query("UPDATE tenants SET state='SUSPENDED' WHERE id=$1", [tenantId]);
+    const lookup = () =>
+      resolveRoute(app, active.provider, digest(issued.routeToken));
+    const setTenant = (state) =>
+      admin.query("UPDATE tenants SET state=$2 WHERE id=$1", [tenantId, state]);
+    const rollback = (work) => asTenant(app, tenantId, work);
+    await setTenant("SUSPENDED");
     assert.equal(await lookup(), null);
-    await assert.rejects(
-      run((client) => rotate(client, issued.context)),
-      conflict,
-    );
-    await asTenant(app, tenantId, async () => {
-      await assert.rejects(revoke(app, { ...issued.context, revisionId: binding.revisionId }), conflict);
+    await denied(run((c) => rotate(c, issued.context)));
+    await rollback(async () => {
+      await denied(
+        revoke(app, { ...issued.context, revisionId: binding.revisionId }),
+      );
       const result = await revoke(app, issued.context);
       assert.equal(result.routeTokenHash, digest(issued.routeToken));
       assert.equal(await lookup(), null);
     });
-    await admin.query("UPDATE tenants SET state='ACTIVE' WHERE id=$1", [tenantId]);
-    for (const [sql, id] of [
-      ["UPDATE messaging_channel_types SET state='RETIRED' WHERE tenant_id=$1", tenantId],
-      ["UPDATE messaging_provider_adapters SET state='RETIRED' WHERE tenant_id=$1", tenantId],
-      [
-        "UPDATE messaging_provider_adapters SET provider_key='changed' WHERE provider_key='second' AND tenant_id=$1",
-        tenantId,
-      ],
-      ["UPDATE messaging_channel_types SET channel_key='CHANGED' WHERE tenant_id=$1", tenantId],
-      ["UPDATE messaging_connections SET version=version+1 WHERE id=$1", active.connectionId],
-      ["UPDATE messaging_connections SET state='PAUSED',version=version+1 WHERE id=$1", active.connectionId],
-      ["UPDATE messaging_webhook_routes SET state='PAUSED',version=version+1 WHERE id=$1", issued.context.routeId],
+    await setTenant("ACTIVE");
+    const { connectionId } = active;
+    const advance =
+      "UPDATE messaging_connections SET version=version+1 WHERE id=$1";
+    for (const sql of [
+      "UPDATE messaging_channel_types SET state='RETIRED' WHERE tenant_id=app.current_tenant_id()",
+      "UPDATE messaging_provider_adapters SET state='RETIRED' WHERE tenant_id=app.current_tenant_id()",
+      "UPDATE messaging_provider_adapters SET provider_key='changed' WHERE provider_key='second'",
+      "UPDATE messaging_channel_types SET channel_key='CHANGED' WHERE tenant_id=app.current_tenant_id()",
+      advance,
+      "UPDATE messaging_connections SET state='PAUSED',version=version+1 WHERE id=$1",
+      "UPDATE messaging_webhook_routes SET state='PAUSED',version=version+1 WHERE connection_id=$1",
     ]) {
-      await asTenant(app, tenantId, async () => {
-        await app.query(sql, [id]);
+      await rollback(async () => {
+        await app.query(sql, sql.includes("$1") ? [connectionId] : []);
         assert.equal(await lookup(), null, sql);
-        await assert.rejects(rotate(app, issued.context), conflict);
-        await assert.rejects(issue(app, active), conflict);
+        await denied(rotate(app, issued.context));
+        await denied(issue(app, active));
       });
       assert.deepEqual(await lookup(), issued.context);
     }
-    await asTenant(app, tenantId, async () => {
-      await app.query("UPDATE messaging_connections SET active_revision_id=$2,version=version+1 WHERE id=$1", [
-        active.connectionId,
-        binding.revisionId,
-      ]);
-      await assert.rejects(
-        issue(app, {
-          ...active,
-          revisionId: binding.revisionId,
-          connectionVersion: "9007199254740994",
-        }),
-        conflict,
+    const next = { ...active, connectionVersion: "9007199254740994" };
+    await rollback(async () => {
+      await app.query(advance, [connectionId]);
+      await denied(issue(app, next));
+      await revoke(app, issued.context);
+      const fresh = await issue(app, next);
+      assert.notEqual(fresh.context.routeId, issued.context.routeId);
+      assert.equal(await lookup(), null);
+      assert.deepEqual(await inspectRoute(app, next), {
+        context: fresh.context,
+        routeTokenHash: digest(fresh.routeToken),
+      });
+    });
+    assert.deepEqual(await lookup(), issued.context);
+    await rollback(async () => {
+      await app.query(
+        "UPDATE messaging_connections SET active_revision_id=$2,version=version+1 WHERE id=$1",
+        [active.connectionId, binding.revisionId],
       );
+      await denied(issue(app, { ...next, revisionId: binding.revisionId }));
       assert.equal(await lookup(), null);
     });
 
-    await asTenant(app, tenantId, async () => {
+    await rollback(async () => {
       await app.query(
         `UPDATE messaging_provider_adapters SET capability_snapshot='{"text":true}'
           WHERE tenant_id=$1 AND provider_key='second'`,
         [tenantId],
       );
       assert.equal(await lookup(), null);
-      await assert.rejects(revoke(app, issued.context), conflict);
+      const changeState = (state) =>
+        app.query(
+          "UPDATE messaging_connections SET state=$2,version=version+1 WHERE id=$1",
+          [connectionId, state],
+        );
+      await changeState("PAUSED");
+      await denied(revoke(app, issued.context));
       const result = await revoke(app, {
         ...issued.context,
         routeVersion: "2",
       });
       assert.equal(result.context.routeVersion, "3");
+      await denied(issue(app, next));
+      await changeState("WORKING");
+      const resumed = { ...active, connectionVersion: "9007199254740995" };
+      const fresh = await issue(app, resumed);
+      assert.notEqual(fresh.context.routeId, issued.context.routeId);
+      assert.equal(await lookup(), null);
     });
 
     for (const provider of ["waha", "meta"]) {
-      const fixture = await withFixtureTenant(admin, tenantId, () => verifyLegacy(admin, tenantId, provider));
+      const fixture = await withFixtureTenant(admin, tenantId, () =>
+        verifyLegacy(admin, tenantId, provider),
+      );
       await verifyLifecycle(appUrl, tenantId, provider, fixture);
     }
   } finally {
@@ -270,6 +275,7 @@ export async function verifyMessagingWebhookRoutes(admin, app, appUrl, asTenant)
 
 async function verifyLegacy(client, tenantId, provider) {
   const legacyId = randomUUID();
+  const owner = [tenantId, legacyId, provider.toUpperCase()];
   const meta = provider === "meta";
   const reference = `secret://${tenantId}/connections/${legacyId}/${meta ? "meta" : "webhook"}`;
   const session = meta ? String(randomInt(1e11, 1e12)) : randomUUID();
@@ -278,24 +284,21 @@ async function verifyLegacy(client, tenantId, provider) {
   await client.query(
     `INSERT INTO connections(tenant_id,id,name,provider,engine,state,secret_reference)
      VALUES ($1,$2,'Fixture',$3,$4,'WORKING',$5)`,
-    [tenantId, legacyId, provider.toUpperCase(), meta ? "CLOUD_API" : "GOWS", reference],
+    [...owner, meta ? "CLOUD_API" : "GOWS", reference],
   );
   const waba = String(randomInt(1e11, 1e12));
+  const storage = meta
+    ? `meta-cloud://${waba}/${session}`
+    : "storage://fixture";
   await client.query(
     `INSERT INTO provider_sessions(tenant_id,connection_id,opaque_session_id,state,session_storage_reference,provider_state_data)
      VALUES ($1,$2,$3,'WORKING',$4,$5)`,
-    [
-      tenantId,
-      legacyId,
-      session,
-      meta ? `meta-cloud://${waba}/${session}` : "storage://fixture",
-      meta ? { wabaId: waba } : {},
-    ],
+    [tenantId, legacyId, session, storage, meta ? { wabaId: waba } : {}],
   );
   await client.query(
     `INSERT INTO webhook_routes(tenant_id,connection_id,provider,route_token_sha256,external_key,hmac_secret_reference)
      VALUES ($1,$2,$3,$4,$5,$6)`,
-    [tenantId, legacyId, provider.toUpperCase(), meta ? null : key, meta ? key : null, reference],
+    [...owner, meta ? null : key, meta ? key : null, reference],
   );
   const binding = await seed(client, tenantId, provider, legacyId);
   await client.query(
@@ -303,8 +306,8 @@ async function verifyLegacy(client, tenantId, provider) {
      VALUES ($1,$2,$3,$4)`,
     [tenantId, binding.connectionId, routeHash, provider],
   );
-  const legacy = (hash = routeHash) =>
-    client.query("SELECT * FROM app.resolve_messaging_webhook_route($1,$2)", [provider, hash]);
+  const lookup = "SELECT * FROM app.resolve_messaging_webhook_route($1,$2)";
+  const legacy = (hash = routeHash) => client.query(lookup, [provider, hash]);
   const expected = [
     {
       tenant_id: tenantId,
@@ -318,35 +321,51 @@ async function verifyLegacy(client, tenantId, provider) {
   ];
   assert.deepEqual((await legacy()).rows, expected);
   assert.equal(await resolveRoute(client, provider, routeHash), null);
+  const bump = () =>
+    client.query(
+      "UPDATE messaging_connections SET version=version+1 WHERE id=$1",
+      [binding.connectionId],
+    );
   await client.query("SAVEPOINT original");
 
-  await client.query("UPDATE messaging_connections SET version=version+1 WHERE id=$1", [binding.connectionId]);
+  await bump();
   assert.equal((await legacy()).rowCount, 0);
   await client.query("ROLLBACK TO SAVEPOINT original");
-  await client.query("UPDATE webhook_routes SET state='PAUSED' WHERE connection_id=$1", [legacyId]);
+  await client.query(
+    "UPDATE webhook_routes SET state='PAUSED' WHERE connection_id=$1",
+    [legacyId],
+  );
   assert.equal((await legacy()).rowCount, 0);
   await client.query("ROLLBACK TO SAVEPOINT original");
-  await client.query("UPDATE messaging_webhook_routes SET state='REVOKED',version=version+1 WHERE connection_id=$1", [
-    binding.connectionId,
-  ]);
+  await client.query(
+    "UPDATE messaging_webhook_routes SET state='REVOKED',version=version+1 WHERE connection_id=$1",
+    [binding.connectionId],
+  );
   const issued = await issue(client, binding);
   const hash = digest(issued.routeToken);
   assert.deepEqual((await legacy(hash)).rows, expected);
   assert.deepEqual(await resolveRoute(client, provider, hash), issued.context);
   await client.query("SAVEPOINT working");
-  await client.query("UPDATE messaging_connections SET version=version+1 WHERE id=$1", [binding.connectionId]);
+  await bump();
   assert.equal((await legacy(hash)).rowCount, 0);
   assert.equal(await resolveRoute(client, provider, hash), null);
   await client.query("ROLLBACK TO SAVEPOINT working");
   const state = meta ? "DEGRADED" : "PROVISIONING";
-  await client.query("UPDATE connections SET state=$2 WHERE id=$1", [legacyId, state]);
-  await client.query("UPDATE provider_sessions SET state=$2 WHERE connection_id=$1", [legacyId, state]);
+  await client.query("UPDATE connections SET state=$2 WHERE id=$1", [
+    legacyId,
+    state,
+  ]);
+  await client.query(
+    "UPDATE provider_sessions SET state=$2 WHERE connection_id=$1",
+    [legacyId, state],
+  );
   return { legacyId, reference, session, waba, token: issued.routeToken };
 }
 
 // Sign the actual raw envelope. Resolution must reach the application-role
 // admission transaction before deciding which non-working events are valid.
-async function verifyLifecycle(appUrl, tenantId, provider, { legacyId, reference, session, waba, token }) {
+async function verifyLifecycle(appUrl, tenantId, provider, fixture) {
+  const { legacyId, reference, session, waba, token } = fixture;
   const env = {
     DATABASE_URL: appUrl,
     META_APP_ID: "123456789",
@@ -368,7 +387,10 @@ async function verifyLifecycle(appUrl, tenantId, provider, { legacyId, reference
       { resolveHmac: async () => secret },
       { wakeInbound: async () => {} },
     );
-    assert.equal(await db.resolveActiveMessagingWebhookRoute(provider, digest(token)), null);
+    assert.equal(
+      await db.resolveActiveMessagingWebhookRoute(provider, digest(token)),
+      null,
+    );
     const timestamp = String(Math.floor(now / 1000));
     const send = (event, data, signingKey = secret) => {
       const id = "wamid." + randomUUID();
@@ -378,25 +400,38 @@ async function verifyLifecycle(appUrl, tenantId, provider, { legacyId, reference
         [event]: [{ id, timestamp, ...data }],
       };
       const field = event === "user_preferences" ? event : "messages";
+      const metadata = { connectionId: legacyId };
       const body = meta
-        ? { object: "whatsapp_business_account", entry: [{ id: waba, changes: [{ field, value }] }] }
-        : { id, event, session, timestamp: now, metadata: { connectionId: legacyId } };
+        ? {
+            object: "whatsapp_business_account",
+            entry: [{ id: waba, changes: [{ field, value }] }],
+          }
+        : { id, event, session, timestamp: now, metadata };
       const rawBody = Buffer.from(JSON.stringify(body));
       const signature = createHmac(meta ? "sha256" : "sha512", signingKey)
         .update(rawBody)
         .digest("hex");
       const headers = meta
         ? { "x-hub-signature-256": "sha256=" + signature }
-        : { "x-webhook-hmac": signature, "x-webhook-hmac-algorithm": "sha512", "x-webhook-timestamp": String(now) };
+        : {
+            "x-webhook-hmac": signature,
+            "x-webhook-hmac-algorithm": "sha512",
+            "x-webhook-timestamp": String(now),
+          };
       return controller.channel(provider, token, { rawBody, headers }, body);
     };
+    const http = (status) => (e) => e.getStatus?.() === status;
     const event = meta ? "statuses" : "session.status";
     const status = { recipient_id: phone, status: "delivered" };
-    await assert.rejects(send(event, status, "wrong"), (e) => e.getStatus?.() === 401);
+    await assert.rejects(send(event, status, "wrong"), http(401));
     const accepted = await send(event, status);
     assert.equal(meta ? accepted.count : accepted.accepted, meta ? 1 : true);
     if (meta) {
-      const stop = await send("user_preferences", { wa_id: phone, category: "marketing_messages", value: "stop" });
+      const stop = await send("user_preferences", {
+        wa_id: phone,
+        category: "marketing_messages",
+        value: "stop",
+      });
       assert.equal(stop.count, 1);
       const preferences = await db.rows(
         tenantId,
@@ -405,10 +440,8 @@ async function verifyLifecycle(appUrl, tenantId, provider, { legacyId, reference
       );
       assert.deepEqual(preferences, [{ opted_out: true }]);
     }
-    await assert.rejects(
-      send(meta ? "messages" : "message", { from: phone, type: "text", text: { body: "Fixture" } }),
-      (e) => e.getStatus?.() === 404,
-    );
+    const text = { from: phone, type: "text", text: { body: "Fixture" } };
+    await assert.rejects(send(meta ? "messages" : "message", text), http(404));
     const events = await db.rows(
       tenantId,
       "SELECT event_type FROM event_inbox WHERE connection_id=$1 ORDER BY event_type",

@@ -19,7 +19,7 @@ ALTER TABLE public.messaging_webhook_routes
 CREATE INDEX messaging_route_revision_idx ON public.messaging_webhook_routes (tenant_id,revision_id);
 CREATE INDEX messaging_route_digest_idx ON public.messaging_webhook_routes (route_token_hash);
 CREATE UNIQUE INDEX messaging_route_owner_idx
-  ON public.messaging_webhook_routes (tenant_id,connection_id,connection_version)
+  ON public.messaging_webhook_routes (tenant_id,connection_id)
   WHERE connection_version IS NOT NULL AND state<>'REVOKED';
 
 -- 0289 already enforces tenant, id and version and writes a redacted audit.
