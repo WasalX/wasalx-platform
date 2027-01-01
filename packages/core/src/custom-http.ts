@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ChannelCapabilitiesSchema } from "./messaging-contract.js";
 
 export const SECRET_REFERENCE =
   /^secret:\/\/[A-Za-z0-9][A-Za-z0-9._/-]{0,254}$/;
@@ -317,3 +318,22 @@ export const customHttpConfigurationSchema = customHttpBindingSchema.extend({
 export type CustomHttpConfiguration = z.infer<
   typeof customHttpConfigurationSchema
 >;
+
+export function customHttpCapabilities(definition: CustomProviderDefinition) {
+  const { sendText, media, groups, receipts } = definition.capabilities;
+  return ChannelCapabilitiesSchema.parse({
+    text: sendText,
+    media,
+    groups,
+    direct: true,
+    readReceipts: receipts,
+    deliveryReceipts: receipts,
+    location: false,
+    choices: "NONE",
+    templates: false,
+    flows: false,
+    reactions: false,
+    customerServiceWindowSeconds: null,
+    authModes: ["CUSTOM_HTTP"],
+  });
+}

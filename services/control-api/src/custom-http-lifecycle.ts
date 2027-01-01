@@ -6,17 +6,17 @@ import {
 } from "@nestjs/common";
 import { isUUID } from "class-validator";
 import { isDeepStrictEqual } from "node:util";
-import type { ChannelCapabilitiesInput } from "@wasalx/core/messaging-contract";
 import { appendAudit } from "./audit.js";
 import {
   authFields,
-  parseCustomHttpConfiguration,
+  parseCustomHttpConfiguration as parseConfig,
   primaryReference,
   type CredentialField,
 } from "./custom-http-configuration.js";
-import type {
-  CustomHttpBinding,
-  CustomHttpConfiguration,
+import {
+  customHttpCapabilities as snapshot,
+  type CustomHttpBinding,
+  type CustomHttpConfiguration,
 } from "@wasalx/core/custom-http";
 import type { DatabaseService } from "./database.service.js";
 import { requirePrivilegedAuthentication } from "./privileged-auth.js";
@@ -53,24 +53,6 @@ type Database = Pick<DatabaseService, "withTenant">;
 
 function conflict(): never {
   throw new ConflictException("Provider version or revision state changed");
-}
-
-function snapshot({
-  definition: { capabilities },
-}: CustomHttpConfiguration): ChannelCapabilitiesInput {
-  // The delivery outbox accepts the original ten-field capability projection.
-  return {
-    text: capabilities.sendText,
-    media: capabilities.media,
-    groups: capabilities.groups,
-    direct: true,
-    choices: "NONE",
-    location: false,
-    templates: false,
-    flows: false,
-    reactions: false,
-    customerServiceWindowSeconds: null,
-  };
 }
 
 /** Generic onboarding owns the connection, adapter and hashed, paused route. */
@@ -115,9 +97,10 @@ export async function changeCustomHttpProvider(
       "changing a custom messaging provider",
     );
     const args = [tenantId, connectionId];
-    const connection = (
-      await client.query<Connection>(
-        `
+    const {
+      rows: [connection],
+    } = await client.query<Connection>(
+      `
       SELECT c.state,c.active_revision_id,c.version,t.channel_key
         FROM messaging_connections c
         JOIN messaging_provider_adapters a ON a.tenant_id=c.tenant_id AND a.id=c.provider_adapter_id
@@ -126,9 +109,8 @@ export async function changeCustomHttpProvider(
          AND a.provider_key='custom_http' AND a.state='ACTIVE' AND t.state='ACTIVE'
          AND c.state IN ('PROVISIONING','WORKING','PAUSED')
        FOR UPDATE OF c FOR SHARE OF a,t`,
-        args,
-      )
-    ).rows[0];
+      args,
+    );
     if (!connection) throw new NotFoundException();
     if (
       Number(connection.version) !== expectedVersion ||
@@ -149,11 +131,7 @@ export async function changeCustomHttpProvider(
     );
     const latest = rows[0];
     const parse = (value: unknown) => {
-      const config = parseCustomHttpConfiguration(
-        tenantId,
-        connectionId,
-        value,
-      );
+      const config = parseConfig(tenantId, connectionId, value);
       if (config.definition.channelKind !== connection.channel_key) conflict();
       return config;
     };
@@ -162,7 +140,9 @@ export async function changeCustomHttpProvider(
       if (!row || row.state !== state || row.published !== published)
         conflict();
       const config = parse(row.configuration);
-      if (!isDeepStrictEqual(row.capability_snapshot, snapshot(config)))
+      if (
+        !isDeepStrictEqual(row.capability_snapshot, snapshot(config.definition))
+      )
         conflict();
       return config;
     }
@@ -174,7 +154,7 @@ export async function changeCustomHttpProvider(
           (tenant_id,connection_id,revision_no,configuration,capability_snapshot,created_by,published_at)
         SELECT $1,$2,$3::bigint+1,$4::jsonb,$5,$6,CASE WHEN $7 THEN now() END
         WHERE octet_length($4::jsonb::text)<=65536 RETURNING id`,
-        [...args, last, config, snapshot(config), userId, published],
+        [...args, last, config, snapshot(config.definition), userId, published],
       );
       if (!inserted.rowCount)
         throw new BadRequestException(
@@ -276,12 +256,15 @@ export async function changeCustomHttpProvider(
         throw new BadRequestException("Invalid provider action");
     }
     const reference = binding ? primaryReference(binding) : null;
+    const live = binding && nextActive ? snapshot(binding.definition) : null;
     const changed = await client.query<{ version: string }>(
       `
       UPDATE messaging_connections SET version=version+1,updated_at=now(),state=$3,active_revision_id=$4,
              secret_reference=coalesce($5,secret_reference)
-       WHERE tenant_id=$1 AND id=$2 AND version=$6 RETURNING version`,
-      [...args, state, nextActive, reference, expectedVersion],
+       WHERE tenant_id=$1 AND id=$2 AND version=$6
+         AND ($7::jsonb IS NULL OR app.is_valid_channel_capabilities($7) IS TRUE)
+       RETURNING version`,
+      [...args, state, nextActive, reference, expectedVersion, live],
     );
     if (!changed.rowCount) conflict();
     if (nextActive && nextActive !== activeId) {
@@ -297,30 +280,21 @@ export async function changeCustomHttpProvider(
       );
       if (!updated.rowCount) conflict();
     }
-    if (action === "pause" || (binding && nextActive)) {
-      const routes = await client.query<{ id: string; state: string }>(
+    if (action === "pause" || live) {
+      const next = state === "WORKING" ? "ACTIVE" : "PAUSED";
+      const prior = connection.state === "WORKING" ? "ACTIVE" : "PAUSED";
+      const path = binding?.definition.inbound.path ?? null;
+      const routes = await client.query(
         `
-        SELECT id,state FROM messaging_webhook_routes WHERE tenant_id=$1 AND connection_id=$2
-          AND state<>'REVOKED' LIMIT 2 FOR UPDATE`,
-        args,
-      );
-      if (
-        routes.rowCount !== 1 ||
-        routes.rows[0].state !==
-          (connection.state === "WORKING" ? "ACTIVE" : "PAUSED")
-      )
-        conflict();
-      await client.query(
-        `
+        WITH routes AS (
+          SELECT id,state FROM messaging_webhook_routes WHERE tenant_id=$1 AND connection_id=$2
+            AND state<>'REVOKED' LIMIT 2 FOR UPDATE
+        )
         UPDATE messaging_webhook_routes SET version=version+1,updated_at=now(),state=$3,provider_path=coalesce($4,provider_path)
-         WHERE tenant_id=$1 AND connection_id=$2 AND id=$5`,
-        [
-          ...args,
-          state === "WORKING" ? "ACTIVE" : "PAUSED",
-          binding?.definition.inbound.path ?? null,
-          routes.rows[0].id,
-        ],
+         WHERE tenant_id=$1 AND connection_id=$2 AND id=(SELECT id FROM routes WHERE state=$5 AND (SELECT count(*) FROM routes)=1)`,
+        [...args, next, path, prior],
       );
+      if (routes.rowCount !== 1) conflict();
     }
     const result = {
       connectionId,

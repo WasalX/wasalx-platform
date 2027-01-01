@@ -9,6 +9,7 @@ import {
   connection,
   reference,
   provider,
+  expectedCapabilities,
 } from "./helpers/custom-http-lifecycle.mjs";
 
 export async function verifyCustomHttpLifecycle(adminUrl) {
@@ -103,7 +104,7 @@ export async function verifyCustomHttpLifecycle(adminUrl) {
     };
     const row = () =>
       one(
-        `SELECT c.state,c.version::int,c.active_revision_id,r.configuration,r.revision_no::int,
+        `SELECT c.state,c.version::int,c.active_revision_id,r.configuration,r.capability_snapshot,r.revision_no::int,
       w.state AS route,w.provider_path,c.secret_reference FROM messaging_connections c
       JOIN messaging_webhook_routes w ON w.connection_id=c.id AND w.tenant_id=c.tenant_id
       LEFT JOIN messaging_connection_revisions r ON r.id=c.active_revision_id AND r.tenant_id=c.tenant_id
@@ -135,6 +136,7 @@ export async function verifyCustomHttpLifecycle(adminUrl) {
     const active = await row();
     assert.equal(active.route, "ACTIVE");
     assert.equal(active.configuration.schemaVersion, 1);
+    assert.deepEqual(active.capability_snapshot, expectedCapabilities(true));
     assert.equal(active.active_revision_id, draft.revisionId);
     for (const set of [
       "state='RETIRED',activated_at=NULL",

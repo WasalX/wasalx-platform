@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { customHttpBindingSchema } from "../packages/core/dist/custom-http.js";
 import {
-  parseCustomHttpConfiguration,
+  customHttpBindingSchema,
+  customHttpCapabilities,
+} from "../packages/core/dist/custom-http.js";
+import {
+  parseCustomHttpConfiguration as parseConfig,
   primaryReference,
 } from "../services/control-api/dist/custom-http-configuration.js";
 
@@ -11,13 +14,11 @@ import {
   connection,
   reference,
   provider,
+  expectedCapabilities,
 } from "./helpers/custom-http-lifecycle.mjs";
 
 const parse = (input) =>
-  parseCustomHttpConfiguration(tenant, connection, {
-    schemaVersion: 1,
-    ...input,
-  });
+  parseConfig(tenant, connection, { schemaVersion: 1, ...input });
 const refuses = (input) =>
   assert.throws(
     () => parse(input),
@@ -29,60 +30,49 @@ const refuses = (input) =>
 test("draft input matches the adapter binding while persisted revisions require a version", () => {
   const input = provider();
   const binding = customHttpBindingSchema.parse(input);
-  assert.deepEqual(Object.keys(binding).sort(), [
-    "definition",
-    "webhookSecretRef",
-  ]);
+  assert.deepEqual(Object.keys(binding).sort(), Object.keys(input).sort());
   assert.throws(
-    () => parseCustomHttpConfiguration(tenant, connection, binding),
+    () => parseConfig(tenant, connection, binding),
     (error) => error.getStatus?.() === 400,
   );
   assert.equal(parse(binding).schemaVersion, 1);
 });
 
+test("capabilities match the complete adapter projection including receipt policy", () => {
+  for (const receipts of [true, false]) {
+    const { definition } = parse(provider());
+    definition.capabilities.receipts = receipts;
+    assert.deepEqual(
+      customHttpCapabilities(definition),
+      expectedCapabilities(receipts),
+    );
+  }
+});
+
 test("configuration binds the required credential slots and independent webhook signer", () => {
-  for (const [field, auth] of [
-    ["token", provider().definition.auth],
+  for (const [scheme, field, extra = {}] of [
+    ["BEARER", "token"],
+    ["API_KEY_HEADER", "key", { header: "X-Api-Key" }],
+    ["BASIC", "password", { username: reference("username") }],
+    ["HMAC", "secret", { algorithm: "SHA512", signatureHeader: "X-Hmac" }],
     [
-      "key",
-      { scheme: "API_KEY_HEADER", key: reference("key"), header: "X-Api-Key" },
-    ],
-    [
-      "password",
-      {
-        scheme: "BASIC",
-        username: reference("username"),
-        password: reference("password"),
-      },
-    ],
-    [
-      "secret",
-      {
-        scheme: "HMAC",
-        secret: reference("secret"),
-        algorithm: "SHA512",
-        signatureHeader: "X-Hmac",
-      },
-    ],
-    [
+      "OAUTH2_CLIENT_CREDENTIALS",
       "clientSecret",
       {
-        scheme: "OAUTH2_CLIENT_CREDENTIALS",
         clientId: reference("clientId"),
-        clientSecret: reference("clientSecret"),
         tokenUrl: "https://example.invalid/oauth",
       },
     ],
   ]) {
+    const auth = { scheme, [field]: reference(field), ...extra };
     const input = provider();
     input.definition.auth = auth;
     const parsed = parse(input);
     assert.equal(primaryReference(parsed), reference(field));
     assert.equal(parsed.definition.identity.version, "1.0.0");
     assert.equal(parsed.webhookSecretRef, reference("webhook"));
-    for (const key of Object.keys(auth).filter(
-      (key) => auth[key] === reference(key),
-    )) {
+    for (const [key, value] of Object.entries(auth)) {
+      if (value !== reference(key)) continue;
       input.definition.auth = { ...auth, [key]: reference("webhook") };
       refuses(input);
     }
