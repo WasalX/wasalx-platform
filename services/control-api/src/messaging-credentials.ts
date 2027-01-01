@@ -5,24 +5,32 @@ import {
 } from "@nestjs/common";
 import { isUUID } from "class-validator";
 import type { PoolClient } from "pg";
-import type { ReserveMessagingConnection } from "@wasalx/core/messaging-providers";
 import {
   messagingCredentialReferences,
   type MessagingCredentialAddress,
 } from "./connection-secret-reference.js";
 import type { DatabaseService } from "./database.service.js";
+import {
+  assertActiveMessagingRouteProof,
+  claimRouteProof,
+  requiresRouteProof,
+  stageArgs,
+} from "./messaging-route-preissuance.js";
 import { withReservedMessagingConnection } from "./messaging-provisioning.js";
 import {
   messagingCredentialPayload,
   type SecretProvisioningService,
 } from "./secret-provisioning.service.js";
 import type { Principal } from "./types.js";
+import { sha256Hex } from "./webhook-security.js";
 
 type Database = Pick<DatabaseService, "withTenant">;
 type Writer = Pick<SecretProvisioningService, "storeMessagingCredential">;
 type Stage = MessagingCredentialAddress & {
   fields: string[];
   write_before: Date;
+  route_token_sha256: string | null;
+  route_id: string | null;
 };
 type References = Readonly<Record<string, string>>;
 const unavailable = () =>
@@ -68,18 +76,6 @@ export function messagingCredentialSet(input: unknown, provider: string) {
   }
 }
 
-function stageArgs(
-  actor: Principal,
-  {
-    connectionId,
-    expectedVersion,
-    provider,
-  }: ReturnType<typeof ReserveMessagingConnection.parse>,
-  binding: string,
-) {
-  return [actor.tenantId, connectionId, expectedVersion, provider, binding];
-}
-
 async function lockStage(
   client: PoolClient,
   args: unknown[],
@@ -88,7 +84,7 @@ async function lockStage(
   // The sidecar enforces this absolute deadline even if a paused writer
   // loses the lock. Leave one minute for clock skew before WRITING cleanup.
   const { rows } = await client.query<Stage>(
-    `SELECT tenant_id,connection_id,provider,credential_ids,fields,
+    `SELECT tenant_id,connection_id,provider,credential_ids,fields,route_token_sha256,route_id,
               expires_at - interval '1 minute' AS write_before
        FROM messaging_credential_stages
       WHERE tenant_id=$1 AND owner_id=$2 AND connection_version=$3
@@ -99,6 +95,8 @@ async function lockStage(
   const row = rows[0];
   if (
     !row ||
+    requiresRouteProof(row.provider) !== Boolean(row.route_token_sha256) ||
+    Boolean(row.route_token_sha256) !== Boolean(row.route_id) ||
     !row.fields.includes("primary") ||
     row.fields.some((key) => !fields.has(key)) ||
     new Set(row.fields).size !== row.fields.length ||
@@ -109,7 +107,11 @@ async function lockStage(
   const refs = Object.freeze(
     Object.fromEntries(row.fields.map((field, i) => [field, paths[i]])),
   );
-  return { refs, writeBefore: row.write_before };
+  return {
+    refs,
+    writeBefore: row.write_before,
+    routeTokenHash: row.route_token_sha256,
+  };
 }
 
 /** Internal only. Supply verified provider material after reserveMessagingConnection.
@@ -137,12 +139,26 @@ export async function stageMessagingCredentials(
     async (client, binding, current) => {
       // Select the credential contract only from the verified reservation.
       const values = messagingCredentialSet(input, current.provider);
-      const result = await client.query<{ id: string }>(
-        `INSERT INTO messaging_credential_stages
-         (tenant_id,connection_id,connection_version,provider,binding_sha256,fields)
-       VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING RETURNING id`,
-        [...stageArgs(actor, current, binding), [...values.keys()]],
-      );
+      const args = stageArgs(actor, current, binding);
+      const routed = requiresRouteProof(current.provider);
+      if (
+        (routed &&
+          (values.size !== 1 ||
+            !Object.hasOwn(values.get("primary")!, "routeToken"))) ||
+        (!routed &&
+          [...values.values()].some((value) =>
+            Object.hasOwn(value, "routeToken"),
+          ))
+      )
+        throw unavailable();
+      const result = routed
+        ? await claimRouteProof(client, args, values.get("primary")!.routeToken)
+        : await client.query<{ id: string }>(
+            `INSERT INTO messaging_credential_stages
+               (tenant_id,connection_id,connection_version,provider,binding_sha256,fields)
+             VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING RETURNING id`,
+            [...args, [...values.keys()]],
+          );
       if (!result.rows[0]) throw unavailable();
       inserted = {
         stageId: result.rows[0].id,
@@ -163,11 +179,16 @@ export async function stageMessagingCredentials(
     requestId,
     reservation,
     async (client, binding, current) => {
-      const { refs, writeBefore } = await lockStage(
+      const { refs, writeBefore, routeTokenHash } = await lockStage(
         client,
         [...stageArgs(actor, current, binding), stageId],
         "WRITING",
       );
+      if (
+        routeTokenHash &&
+        routeTokenHash !== (await sha256Hex(values.get("primary")!.routeToken))
+      )
+        throw unavailable();
       const results = await Promise.allSettled(
         [...values].map(async ([key, value]) =>
           writer.storeMessagingCredential(refs[key], value, writeBefore),
@@ -205,6 +226,7 @@ export async function adoptMessagingCredentials(
   reservation: unknown,
   stageId: string,
   activate: (client: PoolClient, refs: References) => Promise<void>,
+  expectedRouteTokenHash?: string,
 ) {
   if (!isUUID(stageId, "4")) throw unavailable();
   await withReservedMessagingConnection(
@@ -214,10 +236,21 @@ export async function adoptMessagingCredentials(
     reservation,
     async (client, binding, current, catalog) => {
       const args = stageArgs(actor, current, binding);
-      const { refs } = await lockStage(client, [...args, stageId], "READY");
+      const { refs, routeTokenHash } = await lockStage(
+        client,
+        [...args, stageId],
+        "READY",
+      );
+      if ((routeTokenHash ?? undefined) !== expectedRouteTokenHash)
+        throw unavailable();
       await activate(client, refs);
-      const active = await client.query(
-        `SELECT c.id FROM messaging_connections c
+      const active = await client.query<{
+        revision_id: string;
+        version: string;
+        channel_key: string;
+      }>(
+        `SELECT r.id AS revision_id,c.version::text,t.channel_key FROM messaging_connections c
+         JOIN messaging_channel_types t ON t.tenant_id=c.tenant_id AND t.id=c.channel_type_id
          JOIN messaging_connection_revisions r
            ON r.tenant_id=c.tenant_id AND r.connection_id=c.id AND r.id=c.active_revision_id
          JOIN messaging_provider_adapters a
@@ -225,17 +258,45 @@ export async function adoptMessagingCredentials(
         WHERE c.tenant_id=$1 AND c.id=$2 AND c.version=$3::bigint+1 AND a.provider_key=$4
           AND c.state='WORKING' AND c.secret_reference=$5 AND r.state='ACTIVE'
           AND c.legacy_connection_id IS NULL AND c.provider_adapter_id=$6 AND c.channel_type_id=$7
-          AND a.state='ACTIVE' AND a.version=$8`,
+          AND a.state='ACTIVE' AND a.version=$8 AND t.state='ACTIVE' AND t.version=$9`,
         [
           ...args.slice(0, 4),
           refs.primary,
           catalog.adapter_id,
           catalog.channel_id,
           catalog.adapter_version,
+          catalog.channel_version,
         ],
       );
       if (active.rowCount !== 1) throw unavailable();
       await advance(client, stageId, "BOUND");
+      if (routeTokenHash) {
+        const { revision_id, version, channel_key } = active.rows[0]!;
+        // Only the persisted proof can supply the route identity and digest.
+        // A competing or revoked route left by the callback aborts adoption.
+        const issued = await client.query(
+          `INSERT INTO messaging_webhook_routes
+             (id,tenant_id,connection_id,revision_id,connection_version,provider_key,channel_key,provider_path,route_token_hash)
+           SELECT s.route_id,s.tenant_id,s.owner_id,$3,s.connection_version+1,s.provider,$4,s.provider,s.route_token_sha256
+             FROM messaging_credential_stages s
+            WHERE s.tenant_id=$1 AND s.id=$2 AND s.state='BOUND'
+              AND NOT EXISTS (SELECT FROM messaging_webhook_routes w
+                               WHERE w.tenant_id=s.tenant_id AND w.connection_id=s.owner_id)
+           ON CONFLICT DO NOTHING`,
+          [actor.tenantId, stageId, revision_id, channel_key],
+        );
+        if (issued.rowCount !== 1) throw unavailable();
+        await assertActiveMessagingRouteProof(client, {
+          tenantId: actor.tenantId,
+          connectionId: current.connectionId,
+          provider: current.provider,
+          connectionVersion: version,
+          revisionId: revision_id,
+          channelType: channel_key,
+          stageId,
+          routeTokenHash,
+        });
+      }
     },
   );
 }

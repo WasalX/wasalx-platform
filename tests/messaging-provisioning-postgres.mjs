@@ -1,16 +1,21 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { Client } from "pg";
 import { providerCapabilities } from "../packages/core/dist/messaging-providers.js";
 import { DatabaseService } from "../services/control-api/dist/database.service.js";
 import {
   stageMessagingConnection,
   reserveMessagingConnection,
+  withReservedMessagingConnection,
 } from "../services/control-api/dist/messaging-provisioning.js";
 import {
   stageMessagingCredentials as stageSet,
   adoptMessagingCredentials as adoptSet,
 } from "../services/control-api/dist/messaging-credentials.js";
+import {
+  claimRouteProof,
+  stageArgs,
+} from "../services/control-api/dist/messaging-route-preissuance.js";
 import { SecretCleanupRepository } from "../services/control-api/dist/secret-cleanup.repository.js";
 import { pollFor } from "./support/poll-for.mjs";
 import { withFixtureTenant } from "./meta-routing-fixture.mjs";
@@ -357,6 +362,10 @@ async function verifyCredentialStages(
         [id],
       );
     const claimCleanup = () => cleanup.claimMessagingCredentials(100);
+    await verifyRouteProofClaims(
+      { db, rows, owner, other, requestId, expire, claimCleanup, cleanup },
+      await reserve(),
+    );
     const binding = await reserve();
     for (const actor of [peer, other])
       await assert.rejects(store(binding, actor), status(409));
@@ -584,4 +593,100 @@ async function verifyCredentialStages(
   } finally {
     await cleanup.onModuleDestroy();
   }
+}
+
+// Exercise the storage boundary against an actual reservation independently
+// of the set of SMS adapters enabled in the catalog.
+async function verifyRouteProofClaims(
+  { db, rows, owner, other, requestId, expire, claimCleanup, cleanup },
+  reservation,
+) {
+  const token = randomBytes(32).toString("base64url");
+  const digest = createHash("sha256").update(token).digest("hex");
+  let args, stageId;
+  await withReservedMessagingConnection(
+    db,
+    owner,
+    requestId,
+    reservation,
+    async (client, binding, current) => {
+      args = stageArgs(owner, current, binding);
+      const result = await client.query(
+        `INSERT INTO messaging_credential_stages
+           (tenant_id,connection_id,connection_version,provider,binding_sha256,fields,route_token_sha256)
+         VALUES ($1,$2,$3,$4,$5,ARRAY['primary'],$6) RETURNING id`,
+        [...args, digest],
+      );
+      stageId = result.rows[0].id;
+    },
+  );
+  const claim = (scope = args, secret = token, tenant = owner.tenantId) =>
+    db.withTenant(
+      tenant,
+      async (client) => (await claimRouteProof(client, scope, secret)).rows,
+    );
+  const read = () =>
+    rows(
+      "SELECT route_id,route_token_sha256,state FROM messaging_credential_stages WHERE id=$1",
+      [stageId],
+    );
+  assert.deepEqual(await claim(args, token, other.tenantId), []);
+  assert.deepEqual(
+    await claim(args, randomBytes(32).toString("base64url")),
+    [],
+  );
+  for (const [i, value] of [
+    other.tenantId,
+    randomUUID(),
+    3,
+    "telegram",
+    "0".repeat(64),
+  ].entries())
+    assert.deepEqual(await claim(args.with(i, value)), []);
+  assert.deepEqual(await read(), [
+    { route_id: null, route_token_sha256: digest, state: "WRITING" },
+  ]);
+  await assert.rejects(
+    rows(
+      "UPDATE messaging_credential_stages SET route_token_sha256=NULL WHERE id=$1",
+      [stageId],
+    ),
+    { code: "42501" },
+  );
+  await assert.rejects(
+    rows("UPDATE messaging_credential_stages SET state='READY' WHERE id=$1", [
+      stageId,
+    ]),
+    { code: "23514" },
+  );
+  const results = await Promise.all([claim(), claim()]);
+  assert.deepEqual(results.flat(), [{ id: stageId }]);
+  const [claimed] = await read();
+  assert.ok(claimed.route_id);
+  assert.equal(claimed.state, "WRITING");
+  await assert.rejects(
+    rows("UPDATE messaging_credential_stages SET route_id=NULL WHERE id=$1", [
+      stageId,
+    ]),
+    { code: "40001" },
+  );
+  assert.deepEqual(await claim(), []);
+  assert.deepEqual(
+    await rows(
+      "SELECT id FROM messaging_webhook_routes WHERE connection_id=$1",
+      [reservation.connectionId],
+    ),
+    [],
+  );
+  const audit = await rows("SELECT * FROM audit_events WHERE target_id=$1", [
+    stageId,
+  ]);
+  assert.equal(audit.length, 1);
+  for (const sensitive of [token, digest, claimed.route_id])
+    assert.ok(!JSON.stringify(audit).includes(sensitive));
+  await expire(stageId);
+  const [task] = await claimCleanup();
+  assert.equal(task.id, stageId);
+  await cleanup.completeMessagingCredentials(task.id);
+  assert.deepEqual(await read(), []);
 }
