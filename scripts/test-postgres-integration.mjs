@@ -99,6 +99,7 @@ import { verifyNativeRouting } from "../tests/native-routing-postgres.mjs";
 import {verifyWahaRenewal} from '../tests/waha-renewal-postgres.mjs';
 import {verifyNotionOAuthRecovery,verifyRoutingReconnect} from '../tests/routing-reconnect-postgres.mjs';
 import {seedNotionOAuthUpgrade,verifyNotionOAuthUpgrade} from "../tests/notion-oauth-upgrade-postgres.mjs";
+import { verifySupportOversight } from "../tests/support-oversight-postgres.mjs";
 import { verifyOperatorUuidReplays } from "../tests/operator-uuid-replay-postgres.mjs";
 import { verifyPlatformSettings } from "../tests/platform-settings-postgres.mjs";
 import { verifyPlatformStatus } from "../tests/platform-status-postgres.mjs";
@@ -1889,6 +1890,7 @@ try{
   const expiredSupportId="29300000-0000-4000-8000-000000000001";
   const boundaryAdmin=new Client({connectionString:adminUrl});await boundaryAdmin.connect();
   try{
+    await verifySupportOversight(boundaryAdmin,supportUrl,[app,provisioning,platformOperations]);
     await boundaryAdmin.query(`INSERT INTO platform_support_access_requests
       (id,tenant_id,operator_subject,operator_email,operator_display_name,reason,requested_duration_seconds,
        state,approved_by,approved_at,access_expires_at)

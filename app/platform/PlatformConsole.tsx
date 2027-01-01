@@ -134,7 +134,8 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
     ? tenants.items.find((item) => item.tenant_id === view.tenantId) ?? (openedTenant?.tenant_id === view.tenantId ? openedTenant : undefined)
     : undefined;
   const closing = useWorkspaceClosing(operator, workspace?.tenant_id, refresh);
-  const supportItems = supportQueue?.items ?? overview.support_requests;
+  // The operations overview is requester-only. Global rows carry their own ownership flag.
+  const supportItems = supportQueue?.items ?? overview.support_requests.map((request) => ({ ...request, is_requester: true }));
   const supportGroups = [
     { id: "open", items: supportItems.filter(({ state }) => state === "APPROVED") },
     { id: "waiting", items: supportItems.filter(({ state }) => state === "PENDING") },
@@ -237,7 +238,14 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
     if (!supportInspection) return;
     try {
       await refreshSupportInspection(supportInspection.request, signal);
-    } catch { /* The visible drawer keeps its last verified state until the next bounded refresh. */ }
+    } catch (failure) {
+      if (signal?.aborted) return;
+      if (failureStatus(failure) === 403 || failureStatus(failure) === 404) {
+        setSupportInspection(null);
+        setSupportQueue(null);
+        setFeedback(t("platform.feedback.supportFailed"));
+      }
+    }
   }, !signingOut && Boolean(supportInspection) && !busy);
   useEffect(() => {
     if (view.place !== "health" && view.place !== "support") return;
@@ -389,13 +397,15 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
     setSupportQueue((queue) => queue && ({
       ...queue,
       items: queue.items.map((item) =>
-        item.id === detail.id && Number(detail.version) > Number(item.version)
+        item.id === detail.id && (Number(detail.version) > Number(item.version)
+          || (detail.state === "EXPIRED" && Number(detail.version) === Number(item.version)))
           ? { ...item, ...detail, tenant_name: item.tenant_name }
           : item,
       ),
     }));
-    if (open || request.state !== "APPROVED") setSupportInspection({ request, ending });
-    if (request.state !== "APPROVED") return;
+    const loadOverview = request.is_requester === true && request.state === "APPROVED";
+    if (open || !loadOverview) setSupportInspection({ request, ending });
+    if (!loadOverview) return;
     try {
       const overview = await platformRequest<PlatformSupportOverview>(operator, `support-access/${request.id}/overview`, { signal });
       if (!signal?.aborted) setSupportInspection({ request, overview, ending });
@@ -419,6 +429,7 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
   }
 
   async function cancelSupport(request: PlatformSupportAccessRequest) {
+    if (!canCancelSupport(request)) return;
     const accepted = await mutate(`support-access/${request.id}/cancel`, {}, "POST", () => refreshSupportInspection(request));
     if (accepted) setSupportInspection(null);
   }
@@ -572,10 +583,11 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
                   <h2 id={`support-${id}`}>{t(`operator.support.${id}`)}</h2>
                   {items.map((request) => <article key={request.id}>
                     <IconTile icon={id === "waiting" ? "clock" : "support"} hue={id === "open" ? "teal" : id === "waiting" ? "amber" : "gray"} />
-                    <span><button type="button" dir="auto" className={styles.supportOpen} {...busyButton(loadingSupport === request.id)} aria-label={t("platform.support.inspectLabel", { tenant: request.tenant_name })} onClick={() => void inspectSupport(request)}><span aria-hidden="true" className={loadingSupport === request.id ? "wx-spinner" : undefined} />{request.tenant_name ?? ""}</button>{id === "open" && request.access_expires_at ? <time dateTime={request.access_expires_at}>{t("operator.support.ends", { time: formatRelativeTime(request.access_expires_at, locale, renderedAt) })}</time> : <small dir="auto">{request.reason}</small>}</span>
+                    <span><button type="button" dir="auto" className={styles.supportOpen} {...busyButton(loadingSupport === request.id)} aria-label={t("platform.support.inspectLabel", { tenant: request.tenant_name })} onClick={() => void inspectSupport(request)}><span aria-hidden="true" className={loadingSupport === request.id ? "wx-spinner" : undefined} />{request.tenant_name ?? ""}</button>{id === "open" && request.access_expires_at ? <time dateTime={request.access_expires_at}>{t("operator.support.ends", { time: formatRelativeTime(request.access_expires_at, locale, renderedAt) })}</time> : <small dir="auto">{request.is_requester === true ? request.reason : t("platform.support.readOnly")}</small>}</span>
                     <span className={styles.supportActions}>
                       {id === "earlier" ? <Status value={request.state} /> : null}
-                      {can("support:manage") ? <button type="button" className={styles.secondaryButton} onClick={() => { const assignee = window.prompt(t("operator.support.assignee"), request.assigned_operator_subject ?? ""); if (assignee !== null) void mutate(`support-access/${request.id}/assignment`, { assigneeSubject: assignee.trim() || null }, "PUT"); }}>{t("operator.support.assign")}</button> : null}{id !== "earlier" ? <button type="button" className={styles.secondaryButton} {...busyButton(loadingSupport === request.id)} aria-label={t(id === "open" ? "operator.support.endLabel" : "operator.support.cancelLabel", { tenant: request.tenant_name ?? "" })} onClick={() => void inspectSupport(request, true)}>{t(id === "open" ? "operator.support.end" : "platform.actions.cancel")}</button> : null}
+                      {can("support:manage") ? <button type="button" className={styles.secondaryButton} onClick={() => { const assignee = window.prompt(t("operator.support.assignee"), request.assigned_operator_subject ?? ""); if (assignee !== null) void mutate(`support-access/${request.id}/assignment`, { assigneeSubject: assignee.trim() || null }, "PUT"); }}>{t("operator.support.assign")}</button> : null}
+                      {canCancelSupport(request) ? <button type="button" className={styles.secondaryButton} {...busyButton(loadingSupport === request.id)} aria-label={t(id === "open" ? "operator.support.endLabel" : "operator.support.cancelLabel", { tenant: request.tenant_name ?? "" })} onClick={() => void inspectSupport(request, true)}>{t(id === "open" ? "operator.support.end" : "platform.actions.cancel")}</button> : null}
                     </span>
                   </article>)}
                 </section>
@@ -1042,18 +1054,24 @@ function UsageDrawer({ usage, close }: { usage: TenantUsage; close: () => void }
   return <ModalDialog close={close} className={`${styles.backdrop} ${styles.drawerBackdrop}`} aria-labelledby="usage-title"><aside className={styles.drawer}><header><div><p className={styles.eyebrow}>{t("platform.usage.eyebrow")}</p><h2 id="usage-title" dir="auto">{usage.tenant.name}</h2><p>{formatDateTime(usage.from, locale, { dateStyle: "medium" })} – {formatDateTime(usage.to, locale, { dateStyle: "medium" })}</p></div><button type="button" aria-label={t("platform.actions.closeUsage")} onClick={close}><span aria-hidden="true">×</span></button></header><div className={styles.usageSummary}><span><small>{t("platform.usage.estimatedCost")}</small><b className={styles.currencyTotals}>{estimatedByCurrency.size ? [...estimatedByCurrency].map(([currency, estimated]) => <bdi dir="ltr" key={currency}>{formatMicros(estimated, currency, locale)}</bdi>) : t("platform.usage.noPricedCost")}</b></span><span><small>{t("platform.usage.meterFamilies")}</small><b>{formatNumber(usage.usage.length, locale)}</b></span><span><small>{t("platform.usage.advisoryQuotas")}</small><b>{formatNumber(usage.quotas.length, locale)}</b></span></div><div className={styles.usageList}>{usage.usage.map((row) => <article key={`${row.meter}-${row.currency}`}><span><b>{stateLabel(row.meter, t)}</b><small>{t("platform.usage.idempotentEvents", { count: formatNumber(number(row.event_count), locale) })}</small></span><span><b>{formatQuantity(row.quantity, locale)}</b><small>{row.currency === "UNPRICED" ? t("platform.usage.rateMissing") : formatMicros(Number(row.estimated_cost_micros), row.currency, locale)}</small></span></article>)}{!usage.usage.length ? <div className={styles.empty}>{t("platform.usage.empty")}</div> : null}</div><section className={styles.quotaSection}><h3>{t("platform.usage.quotaPosture")}</h3>{usage.quotas.map((quota) => <div key={quota.id}><span><b>{stateLabel(quota.meter, t)}</b><small>{t("platform.usage.observeOnly", { period: stateLabel(quota.period, t) })}</small></span><span><b>{formatQuantity(quota.soft_limit, locale)}</b><small>{quota.hard_limit ? t("platform.usage.hardLimit", { limit: formatQuantity(quota.hard_limit, locale) }) : t("platform.usage.noHardLimit")}</small></span></div>)}{!usage.quotas.length ? <p>{t("platform.usage.noQuotas")}</p> : null}</section></aside></ModalDialog>;
 }
 
+function canCancelSupport(request: PlatformSupportAccessRequest) {
+  return request.is_requester === true && (request.state === "PENDING" || request.state === "APPROVED");
+}
+
 function SupportInspectionDrawer({ inspection, busy, feedback, close, cancel }: { inspection: SupportInspection; busy: boolean; feedback?: string; close: () => void; cancel: () => Promise<void> }) {
   const { locale, t } = useI18n();
   const renderedAt = useRelativeClock();
   const [confirmCancel, setConfirmCancel] = useState(inspection.ending ?? false);
   const request = inspection.request;
-  const cancelable = request.state === "PENDING" || request.state === "APPROVED";
+  const cancelable = canCancelSupport(request);
   const overview = inspection.overview;
   async function submitCancellation() {
     await cancel();
     setConfirmCancel(false);
   }
-  return <ModalDialog close={busy ? () => {} : close} className={`${styles.backdrop} ${styles.drawerBackdrop}`} aria-labelledby="support-inspection-title"><aside className={styles.drawer}><header><div><h2 id="support-inspection-title" dir="auto">{request.tenant_name ?? t("platform.support.workspaceFallback")}</h2><p>{t("platform.support.requested", { time: formatRelativeTime(request.requested_at, locale, renderedAt) })}</p></div><button type="button" disabled={busy} aria-label={t("platform.actions.closeSupport")} onClick={close}><span aria-hidden="true">×</span></button></header>{feedback ? <div className={styles.dialogFeedback} role="alert">{feedback}</div> : null}<div className={styles.usageSummary}><span><small>{t("platform.support.state")}</small><Status value={request.state} /></span><span><small>{t("platform.support.duration")}</small><b>{formatDuration(number(request.requested_duration_seconds ?? 0), locale)}</b></span><span><small>{t(request.state === "APPROVED" ? "platform.support.accessExpires" : "platform.support.requestExpires")}</small><b>{formatDateTime(request.state === "APPROVED" && request.access_expires_at ? request.access_expires_at : request.request_expires_at, locale, { dateStyle: "medium", timeStyle: "short" })}</b></span></div><section className={styles.detailSection}><h3>{t("platform.support.reason")}</h3><p dir="auto">{request.reason}</p></section>{overview ? <section className={styles.detailSection}><h3>{t("platform.support.authorizedMetadata")}</h3><dl className={styles.detailGrid}><div><dt>{t("platform.support.tenantState")}</dt><dd><Status value={overview.tenant.state} /></dd></div><div><dt>{t("platform.states.zammad")}</dt><dd><Status value={overview.zammad?.state ?? "UNKNOWN"} /></dd></div><div><dt>{t("platform.support.provisioningState")}</dt><dd><Status value={overview.provisioning?.status ?? "UNKNOWN"} /></dd></div><div><dt>{t("platform.support.connections")}</dt><dd>{formatNumber(overview.connections.length, locale)}</dd></div><div><dt>{t("platform.support.deliveries")}</dt><dd>{formatNumber(recordTotal(overview.delivery_summary), locale)}</dd></div><div><dt>{t("platform.support.inboundEvents")}</dt><dd>{formatNumber(recordTotal(overview.inbound_summary), locale)}</dd></div></dl></section> : request.state === "APPROVED" && inspection.overviewUnavailable ? <div className={styles.dialogFeedback} role="alert">{t("platform.support.overviewUnavailable")}</div> : <section className={styles.detailSection}><h3>{t("platform.support.authorization")}</h3><p>{t(request.state === "PENDING" ? "platform.support.awaitingApproval" : "platform.support.inactive")}</p></section>}{confirmCancel && cancelable ? <InlineConfirmation busy={busy} className={styles.supportConfirmation} aria-labelledby="platform-support-cancel-title" cancel={() => setConfirmCancel(false)}><div><b id="platform-support-cancel-title">{t(request.state === "APPROVED" ? "platform.support.endConfirmTitle" : "platform.support.cancelConfirmTitle")}</b><p>{t(request.state === "APPROVED" ? "platform.support.endConfirmBody" : "platform.support.cancelConfirmBody")}</p></div><div><button type="button" className={styles.secondaryButton} data-inline-confirm-initial-focus disabled={busy} onClick={() => setConfirmCancel(false)}>{t("platform.actions.keepSupport")}</button><button type="button" className={styles.dangerButton} {...busyButton(busy)} onClick={() => void submitCancellation()}>{busy ? t("platform.actions.submitting") : t(request.state === "APPROVED" ? "platform.actions.endSupport" : "platform.actions.cancelSupport")}</button></div></InlineConfirmation> : <footer className={styles.drawerActions}><button type="button" className={styles.secondaryButton} disabled={busy} onClick={close}>{t("platform.actions.close")}</button>{cancelable ? <button type="button" className={styles.dangerButton} disabled={busy} onClick={() => setConfirmCancel(true)}>{t(request.state === "APPROVED" ? "platform.actions.endSupport" : "platform.actions.cancelSupport")}</button> : null}</footer>}</aside></ModalDialog>;
+  return <ModalDialog close={busy ? () => {} : close} className={`${styles.backdrop} ${styles.drawerBackdrop}`} aria-labelledby="support-inspection-title"><aside className={styles.drawer}><header><div><h2 id="support-inspection-title" dir="auto">{request.tenant_name ?? t("platform.support.workspaceFallback")}</h2><p>{t("platform.support.requested", { time: formatRelativeTime(request.requested_at, locale, renderedAt) })}</p></div><button type="button" disabled={busy} aria-label={t("platform.actions.closeSupport")} onClick={close}><span aria-hidden="true">×</span></button></header>{feedback ? <div className={styles.dialogFeedback} role="alert">{feedback}</div> : null}<div className={styles.usageSummary}><span><small>{t("platform.support.state")}</small><Status value={request.state} /></span><span><small>{t("platform.support.duration")}</small><b>{formatDuration(number(request.requested_duration_seconds ?? 0), locale)}</b></span><span><small>{t(request.state === "APPROVED" ? "platform.support.accessExpires" : "platform.support.requestExpires")}</small><b>{formatDateTime(request.state === "APPROVED" && request.access_expires_at ? request.access_expires_at : request.request_expires_at, locale, { dateStyle: "medium", timeStyle: "short" })}</b></span></div>
+    {request.is_requester === true && request.reason ? <section className={styles.detailSection}><h3>{t("platform.support.reason")}</h3><p dir="auto">{request.reason}</p></section> : null}
+    {request.is_requester !== true ? <section className={styles.detailSection}><p>{t("platform.support.readOnly")}</p></section> : overview ? <section className={styles.detailSection}><h3>{t("platform.support.authorizedMetadata")}</h3><dl className={styles.detailGrid}><div><dt>{t("platform.support.tenantState")}</dt><dd><Status value={overview.tenant.state} /></dd></div><div><dt>{t("platform.states.zammad")}</dt><dd><Status value={overview.zammad?.state ?? "UNKNOWN"} /></dd></div><div><dt>{t("platform.support.provisioningState")}</dt><dd><Status value={overview.provisioning?.status ?? "UNKNOWN"} /></dd></div><div><dt>{t("platform.support.connections")}</dt><dd>{formatNumber(overview.connections.length, locale)}</dd></div><div><dt>{t("platform.support.deliveries")}</dt><dd>{formatNumber(recordTotal(overview.delivery_summary), locale)}</dd></div><div><dt>{t("platform.support.inboundEvents")}</dt><dd>{formatNumber(recordTotal(overview.inbound_summary), locale)}</dd></div></dl></section> : request.state === "APPROVED" && inspection.overviewUnavailable ? <div className={styles.dialogFeedback} role="alert">{t("platform.support.overviewUnavailable")}</div> : <section className={styles.detailSection}><h3>{t("platform.support.authorization")}</h3><p>{t(request.state === "PENDING" ? "platform.support.awaitingApproval" : "platform.support.inactive")}</p></section>}{confirmCancel && cancelable ? <InlineConfirmation busy={busy} className={styles.supportConfirmation} aria-labelledby="platform-support-cancel-title" cancel={() => setConfirmCancel(false)}><div><b id="platform-support-cancel-title">{t(request.state === "APPROVED" ? "platform.support.endConfirmTitle" : "platform.support.cancelConfirmTitle")}</b><p>{t(request.state === "APPROVED" ? "platform.support.endConfirmBody" : "platform.support.cancelConfirmBody")}</p></div><div><button type="button" className={styles.secondaryButton} data-inline-confirm-initial-focus disabled={busy} onClick={() => setConfirmCancel(false)}>{t("platform.actions.keepSupport")}</button><button type="button" className={styles.dangerButton} {...busyButton(busy)} onClick={() => void submitCancellation()}>{busy ? t("platform.actions.submitting") : t(request.state === "APPROVED" ? "platform.actions.endSupport" : "platform.actions.cancelSupport")}</button></div></InlineConfirmation> : <footer className={styles.drawerActions}><button type="button" className={styles.secondaryButton} disabled={busy} onClick={close}>{t("platform.actions.close")}</button>{cancelable ? <button type="button" className={styles.dangerButton} disabled={busy} onClick={() => setConfirmCancel(true)}>{t(request.state === "APPROVED" ? "platform.actions.endSupport" : "platform.actions.cancelSupport")}</button> : null}</footer>}</aside></ModalDialog>;
 }
 
 async function loadTenantPages(operator: Operator, query: string, state: string, pageCount: number, signal?: AbortSignal) {

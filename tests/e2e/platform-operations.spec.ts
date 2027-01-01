@@ -607,6 +607,7 @@ function pendingSupportRequest(id: string): PlatformSupportQueue["items"][number
     tenant_name: tenantName!,
     state: "PENDING",
     scope: "OPERATIONAL_METADATA",
+    is_requester: true,
     reason: "Fixture support request",
     requested_duration_seconds: 900,
     requested_at: createdAt,
