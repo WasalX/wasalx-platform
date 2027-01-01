@@ -5,6 +5,35 @@ ALTER TABLE public.tenant_subscriptions
   ADD COLUMN dunning_scan_order bigint NOT NULL DEFAULT 0,
   ADD COLUMN trial_notice_period_end timestamptz,
   ADD COLUMN renewal_notice_period_end timestamptz;
+
+-- 0285 used tenant_id || ':' || current_period_end::text in the clock's
+-- time zone. Compare instants, not display dates. Read both sides of a
+-- dispatch in one snapshot and collapse repeated events and recipients.
+WITH legacy_notices AS (
+  SELECT tenant_id,kind,dedupe_key FROM public.notification_events
+    WHERE action='RAISE' AND kind IN ('billing.trial_expiring','billing.renewal_upcoming')
+  UNION ALL
+  SELECT tenant_id,kind,dedupe_key FROM public.notifications
+    WHERE kind IN ('billing.trial_expiring','billing.renewal_upcoming')
+), notice_keys AS (
+  SELECT tenant_id,kind,substr(dedupe_key,length(tenant_id::text)+2) AS period_text
+  FROM legacy_notices WHERE starts_with(dedupe_key,tenant_id::text||':')
+), receipts AS (
+  SELECT s.tenant_id,
+    bool_or(n.kind='billing.trial_expiring') AS trial,
+    bool_or(n.kind='billing.renewal_upcoming') AS renewal
+  FROM notice_keys n JOIN public.tenant_subscriptions s USING (tenant_id)
+  WHERE s.current_period_end=CASE
+    WHEN n.period_text ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,6})?[+-][0-9]{2}(:[0-9]{2})?$'
+      AND pg_input_is_valid(n.period_text,'timestamptz')
+    THEN n.period_text::timestamptz END
+  GROUP BY s.tenant_id
+)
+UPDATE public.tenant_subscriptions s
+SET trial_notice_period_end=CASE WHEN r.trial THEN s.current_period_end END,
+    renewal_notice_period_end=CASE WHEN r.renewal THEN s.current_period_end END
+FROM receipts r WHERE r.tenant_id=s.tenant_id;
+
 CREATE SEQUENCE public.billing_dunning_turn OWNED BY public.tenant_subscriptions.dunning_scan_order;
 REVOKE ALL ON SEQUENCE public.billing_dunning_turn FROM PUBLIC,wasalx_app,wasalx_provisioner,wasalx_connector_worker;
 ALTER TABLE public.tenant_subscriptions
