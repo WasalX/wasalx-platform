@@ -47,6 +47,7 @@ const binding = z.strictObject({
   signing: signingSettings.optional(),
   additionalOptOutKeywords: z.array(z.string()).optional(),
 });
+export { binding as twilioSmsBinding };
 export type TwilioSmsConfig = z.input<typeof binding>;
 
 type Lookup = ConnectorConnectionContext & { externalMessageId: string };
