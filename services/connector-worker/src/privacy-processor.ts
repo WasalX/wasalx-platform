@@ -293,6 +293,7 @@ export class PrivacyProcessor {
         ...(local.smsSuppressions ? { smsSuppressions: local.smsSuppressions } : {}),
         ...(local.whatsappMarketingPreferences ? { whatsappMarketingPreferences: local.whatsappMarketingPreferences } : {}),
         ...(local.groupDetails ? { groupDetails: local.groupDetails } : {}),
+        ...(local.webChatSessions ? { webChatSessions: local.webChatSessions } : {}),
         ...(local.groupNotes ? { groupNotes: local.groupNotes } : {}),
         metaDirectAliases: local.metaDirectAliases,
         metaDirectIdentityEvents: local.metaDirectIdentityEvents,

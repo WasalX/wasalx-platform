@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import test, { mock } from "node:test";
+import { mockPoolDispatcher } from "./helpers/x-mock-dispatcher.mjs";
 import { MessagingAdapterRegistry } from "../services/connector-worker/dist/packages/connectors/src/messaging-adapter-registry.js";
 import {
   createSlackAdapter,
@@ -301,6 +302,35 @@ test("cross-tenant, ambiguous and unsupported messages fail before HTTP or secre
   const send = blocked.sendCanonicalMessage(outbound);
   await assert.rejects(send, /endpoint is not allowed/);
   assert.equal(resolveSecret.mock.callCount(), 0);
+});
+
+for (const status of [200, 421]) {
+  test(`native fetch dispatches a Slack message once on HTTP ${status}`, async (t) => {
+    const { calls, reply } = mockPoolDispatcher(
+      t,
+      "slack-api",
+      "https://slack.com",
+    );
+    const path = "/api/chat.postMessage";
+    reply(path, status, { ok: true, ts });
+    const sent = adapter({ fetchImpl: fetch }).sendCanonicalMessage(outbound);
+    if (status === 421)
+      await assert.rejects(sent, { retryable: false, outcomeKnown: false });
+    else assert.equal((await sent).externalId, ts);
+    assert.deepEqual(calls, [["POST", path]]);
+  });
+}
+
+test("Slack still retries a rate-limited identity read", async () => {
+  const fetchImpl = mock.fn(async () =>
+    Response.json({ ok: true, user_id: "U1" }),
+  );
+  fetchImpl.mock.mockImplementationOnce(
+    async () => new Response(null, { status: 429 }),
+  );
+  const identity = await adapter({ fetchImpl }).getIdentity(scope.connectionId);
+  assert.equal(identity.phone, "U1");
+  assert.equal(fetchImpl.mock.callCount(), 2);
 });
 
 test("failures are redacted and ambiguous mutations cannot retry", async () => {
