@@ -23,6 +23,10 @@ import {
   API_KEY_PREFIX,
   isApiKeyScope,
   isWebhookEventType,
+  isWebhookState,
+  webhookReplay,
+  webhookSettings,
+  WEBHOOK_LIMITS,
   MAX_ACTIVE_API_KEYS,
   MAX_WEBHOOK_ENDPOINTS,
   parseWebhookUrl,
@@ -59,11 +63,21 @@ type EndpointRow = {
   state: "ACTIVE" | "PAUSED";
   version: string | number;
   consecutive_failures: number;
+  circuit_state: "CLOSED" | "OPEN" | "HALF_OPEN";
+  failure_threshold: number;
+  circuit_cooldown_seconds: number;
 };
 const KEY_COLUMNS =
   "item.id,item.name,item.key_hint,item.scopes,item.expires_at,item.last_used_at,item.created_at,item.revoked_at,item.overlap_expires_at,item.rate_limit_per_minute,item.request_count,item.error_count,item.quota_exceeded_count";
 const ENDPOINT_COLUMNS = `item.id,item.url,item.description,item.event_types,item.state,item.version::integer AS version,
+  item.circuit_state,item.circuit_opened_at,item.circuit_retry_at,item.failure_threshold,item.circuit_cooldown_seconds,
+  item.delivered_count,item.failed_count,item.last_duration_ms,
+  (SELECT count(*) FROM webhook_deliveries d WHERE d.tenant_id=item.tenant_id AND d.endpoint_id=item.id
+    AND d.state='DEAD_LETTER') AS dlq_count,
   item.consecutive_failures,item.last_success_at,item.last_failure_at,item.created_at,item.updated_at`;
+
+const REQUEUE = `state='PENDING',attempts=0,available_at=now(),completed_at=NULL,dead_lettered_at=NULL,dead_letter_reason=NULL`;
+const RESET = `circuit_state='CLOSED',consecutive_failures=0,circuit_opened_at=NULL,circuit_retry_at=NULL`;
 
 /** Staff side of the customer API: keys, webhook endpoints and their delivery log. */
 @Controller("v1/developer")
@@ -311,8 +325,8 @@ export class DeveloperController {
     @Body() body: unknown,
   ) {
     const { principal } = request;
-    const input = record(body, ["url", "description", "eventTypes"]);
-    const { url, description, eventTypes } = endpointInput(input);
+    const input = record(body, ["url", "description", "eventTypes", "failureThreshold", "circuitCooldownSeconds"]);
+    const { url, description, eventTypes, failureThreshold, circuitCooldownSeconds } = endpointInput(input);
     const id = randomUUID();
     return this.withNewSecret(principal, id, async (client, storeSecret) => {
       await requirePrivilegedAuthentication(
@@ -335,8 +349,8 @@ export class DeveloperController {
         });
       const created = (
         await client.query<EndpointRow>(
-          `INSERT INTO webhook_endpoints AS item (id,tenant_id,url,description,event_types,created_by)
-        VALUES ($1,$2,$3,$4,$5,$6) RETURNING ${ENDPOINT_COLUMNS}`,
+          `INSERT INTO webhook_endpoints AS item (id,tenant_id,url,description,event_types,created_by,failure_threshold,circuit_cooldown_seconds)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING ${ENDPOINT_COLUMNS}`,
           [
             id,
             principal.tenantId,
@@ -344,6 +358,8 @@ export class DeveloperController {
             description,
             eventTypes,
             principal.userId,
+            failureThreshold ?? WEBHOOK_LIMITS.failureThreshold.initial,
+            circuitCooldownSeconds ?? WEBHOOK_LIMITS.circuitCooldownSeconds.initial,
           ],
         )
       ).rows[0]!;
@@ -372,10 +388,12 @@ export class DeveloperController {
       "url",
       "description",
       "eventTypes",
+      "failureThreshold",
+      "circuitCooldownSeconds",
       "state",
       "expectedVersion",
     ]);
-    const { url, description, eventTypes } = endpointInput(input);
+    const { url, description, eventTypes, failureThreshold, circuitCooldownSeconds } = endpointInput(input);
     if (input.state !== "ACTIVE" && input.state !== "PAUSED")
       throw new BadRequestException("Webhook state is invalid");
     if (!Number.isSafeInteger(input.expectedVersion))
@@ -394,16 +412,18 @@ export class DeveloperController {
           code: "VERSION_CONFLICT",
           message: "The webhook changed. Reload and try again.",
         });
+      const reset = previous.url !== url || previous.state !== input.state;
       const updated = (
         await client.query<EndpointRow>(
           `UPDATE webhook_endpoints AS item
           SET url=$3,description=$4,event_types=$5,state=$6,version=item.version+1,updated_at=now(),
-              consecutive_failures=CASE WHEN item.url<>$3 OR item.state<>$6 THEN 0 ELSE item.consecutive_failures END
+              failure_threshold=$7,circuit_cooldown_seconds=$8${reset ? `,${RESET}` : ""}
         WHERE item.tenant_id=$1 AND item.id=$2 RETURNING ${ENDPOINT_COLUMNS}`,
-          [principal.tenantId, id, url, description, eventTypes, input.state],
+          [principal.tenantId, id, url, description, eventTypes, input.state,
+            failureThreshold ?? previous.failure_threshold, circuitCooldownSeconds ?? previous.circuit_cooldown_seconds],
         )
       ).rows[0]!;
-      if (previous.url !== url || previous.state !== input.state)
+      if (reset)
         await resolveFailureAlert(client, previous);
       await this.audit(
         client,
@@ -532,20 +552,21 @@ export class DeveloperController {
   async listDeliveries(
     @Req() request: AuthenticatedRequest,
     @Param("id") rawId: string,
-    @Query() query: ListPageQuery = {},
+    @Query() query: ListPageQuery & { state?: unknown } = {},
     @Res({ passthrough: true }) reply?: FastifyReply,
   ) {
     const { tenantId } = request.principal;
+    if (query.state !== undefined && !isWebhookState(query.state)) throw new BadRequestException("Invalid delivery state");
     const limit = listLimit(query.limit ?? "50");
     const rows = await this.database.rows<{ id: string }>(
       tenantId,
-      `SELECT item.id,item.event_id,item.event_type,item.payload,item.state,item.attempts,
+      `SELECT item.id,item.event_id,item.event_type,item.payload,item.state,item.attempts,item.dead_lettered_at,item.dead_letter_reason,
         item.available_at,item.response_status,item.error_code,item.duration_ms,item.last_attempt_at,item.completed_at,item.created_at
        FROM webhook_deliveries item
-      WHERE item.tenant_id=$1 AND item.endpoint_id=$2 AND ($3::uuid IS NULL OR (item.created_at,item.id)<(
-        SELECT previous.created_at,previous.id FROM webhook_deliveries previous WHERE previous.tenant_id=$1 AND previous.id=$3))
+      WHERE item.tenant_id=$1 AND item.endpoint_id=$2 AND ($5::text IS NULL OR item.state=$5) AND ($3::uuid IS NULL OR (item.created_at,item.id)<(
+        SELECT previous.created_at,previous.id FROM webhook_deliveries previous WHERE previous.tenant_id=$1 AND previous.endpoint_id=$2 AND previous.id=$3))
       ORDER BY item.created_at DESC,item.id DESC LIMIT $4`,
-      [tenantId, uuid(rawId), listCursor(query.cursor), limit + 1],
+      [tenantId, uuid(rawId), listCursor(query.cursor), limit + 1, query.state],
     );
     return withListCursor(
       reply,
@@ -567,8 +588,8 @@ export class DeveloperController {
     return this.database.withTenant(principal.tenantId, async (client) => {
       requireActive(await lockEndpoint(client, principal, id));
       const queued = await client.query(
-        `UPDATE webhook_deliveries SET state='PENDING',attempts=0,available_at=now(),completed_at=NULL
-        WHERE tenant_id=$1 AND endpoint_id=$2 AND id=$3 AND state IN ('SUCCEEDED','FAILED')`,
+        `UPDATE webhook_deliveries SET ${REQUEUE}
+        WHERE tenant_id=$1 AND endpoint_id=$2 AND id=$3 AND state IN ('SUCCEEDED','FAILED','DEAD_LETTER')`,
         [principal.tenantId, id, deliveryId],
       );
       if (!queued.rowCount)
@@ -587,6 +608,54 @@ export class DeveloperController {
         { deliveryId },
       );
       return { id: deliveryId };
+    });
+  }
+
+  @Post("webhooks/:id/deliveries/replay")
+  @Requires("developer:write")
+  @HttpCode(202)
+  async replay(@Req() request: AuthenticatedRequest, @Param("id") rawId: string, @Body() body: unknown) {
+    const { principal } = request;
+    const id = uuid(rawId);
+    const input = webhookReplay(record(body === undefined ? {} : body, ["state", "deliveryIds", "limit"]));
+    if (!input) throw new BadRequestException("Invalid replay options");
+    return this.database.withTenant(principal.tenantId, async (client) => {
+      const endpoint = await lockEndpoint(client, principal, id);
+      requireActive(endpoint);
+      if (endpoint.circuit_state === "OPEN")
+        throw new ConflictException({ statusCode: 409, code: "WEBHOOK_CIRCUIT_OPEN", message: "Reset the circuit first." });
+      const { rows } = await client.query<{ id: string }>(
+        `WITH selected AS (
+          SELECT id FROM webhook_deliveries WHERE tenant_id=$1 AND endpoint_id=$2 AND state=$3
+            AND ($4::uuid[] IS NULL OR id=ANY($4))
+          ORDER BY dead_lettered_at,id LIMIT $5 FOR UPDATE SKIP LOCKED
+        )
+        UPDATE webhook_deliveries d SET ${REQUEUE} FROM selected
+        WHERE d.tenant_id=$1 AND d.endpoint_id=$2 AND d.id=selected.id RETURNING d.id`,
+        [principal.tenantId, id, input.state, input.deliveryIds, input.limit],
+      );
+      const ids = rows.map(row => row.id);
+      await this.audit(client, request, "developer.webhook_dlq_replayed", id, undefined, { count: ids.length, deliveryIds: ids });
+      return { replayed: ids.length, ids };
+    });
+  }
+
+  @Post("webhooks/:id/circuit/reset")
+  @Requires("developer:write")
+  @HttpCode(200)
+  async resetCircuit(@Req() request: AuthenticatedRequest, @Param("id") rawId: string) {
+    const { principal } = request;
+    const id = uuid(rawId);
+    return this.database.withTenant(principal.tenantId, async (client) => {
+      const previous = await lockEndpoint(client, principal, id);
+      const updated = (await client.query<EndpointRow>(
+        `UPDATE webhook_endpoints AS item SET ${RESET},updated_at=now()
+         WHERE item.tenant_id=$1 AND item.id=$2 RETURNING ${ENDPOINT_COLUMNS}`,
+        [principal.tenantId, id],
+      )).rows[0]!;
+      await resolveFailureAlert(client, previous);
+      await this.audit(client, request, "developer.webhook_circuit_reset", id, { state: previous.circuit_state }, { state: updated.circuit_state });
+      return updated;
     });
   }
 
@@ -688,7 +757,7 @@ async function lockEndpoint(
 
 /** The worker raises this alert; a new address, a pause or a deletion ends the problem. */
 async function resolveFailureAlert(client: PoolClient, endpoint: EndpointRow) {
-  if (endpoint.consecutive_failures >= WEBHOOK_ALERT_FAILURES)
+  if (endpoint.circuit_state !== "CLOSED" || endpoint.consecutive_failures >= WEBHOOK_ALERT_FAILURES)
     await resolveNotification(client, {
       kind: "webhook.failing",
       key: endpoint.id,
@@ -714,10 +783,14 @@ function auditView(row: EndpointRow) {
     origin: new URL(row.url).origin,
     eventTypes: row.event_types,
     state: row.state,
+    failureThreshold: row.failure_threshold,
+    circuitCooldownSeconds: row.circuit_cooldown_seconds,
   };
 }
 
 function endpointInput(input: Record<string, unknown>) {
+  const settings = webhookSettings(input);
+  if (!settings) throw new BadRequestException("Invalid circuit settings");
   const url = parseWebhookUrl(input.url);
   if (!url)
     throw new BadRequestException({
@@ -727,6 +800,7 @@ function endpointInput(input: Record<string, unknown>) {
         "Use a public https:// address without a port, sign-in details or a # part.",
     });
   return {
+    ...settings,
     url,
     description: label(input.description ?? "", 200, "Description"),
     eventTypes: uniqueList(

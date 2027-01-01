@@ -147,6 +147,8 @@ export const arabicAccountMessages = {
   "auditLog.action.client_routing.activated": "شغّل توجيهًا لعميل",
   "auditLog.action.developer.api_key_created": "أنشأ مفتاح API",
   "auditLog.action.developer.api_key_revoked": "ألغى مفتاح API",
+  "auditLog.action.developer.webhook_dlq_replayed": "أعاد إرسال أحداث الإشعار الآلي",
+  "auditLog.action.developer.webhook_circuit_reset": "أعاد ضبط دائرة الإشعار الآلي",
   "auditLog.action.developer.webhook_created": "أضاف إشعارًا آليًا",
   "auditLog.action.developer.webhook_updated": "غيّر إشعارًا آليًا",
   "auditLog.action.developer.webhook_deleted": "حذف إشعارًا آليًا",

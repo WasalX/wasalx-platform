@@ -10,6 +10,8 @@ import {
   openApiDocument,
   parseWebhookUrl,
   WEBHOOK_EVENT_TYPES,
+  webhookSettings,
+  webhookReplay,
 } from "../packages/core/dist/developer-api.js";
 import {
   can,
@@ -231,4 +233,18 @@ test("the OpenAPI file lists every route and event", () => {
   assert.equal(isApiRoute("GET", "/api/v1/groups/example/notes"), false);
   assert.deepEqual(Object.keys(document.webhooks), [...WEBHOOK_EVENT_TYPES]);
   assert.doesNotThrow(() => JSON.stringify(document));
+});
+
+test("webhook settings and replay accept only bounded, typed options", () => {
+  assert.deepEqual(webhookReplay({}), { limit: 25, state: "DEAD_LETTER", deliveryIds: undefined });
+  assert.deepEqual(webhookReplay({ state: "FAILED", limit: 100, deliveryIds: [endpointId] }),
+    { state: "FAILED", limit: 100, deliveryIds: [endpointId] });
+  for (const input of [{ limit: 101 }, { limit: 0 }, { limit: 1.5 }, { limit: "2" }, { state: "SUCCEEDED" },
+    { deliveryIds: [] }, { deliveryIds: ["bad"] }, { deliveryIds: Array(101).fill(endpointId) }, { tenantId }])
+    assert.equal(webhookReplay(input), null);
+  for (const input of [{ failureThreshold: 2 }, { failureThreshold: 101 }, { failureThreshold: null },
+    { circuitCooldownSeconds: 29 }, { circuitCooldownSeconds: 86401 }, { circuitCooldownSeconds: 30.1 }])
+    assert.equal(webhookSettings(input), null);
+  const settings = { failureThreshold: 100, circuitCooldownSeconds: 86400 };
+  assert.deepEqual(webhookSettings(settings), settings);
 });

@@ -713,9 +713,18 @@ export async function verifyDeveloperAccess({
     assert.equal((await asStaff("POST", "webhooks", hook)).status, 503);
     vaultDown = false;
     assert.deepEqual((await asStaff("GET", "webhooks")).body, []);
-    const endpoint = (await asStaff("POST", "webhooks", hook)).body;
+    const endpoint = (await asStaff("POST", "webhooks", { ...hook, failureThreshold: 3, circuitCooldownSeconds: 60 })).body;
+    assert.equal(endpoint.failure_threshold, 3);
+    assert.equal(endpoint.circuit_cooldown_seconds, 60);
+    assert.equal(endpoint.circuit_state, "CLOSED");
+    assert.equal(Number(endpoint.dlq_count), 0);
+    assert.equal((await asStaff("POST", "webhooks", { ...hook, failureThreshold: 2 })).status, 400);
     const other = (await asStaff("POST", "webhooks", hook, "tenant_owner", two))
       .body;
+    assert.equal(other.failure_threshold, 10);
+    assert.equal(other.circuit_cooldown_seconds, 300);
+    assert.equal((await asStaff("POST", `webhooks/${other.id}/deliveries/replay`, {})).status, 404);
+    assert.equal((await asStaff("POST", `webhooks/${other.id}/circuit/reset`)).status, 404);
     assert.match(endpoint.signing_secret, /^whsec_/u);
     const auditorView = await asStaff("GET", "webhooks", undefined, "auditor");
     assert.equal(auditorView.body[0].url, "https://hooks.example.com");
@@ -741,8 +750,9 @@ export async function verifyDeveloperAccess({
         return vault.get(reference);
       },
     };
+    const repository = new WebhookDeliveryRepository(workerPool);
     const sender = new WebhookSender(
-      new WebhookDeliveryRepository(workerPool),
+      repository,
       resolver,
       async (url, method, headers, body) => {
         received.push({ url: url.href, method, headers, body });
@@ -825,6 +835,23 @@ export async function verifyDeveloperAccess({
       [replaced.signing_secret, other.signing_secret].sort(),
     );
 
+    const health = async () => (await asStaff("GET", "webhooks")).body[0];
+    const deliveries = `webhooks/${endpoint.id}/deliveries`;
+    const replayPath = `${deliveries}/replay`;
+    const reset = `webhooks/${endpoint.id}/circuit/reset`;
+    const expireCooldown = () => admin.query("UPDATE webhook_endpoints SET circuit_retry_at=now() WHERE id=$1", [endpoint.id]);
+    assert.equal((await asStaff("GET", `${deliveries}?state=INVALID`)).status, 400);
+    assert.equal((await asStaff("POST", replayPath, { limit: 101 })).status, 400);
+    assert.equal((await asStaff("POST", replayPath, {}, "auditor")).status, 403);
+    assert.equal((await asStaff("POST", reset, {}, "auditor")).status, 403);
+    assert.ok((await admin.query("SELECT to_regclass('webhook_deliveries_dlq_idx') AS idx")).rows[0].idx);
+    assert.deepEqual((await admin.query(`SELECT
+      has_column_privilege('wasalx_connector_worker','webhook_endpoints','circuit_state','UPDATE') AS trip,
+      has_column_privilege('wasalx_connector_worker','webhook_endpoints','failure_threshold','UPDATE') AS configure,
+      has_column_privilege('wasalx_app','webhook_deliveries','dead_letter_reason','UPDATE') AS replay,
+      has_column_privilege('wasalx_app','webhook_deliveries','lease_id','UPDATE') AS claim,
+      has_schema_privilege('wasalx_developer_executor','app','CREATE') AS create_objects`)).rows[0],
+      { trip: true, configure: false, replay: true, claim: false, create_objects: false });
     // Failures wait longer each time, then stop; staff can send again.
     answer = 500;
     received.length = 0;
@@ -840,12 +867,18 @@ export async function verifyDeveloperAccess({
       attempt <= WEBHOOK_RETRY_SECONDS.length;
       attempt += 1
     ) {
+      if (attempt >= endpoint.failure_threshold) {
+        assert.deepEqual(await due(), []);
+        assert.deepEqual(await repository.claim(one.tenant, randomUUID()), []);
+        await expireCooldown();
+        assert.deepEqual(await due(), [one.tenant]);
+      }
       await sender.drainTenant(one.tenant);
       assert.equal(received.length, attempt + 1);
       const [row] = await log();
       assert.equal(
         row.state,
-        attempt < WEBHOOK_RETRY_SECONDS.length ? "PENDING" : "FAILED",
+        attempt < WEBHOOK_RETRY_SECONDS.length ? "PENDING" : "DEAD_LETTER",
       );
       assert.equal(row.response_status, 500);
       assert.deepEqual(
@@ -876,6 +909,16 @@ export async function verifyDeveloperAccess({
     );
     answer = 204;
     const [failed] = await log();
+    assert.equal(failed.dead_letter_reason, "HTTP_ERROR");
+    assert.equal(failed.dead_lettered_at, failed.completed_at);
+    assert.deepEqual((await asStaff("GET", `${deliveries}?state=DEAD_LETTER`)).body, [failed]);
+    const opened = await health();
+    assert.equal(opened.circuit_state, "OPEN");
+    assert.equal(Date.parse(opened.circuit_retry_at) - Date.parse(opened.circuit_opened_at), 60000);
+    assert.equal(Number(opened.failed_count), WEBHOOK_RETRY_SECONDS.length + 1);
+    assert.equal(Number(opened.dlq_count), 1);
+    assert.equal(opened.last_duration_ms, failed.duration_ms);
+    assert.equal((await asStaff("POST", replayPath, {})).body.code, "WEBHOOK_CIRCUIT_OPEN");
     assert.equal(
       (
         await asStaff(
@@ -894,7 +937,12 @@ export async function verifyDeveloperAccess({
       ).body.code,
       "DELIVERY_NOT_FINISHED",
     );
+    assert.equal((await log())[0].dead_lettered_at, null);
+    assert.equal((await log())[0].dead_letter_reason, null);
+    await expireCooldown();
     await sender.drainTenant(one.tenant);
+    assert.equal((await health()).circuit_state, "CLOSED");
+    assert.equal(Number((await health()).delivered_count), Number(opened.delivered_count) + 1);
     assert.equal((await log())[0].state, "SUCCEEDED");
     assert.equal(
       (await asStaff("GET", "webhooks")).body[0].consecutive_failures,
@@ -904,6 +952,7 @@ export async function verifyDeveloperAccess({
 
     // Cases and messages report IDs and states, never content.
     const edit = {
+      failureThreshold: 5, circuitCooldownSeconds: 90,
       url: hook.url,
       description: "",
       eventTypes: [...WEBHOOK_EVENT_TYPES],
@@ -918,6 +967,8 @@ export async function verifyDeveloperAccess({
       (await asStaff("PATCH", `webhooks/${endpoint.id}`, edit)).body.code,
       "VERSION_CONFLICT",
     );
+    assert.equal((await health()).failure_threshold, 5);
+    assert.equal((await health()).circuit_cooldown_seconds, 90);
     received.length = 0;
     await withFixtureTenant(admin, one.tenant, async () => {
       await admin.query(
@@ -956,6 +1007,53 @@ export async function verifyDeveloperAccess({
       ],
     );
 
+    // Replay only the oldest matching rows and hold one leased probe across workers.
+    const [first, second] = await log();
+    await admin.query(`UPDATE webhook_deliveries SET state='DEAD_LETTER',dead_letter_reason='HTTP_ERROR',
+      dead_lettered_at=CASE WHEN id=$1 THEN now()-interval '1 minute' ELSE now() END
+      WHERE id IN ($1,$2)`, [first.id, second.id]);
+    const bulk = await asStaff("POST", replayPath, { deliveryIds: [second.id, first.id], limit: 1 });
+    assert.equal(bulk.status, 202);
+    assert.deepEqual(bulk.body, { replayed: 1, ids: [first.id] });
+    assert.equal(Number((await health()).dlq_count), 1);
+    const queued = (await log()).find(row => row.id === first.id);
+    assert.equal(queued.state, "PENDING");
+    assert.equal(queued.attempts, 0);
+    assert.equal(queued.dead_lettered_at, null);
+    assert.equal(queued.dead_letter_reason, null);
+    assert.deepEqual((await asStaff("POST", replayPath, {})).body, { replayed: 1, ids: [second.id] });
+    await admin.query(`UPDATE webhook_endpoints SET circuit_state='OPEN',consecutive_failures=3,
+      circuit_opened_at=now(),circuit_retry_at=now() WHERE id=$1`, [endpoint.id]);
+    const lease = randomUUID();
+    const [abandoned] = await repository.claim(one.tenant, lease);
+    assert.equal(abandoned.probe, true);
+    assert.equal((await health()).circuit_state, "HALF_OPEN");
+    assert.deepEqual(await due(), []);
+    assert.deepEqual(await repository.claim(one.tenant, randomUUID()), []);
+    await expireCooldown();
+    assert.deepEqual(await due(), [], "No second probe while a send still has a lease");
+    assert.deepEqual(await repository.claim(one.tenant, randomUUID()), []);
+    await admin.query("UPDATE webhook_deliveries SET lease_expires_at=now()-interval '1 second' WHERE id=$1", [abandoned.id]);
+    await expireCooldown();
+    const leases = [randomUUID(), randomUUID()];
+    const jobs = await Promise.all(leases.map(id => repository.claim(one.tenant, id)));
+    assert.equal(jobs.flat().length, 1);
+    const [probe] = jobs.flat();
+    assert.equal(probe.probe, true);
+    const probeFailure = { delivered: false, responseStatus: 500, errorCode: "HTTP_ERROR", durationMs: 12 };
+    await repository.finish(one.tenant, lease, abandoned, probeFailure);
+    assert.equal((await health()).circuit_state, "HALF_OPEN");
+    const cleared = (await asStaff("POST", reset)).body;
+    assert.equal(cleared.circuit_state, "CLOSED");
+    assert.equal(cleared.circuit_opened_at, null);
+    assert.equal(cleared.circuit_retry_at, null);
+    assert.equal(cleared.consecutive_failures, 0);
+    await repository.finish(one.tenant, leases[jobs.findIndex(batch => batch.length)], probe, probeFailure);
+    assert.equal((await health()).consecutive_failures, 0);
+    await admin.query("UPDATE webhook_deliveries SET available_at=now() WHERE tenant_id=$1", [one.tenant]);
+    await sender.drainTenant(one.tenant);
+    assert.deepEqual(await alerts(), [raised, resolved, resolved]);
+
     // Turning a webhook off closes its alert.
     await admin.query(
       "UPDATE webhook_endpoints SET consecutive_failures=$2 WHERE id=$1",
@@ -973,7 +1071,8 @@ export async function verifyDeveloperAccess({
       ).body.version,
       3,
     );
-    assert.deepEqual(await alerts(), [raised, resolved, resolved]);
+    assert.deepEqual(await alerts(), [raised, resolved, resolved, resolved]);
+    assert.equal((await asStaff("POST", replayPath, {})).body.code, "WEBHOOK_PAUSED");
     const size = (await log()).length;
     await setConnection(one, "WORKING");
     assert.equal((await log()).length, size);
@@ -1029,10 +1128,16 @@ export async function verifyDeveloperAccess({
         "developer.webhook_test_queued",
         "developer.webhook_event_resent",
         "developer.webhook_updated",
+        "developer.webhook_dlq_replayed",
+        "developer.webhook_dlq_replayed",
+        "developer.webhook_circuit_reset",
         "developer.webhook_updated",
         "developer.webhook_deleted",
       ],
     );
+    assert.deepEqual(audit[9].new_value, { count: 1, deliveryIds: [first.id] });
+    assert.deepEqual(audit[11].previous_value, { state: "HALF_OPEN" });
+    assert.deepEqual(audit[11].new_value, { state: "CLOSED" });
     assert.equal(audit[1].target_id, keyId);
     assert.deepEqual(audit[1].new_value, {
       successorId: rotated.body.id,

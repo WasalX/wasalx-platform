@@ -15,6 +15,8 @@ import {
   parseWebhookUrl,
   WEBHOOK_EVENT_TYPES,
   WEBHOOK_LOG_DAYS,
+  WEBHOOK_LIMITS,
+  webhookNumber,
   WEBHOOK_SECRET_OVERLAP_HOURS,
   type WebhookEventType,
 } from "../../../packages/core/src/developer-api.ts";
@@ -25,6 +27,7 @@ import {
   IconTile,
   Row,
   SectionHead,
+  Segmented,
   Tag,
   type Hue,
 } from "../../design-system/kit";
@@ -175,14 +178,15 @@ function WebhookDetail({
   );
   const [notice, setNotice] = useState<string | null>(null);
   const change = useDeveloperChange(mutationHeaders);
+  const [filter, setFilter] = useState<"all" | "DEAD_LETTER">("all");
   const paging = useDeveloperList<WebhookDeliveryRow>(
-    `webhooks/${webhook.id}/deliveries`,
+    `webhooks/${webhook.id}/deliveries${filter === "all" ? "" : "?state=DEAD_LETTER"}`,
     dialog === null,
   );
   const { list } = paging;
   const title = useRef<HTMLHeadingElement>(null);
   useEffect(() => title.current?.focus({ preventScroll: true }), []);
-  const waiting = list.data?.items.some(
+  const waiting = webhook.state === "ACTIVE" && webhook.circuit_state !== "OPEN" && list.data?.items.some(
     (row) =>
       row.state === "SENDING" || (row.state === "PENDING" && !row.attempts),
   );
@@ -195,9 +199,13 @@ function WebhookDetail({
   }, [list.loading, reload, waiting]);
 
   const send = async (path: string, done: string) => {
+    const trigger = document.activeElement;
     setNotice(null);
-    if (!(await change.run("POST", `webhooks/${webhook.id}/${path}`))) return;
-    setNotice(done);
+    const result = await change.run<{ replayed?: number }>("POST", `webhooks/${webhook.id}/${path}`);
+    if (!result) return;
+    if (path !== "circuit/reset") setNotice(t(done, { count: formatNumber(result.replayed ?? 0, locale) }));
+    if (document.activeElement === trigger && (path === "circuit/reset" || path === "deliveries/replay"))
+      title.current?.focus({ preventScroll: true });
     void list.reload();
     onChanged();
   };
@@ -207,6 +215,8 @@ function WebhookDetail({
   };
   const on = webhook.state === "ACTIVE";
   const tag = endpointTag(webhook);
+  const circuit = webhook.circuit_state;
+  const dead = Number(webhook.dlq_count);
   const facts: [string, React.ReactNode][] = [
     [
       "developer.webhooks.url",
@@ -259,7 +269,7 @@ function WebhookDetail({
       <ChangeProblem area="webhooks" problem={change.problem} />
       {notice && !change.problem ? (
         <p className={setup.status} data-tone="success" role="status">
-          {t(notice)}
+          {notice}
         </p>
       ) : null}
       <Card aria-label={t("developer.webhooks.about")}>
@@ -267,8 +277,16 @@ function WebhookDetail({
           <Tag filled hue={tag.hue}>
             {t(`developer.webhooks.state.${tag.key}`)}
           </Tag>
+          <Tag filled hue={circuit === "CLOSED" ? "teal" : circuit === "OPEN" ? "coral" : "amber"}>
+            {t(`developer.circuit.${circuit}`)}
+          </Tag>
           {manage ? (
             <span className={setup.actions}>
+              {circuit !== "CLOSED" ? (
+                <Button loading={change.busy} onClick={() => void send("circuit/reset", "developer.circuit.CLOSED")}>
+                  {t("developer.circuit.reset")}
+                </Button>
+              ) : null}
               <Button onClick={() => setDialog("secret")}>
                 {t("developer.webhooks.replaceSecret")}
               </Button>
@@ -278,6 +296,12 @@ function WebhookDetail({
             </span>
           ) : null}
         </div>
+        <dl className={styles.metrics}>
+          <div><dt>{t("tenant.status.delivered")}</dt><dd>{formatNumber(Number(webhook.delivered_count), locale)}</dd></div>
+          <div><dt>{t("developer.log.state.FAILED")}</dt><dd>{formatNumber(Number(webhook.failed_count), locale)}</dd></div>
+          <div><dt>{t("developer.log.state.DEAD_LETTER")}</dt><dd>{formatNumber(dead, locale)}</dd></div>
+          <div><dt>{t("developer.circuit.duration")}</dt><dd>{webhook.last_duration_ms === null ? "—" : formatNumber(webhook.last_duration_ms, locale)}</dd></div>
+        </dl>
         <dl className={setup.facts}>
           {facts.map(([label, value]) => (
             <div key={label}>
@@ -288,6 +312,23 @@ function WebhookDetail({
         </dl>
       </Card>
       <SectionHead title={t("developer.log.title")} />
+      <div className={setup.actions}>
+        <Segmented<"all" | "DEAD_LETTER">
+          label={t("developer.log.title")}
+          value={filter}
+          onChange={setFilter}
+          options={[
+            { value: "all", label: t("tenant.deliveries.filters.all") },
+            { value: "DEAD_LETTER", label: t("developer.log.state.DEAD_LETTER") },
+          ]}
+        />
+        {manage && dead > 0 ? (
+          <Button disabled={!on || circuit === "OPEN"} loading={change.busy}
+            onClick={() => void send("deliveries/replay", "developer.log.queued")}>
+            {t("developer.log.replay", { count: formatNumber(Math.min(dead, WEBHOOK_LIMITS.replay.initial), locale) })}
+          </Button>
+        ) : null}
+      </div>
       <p className={styles.hint}>
         {t("developer.log.kept", {
           time: formatRetention(WEBHOOK_LOG_DAYS, locale),
@@ -363,7 +404,7 @@ function LogRow({
   row: WebhookDeliveryRow;
 }) {
   const { locale, t } = useI18n();
-  const finished = row.state === "SUCCEEDED" || row.state === "FAILED";
+  const finished = row.state === "SUCCEEDED" || row.state === "FAILED" || row.state === "DEAD_LETTER";
   const retrying = row.state === "PENDING" && row.attempts > 0;
   const state = retrying ? "RETRYING" : row.state;
   const event = t(eventLabel(row.event_type));
@@ -391,7 +432,7 @@ function LogRow({
             hue={
               state === "SUCCEEDED"
                 ? "teal"
-                : state === "FAILED"
+                : state === "FAILED" || state === "DEAD_LETTER"
                   ? "coral"
                   : state === "RETRYING"
                     ? "amber"
@@ -409,7 +450,7 @@ function LogRow({
       }
       title={event}
     >
-      {row.error_code ? (
+      {row.error_code && row.attempts > 0 ? (
         <small className={styles.failure}>
           {t(`developer.log.error.${row.error_code}`, {
             status: String(row.response_status ?? ""),
@@ -418,7 +459,7 @@ function LogRow({
       ) : null}
       <details className={styles.payload}>
         <summary>{t("developer.log.details")}</summary>
-        {row.response_status !== null && row.duration_ms !== null ? (
+        {row.attempts > 0 && row.response_status !== null && row.duration_ms !== null ? (
           <p>
             {t("developer.log.answer", {
               status: String(row.response_status),
@@ -443,7 +484,7 @@ function WebhookEditor({
   onClose: () => void;
   webhook: WebhookRow | null;
 }) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const change = useDeveloperChange(mutationHeaders);
   // The version being edited: a refresh behind the dialog must not hide someone else's change.
   const [base] = useState(webhook);
@@ -452,6 +493,8 @@ function WebhookEditor({
     description: base?.description ?? "",
     eventTypes: base?.event_types ?? ([] as WebhookEventType[]),
     state: base?.state ?? "ACTIVE",
+    failureThreshold: String(base?.failure_threshold ?? WEBHOOK_LIMITS.failureThreshold.initial),
+    circuitCooldownSeconds: String(base?.circuit_cooldown_seconds ?? WEBHOOK_LIMITS.circuitCooldownSeconds.initial),
   };
   const [draft, setDraft] = useState(initial);
   const [checked, setChecked] = useState(false);
@@ -470,11 +513,13 @@ function WebhookEditor({
     (checked && !url) || change.problem?.code === "WEBHOOK_URL_INVALID"
       ? t("developer.problem.WEBHOOK_URL_INVALID")
       : null;
+  const fields = ["failureThreshold", "circuitCooldownSeconds"] as const;
+  const valid = (key: typeof fields[number]) => webhookNumber(Number(draft[key]), key);
   const longDescription = draft.description.trim().length > 200;
   const save = async (event: FormEvent) => {
     event.preventDefault();
     setChecked(true);
-    if (!url || !draft.eventTypes.length || longDescription) {
+    if (!url || !draft.eventTypes.length || longDescription || !fields.every(valid)) {
       focusFirstProblem(form.current);
       return;
     }
@@ -482,6 +527,8 @@ function WebhookEditor({
       url,
       description: draft.description.trim(),
       eventTypes: draft.eventTypes,
+      failureThreshold: Number(draft.failureThreshold),
+      circuitCooldownSeconds: Number(draft.circuitCooldownSeconds),
     };
     if (base) {
       const answer = await change.run("PATCH", `webhooks/${base.id}`, {
@@ -598,6 +645,23 @@ function WebhookEditor({
                 }
                 value={draft.eventTypes}
               />
+              {fields.map(key => {
+                const { min, max } = WEBHOOK_LIMITS[key];
+                const label = t(`developer.circuit.${key}`);
+                const invalid = checked && !valid(key);
+                const id = `${urlId}-${key}`;
+                return (
+                  <div className={setup.field} key={key}>
+                    <label htmlFor={id}>{label}</label>
+                    <input id={id} type="number" min={min} max={max} required value={draft[key]}
+                      aria-invalid={invalid || undefined} aria-describedby={invalid ? `${id}-error` : undefined}
+                      onChange={event => setDraft({ ...draft, [key]: event.target.value })} />
+                    {invalid ? <p className={setup.fieldError} id={`${id}-error`}>
+                      {t("tenant.privacy.validation.range", { name: label, min: formatNumber(min, locale), max: formatNumber(max, locale) })}
+                    </p> : null}
+                  </div>
+                );
+              })}
               {base ? (
                 <SetupSwitch
                   checked={draft.state === "ACTIVE"}

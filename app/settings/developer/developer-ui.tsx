@@ -24,6 +24,7 @@ const KNOWN_PROBLEMS = [
   "VERSION_CONFLICT",
   "TEST_ALREADY_SENT",
   "WEBHOOK_PAUSED",
+  "WEBHOOK_CIRCUIT_OPEN",
   "DELIVERY_NOT_FINISHED",
 ];
 
@@ -187,7 +188,7 @@ export function MoreRows({
   );
 }
 
-export function CopyButton({ value }: { value: string }) {
+export function CopyButton({ value, source }: { value: string; source: React.RefObject<HTMLElement | null> }) {
   const { t } = useI18n();
   const [result, setResult] = useState<"copied" | "failed" | null>(null);
   useEffect(() => {
@@ -197,8 +198,24 @@ export function CopyButton({ value }: { value: string }) {
   }, [result]);
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(value);
-      setResult("copied");
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(value);
+        setResult("copied");
+        return;
+      }
+    } catch {
+      // A denied clipboard permission can still allow copying the current selection.
+    }
+    const element = source.current;
+    if (!element) return;
+    if (element instanceof HTMLInputElement) {
+      element.focus();
+      element.select();
+    } else {
+      window.getSelection()?.selectAllChildren(element);
+    }
+    try {
+      setResult(document.execCommand?.("copy") ? "copied" : "failed");
     } catch {
       setResult("failed");
     }
@@ -228,6 +245,7 @@ export function SecretOnce({
   value: string;
   warning: string;
 }) {
+  const source = useRef<HTMLInputElement>(null);
   return (
     <div className={styles.secret}>
       <p className={setup.status} data-tone="warning">
@@ -236,6 +254,7 @@ export function SecretOnce({
       <label>
         <span>{label}</span>
         <input
+          ref={source}
           data-modal-initial-focus
           dir="ltr"
           onFocus={(event) => event.target.select()}
@@ -245,7 +264,7 @@ export function SecretOnce({
         />
       </label>
       <div className={setup.actions}>
-        <CopyButton value={value} />
+        <CopyButton source={source} value={value} />
       </div>
     </div>
   );
