@@ -979,6 +979,19 @@ export async function getTeamAccess(): Promise<TeamAccessData> {
   return { members: first.members, invitations: first.invitations, capabilities: first.capabilities };
 }
 
+export async function getCustomRoles(cursor?: string) {
+  return call<ListPage<Row>>(await currentPortalSession(), listPagePath("/v1/authorization/roles", { cursor }));
+}
+
+export async function saveCustomRole(input: Record<string, unknown>) {
+  const { name, permissions, role_id, user_id, scope, scope_id } = input;
+  const create = input.action === "create";
+  return call<Row>(await currentPortalSession(), create ? "/v1/authorization/roles" : "/v1/authorization/bindings", {
+    method: "POST",
+    body: JSON.stringify(create ? { name, permissions } : { role_id, user_id, scope, scope_id }),
+  });
+}
+
 export async function workspaceAccess(input: Record<string, unknown>) {
   const session = await currentPortalSession();
   const query: ListQuery = {

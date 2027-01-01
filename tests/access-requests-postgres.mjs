@@ -52,6 +52,7 @@ export async function verifyAccessRequests(adminUrl, appUrl, platformUrl) {
     ]);
     const [first, ...duplicates] = await stored("first");
     assert.equal(duplicates.length, 0);
+    assert.equal(first.tenant_id, null);
     assert.equal(
       first.organization,
       "Example Organization",
@@ -95,6 +96,13 @@ export async function verifyAccessRequests(adminUrl, appUrl, platformUrl) {
     await assert.rejects(
       operator.query(setState, [first.id, 1, "ACCEPTED", actor, "r3"]),
       (error) => error.code === "55000",
+    );
+    await assert.rejects(
+      operator.query(
+        "SELECT app.operator_decline_access_request($1,$2,$3,$4,$5)",
+        [first.id, 1, "stale-key", actor, "r3-decline-stale"],
+      ),
+      (error) => error.code === "40001",
     );
     await assert.rejects(
       operator.query(setState, [first.id, 2, "ACCEPTED", actor, "r4"]),

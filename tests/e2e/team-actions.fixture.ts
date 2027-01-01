@@ -17,6 +17,7 @@ import {
 } from "../../lib/i18n/format.ts";
 import { languageTag } from "../../lib/i18n/locales.ts";
 import { arabicMessages } from "../../lib/i18n/messages/ar/index.ts";
+import { scopedRoleMessages } from "../../lib/i18n/messages/scoped-roles.ts";
 import { englishMessages } from "../../lib/i18n/messages/en/index.ts";
 import { parseTicketEventFlow } from "../../packages/core/src/ticket-event-flow.ts";
 import { adminFixture } from "../helpers/admin-bridge-fixture.mjs";
@@ -268,6 +269,7 @@ export function registerTeamActionJourneys(
   role: string,
   open: (page: Page, view: string) => Promise<void>,
 ) {
+  const labels = scopedRoleMessages[locale];
   const messages = locale === "ar" ? arabicMessages : englishMessages;
   const t = (key: keyof typeof englishMessages) => messages[key];
   const isolation = (value: string) => `\u2068${value}\u2069`;
@@ -333,6 +335,19 @@ export function registerTeamActionJourneys(
     return page.getByRole("dialog", {
       name: member.display_name,
       exact: true,
+    });
+  }
+
+  if (role === "supervisor" || role === "auditor") {
+    test("Scoped role management stays private for read-only accounts", async ({ page }) => {
+      const requests: string[] = [];
+      page.on("request", request => {
+        if (request.url().includes("/api/team/roles")) requests.push(request.url());
+      });
+      await page.goto("/app?view=team&tab=roles");
+      await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
+      await expect(page.getByText(labels.scopedRoles, { exact: true })).toHaveCount(0);
+      expect(requests).toEqual([]);
     });
   }
 
@@ -640,6 +655,57 @@ export function registerTeamActionJourneys(
     expect(helpDesk.calls.filter(({ operation }) => operation === "TEAM_GRANT_SAVE"), "never sent twice by itself").toHaveLength(2);
     expect(await records()).toBe(0);
     await expect(panel.locator("dl > div").filter({ hasText: teamNames[1]! })).toContainText(t("people.access.readAndReply"));
+  });
+
+  test("Scoped role creation and assignment use authorized choices", async ({ page }) => {
+    await helpDeskTeams(page, { invitedTeams: true });
+    await page.route("**/api/team", route => route.fulfill({ json: teamData(true) }));
+    const writes: unknown[] = [];
+    const id = "32000000-0000-4000-8000-000000000088";
+    const name = locale === "ar" ? "مشرف الدعم" : "Support lead";
+    await page.route("**/api/team/roles", async route => {
+      const request = route.request();
+      if (request.method() === "GET") {
+        await route.fulfill({ json: { items: [], next_cursor: null } });
+        return;
+      }
+      const body = request.postDataJSON();
+      writes.push(body);
+      if (writes.length === 1) return fulfillError(page, route, 409, { error: "PRIVATE_DETAIL" });
+      await route.fulfill({ json: { ...body, id } });
+    });
+    await page.goto("/app?view=team&tab=roles");
+    await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
+    await page.getByText(labels.scopedRoles, { exact: true }).click();
+    const panel = page.getByRole("region", { name: labels.scopedRoles });
+    await expect(panel).toHaveCSS("direction", locale === "ar" ? "rtl" : "ltr");
+    await expect(panel.getByRole("checkbox", { name: t("people.roles.may.settings:write") })).toHaveCount(0);
+    const input = panel.getByRole("textbox", { name: labels.roleName });
+    await input.fill(name);
+    const create = panel.getByRole("button", { name: labels.createRole });
+    await expect(create).toBeDisabled();
+    await panel.getByRole("checkbox", { name: t("people.roles.may.team:invite") }).check();
+    await create.click();
+    await expect(panel.getByRole("alert")).toHaveText(labels.roleSaveFailed);
+    await expect(input).toHaveValue(name);
+    await create.click();
+    await expect(panel.getByRole("status")).toHaveText(labels.roleCreated);
+    expect(writes[1]).toEqual({ action: "create", name, permissions: ["team:invite"] });
+    await panel.getByRole("combobox", { name: t("teams.person"), exact: true }).selectOption(member.user_id);
+    const scope = panel.getByRole("combobox", { name: labels.scope, exact: true });
+    await expect(scope.locator('option[value="MAILBOX"]')).toHaveCount(0);
+    const assign = panel.getByRole("button", { name: labels.assignRole });
+    await expect(assign).toBeDisabled();
+    await panel.getByRole("combobox", { name: t("teams.team"), exact: true }).selectOption("2");
+    await assign.click();
+    await expect(panel.getByRole("status")).toHaveText(labels.roleAssigned);
+    expect(writes[2]).toEqual({ action: "assign", role_id: id, user_id: member.user_id, scope: "TEAM", scope_id: "2" });
+    await scope.selectOption("TENANT");
+    await panel.getByRole("combobox", { name: t("teams.person"), exact: true }).selectOption(member.user_id);
+    await assign.click();
+    await expect(panel.getByRole("status")).toHaveText(labels.roleAssigned);
+    expect(writes[3]).toEqual({ action: "assign", role_id: id, user_id: member.user_id, scope: "TENANT", scope_id: null });
+    expect(await panel.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   });
 
   test("a link to the roles opens them as their own section, with a way to People", async ({ page }) => {

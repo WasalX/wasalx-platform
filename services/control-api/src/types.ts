@@ -1,5 +1,5 @@
 import type { FastifyRequest } from "fastify";
-import type { TenantRole } from "./rbac.js";
+import type { ScopeCapability, TenantRole } from "./rbac.js";
 export type Principal = {
   subject: string;
   userId: string;
@@ -7,6 +7,7 @@ export type Principal = {
   email: string;
   displayName: string;
   role: TenantRole;
+  scopedCapabilities?: readonly ScopeCapability[];
   authenticatedAt?: number;
   authenticationMethods?: string[];
   authenticationContext?: string;

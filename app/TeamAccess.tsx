@@ -42,6 +42,8 @@ import {
   type MemberTeam,
   type MemberTeams,
 } from "./people/member-teams.ts";
+import { ScopedRbacPanel } from "./teams/ScopedRbacPanel";
+import { can, isTenantRole } from "../lib/tenant-permissions";
 import { RolesTable } from "./people/RolesTable";
 import {
   invitationDeliveryUnknown,
@@ -144,6 +146,7 @@ function openTab(next: TeamTab) {
 
 export function TeamAccess({
   role,
+  canManage,
   currentUserId,
   mutationHeaders,
   supportTeams = null,
@@ -504,6 +507,17 @@ export function TeamAccess({
   if (showsRoles)
     return (
       <div className="team-layout">
+        {canManage &&
+        readTeams &&
+        isTenantRole(role) &&
+        can(role, "team:write") ? (
+          <ScopedRbacPanel
+            key={recoveryScope}
+            role={role}
+            execute={readTeams}
+            mutationHeaders={mutationHeaders}
+          />
+        ) : null}
         <RolesTable onChangeRole={onChangeRole} />
       </div>
     );
@@ -1096,7 +1110,8 @@ const InvitationRow = memo(function InvitationRow({
         ) : (
           <Status value={invitation.state} />
         )}
-        {invitation.state === "ACCEPTED" && invitation.teams_result?.state === "PARTIAL" ? (
+        {invitation.state === "ACCEPTED" &&
+        invitation.teams_result?.state === "PARTIAL" ? (
           <small className="danger-text">
             {t("people.invitation.partialTeams")}
           </small>

@@ -19,6 +19,7 @@ import { PermissionGuard, Requires } from "../services/control-api/dist/permissi
 import { tenantPermissions } from "../services/control-api/dist/rbac.js";
 import { ServiceAuthService } from "../services/control-api/dist/service-auth.service.js";
 import { SessionController } from "../services/control-api/dist/session.controller.js";
+import { ScopedRbacController } from "../services/control-api/dist/scoped-rbac.controller.js";
 import { WahaAuthorizationController } from "../services/control-api/dist/waha-authorization.controller.js";
 import { WebhookIngressController } from "../services/control-api/dist/webhook-ingress.controller.js";
 import { WebhookSecretResolutionError, WebhookSecretService } from "../services/control-api/dist/webhook-secret.service.js";
@@ -52,6 +53,33 @@ test("the permission guard enforces a controller's required permission", () => {
   assert.equal(guard.canActivate(permissionContext(WahaAuthorizationController, qr, { role: "tenant_owner" })), true);
   assert.throws(() => guard.canActivate(permissionContext(WahaAuthorizationController, qr, { role: "agent" })), ForbiddenException);
   assert.throws(() => guard.canActivate(permissionContext(WahaAuthorizationController, qr)), ForbiddenException);
+});
+
+test("scoped permission denial is fail-closed and emits one audit event", async () => {
+  const events = [];
+  const database = { recordPlatformSecurityAudit: async (input) => events.push(input) };
+  const guard = new PermissionGuard(new Reflector(), database);
+  const request = {
+    id: "scoped-rbac-denial",
+    principal: {
+      tenantId: "tenant-a",
+      userId: "delegated-agent",
+      role: "agent",
+      scopedCapabilities: [{ scope: "TEAM", scopeId: "team-a", permissions: ["team:write"] }],
+    },
+    params: { teamId: "team-b" },
+  };
+  const context = {
+    getClass: () => ScopedRbacController,
+    getHandler: () => ScopedRbacController.prototype.bind,
+    switchToHttp: () => ({ getRequest: () => request }),
+  };
+  await assert.rejects(() => guard.canActivate(context), ForbiddenException);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].action, "permission.denied");
+  assert.equal(events[0].targetType, "authorization");
+  assert.equal(events[0].metadata.outcome, "DENIED");
+  assert.equal(events[0].metadata.failureCode, "permission_denied");
 });
 
 test("only tenant administrators can access group invite links through the control API", () => {
