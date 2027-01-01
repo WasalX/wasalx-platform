@@ -4,8 +4,14 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import {
+  authorizeChannelGrant,
+  resolveChannelInbound,
+} from "../services/connector-worker/dist/services/connector-worker/src/channel-active-grants.js";
+import { providerCapabilities } from "../services/connector-worker/dist/packages/core/src/messaging-providers.js";
 import { loadChannelOAuthApps } from "../services/connector-worker/dist/services/connector-worker/src/channel-oauth-apps.js";
 import { createXInboundRuntime } from "../services/connector-worker/dist/packages/connectors/src/x/runtime.js";
+import { binding as tikTokBinding } from "../services/connector-worker/dist/packages/connectors/src/tiktok/reply.js";
 import { createTikTokRuntime } from "../services/connector-worker/dist/packages/connectors/src/tiktok/runtime.js";
 
 const uuid = (i) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`;
@@ -458,7 +464,16 @@ test("TikTok app DM route requires the approved business and grants no peer perm
   const { tenantId, connectionId, revisionId, routeId, provider } =
     expected.context;
   const owner = { tenantId, connectionId, revisionId, routeId, provider };
-  const binding = { ...owner, appId, businessId, version: 3 };
+  const binding = {
+    ...tikTokBinding.required().parse({
+      ...owner,
+      appId,
+      businessId,
+      version: 3,
+      routeVersion: expected.context.routeVersion,
+    }),
+    provider,
+  };
   const grant = {
     binding,
     verifiedAtMs: now,
@@ -479,4 +494,377 @@ test("TikTok app DM route requires the approved business and grants no peer perm
     { reserveReply: async () => null },
   );
   assert.equal(runtime.status, "TIKTOK_READY");
+});
+
+const grantDenied = { message: "Channel grant unavailable" };
+
+function worker(t, provider) {
+  const { apps, activate, rows, save } = fixture(t, provider);
+  const { expected, deps } = activate();
+  const { context, ...configuration } = expected;
+  const { oauth, routeTokenHash } = configuration;
+  // Publication stores the canonical scope order, unlike a provider response.
+  if (provider === "tiktok")
+    oauth.scope = requested.split(",").sort().join(",");
+  const { tenantId, connectionId, revisionId, connectionVersion, channelType } =
+    context;
+  const target = {
+    tenantId,
+    connectionId,
+    revisionId,
+    connectionVersion,
+    provider,
+    channelType,
+  };
+  const primaryReference = `secret://${tenantId}/connections/${connectionId}/${provider}/${oauth.primaryId}`;
+  const linkedId = oauth.accountId ?? oauth.businessId;
+  const proof = apps.subscriptionProof(expected);
+  const active = {
+    ...context,
+    configuration,
+    linkedId,
+    primaryReference,
+    routeTokenHash,
+    capabilities: proof.capabilities,
+    channelId: uuid(20),
+    adapterId: uuid(21),
+  };
+  const db = {
+    transaction: "T",
+    admitted: true,
+    entries: [active],
+    owned: true,
+    catalog: true,
+    calls: [],
+  };
+  let pending = false;
+  const client = {
+    getTransactionStatus: () => db.transaction,
+    async query(sql, values) {
+      if (pending) throw new Error("Overlapping queries");
+      pending = true;
+      db.calls.push({ sql, values });
+      await Promise.resolve();
+      pending = false;
+      if (sql.includes("pg_try_advisory_xact_lock_shared"))
+        return { rows: [{ acquired: db.admitted }] };
+      if (sql.includes("app.lock_automation_channel"))
+        return { rows: structuredClone(db.entries) };
+      if (sql.includes("app.lock_confirmed_messaging_identity"))
+        return { rows: db.catalog ? [{ owned: db.owned }] : [] };
+      throw new Error("Unexpected SQL");
+    },
+  };
+  const { signal } = deps;
+  const authorize = (scope = target, abort = signal) =>
+    authorizeChannelGrant(client, apps, scope, abort);
+  const inbound = (secrets = deps.secrets, scope = context) =>
+    resolveChannelInbound(client, apps, scope, secrets, signal);
+  const revoke = () => save({ accounts: [{ ...rows.account, revoked: true }] });
+  return {
+    authorize,
+    inbound,
+    revoke,
+    db,
+    active,
+    target,
+    context,
+    apps,
+    expected,
+    signal,
+    proof,
+  };
+}
+
+for (const provider of ["x", "tiktok"]) {
+  test(`${provider} checks the published grant, current route, catalog and original installation claim in order`, async (t) => {
+    const { authorize, db, active, expected, proof } = worker(t, provider);
+    const { primaryReference, linkedId, channelId, adapterId } = active;
+    const {
+      tenantId,
+      connectionId,
+      revisionId,
+      connectionVersion,
+      channelType,
+    } = expected.context;
+    assert.deepEqual(await authorize(), { expected, proof, primaryReference });
+    const [admission, grant, claim] = db.calls;
+    assert.equal(db.calls.length, 3);
+    assert.deepEqual(admission.values, [tenantId]);
+    assert.match(admission.sql, /app.current_tenant_id\(\)=\$1/u);
+    assert.match(admission.sql, /read committed/u);
+    assert.match(
+      admission.sql,
+      /app.lock_current_active_tenant_for_event_admission/u,
+    );
+    assert.deepEqual(grant.values, [
+      tenantId,
+      connectionId,
+      revisionId,
+      connectionVersion,
+      provider,
+      channelType,
+    ]);
+    for (const clause of [
+      "c.tenant_id=app.current_tenant_id()",
+      "c.id=$2",
+      "c.version::text=$4",
+      "c.state='WORKING'",
+      "r.id=c.active_revision_id",
+      "r.connection_id=c.id",
+      "r.id=$3",
+      "r.state='ACTIVE'",
+      "r.published_at IS NOT NULL",
+      "w.tenant_id=c.tenant_id",
+      "w.connection_id=c.id",
+      "w.revision_id=r.id",
+      "w.connection_version=c.version",
+      "w.state='ACTIVE'",
+      "w.provider_key=$5",
+      "w.channel_key=$6",
+      "w.provider_path=$5",
+      "privacy_jobs",
+      "privacy_job_targets",
+      "MESSAGING_WEBHOOK_ROUTE",
+      "FOR SHARE OF c,r,w",
+    ])
+      assert.ok(grant.sql.includes(clause), clause);
+    const key =
+      provider === "x"
+        ? ["x", linkedId]
+        : ["tiktok", expected.oauth.appId, linkedId];
+    const digest = createHash("sha256")
+      .update(JSON.stringify(key))
+      .digest("hex");
+    assert.deepEqual(claim.values, [
+      tenantId,
+      connectionId,
+      "2",
+      provider,
+      digest,
+      expected.claimId,
+      channelId,
+      adapterId,
+      channelType,
+      providerCapabilities[provider],
+    ]);
+    assert.match(claim.sql, /a.capability_snapshot=\$10/u);
+    assert.match(claim.sql, /t.default_capabilities='\{\}'/u);
+    assert.match(claim.sql, /a.configuration_schema='\{\}'/u);
+    if (provider === "x")
+      assert.notDeepEqual(proof.capabilities, providerCapabilities.x);
+    assert.deepEqual(await authorize(expected.context), {
+      expected,
+      proof,
+      primaryReference,
+    });
+  });
+
+  test(`${provider} refuses mismatched tenants, active revisions, linked accounts, snapshots and route pins`, async (t) => {
+    const { authorize, inbound, active, db, target, context } = worker(
+      t,
+      provider,
+    );
+    const { configuration } = active;
+    await assert.rejects(inbound(undefined, target), grantDenied);
+    await assert.rejects(authorize({ ...target, configuration }), grantDenied);
+    await assert.rejects(
+      authorize({ ...context, routeVersion: undefined }),
+      grantDenied,
+    );
+    assert.equal(db.calls.length, 0);
+    for (const change of [
+      { tenantId: uuid(50) },
+      { connectionId: uuid(50) },
+      { revisionId: uuid(50) },
+      { connectionVersion: "4" },
+      { routeId: uuid(50) },
+      { routeVersion: "2" },
+      { provider: "other" },
+      { channelType: "OTHER" },
+      { routeTokenHash: "e".repeat(64) },
+      { linkedId: "123" },
+      { primaryReference: active.primaryReference.replace(uuid(6), uuid(50)) },
+      { capabilities: { ...active.capabilities, text: false } },
+      { configuration: { ...configuration, claimId: uuid(50) } },
+      {
+        configuration: { ...configuration, subscriptionDigest: "0".repeat(64) },
+      },
+      { configuration: { ...configuration, routeTokenHash: "f".repeat(64) } },
+      { configuration: { ...configuration, approved: true } },
+      {
+        configuration: {
+          ...configuration,
+          oauth: { ...configuration.oauth, accessToken: secret },
+        },
+      },
+    ]) {
+      db.entries = [{ ...active, ...change }];
+      await assert.rejects(authorize(context), grantDenied);
+    }
+    for (const entries of [[], [active, active]]) {
+      db.entries = entries;
+      await assert.rejects(authorize(), grantDenied);
+    }
+    db.entries = [active];
+    for (const field of ["admitted", "catalog", "owned"]) {
+      db[field] = false;
+      await assert.rejects(authorize(), grantDenied);
+      db[field] = true;
+    }
+    await assert.rejects(authorize(target, AbortSignal.abort()), grantDenied);
+    db.transaction = null;
+    await assert.rejects(authorize(), grantDenied);
+  });
+
+  test(`${provider} discards an uncached signing key on lost ownership, late revision changes or withdrawal`, async (t) => {
+    const { inbound, db, active, signal, apps, expected, revoke } = worker(
+      t,
+      provider,
+    );
+    const reference = apps.subscriptionReference(expected);
+    for (const change of [
+      () => {
+        db.owned = false;
+      },
+      () => {
+        db.entries = [{ ...active, revisionId: uuid(53) }];
+      },
+      () => {
+        db.transaction = null;
+      },
+      revoke,
+    ]) {
+      const reads = [];
+      const secrets = {
+        resolve: async (...args) => {
+          reads.push(args);
+          change();
+          return { value: secret };
+        },
+      };
+      if (provider === "x") {
+        const { options } = await inbound(secrets);
+        assert.equal(
+          await options.resolveEvidence(options.binding, signal),
+          null,
+        );
+      } else {
+        await assert.rejects(inbound(secrets), grantDenied);
+      }
+      assert.deepEqual(reads, [
+        [
+          reference,
+          { kind: "exact", expectedReference: reference },
+          { bypassCache: true, signal },
+        ],
+      ]);
+      db.owned = true;
+      db.entries = [active];
+      db.transaction = "T";
+    }
+    await assert.rejects(inbound(), grantDenied);
+  });
+}
+
+test("X inbound options authorize each operation without reading an OAuth token", async (t) => {
+  const { inbound, proof, db, signal, revoke } = worker(t, "x");
+  const { options } = await inbound();
+  assert.equal(options.binding.grant.revision, uuid(6));
+  assert.equal(
+    await options.resolveEvidence(
+      { ...options.binding, routeId: uuid(40) },
+      signal,
+    ),
+    null,
+  );
+  const runtime = await createXInboundRuntime(options);
+  assert.equal(runtime.status, "READY");
+  assert.deepEqual((await runtime.health()).capabilities, proof.capabilities);
+  assert.equal(
+    db.calls.filter(({ sql }) =>
+      sql.includes("lock_confirmed_messaging_identity"),
+    ).length,
+    5,
+  );
+  revoke();
+  assert.equal((await runtime.health()).status, "BLOCKED");
+});
+
+test("TikTok inbound binds the approved business and exact uncached primary to the existing runtime", async (t) => {
+  const { inbound, active, apps, expected, signal, proof } = worker(
+    t,
+    "tiktok",
+  );
+  const reads = [];
+  const { binding, evidence } = await inbound({
+    resolve: async (...args) => {
+      reads.push(args);
+      return reads.length === 1
+        ? { value: secret }
+        : { accessToken: "synthetic-token" };
+    },
+  });
+  assert.equal(reads.length, 2);
+  assert.equal(reads[0][0], apps.subscriptionReference(expected));
+  const [reference, owner, options] = reads[1];
+  assert.equal(reference, active.primaryReference);
+  assert.deepEqual(
+    { ...owner },
+    {
+      kind: "messaging-connection",
+      tenantId: active.tenantId,
+      connectionId: active.connectionId,
+      provider: "tiktok",
+      revisionId: active.revisionId,
+      secretReference: reference,
+    },
+  );
+  assert.deepEqual(options, { bypassCache: true, signal });
+  assert.equal(binding.businessId, active.linkedId);
+  assert.equal(binding.routeId, active.routeId);
+  assert.equal(binding.version, Number(active.connectionVersion));
+  assert.equal(evidence.grant.expiresAtMs, proof.expiresAtMs);
+  assert.equal(
+    evidence.grant.tokenExpiresAtMs,
+    active.configuration.oauth.expiresAtMs,
+  );
+  assert.equal(evidence.grant.value.accessToken, "synthetic-token");
+  assert.equal(evidence.grant.value.appSecret, secret);
+  assert.equal(
+    createTikTokRuntime(binding, evidence, { reserveReply: async () => null })
+      .status,
+    "TIKTOK_READY",
+  );
+});
+
+test("TikTok fails closed on an ambiguous, stale or withdrawn primary grant", async (t) => {
+  const { inbound, revoke, active, db } = worker(t, "tiktok");
+  for (const payload of [
+    { value: secret },
+    { accessToken: secret },
+    { accessToken: "synthetic-token", value: "other" },
+    { accessToken: active.primaryReference },
+    () => {
+      db.owned = false;
+      return { accessToken: "synthetic-token" };
+    },
+    () => {
+      revoke();
+      return { accessToken: "synthetic-token" };
+    },
+  ]) {
+    let reads = 0;
+    await assert.rejects(
+      inbound({
+        resolve: async () => {
+          if (++reads === 1) return { value: secret };
+          return typeof payload === "function" ? payload() : payload;
+        },
+      }),
+      grantDenied,
+    );
+    assert.equal(reads, 2);
+    db.owned = true;
+  }
 });
