@@ -124,6 +124,7 @@ export const englishAccountMessages = {
   "auditLog.action.privacy.export_requested": "asked for a data export",
   "auditLog.action.privacy.export_downloaded": "downloaded a data export",
   "auditLog.action.privacy.deletion_requested": "asked for data to be deleted",
+  "auditLog.action.privacy.request_deadline_extended": "extended a privacy request deadline",
   "auditLog.action.privacy.legal_hold_created": "added a legal hold",
   "auditLog.action.privacy.legal_hold_released": "released a legal hold",
   "auditLog.action.privacy.legal_hold_expired": "ended an expired legal hold",
