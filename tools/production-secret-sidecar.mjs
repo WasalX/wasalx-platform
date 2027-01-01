@@ -67,47 +67,59 @@ async function remove(call, path, secret) {
 // absence. Keep a single owner for empty slots. Replace it on restart or
 // uncertain reservation, so Kubernetes GC collects even those late orphans.
 // The conditional PUT removes the owner atomically with installing the value.
-function reservationManager(collection, namespace) {
+function reservationManager(collection, namespace, api) {
+  const path = `${collection}/${reservationOwner}`;
   const blank = name => ({
     apiVersion: 'v1', kind: 'Secret', type: 'Opaque',
     metadata: { name, namespace, annotations: { [reservationMark]: 'true' } },
   });
   async function rotate(call) {
-    const path = `${collection}/${reservationOwner}`;
     const previous = await call('GET', path);
     if (previous.status === 200 && emptyReservation(previous.body, reservationOwner, namespace)) {
       await remove(call, path, previous.body);
     } else if (previous.status !== 404) throw new Error('Invalid reservation owner');
     const owner = await call('POST', collection, blank(reservationOwner));
     if (owner.status !== 201 || !emptyReservation(owner.body, reservationOwner, namespace)) throw new Error('Owner not confirmed');
-    return { apiVersion: 'v1', kind: 'Secret', name: reservationOwner, uid: identity(owner.body).uid };
+    identity(owner.body);
+    return owner.body;
   }
 
-  let current, pending = 0, uncertain = false;
+  let current, pending = 0, retire = false;
   return async (call, name, commit) => {
     // Drain concurrent requests before retiring their shared owner.
-    if (uncertain) {
-      if (pending) throw new Error('Reservations unavailable');
-      current = undefined;
-      uncertain = false;
-    }
+    if (retire) throw new Error('Reservations unavailable');
     pending++;
+    let owner;
     try {
       current ??= rotate(call);
+      owner = await current;
       const slot = blank(name);
-      const owner = await current;
-      slot.metadata.ownerReferences = [owner];
+      const { uid } = owner.metadata;
+      slot.metadata.ownerReferences = [{ apiVersion: 'v1', kind: 'Secret', name: reservationOwner, uid }];
       const created = await call('POST', collection, slot);
       if (created.status === 409) return 409;
       if (created.status !== 201 || !emptyReservation(created.body, name, namespace) ||
           created.body.metadata.ownerReferences?.length !== 1 ||
-          created.body.metadata.ownerReferences[0].uid !== owner.uid) throw new Error('Slot not confirmed');
+          created.body.metadata.ownerReferences[0].uid !== uid) throw new Error('Slot not confirmed');
+      identity(created.body);
       return await commit(created.body);
     } catch (error) {
-      uncertain = true;
+      if (owner) retire = true;
       throw error;
     } finally {
       pending--;
+      if (!pending && !owner) current = undefined;
+      if (!pending && retire) {
+        // Even a lost reply to an empty create must not need future traffic
+        // to trigger GC. If retirement fails, rotate before the next write.
+        current = undefined;
+        const signal = AbortSignal.timeout(3500);
+        try {
+          await remove((method, target, payload) => api(method, target, payload, signal), path, owner);
+        } finally {
+          retire = false;
+        }
+      }
     }
   };
 }
@@ -123,7 +135,7 @@ export function secretHandler({ namespace, readToken, writeToken, api, now = Dat
   }
   if (readToken === writeToken) throw new Error('Read and write credentials must differ');
   const collection = `/api/v1/namespaces/${namespace}/secrets`;
-  const reserve = reservationManager(collection, namespace);
+  const reserve = reservationManager(collection, namespace, api);
   return async (req, res) => {
     const reply = (status, body) => {
       res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
@@ -171,8 +183,9 @@ export function secretHandler({ namespace, readToken, writeToken, api, now = Dat
               metadata: { name, namespace, ...identity(slot) }, data,
             });
           } catch (error) {
-            if (error instanceof StageExpiredError) await remove(call, path, slot);
-            throw error;
+            if (!(error instanceof StageExpiredError)) throw error;
+            await remove(call, path, slot);
+            return 409;
           }
           const saved = result.body;
           if (result.status !== 200 || identity(saved).uid !== slot.metadata.uid ||
