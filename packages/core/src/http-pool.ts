@@ -182,7 +182,12 @@ export async function readBoundedBytes(
   response: Response,
   maxBytes: number,
   onExceed: () => Error,
+  signal?: AbortSignal,
 ): Promise<Uint8Array> {
+  if (signal?.aborted) {
+    cancelResponseBody(response);
+    signal.throwIfAborted();
+  }
   const lengthHeader = response.headers.get("content-length");
   if (lengthHeader !== null && lengthHeader !== "") {
     const declared = Number(lengthHeader);
@@ -193,11 +198,15 @@ export async function readBoundedBytes(
   }
   if (!response.body) return new Uint8Array();
   const reader = response.body.getReader();
+  // Only the reader can cancel a locked body, including a stalled read.
+  const abort = () => void reader.cancel().catch(() => undefined);
+  signal?.addEventListener("abort", abort, { once: true });
   const chunks: Uint8Array[] = [];
   let total = 0;
   try {
     while (true) {
       const { done, value } = await reader.read();
+      signal?.throwIfAborted();
       if (done) break;
       if (!value || value.byteLength === 0) continue;
       total += value.byteLength;
@@ -208,6 +217,7 @@ export async function readBoundedBytes(
       chunks.push(value);
     }
   } finally {
+    signal?.removeEventListener("abort", abort);
     reader.releaseLock();
   }
   if (chunks.length === 0) return new Uint8Array();
