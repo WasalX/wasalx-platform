@@ -124,37 +124,31 @@ CREATE INDEX billing_adjustment_pending_idx ON public.billing_adjustment_ledger(
 -- Zero balances have no tax invoice or number. Keep a retry marker alongside
 -- the subscription, including during a free period paid entirely with credit.
 ALTER TABLE public.tenant_subscriptions ADD COLUMN zero_billed_at timestamptz,
-  ADD COLUMN owner_plan_version_id uuid REFERENCES public.billing_plan_versions(id),
+  ADD COLUMN renewal_chooser text NOT NULL DEFAULT 'LEGACY' CHECK (renewal_chooser IN ('LEGACY','OWNER','OPERATOR')),
   ADD COLUMN renewal_error text, ADD COLUMN renewal_retry_order bigint;
--- Older free selections did not record who chose them. Require a buyer if
--- a previously free self-service renewal later becomes payable.
-UPDATE public.tenant_subscriptions s SET owner_plan_version_id=v.id
-  FROM public.billing_plan_versions v JOIN public.billing_plans p ON p.id=v.plan_id
-  WHERE COALESCE(s.next_plan_version_id,s.plan_version_id)=v.id AND v.price_minor=0 AND p.self_service
-    AND s.state<>'CANCELLED' AND NOT EXISTS (SELECT FROM public.tenant_billing_profiles WHERE tenant_id=s.tenant_id);
+-- Existing rows keep LEGACY, regardless of today's catalog. New starts and
+-- assignments (including ON CONFLICT and same-version UPDATEs) are operator
+-- choices unless choose_billing_plan records the owner in the same transaction.
+ALTER TABLE public.tenant_subscriptions ALTER COLUMN renewal_chooser SET DEFAULT 'OPERATOR';
+CREATE FUNCTION app.billing_plan_selection() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  NEW.renewal_chooser:=CASE WHEN NEW.renewal_chooser='ROLLOVER' THEN OLD.renewal_chooser ELSE 'OPERATOR' END;
+  RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION app.billing_plan_selection() FROM PUBLIC;
+CREATE TRIGGER billing_plan_selection BEFORE UPDATE OF plan_version_id,next_plan_version_id ON public.tenant_subscriptions
+  FOR EACH ROW WHEN (NOT NEW.cancel_at_period_end AND NEW.state<>'CANCELLED') EXECUTE FUNCTION app.billing_plan_selection();
 
 -- Never change historical XML by re-rounding an already issued foreign invoice.
 ALTER TABLE public.billing_invoices ADD COLUMN tax_sar_minor bigint, ADD COLUMN total_sar_minor bigint;
-CREATE OR REPLACE FUNCTION app.billing_invoice_json(invoice public.billing_invoices) RETURNS jsonb
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_temp SET row_security=off AS $$
-  SELECT jsonb_build_object('id',invoice.id,'tenantId',invoice.tenant_id,'number',invoice.invoice_number,
-    'state',CASE WHEN invoice.state='OPEN' AND invoice.due_at<=now() THEN 'OVERDUE' ELSE invoice.state END,
-    'planNameEn',v.name_en,'planNameAr',v.name_ar,'currency',invoice.currency,
-    'subtotalMinor',invoice.subtotal_minor,'taxBasisPoints',invoice.tax_basis_points,'taxMinor',invoice.tax_minor,
-    'taxTreatment',invoice.tax_treatment,'taxReason',invoice.tax_reason,
-    'totalMinor',invoice.total_minor,'paidMinor',invoice.paid_minor,'sarRate',invoice.sar_rate,'periodStart',invoice.period_start,'periodEnd',invoice.period_end,
-    'issuedAt',invoice.issued_at,'dueAt',invoice.due_at,'seller',invoice.seller,'buyer',invoice.buyer,'revision',invoice.revision,
-    'creditNote',(SELECT jsonb_build_object('id',n.id,'number',n.credit_note_number,'reason',n.reason,'issuedAt',n.issued_at)
-      FROM public.billing_credit_notes n WHERE n.tenant_id=invoice.tenant_id AND n.invoice_id=invoice.id),
-    'zatca',jsonb_build_object('invoice',app.billing_zatca_state(invoice.id,invoice.issued_at),
-      'credit-note',(SELECT app.billing_zatca_state(n.id,n.issued_at) FROM public.billing_credit_notes n WHERE n.tenant_id=invoice.tenant_id AND n.invoice_id=invoice.id)),
-    'payments',COALESCE((SELECT jsonb_agg(jsonb_build_object('id',p.id,'amountMinor',p.amount_minor,'method',p.method,
-      'reference',p.reference,'receivedOn',p.received_on) ORDER BY p.created_at,p.id)
-      FROM public.billing_payments p WHERE p.tenant_id=invoice.tenant_id AND p.invoice_id=invoice.id),'[]'::jsonb))
-    || CASE WHEN invoice.tax_sar_minor IS NULL THEN '{}'::jsonb
-            ELSE jsonb_build_object('taxSarMinor',invoice.tax_sar_minor,'totalSarMinor',invoice.total_sar_minor) END
-  FROM public.billing_plan_versions v WHERE v.id=invoice.plan_version_id
+ALTER FUNCTION app.billing_invoice_json(public.billing_invoices) RENAME TO billing_invoice_details;
+CREATE FUNCTION app.billing_invoice_json(invoice public.billing_invoices) RETURNS jsonb
+LANGUAGE sql STABLE AS $$
+  SELECT app.billing_invoice_details(invoice) ||
+    CASE WHEN invoice.tax_sar_minor IS NULL THEN '{}'::jsonb
+         ELSE jsonb_build_object('taxSarMinor',invoice.tax_sar_minor,'totalSarMinor',invoice.total_sar_minor) END
 $$;
+REVOKE ALL ON FUNCTION app.billing_invoice_json(public.billing_invoices) FROM PUBLIC;
 
 CREATE OR REPLACE FUNCTION app.issue_billing_invoice(tenant_value uuid,version_value uuid,start_value timestamptz,end_value timestamptz) RETURNS uuid
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_temp SET row_security=off AS $$
@@ -214,6 +208,10 @@ BEGIN
     SELECT jsonb_build_object('name',legal_name,'taxNumber',tax_number,'registrationNumber',registration_number,'address',address,'email',billing_email)
       INTO buyer_value FROM public.tenant_billing_profiles WHERE tenant_id=tenant_value;
     IF buyer_value IS NULL THEN
+      IF subscription.renewal_chooser='OWNER' OR (subscription.renewal_chooser='LEGACY'
+          AND (SELECT price_minor=0 FROM public.billing_plan_versions WHERE id=version_value)) THEN
+        RAISE EXCEPTION 'billing details are missing' USING ERRCODE='WX428',CONSTRAINT='billing_owner_profile';
+      END IF;
       SELECT jsonb_build_object('name',name,'taxNumber','','registrationNumber','','email','',
         'address','{"street":"","buildingNumber":"","district":"","city":"","postalCode":"","country":""}'::jsonb)
         INTO buyer_value FROM public.tenants WHERE id=tenant_value;
@@ -297,6 +295,6 @@ BEGIN
     UPDATE public.tenant_subscriptions SET next_plan_version_id=NULLIF(version_value,plan_version_id),cancel_at_period_end=false,
       revision=revision+1,updated_at=now() WHERE tenant_id=tenant_value;
   END IF;
-  UPDATE public.tenant_subscriptions SET owner_plan_version_id=version_value WHERE tenant_id=tenant_value;
+  UPDATE public.tenant_subscriptions SET renewal_chooser='OWNER' WHERE tenant_id=tenant_value;
   RETURN app.billing_tenant_json(tenant_value);
 END $$;

@@ -522,7 +522,7 @@ export async function verifyBilling({
       request_id: adjustmentRequest,
     });
 
-    await verifyCommercialRenewals(admin, starterV1.id, (await version(internal)).id);
+    await verifyCommercialRenewals(admin, { monthlyPlan: starterV1.id, freePlan: (await version(internal)).id });
 
     // Payments: partial, over and complete; overdue marks the subscription and payment clears it.
     invoice = (await invoices()).find((item) => item.planNameEn === "starter");

@@ -1,26 +1,22 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  parseBillingAddonOverride,
+  parseBillingAddonOverride as override,
   parseBillingAdjustment,
 } from "../packages/core/src/billing.ts";
 import { issuedDocument } from "../services/control-api/src/billing-document.ts";
 
 test("an add-on quote only starts or ends billing with an explicit boolean", () => {
-  assert.equal(parseBillingAddonOverride({ quota: 20 }).billable, null);
-  assert.deepEqual(
-    parseBillingAddonOverride({ billable: true, priceMinor: 0 }),
-    {
-      billable: true,
-      priceMinor: 0,
-      quota: null,
-      term: null,
-      expectedRevision: 0,
-    },
-  );
+  assert.equal(override({ quota: 20 }).billable, null);
+  assert.deepEqual(override({ billable: true, priceMinor: 0 }), {
+    billable: true,
+    priceMinor: 0,
+    quota: null,
+    term: null,
+    expectedRevision: 0,
+  });
   assert.equal(
-    parseBillingAddonOverride({ billable: false, expectedRevision: 4 })
-      .billable,
+    override({ billable: false, expectedRevision: 4 }).billable,
     false,
   );
   for (const input of [
@@ -32,7 +28,7 @@ test("an add-on quote only starts or ends billing with an explicit boolean", () 
     { term: ["MONTH"] },
     { effectiveAt: "2024-01-01" },
   ])
-    assert.throws(() => parseBillingAddonOverride(input));
+    assert.throws(() => override(input));
 });
 
 test("invalid links cannot be coerced to unlinked charges", () => {

@@ -83,6 +83,7 @@ import {verifyMetaTemplatePreparation} from "../tests/meta-template-preparation-
 import { verifyMessageTemplates } from "../tests/message-templates-postgres.mjs";
 import { verifyNotifications } from "../tests/notifications-postgres.mjs";
 import { verifyBilling } from "../tests/billing-postgres.mjs";
+import { verifyCommercialRenewals } from "../tests/billing-renewal-postgres.mjs";
 import { verifyDunningUpgrade } from "../tests/billing-dunning-postgres.mjs";
 import { verifyBillingZatca } from "../tests/billing-zatca-postgres.mjs";
 import { verifyTenantIsolation } from "../tests/tenant-isolation-postgres.mjs";
@@ -632,6 +633,10 @@ try{
       await writeFile(resolve(protectedPrefix, file), await readFile(new URL(file, controlMigrationsUrl)));
     }
     await migrate(protectedPrefix);
+    if (shouldRun("billing")) await verifyCommercialRenewals(admin, { upgrade: await Promise.all([
+      "20270101043400_billing_renewal_amounts.sql", "20270101043551_billing_dunning_progress.sql",
+      "20270101051400_billing_renewal_isolation.sql",
+    ].map(file => readFile(new URL(file, controlMigrationsUrl), "utf8"))) });
     await verifyDunningUpgrade(admin, await readFile(
       new URL("20270101043551_billing_dunning_progress.sql", controlMigrationsUrl), "utf8"));
     const capabilityMigration = "20270101024400_delivery_channel_capabilities.sql";

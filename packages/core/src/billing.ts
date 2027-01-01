@@ -444,59 +444,48 @@ export function parseBillingAddonOverride(value: unknown) {
     expectedRevision: 0,
     billable: undefined,
   };
-  const input = fields({ ...defaults, ...value }, Object.keys(defaults));
+  const { priceMinor, quota, term, expectedRevision, billable } = fields(
+    { ...defaults, ...value },
+    Object.keys(defaults),
+  );
+  const terms = [...BILLING_INTERVALS, "ONE_TIME"] as const;
   return {
     priceMinor:
-      input.priceMinor === null
-        ? null
-        : whole(input.priceMinor, 0, maxDocumentMinor),
-    quota:
-      input.quota === null
-        ? null
-        : whole(input.quota, 0, Number.MAX_SAFE_INTEGER),
-    term:
-      input.term === null
-        ? null
-        : choice(input.term, [...BILLING_INTERVALS, "ONE_TIME"]),
-    expectedRevision: revision(input.expectedRevision),
-    billable: input.billable === undefined ? null : flag(input.billable),
+      priceMinor === null ? null : whole(priceMinor, 0, maxDocumentMinor),
+    quota: quota === null ? null : whole(quota, 0, Number.MAX_SAFE_INTEGER),
+    term: term === null ? null : choice(term, terms),
+    expectedRevision: revision(expectedRevision),
+    billable: billable === undefined ? null : flag(billable),
   };
 }
 
 export function parseBillingAdjustment(value: unknown) {
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw new Error("Billing fields are required");
-  const input = fields(
-    { invoiceId: null, metaCostStatementId: null, ...value },
-    [
-      "tenantId",
-      "invoiceId",
-      "metaCostStatementId",
-      "amountMinor",
-      "kind",
-      "currency",
-      "reason",
-    ],
-  );
+  const links = { invoiceId: null, metaCostStatementId: null };
+  const required = ["tenantId", "amountMinor", "kind", "currency", "reason"];
+  const input = fields({ ...links, ...value }, [
+    ...required,
+    ...Object.keys(links),
+  ]);
+  const optionalId = (id: unknown) => (id === null ? null : billingId(id));
   // Preserve the original string in the idempotency hash across an upgrade.
+  const { reason } = input;
   if (
-    typeof input.reason !== "string" ||
-    input.reason.length > 240 ||
-    !input.reason.trim() ||
-    /\p{Cc}/u.test(input.reason)
+    typeof reason !== "string" ||
+    reason.length > 240 ||
+    !reason.trim() ||
+    /\p{Cc}/u.test(reason)
   )
     throw new Error("Billing reason is invalid");
   return {
     tenantId: billingId(input.tenantId),
-    invoiceId: input.invoiceId === null ? null : billingId(input.invoiceId),
-    metaCostStatementId:
-      input.metaCostStatementId === null
-        ? null
-        : billingId(input.metaCostStatementId),
+    invoiceId: optionalId(input.invoiceId),
+    metaCostStatementId: optionalId(input.metaCostStatementId),
     amountMinor: whole(input.amountMinor, 1, maxDocumentMinor),
     kind: choice(input.kind, ["CREDIT", "DEBIT"]),
     currency: choice(input.currency, BILLING_CURRENCIES),
-    reason: input.reason,
+    reason,
   };
 }
 

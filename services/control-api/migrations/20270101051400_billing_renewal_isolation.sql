@@ -3,7 +3,7 @@ CREATE INDEX tenant_subscriptions_renewal_order_idx
 
 CREATE OR REPLACE FUNCTION app.advance_billing_periods(batch_size integer DEFAULT 50) RETURNS integer
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_temp SET row_security=off AS $$
-DECLARE s public.tenant_subscriptions;plan_value uuid;start_value timestamptz;end_value timestamptz;anchor_value timestamptz;index_value integer;length_value interval;changed integer:=0;after_state text;after_lifecycle text;after_revision bigint; failure text; invoice_value uuid;
+DECLARE s public.tenant_subscriptions;plan_value uuid;start_value timestamptz;end_value timestamptz;anchor_value timestamptz;index_value integer;length_value interval;changed integer:=0;after_state text;after_lifecycle text;after_revision bigint; failure text;
 BEGIN
   IF batch_size IS NULL OR batch_size NOT BETWEEN 1 AND 500 THEN RAISE EXCEPTION 'invalid batch' USING ERRCODE='22023'; END IF;
   FOR s IN SELECT sub.* FROM public.tenant_subscriptions sub JOIN public.tenants t ON t.id=sub.tenant_id WHERE sub.state<>'CANCELLED' AND sub.current_period_end<=now() AND t.state<>'DELETING' ORDER BY sub.renewal_retry_order NULLS FIRST,sub.current_period_end,sub.tenant_id LIMIT batch_size FOR UPDATE OF sub SKIP LOCKED LOOP
@@ -16,12 +16,8 @@ BEGIN
       plan_value:=COALESCE(s.next_plan_version_id,s.plan_version_id); length_value:=app.billing_period_length((SELECT billing_interval FROM public.billing_plan_versions WHERE id=plan_value)); start_value:=s.current_period_end;
       IF s.state='TRIALING' OR s.next_plan_version_id IS NOT NULL THEN anchor_value:=start_value;index_value:=0; ELSE anchor_value:=s.anchor_at;index_value:=s.period_index+1; END IF;
       end_value:=anchor_value+length_value*(index_value+1);
-      UPDATE public.tenant_subscriptions SET plan_version_id=plan_value,next_plan_version_id=NULL,anchor_at=anchor_value,period_index=index_value,current_period_start=start_value,current_period_end=end_value,state=CASE WHEN state='TRIALING' THEN 'ACTIVE' ELSE state END,lifecycle_state=CASE WHEN lifecycle_state='TRIAL' THEN 'ACTIVE' ELSE lifecycle_state END,grace_deadline=CASE WHEN lifecycle_state IN ('TRIAL','ACTIVE','RECOVERED') THEN NULL ELSE grace_deadline END,revision=revision+1,lifecycle_revision=lifecycle_revision+1,updated_at=now() WHERE tenant_id=s.tenant_id;
-      invoice_value:=app.issue_billing_invoice(s.tenant_id,plan_value,start_value,end_value);
-      IF s.owner_plan_version_id=plan_value AND EXISTS (SELECT FROM public.billing_invoices
-        WHERE tenant_id=s.tenant_id AND id=invoice_value AND buyer->>'email'='') THEN
-        RAISE EXCEPTION 'billing details are missing' USING ERRCODE='WX428',CONSTRAINT='billing_owner_profile';
-      END IF;
+      UPDATE public.tenant_subscriptions SET renewal_chooser='ROLLOVER',plan_version_id=plan_value,next_plan_version_id=NULL,anchor_at=anchor_value,period_index=index_value,current_period_start=start_value,current_period_end=end_value,state=CASE WHEN state='TRIALING' THEN 'ACTIVE' ELSE state END,lifecycle_state=CASE WHEN lifecycle_state='TRIAL' THEN 'ACTIVE' ELSE lifecycle_state END,grace_deadline=CASE WHEN lifecycle_state IN ('TRIAL','ACTIVE','RECOVERED') THEN NULL ELSE grace_deadline END,revision=revision+1,lifecycle_revision=lifecycle_revision+1,updated_at=now() WHERE tenant_id=s.tenant_id;
+      PERFORM app.issue_billing_invoice(s.tenant_id,plan_value,start_value,end_value);
       IF s.renewal_error IS NOT NULL THEN
         UPDATE public.tenant_subscriptions SET renewal_error=NULL,renewal_retry_order=NULL WHERE tenant_id=s.tenant_id;
       END IF;

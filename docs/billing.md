@@ -34,7 +34,7 @@ At the start of each paid period (including the end of a trial), billing takes t
 
 Every invoice and credit note downloads as one PDF in Arabic with English beside it (`services/control-api/src/billing-pdf.ts`). When the seller has a VAT number, it is a Saudi tax invoice: it has that title, a QR code with ZATCA's tags 1 to 5, and amounts in riyals when the invoice is in another currency. The rate is `sar_per_usd` in the billing settings; it must match the Saudi Central Bank's rate.
 
-Charging tax needs the seller's name, VAT number, registration number and full national address. An owner needs complete billing details before choosing a paid plan or a free plan with payable extras, including deferred starts. When the original chooser of an older free self-service plan is unknown, the next payable renewal also requires a profile. Operators can still set a plan without a profile. The console warns when it cannot produce an e-invoice file.
+Charging tax needs the seller's name, VAT number, registration number and full national address. An owner needs complete billing details before choosing a paid plan or a free plan with payable extras, including deferred starts. Older free selections, including scheduled changes and trials, require a profile once payable even if self-service is now disabled. A new selection by either party replaces the previous choice, including when they select the same version. Operators can still set a plan without a profile. The console warns when it cannot produce an e-invoice file.
 
 The console also downloads the ZATCA e-invoice file (UBL 2.1 XML, `billing-einvoice.ts`). Until ZATCA has cleared a document, that file is unsigned and only for checking the format.
 

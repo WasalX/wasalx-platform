@@ -6,7 +6,8 @@ import { eInvoiceXml } from "../services/control-api/dist/billing-einvoice.js";
 
 // Keep a single transaction clock. Backdate the monthly fixture to exercise
 // catch-up, including decisions made after an overdue period had already begun.
-export async function verifyCommercialRenewals(admin, monthlyPlan, freePlan) {
+export async function verifyCommercialRenewals(admin, options) {
+  const { monthlyPlan, freePlan, upgrade } = options;
   // Bind each template substitution as a PostgreSQL parameter.
   const query = (parts, ...args) =>
     admin.query(
@@ -16,12 +17,8 @@ export async function verifyCommercialRenewals(admin, monthlyPlan, freePlan) {
   const value = async (...args) => (await query(...args)).rows[0].result;
   const actor = "renewal-test";
   const hash = "a".repeat(64);
-  const tenant = async () => {
-    const id = randomUUID();
-    await query`INSERT INTO tenants(id,name,slug,state)
-      VALUES(${id},'Synthetic',${"renew-" + id.slice(0, 8)},'ACTIVE')`;
-    return id;
-  };
+  const tenant = () =>
+    value`INSERT INTO tenants(name,slug,state) VALUES('Synthetic',${"renew-" + randomUUID()},'ACTIVE') RETURNING id AS result`;
   const plan = (prefix, selfService, currency, price, term, trial) =>
     value`WITH p AS (INSERT INTO billing_plans(plan_key,self_service,state)
       VALUES(${prefix + "-" + randomUUID().slice(0, 8)},${selfService},'ACTIVE') RETURNING id)
@@ -48,12 +45,9 @@ export async function verifyCommercialRenewals(admin, monthlyPlan, freePlan) {
       a.periodStart.localeCompare(b.periodStart),
     );
   };
-  const addon = async (price, term = "MONTH", currency = "SAR") => {
-    const id = randomUUID();
-    await query`INSERT INTO billing_addons(id,addon_key,name_en,name_ar,unit_price_minor,currency,term)
-      VALUES(${id},${"addon-" + id.slice(0, 8)},'Synthetic','إضافة',${price},${currency},${term})`;
-    return id;
-  };
+  const addon = (price, term = "MONTH", currency = "SAR") =>
+    value`INSERT INTO billing_addons(addon_key,name_en,name_ar,unit_price_minor,currency,term)
+      VALUES(${"addon-" + randomUUID().slice(0, 8)},'Synthetic','إضافة',${price},${currency},${term}) RETURNING id AS result`;
   const enroll = async (id, item, price, term, rev = 0, billable = true) => {
     await query`SET LOCAL ROLE wasalx_platform_operations_client`;
     await query`SELECT app.operator_billing_addon_override(
@@ -77,11 +71,67 @@ export async function verifyCommercialRenewals(admin, monthlyPlan, freePlan) {
     value`SELECT next_invoice_number::int AS result FROM billing_settings`;
   const backdate = (date, ...ids) =>
     query`UPDATE billing_adjustment_ledger SET created_at=${date} WHERE id=ANY(${ids})`;
+  const choose = async (id, version, revision = 0) => {
+    await owner(id);
+    await query`SELECT app.choose_billing_plan(${version},${revision})`;
+    await query`RESET ROLE`;
+  };
+  const due = (id) =>
+    query`UPDATE tenant_subscriptions SET current_period_start=now()-interval '7 days',
+    anchor_at=now()-interval '7 days',current_period_end=now(),zero_billed_at=NULL WHERE tenant_id=${id}`;
+  const recover = async (id, amount, renew) => {
+    assert.deepEqual(await invoices(id), []);
+    await owner(id);
+    await query`SELECT app.save_billing_profile('{"expectedRevision":0,"legalName":"Synthetic","billingEmail":"buyer@example.invalid",
+      "address":{"country":"SA"},"taxNumber":"","registrationNumber":""}')`;
+    await query`RESET ROLE`;
+    await renew();
+    const [issued] = await invoices(id);
+    assert.equal(issued.subtotalMinor, amount);
+    assert.equal(issued.buyer.email, "buyer@example.invalid");
+  };
+  const rejects = async (run, code) => {
+    await query`SAVEPOINT refused`;
+    await assert.rejects(run(), { code });
+    await query`ROLLBACK TO refused`;
+  };
+  const blockedBuyer = async (id, state, choices = []) => {
+    const late = await adjust(id, "DEBIT", 17);
+    for (const version of choices)
+      await rejects(() => choose(id, version, 1), "WX428");
+    await due(id);
+    await advance();
+    assert.equal(await pending(late), "17");
+    const reason =
+      await value`SELECT renewal_error AS result FROM tenant_subscriptions
+      WHERE tenant_id=${id} AND state=${state} AND current_period_end=now()`;
+    assert.equal(reason, "BUYER_REQUIRED");
+    await recover(id, 17, advance);
+    assert.equal(await pending(late), "0");
+  };
   await query`BEGIN`;
   try {
     await query`SET LOCAL TIME ZONE 'UTC'`;
     await query`UPDATE billing_settings SET tax_basis_points=1500, sar_per_usd=3.0018,
       seller_address=jsonb_set(seller_address,'{country}','"SA"'), abroad_tax_treatment='ZERO_RATED'`;
+    const trial = await plan("trial", true, "SAR", 0, "MONTH", 7);
+    if (upgrade) {
+      const legacy = await plan("legacy", true, "SAR", 0, "MONTH", 0);
+      const active = await tenant();
+      const scheduled = await tenant();
+      const pendingTrial = await tenant();
+      await choose(active, legacy);
+      await choose(scheduled, trial);
+      await choose(scheduled, legacy, 1);
+      await choose(pendingTrial, trial);
+      await query`UPDATE billing_plans SET self_service=false WHERE id IN
+        (SELECT plan_id FROM billing_plan_versions WHERE id IN (${legacy},${trial}))`;
+      for (const migration of upgrade) await admin.query(migration);
+      await blockedBuyer(active, "ACTIVE");
+      await blockedBuyer(scheduled, "TRIALING");
+      await blockedBuyer(pendingTrial, "TRIALING");
+      return;
+    }
     const monthly = await tenant();
     const annual = await tenant();
     const free = await tenant();
@@ -210,11 +260,6 @@ export async function verifyCommercialRenewals(admin, monthlyPlan, freePlan) {
     assert.equal((await invoices(monthly))[2].subtotalMinor, 9692);
     assert.equal(await pending(excess), "0");
 
-    const rejects = async (run, code) => {
-      await query`SAVEPOINT refused`;
-      await assert.rejects(run(), { code });
-      await query`ROLLBACK TO refused`;
-    };
     await rejects(
       () => adjust(monthly, "DEBIT", Number.MAX_SAFE_INTEGER),
       "22003",
@@ -270,82 +315,72 @@ export async function verifyCommercialRenewals(admin, monthlyPlan, freePlan) {
       assert.equal(await pending(id), "0");
 
     await query`UPDATE billing_plans SET self_service=true WHERE id=(SELECT plan_id FROM billing_plan_versions WHERE id=${freePlan})`;
-    const trial = await plan("trial", true, "SAR", 0, "MONTH", 7);
-    for (const extra of ["none", "addon", "debit", "operator", "trial"]) {
-      const id = await tenant();
-      const choose = async (version = freePlan, revision = 0) => {
-        await owner(id);
-        await query`SELECT app.choose_billing_plan(${version},${revision})`;
-        await query`RESET ROLE`;
-      };
-      if (extra === "addon") await enroll(id, recurring, 11, "MONTH");
-      if (extra === "debit" || extra === "operator")
-        await adjust(id, "DEBIT", 11);
-      if (extra === "operator") {
-        await query`SET LOCAL ROLE wasalx_platform_operations_client`;
+    const operator = async (id, version, revision, when) => {
+      await query`SET LOCAL ROLE wasalx_platform_operations_client`;
+      if (when) {
+        await query`SELECT app.operator_billing_command('SET_SUBSCRIPTION',${id},jsonb_build_object(
+          'planVersionId',${version}::uuid,'when',${when}::text,'expectedRevision',${revision}::int,'trialDays',0),
+          ${randomUUID()},${hash},${actor},${randomUUID()})`;
+      } else {
         await query`SELECT app.operator_billing_plan_now(
-          ${id},${freePlan},0,0,${randomUUID()},${hash},${actor},${randomUUID()})`;
-        await query`RESET ROLE`;
-        assert.equal((await invoices(id))[0].buyer.email, "");
-        continue;
+          ${id},${version},${revision},0,${randomUUID()},${hash},${actor},${randomUUID()})`;
       }
-      if (extra === "trial") {
-        await choose(trial);
-        const late = await adjust(id, "DEBIT", 17);
-        await rejects(() => choose(freePlan, 1), "WX428");
-        await rejects(() => choose(trial, 1), "WX428");
-        await query`UPDATE tenant_subscriptions SET current_period_start=now()-interval '7 days',current_period_end=now() WHERE tenant_id=${id}`;
-        await advance();
-        assert.equal(await pending(late), "17");
-        const reason =
-          await value`SELECT renewal_error AS result FROM tenant_subscriptions
-          WHERE tenant_id=${id} AND state='TRIALING'`;
-        assert.equal(reason, "BUYER_REQUIRED");
-      } else if (extra !== "none") {
-        await rejects(choose, "WX428");
-        const subscriptions =
-          await query`SELECT FROM tenant_subscriptions WHERE tenant_id=${id}`;
-        assert.equal(subscriptions.rowCount, 0);
-      }
-      if (extra !== "none") {
-        assert.deepEqual(await invoices(id), []);
-        await owner(id);
-        const profile = {
-          expectedRevision: 0,
-          legalName: "Synthetic",
-          billingEmail: "buyer@example.invalid",
-          address: { country: "SA" },
-          taxNumber: "",
-          registrationNumber: "",
-        };
-        await query`SELECT app.save_billing_profile(${profile})`;
-        await query`RESET ROLE`;
-      }
-      if (extra === "trial") await advance();
-      else await choose();
-      const issued = await invoices(id);
-      if (extra === "none") assert.deepEqual(issued, []);
-      else {
-        assert.equal(issued[0].subtotalMinor, extra === "trial" ? 17 : 11);
-        assert.equal(issued[0].buyer.email, "buyer@example.invalid");
-      }
+      await query`RESET ROLE`;
+    };
+    for (const source of ["addon", "debit"]) {
+      const id = await tenant();
+      if (source === "addon") await enroll(id, recurring, 11, "MONTH");
+      else await adjust(id, "DEBIT", 11);
+      const start = () => choose(id, freePlan);
+      await rejects(start, "WX428");
+      const subscriptions =
+        await query`SELECT FROM tenant_subscriptions WHERE tenant_id=${id}`;
+      assert.equal(subscriptions.rowCount, 0);
+      await recover(id, 11, start);
     }
-    assert.deepEqual(
-      (
-        await query`SELECT proname FROM pg_proc WHERE pronamespace='app'::regnamespace
-        AND proname IN ('operator_billing_addons','operator_billing_addon_override',
-          'operator_billing_adjustment','operator_billing_plan_now','billing_effective_addons')
-        AND has_function_privilege('wasalx_app',oid,'EXECUTE')`
-      ).rows,
-      [],
-    );
-
-    assert.equal(
+    const deferred = await tenant();
+    await choose(deferred, trial);
+    await blockedBuyer(deferred, "TRIALING", [freePlan, trial]);
+    for (const version of [trial, freePlan]) {
+      const id = await tenant();
+      await operator(id, freePlan, 0, "NOW");
+      await choose(id, version, 1);
+      await due(id);
+      await advance();
+      await blockedBuyer(id, "ACTIVE");
+    }
+    for (const path of ["start", "now", "switch", "same", "immediate"]) {
+      const id = await tenant();
+      if (path === "start" || path === "now") {
+        if (path === "now") await choose(id, trial);
+        await adjust(id, "DEBIT", 11);
+        if (path === "now") await operator(id, freePlan, 1, "NOW");
+        else await operator(id, freePlan, 0);
+      } else {
+        await choose(id, freePlan);
+        assert.deepEqual(await invoices(id), []);
+        if (path === "switch") await operator(id, trial, 1);
+        await adjust(id, "DEBIT", 11);
+        if (path === "immediate") await operator(id, freePlan, 1);
+        else await operator(id, freePlan, path === "switch" ? 2 : 1, "RENEWAL");
+        await due(id);
+        await advance();
+      }
+      const [issued] = await invoices(id);
+      assert.equal(issued.subtotalMinor, 11);
+      assert.equal(issued.buyer.email, "");
+    }
+    const exposed =
+      await query`SELECT proname FROM pg_proc WHERE pronamespace='app'::regnamespace
+      AND proname IN ('operator_billing_addons','operator_billing_addon_override','billing_invoice_details',
+        'operator_billing_adjustment','operator_billing_plan_now','billing_effective_addons','billing_invoice_json')
+      AND has_function_privilege('wasalx_app',oid,'EXECUTE')`;
+    assert.deepEqual(exposed.rows, []);
+    const privateTerms =
       await value`SELECT NOT has_function_privilege('wasalx_app',
       'app.billing_recurring_amounts(timestamptz)','EXECUTE') AND NOT has_table_privilege(
-      'wasalx_app','tenant_billing_addon_terms','SELECT') AS result`,
-      true,
-    );
+      'wasalx_app','tenant_billing_addon_terms','SELECT') AS result`;
+    assert.equal(privateTerms, true);
   } finally {
     await query`ROLLBACK`;
   }
