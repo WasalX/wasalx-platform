@@ -336,6 +336,7 @@ test("Telegram verifies secret headers, normalizes forum topics, media, edits, c
     message: {
       message_id: 9,
       date: 1_700_000_000,
+      is_topic_message: true,
       message_thread_id: 42,
       chat: { id: -100123, type: "supergroup" },
       from: { id: 55, first_name: "ليلى" },
