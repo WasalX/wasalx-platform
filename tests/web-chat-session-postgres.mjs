@@ -146,12 +146,15 @@ export async function verifyWebChatSessions(adminUrl, appUrl, workerConfig) {
   else process.env.DATABASE_URL = previous;
   await Promise.all([admin.connect(), worker.connect()]);
   try {
-    const binding = await fixture(admin),
+    const original = await fixture(admin),
       other = await fixture(admin);
+    const binding = await verifyWidget(admin, db, original, other);
     const { tenantId, connectionId } = binding;
-    const widget = await verifyWidget(admin, db, binding, other);
-    const store = createWebChatSessionStore(db, widget);
-    const second = createWebChatSessionStore(replica, widget);
+    const store = createWebChatSessionStore(db, binding);
+    const second = createWebChatSessionStore(replica, {
+      ...binding,
+      requestId: randomUUID(),
+    });
     const key = { tenantId, connectionId, origin, tokenHash: hash("first") };
     const issuedAt = (
       await admin.query(
@@ -165,10 +168,8 @@ export async function verifyWebChatSessions(adminUrl, appUrl, workerConfig) {
       visitorAddress: "verified:" + hash("visitor"),
     };
     const claim = { nonceHash: hash("proof"), expiresAt: issuedAt + 240 };
-    const staleStore = createWebChatSessionStore(db, {
-      ...widget,
-      route: widget.previous,
-    });
+    const stale = { ...binding, route: binding.previous };
+    const staleStore = createWebChatSessionStore(db, stale);
     assert.equal(await staleStore.createSession(session, claim), false);
     const tokens = [key.tokenHash, hash("second")];
     const outcomes = await Promise.all(
@@ -307,8 +308,8 @@ export async function verifyWebChatSessions(adminUrl, appUrl, workerConfig) {
     );
     for (const value of [
       ...tokens,
-      widget.visitor.name,
-      widget.visitor.email,
+      binding.visitor.name,
+      binding.visitor.email,
       origin,
       hash(origin),
       claim.nonceHash,
@@ -332,8 +333,8 @@ export async function verifyWebChatSessions(adminUrl, appUrl, workerConfig) {
     assert.equal(exported.length, 2);
     for (const row of exported) {
       assert.equal(row.visitor_address, session.visitorAddress);
-      assert.equal(row.contact_name, widget.visitor.name);
-      assert.equal(row.contact_email, widget.visitor.email);
+      assert.equal(row.contact_name, binding.visitor.name);
+      assert.equal(row.contact_email, binding.visitor.email);
       assert.deepEqual(Object.keys(row).sort(), [
         "connection_id",
         "contact_email",
@@ -432,7 +433,7 @@ export async function verifyWebChatSessions(adminUrl, appUrl, workerConfig) {
         await store.createSession({ ...anon, tokenHash: hash(state) }),
         false,
       );
-      const current = createWebChatSessionStore(db, binding);
+      const current = createWebChatSessionStore(db, original);
       assert.equal(
         await current.createSession({ ...anon, tokenHash: hash(state) }),
         state === "WORKING",

@@ -37,6 +37,7 @@ export async function resolveWebChatBinding(
   if (
     !active?.routeId ||
     !active.routeVersion ||
+    active.connectionId !== connectionId ||
     active.routeId !== route.routeId ||
     active.routeVersion !== route.routeVersion ||
     active.connectionVersion !== route.connectionVersion ||
@@ -60,6 +61,7 @@ export async function lockWebChatBinding(
 ) {
   const { tenantId, connectionId } = scope;
   const { rows } = await client.query<{
+    connectionId: string;
     routeId: string | null;
     routeVersion: string | null;
     connectionVersion: string;
@@ -67,7 +69,7 @@ export async function lockWebChatBinding(
     secretReference: string;
     configuration: unknown;
   }>(
-    `SELECT w.id AS "routeId", w.version::text AS "routeVersion", c.version::text AS "connectionVersion",
+    `SELECT c.id AS "connectionId", c.version::text AS "connectionVersion", w.id AS "routeId", w.version::text AS "routeVersion",
             r.id AS "revisionId", r.configuration, c.secret_reference AS "secretReference"
        FROM messaging_connections c
        LEFT JOIN LATERAL (
@@ -97,17 +99,13 @@ export async function lockWebChatBinding(
   const row = rows[0];
   if (rows.length !== 1 || !row) return null;
   const { secretReference, configuration, ...versions } = row;
-  const secretOwner = messagingSecretOwner({
-    ...scope,
-    provider,
-    revisionId: row.revisionId,
-    secretReference,
-  });
+  const credential = { tenantId, ...versions, provider, secretReference };
+  const secretOwner = messagingSecretOwner(credential);
   if (!isOwnedSecretReference(secretReference, secretOwner)) return null;
   const policy = webChatSessionPolicy.safeParse(configuration);
   if (!policy.success || !policy.data.allowedOrigins.includes(origin))
     return null;
-  return { ...scope, ...versions, configuration: policy.data, secretOwner };
+  return { tenantId, ...versions, configuration: policy.data, secretOwner };
 }
 
 export type WebChatBinding = NonNullable<

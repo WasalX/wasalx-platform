@@ -14,15 +14,8 @@ import { NestFactory } from "../services/control-api/node_modules/@nestjs/core/i
 import { FastifyAdapter } from "../services/control-api/node_modules/@nestjs/platform-fastify/index.js";
 import { DatabaseService } from "../services/control-api/dist/database.service.js";
 import { WebhookSecretService } from "../services/control-api/dist/webhook-secret.service.js";
-import {
-  RateLimitService,
-  RateLimitedException,
-  RateLimitUnavailableException,
-} from "../services/control-api/dist/rate-limit.js";
-import {
-  registerWebChatSessionHttp,
-  WebChatSessionsController,
-} from "../services/control-api/dist/web-chat-sessions.controller.js";
+import * as rate from "../services/control-api/dist/rate-limit.js";
+import * as http from "../services/control-api/dist/web-chat-sessions.controller.js";
 
 const id = (n) => `10000000-0000-4000-8000-00000000000${n}`;
 const tenantId = id(1),
@@ -74,32 +67,31 @@ function signed(scope = tenantId) {
 
 async function fixture(t) {
   t.mock.timers.enable({ apis: ["Date"], now: now * 1000 });
-  const versions = {
-    routeId: "route",
-    routeVersion: "2",
-    connectionVersion: "3",
-    revisionId,
+  const route = { connectionId, routeId: "route", routeVersion: "2" };
+  const versions = { ...route, connectionVersion: "3", revisionId };
+  const configuration = {
+    allowedOrigins: [origin],
+    allowAnonymous: true,
+    sessionTtlSeconds: 600,
   };
   const state = {
-    route: { ...scope, provider, channelType, ...versions },
-    row: {
-      ...versions,
-      secretReference: reference,
-      configuration: {
-        allowedOrigins: [origin],
-        allowAnonymous: true,
-        sessionTtlSeconds: 600,
-      },
-    },
+    route: { tenantId, provider, channelType, ...versions },
+    row: { ...versions, secretReference: reference, configuration },
     lookups: [],
     reads: [],
     keys: [],
     credential: { hmacKey: key },
+    requests: new Set(),
     claims: new Set(),
     sessions: [],
     audits: [],
     rates: [],
   };
+  function reserve(claims, key) {
+    if (claims.has(key)) return { rowCount: 0 };
+    claims.add(key);
+    return { rowCount: 1 };
+  }
   const database = {
     async resolveActiveMessagingWebhookRoute(...args) {
       state.lookups.push(args);
@@ -112,10 +104,11 @@ async function fixture(t) {
             state.reads.push([tenant, ...params]);
             return { rows: state.row ? [{ ...state.row }] : [] };
           }
-          if (sql.includes("INSERT INTO web_chat_nonce_claims")) {
-            if (state.claims.has(params[1])) return { rowCount: 0 };
-            state.claims.add(params[1]);
-          } else if (sql.includes("INSERT INTO web_chat_sessions")) {
+          if (sql.includes("INSERT INTO web_chat_session_requests"))
+            return reserve(state.requests, JSON.stringify(params));
+          if (sql.includes("INSERT INTO web_chat_nonce_claims"))
+            return reserve(state.claims, params[1]);
+          if (sql.includes("INSERT INTO web_chat_sessions")) {
             state.sessions.push(params);
             return { rows: [{ id: "session" }] };
           } else if (sql.includes("INSERT INTO audit_events"))
@@ -149,15 +142,15 @@ async function fixture(t) {
   };
   class TestModule {}
   Module({
-    controllers: [WebChatSessionsController],
+    controllers: [http.WebChatSessionsController],
     providers: [
       { provide: DatabaseService, useValue: database },
       { provide: WebhookSecretService, useValue: secrets },
-      { provide: RateLimitService, useValue: limits },
+      { provide: rate.RateLimitService, useValue: limits },
     ],
   })(TestModule);
   const adapter = new FastifyAdapter();
-  registerWebChatSessionHttp(adapter);
+  http.registerWebChatSessionHttp(adapter);
   const app = await NestFactory.create(TestModule, adapter, {
     logger: false,
     rawBody: true,
@@ -228,6 +221,11 @@ test("anonymous exchange scopes the locator and stores contact separately from i
     ["web-chat:network:127.0.0.1", 20, 60, "strict"],
   ]);
   assert.deepEqual(state.keys, []);
+  const visitor = { name: "Changed", email: "retry@example.invalid" };
+  safe(await inject({ payload: { ...body, visitor } }));
+  assert.equal(state.requests.size, 1);
+  assert.equal(state.sessions.length, 1);
+  assert.equal(state.audits.length, 1);
   const [session] = state.sessions;
   const ids = [...bindingIds, hash(origin), hash(token), "3"];
   const contact = [body.visitor.name, body.visitor.email];
@@ -250,7 +248,7 @@ test("signed sessions use the exact connection secret and reject replay and fore
   assert.equal(state.sessions.length + state.claims.size, 0);
   state.credential = { hmacKey: key };
   safe(await inject({ payload }), 200);
-  safe(await inject({ payload }));
+  safe(await inject({ payload: { ...payload, requestId: id(7) } }));
   assert.equal(state.sessions.length, 1);
   assert.match(state.sessions[0][6], /^verified:[a-f0-9]{64}$/u);
   assert.equal(state.claims.size, 1);
@@ -381,8 +379,8 @@ test("reject ambient credentials, URL input, origin confusion, bad contact and p
 test("network limits fail closed before lookup and preserve retry time", async (t) => {
   const { state, inject } = await fixture(t);
   for (state.rateError of [
-    new RateLimitedException(12),
-    new RateLimitUnavailableException(),
+    new rate.RateLimitedException(12),
+    new rate.RateLimitUnavailableException(),
   ]) {
     const response = await inject();
     safe(response, state.rateError.getStatus());
