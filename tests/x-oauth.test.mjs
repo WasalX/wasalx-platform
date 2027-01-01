@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
 import { isDeepStrictEqual } from "node:util";
+import { mockXDispatcher } from "./helpers/x-mock-dispatcher.mjs";
 import { createXOAuth } from "../services/connector-worker/dist/packages/connectors/src/x/oauth.js";
 
 const connection = { tenantId: "tenant-a", connectionId: "connection-a" };
@@ -538,3 +539,27 @@ test("persistence errors never expose secrets or return uncommitted credentials"
     );
   }
 });
+
+for (const status of [200, 421]) {
+  test(`native fetch dispatches a single-use OAuth refresh once on HTTP ${status}`, async (t) => {
+    const { config, settings, writes } = fixture();
+    const { calls, reply } = mockXDispatcher(t);
+    const path = "/2/oauth2/token";
+    reply(path, status, settings.token);
+    reply("/2/users/me", 200, settings.me, "GET");
+    const oauth = createXOAuth({ ...config, fetchImpl: undefined });
+    const result = oauth.refresh(connection);
+    if (status === 421) {
+      await assert.rejects(result, { message: "X OAuth transport failed" });
+      assert.deepEqual(calls, [["POST", path]]);
+      assert.equal(writes.length, 0);
+    } else {
+      assert.deepEqual(await result, expectedSummary);
+      assert.deepEqual(calls, [
+        ["POST", path],
+        ["GET", "/2/users/me"],
+      ]);
+      assert.equal(writes.length, 1);
+    }
+  });
+}

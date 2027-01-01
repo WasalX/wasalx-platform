@@ -104,6 +104,28 @@ export function fetchWithPool(
   } as RequestInit);
 }
 
+/** Single-use requests must not be replayed by native fetch on HTTP 421,
+ * even for a bodyless POST. Keep the guard local to this call, not the pool. */
+export function fetchOnceWithPool(
+  url: string | URL | Request,
+  init: RequestInit,
+  dispatcher: Dispatcher,
+  fetchImpl: typeof fetch = globalThis.fetch,
+): Promise<Response> {
+  let dispatched = false;
+  const once = dispatcher.compose((dispatch) => (options, handler) => {
+    if (dispatched) throw new Error("HTTP replay refused");
+    dispatched = true;
+    return dispatch({ ...options, idempotent: false }, handler);
+  });
+  const request: PooledRequestInit = {
+    ...init,
+    redirect: "error",
+    dispatcher: once,
+  };
+  return fetchImpl(url, request);
+}
+
 export function cancelResponseBody(response: Pick<Response, "body">): void {
   try {
     const body = response.body;

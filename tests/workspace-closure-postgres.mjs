@@ -560,7 +560,17 @@ export async function verifyWorkspaceClosure({
       closureOf,
       objects,
     });
-    return { actions: actions.length };
+    const cancelledExports = await verifyCancelledExports({
+      platform,
+      call,
+      refused,
+      asTenant,
+      repository,
+      drain,
+      closureOf,
+      advance,
+    });
+    return { actions: actions.length, cancelledExports };
   } finally {
     await Promise.all([
       admin.end(),
@@ -719,6 +729,283 @@ async function verifyExportParts({
         Date.parse(grace.delete_after) - 86_400_000,
       "Cancelling shortens every part",
     );
+}
+
+/** Exercise the real worker write on each side of the cancellation commit. */
+async function verifyCancelledExports({
+  platform,
+  call,
+  refused,
+  asTenant,
+  repository,
+  drain,
+  closureOf,
+  advance,
+}) {
+  const open = async (id) =>
+    (
+      await call(
+        platform,
+        "operator_close_workspace",
+        id,
+        `closure-${id.slice(0, 8)}`,
+        7,
+        "Contract ended",
+        randomUUID(),
+        owner,
+        "close",
+      )
+    ).closure;
+  const change = async (id, action, version) =>
+    (
+      await call(
+        platform,
+        "operator_change_workspace_closure",
+        id,
+        action,
+        version,
+        owner,
+        "change",
+      )
+    ).closure;
+  const policy = (id, hours) =>
+    asTenant(
+      id,
+      "UPDATE retention_policies SET export_ttl_hours=$2 WHERE tenant_id=$1",
+      [id, hours],
+    );
+  const files = (id, closing, hours) =>
+    asTenant(
+      id,
+      `SELECT part.part_number, request.state, file.object_key,
+            file.expires_at=closure.updated_at+make_interval(hours=>$3) AS exact_expiry,
+            file.expires_at>now() AS available
+       FROM workspace_closures closure
+       JOIN privacy_export_parts latest ON latest.tenant_id=closure.tenant_id AND latest.request_id=closure.export_request_id
+       JOIN privacy_export_parts part ON part.tenant_id=latest.tenant_id AND part.export_id=latest.export_id
+       JOIN privacy_requests request ON request.tenant_id=part.tenant_id AND request.id=part.request_id
+       LEFT JOIN privacy_export_artifacts file ON file.tenant_id=part.tenant_id AND file.request_id=part.request_id
+      WHERE closure.tenant_id=$1 AND closure.id=$2 AND closure.state='CANCELLED'
+      ORDER BY part.part_number`,
+      [id, closing.id, hours],
+    );
+
+  // Cancellation can precede even the first claim. A subsequent policy change
+  // must not start another download window when the queue drains.
+  const queued = await seedWorkspace(asTenant);
+  await policy(queued, 3);
+  const first = await open(queued);
+  assert.equal(first.export_state, "QUEUED");
+  await change(queued, "CANCEL", first.version);
+  await policy(queued, 48);
+  await drain(queued);
+  const queuedFiles = await files(queued, first, 3);
+  assert.equal(queuedFiles.length, 1);
+  assert.equal(queuedFiles[0].state, "SUCCEEDED");
+  assert.equal(
+    queuedFiles[0].exact_expiry,
+    true,
+    "Late upload uses the original cancellation deadline",
+  );
+
+  // An ordinary export in this same workspace keeps the normal policy.
+  await asTenant(
+    queued,
+    `WITH request AS (
+       INSERT INTO privacy_requests (tenant_id,request_type,scope_type,scope_value,scope_sha256,
+         disposition,idempotency_key,request_sha256,requested_by)
+       SELECT tenant_id,'EXPORT','TENANT',tenant_id::text,repeat('a',64),
+         'EXPORT_ONLY','ordinary-export',repeat('b',64),user_id FROM tenant_memberships WHERE tenant_id=$1
+       RETURNING tenant_id,id,request_type,scope_type,scope_value,disposition
+     )
+     INSERT INTO privacy_jobs (tenant_id,request_id,job_type,scope_type,scope_value,disposition,idempotency_key)
+     SELECT tenant_id,id,request_type,scope_type,scope_value,disposition,'request:'||id::text FROM request`,
+    [queued],
+  );
+  await drain(queued);
+  assert.deepEqual(
+    await asTenant(
+      queued,
+      `SELECT request.state,file.expires_at=file.created_at+interval '48 hours' AS ordinary_expiry
+       FROM privacy_requests request JOIN privacy_export_artifacts file
+         ON file.tenant_id=request.tenant_id AND file.request_id=request.id
+      WHERE request.tenant_id=$1 AND request.idempotency_key='ordinary-export'`,
+      [queued],
+    ),
+    [{ state: "SUCCEEDED", ordinary_expiry: true }],
+  );
+
+  const id = await seedWorkspace(asTenant);
+  const closing = await open(id);
+  const claim = async (number) => {
+    const lease = randomUUID();
+    const [job] = await repository.claim(id, lease);
+    assert.equal(job.exportPart.number, number);
+    await repository.discover(job, lease);
+    const objectKey = `tenants/${id}/privacy-exports/${job.requestId}-${job.fencingToken}.json`;
+    await repository.reserveArtifactUpload(job, lease, objectKey);
+    return {
+      job,
+      lease,
+      objectKey,
+      persist: () =>
+        repository.persistArtifact(job, lease, {
+          objectKey,
+          sha256: "c".repeat(64),
+          byteSize: 2,
+          nextCursors: { messages: "more" },
+        }),
+      complete: async () => {
+        const summary = await repository.finalize(job, lease);
+        assert.equal(await repository.complete(job, lease, summary), true);
+      },
+    };
+  };
+
+  // First file committed while active. The real continuation queues part two.
+  const completed = await claim(1);
+  await completed.persist();
+  await completed.complete();
+  assert.equal((await closureOf(id)).export_parts, 2);
+  assert.deepEqual(
+    await asTenant(
+      id,
+      "SELECT expires_at=created_at+interval '90 days' AS temporary FROM privacy_export_artifacts WHERE tenant_id=$1",
+      [id],
+    ),
+    [{ temporary: true }],
+  );
+
+  const snapshots = () =>
+    asTenant(
+      id,
+      `SELECT id,requested_by,requested_by_operator,received_at::text,due_days,due_day_source,due_at::text,
+            due_at=received_at+make_interval(days=>due_days) AS original_window
+       FROM privacy_requests WHERE tenant_id=$1 ORDER BY id`,
+      [id],
+    );
+  const admitted = await snapshots();
+  assert.equal(admitted.length, 2);
+  for (const request of admitted) {
+    assert.equal(request.requested_by, null);
+    assert.equal(request.requested_by_operator, owner);
+    assert.equal(request.due_day_source, "LEGACY_DEFAULT");
+    assert.equal(request.due_days, 30);
+    assert.equal(request.original_window, true);
+  }
+
+  const failedLease = randomUUID();
+  const [failed] = await repository.claim(id, failedLease);
+  assert.equal(failed.exportPart.number, 2);
+  assert.equal(
+    await repository.fail(failed, failedLease, {
+      retryable: false,
+      code: "SYNTHETIC",
+      safeError: "Synthetic failure",
+    }),
+    true,
+  );
+  assert.equal((await closureOf(id)).can_retry, true);
+  const retried = await change(id, "RETRY", closing.version);
+  assert.equal(retried.export_state, "QUEUED");
+  assert.equal(retried.version, closing.version + 1);
+  await refused(change(id, "CANCEL", closing.version), "40001");
+  assert.deepEqual(await closureOf(id), retried);
+
+  const uploading = await claim(2);
+  assert.equal(uploading.job.requestId, failed.requestId);
+  await policy(id, 5);
+  await platform.query("BEGIN");
+  try {
+    const cancelled = await change(id, "CANCEL", retried.version);
+    assert.equal(cancelled.state, "CANCELLED");
+    assert.equal(cancelled.export_state, "RUNNING");
+    // A second connection cannot pass the worker's lock until this commits.
+    assert.deepEqual(
+      await asTenant(
+        id,
+        "SELECT pg_try_advisory_xact_lock(hashtextextended('privacy:'||$1::text,0)) AS acquired",
+        [id],
+      ),
+      [{ acquired: false }],
+    );
+    await platform.query("COMMIT");
+  } catch (error) {
+    await platform.query("ROLLBACK");
+    throw error;
+  }
+  await policy(id, 72);
+  const saved = await uploading.persist();
+  const both = await files(id, closing, 5);
+  assert.deepEqual(
+    both.map((file) => [
+      file.part_number,
+      file.state,
+      file.exact_expiry,
+      file.object_key,
+    ]),
+    [
+      [1, "SUCCEEDED", true, completed.objectKey],
+      [2, "RUNNING", true, uploading.objectKey],
+    ],
+  );
+  await assert.rejects(
+    uploading.persist(),
+    /Export upload cleanup intent is unavailable/u,
+  );
+
+  // A crash after persistence can leave the worker replacing an expired file
+  // with a new fenced key. It must not restore access or lose cleanup intent.
+  await asTenant(
+    id,
+    "UPDATE privacy_export_artifacts SET expires_at=now()-interval '1 hour' WHERE tenant_id=$1 AND id=$2",
+    [id, saved.id],
+  );
+  assert.equal(
+    await repository.fail(uploading.job, uploading.lease, {
+      retryable: true,
+      code: "SYNTHETIC",
+      safeError: "Synthetic failure",
+      retryAt: "2020-01-01T00:00:00Z",
+    }),
+    true,
+  );
+  const replacement = await claim(2);
+  assert.notEqual(replacement.objectKey, uploading.objectKey);
+  const rewritten = await replacement.persist();
+  assert.equal(rewritten.id, saved.id);
+  await replacement.complete();
+  assert.deepEqual(
+    await asTenant(
+      id,
+      "SELECT object_key,state FROM privacy_object_cleanup WHERE tenant_id=$1",
+      [id],
+    ),
+    [{ object_key: uploading.objectKey, state: "PENDING" }],
+  );
+  const finished = await files(id, closing, 5);
+  assert.deepEqual(
+    finished.map((file) => [
+      file.part_number,
+      file.state,
+      file.available,
+      file.object_key,
+    ]),
+    [
+      [1, "SUCCEEDED", true, completed.objectKey],
+      [2, "SUCCEEDED", false, replacement.objectKey],
+    ],
+  );
+  assert.equal(finished[0].exact_expiry, true);
+  assert.deepEqual(
+    await snapshots(),
+    admitted,
+    "No continuation or snapshot changes after cancellation",
+  );
+  assert.equal(await closureOf(id), null);
+  assert.equal(await advance(), 0);
+  assert.deepEqual(await files(queued, first, 3), queuedFiles);
+  return { queued: queuedFiles.length, multipart: finished.length };
 }
 
 async function verifyRoles({ admin, platform, call, refused }) {

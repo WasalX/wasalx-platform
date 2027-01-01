@@ -24,3 +24,14 @@ A successful grant alone cannot enable metered operations, media, or webhook sub
 - Encrypt verifiers and tokens. Atomically consume an unexpired transaction by tenant, connection, staff user and state hash. Expire unused rows after ten minutes. Reject superseded attempts at commit.
 - Before exchange, `claimRefresh` must atomically match tenant, connection, revision, account, client ID, mode and scope set and exclusively claim the single-use token. Return `null` without modifying the grant on mismatch or contention.
 - Verify the returned account with `/2/users/me` on both flows. Atomically replace the token pair and expiry and advance the revision under the same claim, prior revision and account before exposing access to the connector. If rotation is ambiguous or the replacement cannot be verified or saved, require reauthorization. Never retry the old token.
+
+## Authenticated delivery
+
+Use the [X outbound factories](../packages/connectors/src/x/transport.ts) for one approved dispatch. Pass the trusted OAuth grant snapshot with tenant, connection, account, client ID, client mode, revision and granted scopes. Keep signing and access credentials out of that snapshot. The dispatch may select a subset of the granted scopes.
+
+- `createAuthenticatedXAdapter(config, options)` binds [message delivery](x-adapter.md#outbound) to the approved peer and route. Resolve any attached media ID from a revalidated ready receipt.
+- `createAuthenticatedXMedia(dispatch, options)` binds [upload and status](x-media.md) to an approved media grant. Call `upload(asset, bytes)` once or `check(asset, pending)` when due.
+- Implement `options.resolveAccess(expected, signal)` as a trusted server read. Atomically check the current tenant-owned grant and approvals on each call, including each upload segment. Return the current grant fields plus only `accessToken`, `expiresAt` (UTC epoch milliseconds), `meteredApproved: true` and `subscriptionVerified: true`. Return `null` on revocation or mismatch. Keep refresh and client secrets in the credential owner.
+- Pass the dispatch cancellation signal as `options.signal`. The connector limits requests to the [X API operations](https://docs.x.com/openapi.json) used by the adapter and media protocol, rejects redirects and never replays writes. Reconcile unknown outcomes before any further attempt. Keep request bodies, credentials and response content out of logs.
+
+[Transport tests](../tests/x-transport.test.mjs) use synthetic fetch responses. The factories do not register accounts, enable traffic or establish live access.
