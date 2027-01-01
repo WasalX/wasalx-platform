@@ -238,6 +238,8 @@ async function fetchOAuthToken(
   });
   const body = new URLSearchParams({ grant_type: "client_credentials" });
   if (auth.scopes?.length) body.set("scope", auth.scopes.join(" "));
+  const signal = AbortSignal.timeout(10_000);
+  let token: unknown;
   try {
     const response = await fetchImpl(tokenUrl, {
       method: "POST",
@@ -247,35 +249,31 @@ async function fetchOAuthToken(
       },
       body,
       redirect: "error",
-      signal: AbortSignal.timeout(10_000),
+      signal,
       dispatcher,
     } as RequestInit & { dispatcher: Agent });
-    const bytes = await readBounded(
-      response,
-      65_536,
-      AbortSignal.timeout(10_000),
-    );
-    if (!response.ok)
-      throw new OutboundRequestError(
-        "AUTH_FAILED",
-        "OAuth token request failed",
-      );
-    const parsed = JSON.parse(new TextDecoder().decode(bytes)) as {
-      access_token?: unknown;
-    };
-    if (typeof parsed.access_token !== "string" || !parsed.access_token)
-      throw new OutboundRequestError(
-        "AUTH_FAILED",
-        "OAuth token response is invalid",
-      );
-    return parsed.access_token;
-  } catch (error) {
-    if (error instanceof OutboundRequestError) throw error;
+    const bytes = await readBounded(response, 65_536, signal);
+    if (response.ok)
+      token = JSON.parse(new TextDecoder().decode(bytes))?.access_token;
+  } catch {
+    // A failed token exchange cannot leave a message in flight.
     throw new OutboundRequestError("AUTH_FAILED", "OAuth token request failed");
   } finally {
     await dispatcher.close();
   }
+  if (typeof token !== "string" || !token || /[^!-~]/u.test(token))
+    throw new OutboundRequestError("AUTH_FAILED", "OAuth token request failed");
+  return token;
 }
+function retryDelay(response: Response, timeoutMs: number): number {
+  // Only an explicit rate-limit rejection with a bounded delay permits replay.
+  if (response.status !== 429) return 0;
+  const seconds = response.headers.get("retry-after") ?? "";
+  if (!/^[0-9]+$/u.test(seconds)) return 0;
+  const delayMs = Number(seconds) * 1000;
+  return delayMs <= timeoutMs ? delayMs : 0;
+}
+
 function parseResponse(bytes: Uint8Array, response: Response): unknown {
   const text = new TextDecoder().decode(bytes);
   if (!text) return undefined;
@@ -375,16 +373,20 @@ export async function executeCustomOutbound(
     },
   });
   let attempts = 0;
+  let retryDelayMs = 0;
   try {
     for (;;) {
       attempts += 1;
+      if (retryDelayMs)
+        await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
       const controller = new AbortController();
       const timer = setTimeout(
         () => controller.abort(),
         definition.outbound.timeoutMs,
       );
+      let response: Response | undefined;
       try {
-        const response = await fetchImpl(url, {
+        response = await fetchImpl(url, {
           method: definition.outbound.method,
           headers,
           body,
@@ -397,38 +399,36 @@ export async function executeCustomOutbound(
           definition.outbound.maxResponseBytes,
           controller.signal,
         );
-        const result: OutboundResult = {
+        const { status } = response;
+        // An idempotency header alone cannot guarantee provider deduplication.
+        if (!status || status === 408 || status === 425 || status >= 500)
+          return { state: "OUTCOME_UNKNOWN", status, attempts };
+        if (attempts <= definition.outbound.retries) {
+          retryDelayMs = retryDelay(response, definition.outbound.timeoutMs);
+          if (retryDelayMs) continue;
+        }
+        if (!response.ok) return { state: "FAILED", status, attempts };
+        return {
           state: "SENT",
-          status: response.status,
+          status,
           headers: Object.fromEntries(response.headers.entries()),
           body: parseResponse(bytes, response),
           attempts,
         };
-        if (response.status >= 500 && attempts <= definition.outbound.retries)
-          continue;
-        return result;
       } catch (error) {
+        // The signing transport can fail before it calls fetch.
         if (
+          !response &&
           error instanceof OutboundRequestError &&
-          error.code === "RESPONSE_TOO_LARGE"
+          error.code === "AUTH_FAILED"
         )
-          throw error;
-        if (error instanceof OutboundRequestError) {
-          if (error.code === "TIMEOUT")
-            throw new OutboundRequestError(
-              "OUTCOME_UNKNOWN",
-              "request outcome is unknown after timeout",
-            );
-          throw error;
-        }
-        if ((error as Error).name === "AbortError")
           throw new OutboundRequestError(
-            "OUTCOME_UNKNOWN",
-            "request outcome is unknown after timeout",
+            "AUTH_FAILED",
+            "request authentication failed",
           );
         throw new OutboundRequestError(
           "OUTCOME_UNKNOWN",
-          "request outcome is unknown after disconnect",
+          "request outcome is unknown after dispatch",
         );
       } finally {
         clearTimeout(timer);
