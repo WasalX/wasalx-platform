@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   appendAudit,
   auditRequestMetadata,
+  recordSecurityEvent,
   redactClientIp,
 } from "../services/control-api/dist/audit.js";
 
@@ -31,6 +32,58 @@ test("audit request metadata is redacted and bounded", () => {
     eventSource: "tenant_api",
     impersonatorSubject: null,
   });
+});
+
+test("tenant security denials bind every audit parameter and redact the request", async () => {
+  const tenantId = "10000000-0000-4000-8000-000000000001";
+  const calls = [];
+  await recordSecurityEvent(
+    {
+      withTenant: async (tenant, run) => {
+        assert.equal(tenant, tenantId);
+        await run({ query: async (...args) => calls.push(args) });
+      },
+    },
+    {
+      id: "denied-request",
+      ip: "203.0.113.45",
+      headers: { authorization: "Bearer private-marker" },
+    },
+    {
+      tenantId,
+      actorType: "SYSTEM",
+      actorId: "auth.guard",
+      action: "auth.missing_or_invalid_credentials",
+      metadata: {
+        outcome: "DENIED",
+        failureCode: "missing_or_invalid_credentials",
+      },
+    },
+  );
+  assert.equal(calls.length, 1);
+  const [[sql, values]] = calls;
+  const parameters = [...sql.matchAll(/\$(\d+)/gu)].map((match) =>
+    Number(match[1]),
+  );
+  assert.equal(Math.max(...parameters), values.length);
+  assert.deepEqual(values, [
+    tenantId,
+    "SYSTEM",
+    "auth.guard",
+    "auth.missing_or_invalid_credentials",
+    "security",
+    tenantId,
+    null,
+    null,
+    "denied-request",
+    "denied-request",
+    "203.0.113.0/24",
+    null,
+    "DENIED",
+    "missing_or_invalid_credentials",
+    "control_api",
+    null,
+  ]);
 });
 
 test("the established USER audit statement keeps action at parameter three", async () => {
