@@ -4,16 +4,12 @@ import {
   type CanonicalMessagingAdapter,
   type CanonicalMessagingEvent,
 } from "../../../core/src/messaging-contract.js";
+import { nativeSmsCapabilities } from "../../../core/src/messaging-providers.js";
 import { normalizeSmsE164 } from "../../../core/src/sms.js";
 import { customHttpPresets } from "../custom-http/presets.js";
 import { secretReference } from "../custom-http/schema.js";
 import { ProviderError } from "../types.js";
-import {
-  dispatchSms,
-  outboundSms,
-  nativeSmsCapabilities,
-  type SmsDispatch,
-} from "./dispatch.js";
+import { dispatchSms, outboundSms, type SmsDispatch } from "./dispatch.js";
 import {
   decodeUnifonicDlr,
   prepareUnifonicSms,
@@ -180,7 +176,7 @@ export function createUnifonicSmsAdapter(
   return {
     provider,
     channelType: preset.channelKind,
-    capabilities: nativeSmsCapabilities(),
+    capabilities: nativeSmsCapabilities,
     async sendCanonicalMessage(input) {
       const { message, recipient, text } = outboundSms(input, provider, sender);
       const submission = prepareUnifonicSms(bound, {

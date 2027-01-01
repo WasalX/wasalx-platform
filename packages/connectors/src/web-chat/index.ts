@@ -2,11 +2,11 @@ import { z } from "zod";
 import { MEDIA_LIMITS, type MediaRecord } from "../../../core/src/media.js";
 import {
   CanonicalMessageSchema,
-  ChannelCapabilitiesSchema,
   type CanonicalMessage,
   type CanonicalMessagingAdapter,
   type CanonicalMessagingEvent,
 } from "../../../core/src/messaging-contract.js";
+import { messagingProviderDescriptor } from "../../../core/src/messaging-providers.js";
 import type { ConnectorConnectionContext } from "../slack/index.js";
 import {
   configurationSchema,
@@ -91,23 +91,9 @@ function address(value: string) {
 
 export function webChatProvider() {
   return {
-    provider: "web-chat",
-    channelType: "WEB_CHAT",
+    ...messagingProviderDescriptor({ provider: "web-chat" }),
     parseConfiguration: configurationSchema.parse,
     visitorKeyReference,
-    capabilities: ChannelCapabilitiesSchema.parse({
-      text: true,
-      media: true,
-      location: false,
-      choices: "NONE",
-      templates: false,
-      flows: false,
-      reactions: false,
-      groups: false,
-      direct: true,
-      customerServiceWindowSeconds: null,
-      userInitiatedOnly: true,
-    }),
   };
 }
 

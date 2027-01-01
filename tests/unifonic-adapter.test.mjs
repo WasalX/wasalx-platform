@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { messagingProviderDescriptor } from "../packages/core/dist/messaging-providers.js";
 import { MessagingAdapterRegistry } from "../services/connector-worker/dist/packages/connectors/src/messaging-adapter-registry.js";
 import { createUnifonicSmsAdapter } from "../services/connector-worker/dist/packages/connectors/src/sms/unifonic-adapter.js";
 import {
@@ -84,7 +85,12 @@ function adapter(deps = {}, binding = config) {
 }
 
 test("registration confines credential references to one account connection", () => {
-  const { capabilities } = adapter();
+  const registered = adapter();
+  const { capabilities } = registered;
+  assert.deepEqual(
+    registered.capabilities,
+    messagingProviderDescriptor({ provider: registered.provider }).capabilities,
+  );
   assert.equal(capabilities.text, true);
   assert.equal(capabilities.deliveryReceipts, true);
   assert.equal(capabilities.readReceipts, false);

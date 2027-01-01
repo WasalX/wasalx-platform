@@ -2,10 +2,10 @@ import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { normalizeRoutingEmail } from "../../../core/src/client-routing.js";
+import { messagingProviderDescriptor } from "../../../core/src/messaging-providers.js";
 import { registerCanonicalAdapter } from "../messaging-adapter-registry.js";
 import {
   CanonicalMessageSchema,
-  ChannelCapabilitiesSchema,
   type CanonicalMessage,
   type CanonicalMessagingAdapter,
 } from "../../../core/src/messaging-contract.js";
@@ -263,21 +263,7 @@ function prepareEmailAdapter(
   }
 
   const adapter: CanonicalMessagingAdapter = {
-    provider: "email",
-    channelType: "EMAIL",
-    capabilities: ChannelCapabilitiesSchema.parse({
-      text: true,
-      media: true,
-      direct: true,
-      location: false,
-      choices: "NONE",
-      templates: false,
-      flows: false,
-      reactions: false,
-      groups: false,
-      customerServiceWindowSeconds: null,
-      authModes: ["IMAP_SMTP", "OAUTH2"],
-    }),
+    ...messagingProviderDescriptor({ provider: "email" }),
     async verifyWebhook(payload) {
       try {
         await inboundMessage(payload);

@@ -5,6 +5,7 @@ import { Reflector } from "../services/control-api/node_modules/@nestjs/core/ind
 import { MessagingStageController } from "../services/control-api/dist/messaging-stage.controller.js";
 import { PermissionGuard } from "../services/control-api/dist/permission.guard.js";
 import { ChannelCapabilitiesSchema } from "../packages/core/dist/messaging-contract.js";
+import { SMS_PROVIDER_IDS } from "../packages/core/dist/sms.js";
 import {
   messagingProviderDescriptor,
   providerCapabilities,
@@ -369,6 +370,67 @@ test("X staging writes only the setup snapshot and reserves an unactivated conne
     state: "PROVISIONING",
     version: 2,
   });
+});
+
+test("native channels stage and reserve only their server-selected catalog pair", async (t) => {
+  const { db, writes } = fixture(t);
+  for (const [provider, channelType] of [
+    ["web-chat", "WEB_CHAT"],
+    ["email", "EMAIL"],
+    ...Object.values(SMS_PROVIDER_IDS).map((id) => [id, "SMS"]),
+  ]) {
+    const descriptor = messagingProviderDescriptor({ provider });
+    const { capabilities } = descriptor;
+    assert.equal(descriptor.channelType, channelType);
+    assert.deepEqual(
+      ChannelCapabilitiesSchema.parse(capabilities),
+      capabilities,
+    );
+    assert.ok(Object.isFrozen(capabilities));
+    assert.ok(Object.isFrozen(capabilities.authModes));
+    const staged = await stage(db, owner, "test", { ...body, provider });
+    assert.equal(staged.channelType, channelType);
+    assert.equal(staged.provider, provider);
+    assert.equal(staged.state, "PROVISIONING");
+    const reservation = {
+      ...claim,
+      provider,
+      connectionId: staged.connectionId,
+    };
+    const reserved = await reserve(db, owner, "test", reservation);
+    assert.deepEqual(reserved, {
+      ...staged,
+      version: 2,
+      actorId: owner.userId,
+      tenantId: owner.tenantId,
+    });
+    const [catalog, insert, lock] = writes
+      .splice(0)
+      .filter(({ sql }) =>
+        /messaging_provider_adapters|messaging_connections/u.test(sql),
+      );
+    assert.deepEqual(catalog.args, [
+      owner.tenantId,
+      channelType,
+      provider,
+      capabilities,
+    ]);
+    assert.deepEqual(lock.args, [...insert.args.slice(0, 5), staged.version]);
+    await assert.rejects(
+      stage(db, owner, "test", { ...body, provider, channelType: "SMS" }),
+      status(400),
+    );
+    await assert.rejects(
+      reserve(db, owner, "test", { ...reservation, channelType: "SMS" }),
+      status(400),
+    );
+  }
+  assert.deepEqual(providerCapabilities.email.authModes, [
+    "IMAP_SMTP",
+    "OAUTH2",
+  ]);
+  assert.equal(providerCapabilities.email.media, true);
+  assert.equal(providerCapabilities.email.direct, true);
 });
 
 test("both operations enforce the live role and recent authoritative MFA", async (t) => {

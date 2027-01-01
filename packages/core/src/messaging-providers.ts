@@ -4,6 +4,7 @@ import {
   ChannelCapabilitiesSchema,
   type ChannelCapabilitiesInput,
 } from "./messaging-contract.js";
+import { SMS_PROVIDER_IDS } from "./sms.js";
 import { subscribedEventTypes, xApprovedEvidence } from "./x-access.js";
 export { xOAuthScopes, xSubscription } from "./x-access.js";
 
@@ -69,6 +70,22 @@ const noMessaging = {
   customerServiceWindowSeconds: null,
 } as const;
 
+const directText = { ...noMessaging, text: true, direct: true, media: true };
+
+// Text describes sending. Authenticated callbacks can carry messages for
+// Twilio and Vonage, while Unifonic supports delivery reports only.
+export const nativeSmsCapabilities = capabilities({
+  ...directText,
+  media: false,
+  deliveryReceipts: true,
+  authModes: ["API_KEY"],
+});
+
+const channelKeys = new Map<string, string>([
+  ["web-chat", "WEB_CHAT"],
+  ...Object.values(SMS_PROVIDER_IDS).map((id) => [id, "SMS"] as const),
+]);
+
 export const providerCapabilities = Object.freeze({
   slack: capabilities({
     ...bot,
@@ -88,6 +105,11 @@ export const providerCapabilities = Object.freeze({
   }),
   instagram: social(true),
   messenger: social(false),
+  "web-chat": capabilities({ ...directText, userInitiatedOnly: true }),
+  email: capabilities({ ...directText, authModes: ["IMAP_SMTP", "OAUTH2"] }),
+  [SMS_PROVIDER_IDS.twilio]: nativeSmsCapabilities,
+  [SMS_PROVIDER_IDS.vonage]: nativeSmsCapabilities,
+  [SMS_PROVIDER_IDS.unifonic]: nativeSmsCapabilities,
   tiktok: capabilities({
     text: true,
     media: true,
@@ -191,7 +213,8 @@ export function messagingProviderDescriptor(input: z.infer<typeof selection>) {
   const { provider, channelType } = selection.parse(input);
   return {
     provider,
-    channelType: channelType ?? provider.toUpperCase(),
+    channelType:
+      channelType ?? channelKeys.get(provider) ?? provider.toUpperCase(),
     capabilities: providerCapabilities[provider],
   };
 }

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import test from "node:test";
+import { messagingProviderDescriptor } from "../packages/core/dist/messaging-providers.js";
 import { createTwilioSmsAdapter } from "../services/connector-worker/dist/packages/connectors/src/sms/twilio.js";
 import { MessagingAdapterRegistry } from "../services/connector-worker/dist/packages/connectors/src/messaging-adapter-registry.js";
 import { customHttpPresets } from "../services/connector-worker/dist/packages/connectors/src/custom-http/presets.js";
@@ -109,6 +110,10 @@ async function invalid(adapter, args) {
 
 test("registry isolates Twilio adapters and validates binding and capabilities", async () => {
   const a = fixture();
+  assert.deepEqual(
+    a.capabilities,
+    messagingProviderDescriptor({ provider: a.provider }).capabilities,
+  );
   assert.equal(a.channelType, "SMS");
   for (const key of ["text", "direct", "deliveryReceipts"])
     assert.equal(a.capabilities[key], true);

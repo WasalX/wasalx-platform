@@ -4,6 +4,7 @@ import {
   type CanonicalMessagingAdapter,
   type CanonicalMessagingEvent,
 } from "../../../core/src/messaging-contract.js";
+import { nativeSmsCapabilities } from "../../../core/src/messaging-providers.js";
 import { createSmsOptOutClassifier } from "../../../core/src/sms.js";
 import { customHttpPresets } from "../custom-http/presets.js";
 import { secretReference } from "../custom-http/schema.js";
@@ -12,7 +13,6 @@ import { ProviderError } from "../types.js";
 import {
   dispatchSms,
   outboundSms,
-  nativeSmsCapabilities,
   unknownOutcome,
   type SmsDispatch,
 } from "./dispatch.js";
@@ -226,7 +226,7 @@ export function createVonageSmsAdapter(
   return {
     provider,
     channelType: preset.channelKind,
-    capabilities: nativeSmsCapabilities(),
+    capabilities: nativeSmsCapabilities,
     async verifyWebhook(payload, headers) {
       return !!(await verify(payload, headers));
     },

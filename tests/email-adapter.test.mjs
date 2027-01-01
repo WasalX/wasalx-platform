@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { messagingProviderDescriptor } from "../packages/core/dist/messaging-providers.js";
 import { MessagingAdapterRegistry } from "../services/connector-worker/dist/packages/connectors/src/messaging-adapter-registry.js";
 import {
   admitEmailArticle,
@@ -201,6 +202,11 @@ test("registry uses catalog identity and native mailbox auth modes, preserving b
     reads.push(scope);
     return native;
   });
+  const { provider, channelType, capabilities } = adapter;
+  assert.deepEqual(
+    { provider, channelType, capabilities },
+    messagingProviderDescriptor({ provider: "email" }),
+  );
   assert.deepEqual(adapter.capabilities.authModes, ["IMAP_SMTP", "OAUTH2"]);
   assert.equal(adapter.capabilities.direct, true);
   assert.equal(adapter.capabilities.groups, false);
