@@ -254,3 +254,18 @@ export class WebChatAdapter implements CanonicalMessagingAdapter {
     return reply;
   }
 }
+
+// A registry is scoped to one connection. Keep session authentication on the
+// native adapter and verify and normalize content through the canonical API.
+export async function registeredWebChat(config: WebChatConfig) {
+  const { MessagingAdapterRegistry } =
+    await import("../messaging-adapter-registry.js");
+  const adapter = createWebChatAdapter(config);
+  const registry = new MessagingAdapterRegistry();
+  registry.registerCanonicalAdapter(adapter);
+  const messages: CanonicalMessagingAdapter = registry.require(
+    adapter.provider,
+    adapter.channelType,
+  );
+  return { messages, authenticateSession: adapter.authenticateSession };
+}

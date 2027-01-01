@@ -69,6 +69,7 @@ export const postgresScenarioGroups = [
     "omnichannelMessagingPrivacy",
     "productReleases",
     "groupChatReads",
+    "webChatMessages",
   ],
   [
     // 88.2 s
