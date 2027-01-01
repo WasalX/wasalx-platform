@@ -27,6 +27,23 @@ export const tenantPermissions = [
 
 export type Permission = (typeof tenantPermissions)[number];
 
+export const customRolePermissions = [
+  "team:read", "team:write", "team:invite", "settings:read", "settings:write",
+] as const satisfies readonly Permission[];
+
+export const authorizationScopes = ["TENANT", "TEAM", "MAILBOX"] as const;
+export type AuthorizationScope = (typeof authorizationScopes)[number];
+export type ScopeCapability = {
+  scope: AuthorizationScope;
+  scopeId: string | null;
+  permissions: readonly Permission[];
+};
+export type ScopedPrincipal = {
+  role: TenantRole;
+  userId?: string;
+  scopedCapabilities?: readonly ScopeCapability[];
+};
+
 const rolePermissions: Record<TenantRole, ReadonlySet<Permission>> = {
   tenant_owner: new Set(tenantPermissions),
   tenant_admin: new Set([
@@ -61,4 +78,24 @@ export function isTenantRole(value: unknown): value is TenantRole {
 
 export function can(role: TenantRole, permission: Permission) {
   return rolePermissions[role].has(permission);
+}
+
+function validScope(scope: AuthorizationScope, scopeId: string | null) {
+  return (scope === "TENANT" && scopeId === null) ||
+    ((scope === "TEAM" || scope === "MAILBOX") && typeof scopeId === "string" && scopeId.length > 0 && scopeId.length <= 128 && scopeId.trim() === scopeId);
+}
+
+export function canScoped(
+  principal: ScopedPrincipal,
+  permission: Permission,
+  scope: { kind: AuthorizationScope; id: string | null } = { kind: "TENANT", id: null },
+) {
+  if (!isTenantRole(principal.role) || !tenantPermissions.includes(permission) || !validScope(scope.kind, scope.id)) return false;
+  if (can(principal.role, permission)) return true;
+  return (principal.scopedCapabilities ?? []).some((binding) =>
+    authorizationScopes.includes(binding.scope) &&
+    validScope(binding.scope, binding.scopeId) &&
+    binding.scope === scope.kind && binding.scopeId === scope.id &&
+    Array.isArray(binding.permissions) && binding.permissions.every((item) => customRolePermissions.some((allowed) => allowed === item)) &&
+    binding.permissions.includes(permission));
 }

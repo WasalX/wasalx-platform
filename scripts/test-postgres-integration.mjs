@@ -82,6 +82,7 @@ import { verifyNotifications } from "../tests/notifications-postgres.mjs";
 import { verifyBilling } from "../tests/billing-postgres.mjs";
 import { verifyBillingZatca } from "../tests/billing-zatca-postgres.mjs";
 import { verifyTenantIsolation } from "../tests/tenant-isolation-postgres.mjs";
+import { verifyScopedRbac } from "../tests/scoped-rbac-postgres.mjs";
 import { verifyDatabaseScale } from "../tests/database-scale-postgres.mjs";
 import { verifyListPaging } from "../tests/list-paging-postgres.mjs";
 import { verifyDeliveryClaimScale } from "../tests/delivery-claim-scale-postgres.mjs";
@@ -600,7 +601,15 @@ try{
       "0259_invitation_teams.sql");
     const verifyHealthUpgrade = await rehearseCaseWorkspaceUpgrade(admin,
       await Promise.all(healthMigrations.map(file => readFile(new URL(file, controlMigrationsUrl), "utf8"))));
+    // A matching organization name must never attach an old, unlinked application to a tenant.
+    const {rows:[legacyRequest]}=await admin.query(`WITH matched AS (
+      INSERT INTO tenants(name,slug,state) VALUES ('Legacy applicant','legacy-applicant','ACTIVE') RETURNING name
+    ) INSERT INTO access_requests(full_name,email,organization,team_size,locale,state,closed_at)
+      SELECT 'Synthetic','unlinked@example.invalid',name,'1-5','en','ACCEPTED',now() FROM matched RETURNING id`);
     await migrate(controlMigrationsPath);
+    assert.deepEqual((await admin.query("SELECT tenant_id FROM access_requests WHERE id=$1",[legacyRequest.id])).rows,[{tenant_id:null}]);
+    await admin.query("DELETE FROM access_requests WHERE id=$1",[legacyRequest.id]);
+    await admin.query("DELETE FROM tenants WHERE slug='legacy-applicant'");
     await verifyHealthUpgrade(appUrl);
     assert.deepEqual(
       (await admin.query("SELECT * FROM public.platform_metering_operator_requests WHERE id = $1", [legacyReceipt.id])).rows,
@@ -6628,6 +6637,7 @@ if (shouldRun("workspaceClosure")) {
     ["failingWorkspaces", () => verifyFailingWorkspaces({ adminUrl, appUrl })],
     // Last in shard 4, running in its own temporary database so plans stay isolated.
     ["databaseScale",()=>verifyDatabaseScale({adminUrl,appUrl,workerConfig:connectorWorkerConfig})],
+    ["scopedRbac",()=>verifyScopedRbac(adminUrl,appUrl)],
     // Last, so it sweeps the rows the other scenarios leave behind.
     ["tenantIsolation",()=>verifyTenantIsolation(metaCostOptions)],
   ]){
