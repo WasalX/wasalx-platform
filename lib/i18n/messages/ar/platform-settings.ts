@@ -36,7 +36,7 @@ export const arabicPlatformSettingsMessages = {
   "platformSettings.status.GLOBAL": "للعامة ولكل مساحات العمل",
   "platformSettings.status.public": "صفحة الحالة العامة",
   "platformSettings.status.choose": "اختر مساحة عمل",
-  "platformSettings.status.autoClearAt": "إخفاء في مساحات العمل (UTC، اختياري)",
+  "platformSettings.status.autoClearAt": "وقت الإخفاء التلقائي (UTC، اختياري)",
   "platformSettings.status.ack": "طلب تأكيد الاستلام",
   "platformSettings.status.review": "مراجعة قبل النشر",
   "platformSettings.status.confirm": "هل تريد نشر هذه التغييرات؟",

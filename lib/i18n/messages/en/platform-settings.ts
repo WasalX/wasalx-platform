@@ -36,7 +36,7 @@ export const englishPlatformSettingsMessages = {
   "platformSettings.status.GLOBAL": "Public and all workspaces",
   "platformSettings.status.public": "Public status page",
   "platformSettings.status.choose": "Choose a workspace",
-  "platformSettings.status.autoClearAt": "Clear in workspaces (UTC, optional)",
+  "platformSettings.status.autoClearAt": "Auto-clear time (UTC, optional)",
   "platformSettings.status.ack": "Require acknowledgement",
   "platformSettings.status.review": "Review before publishing",
   "platformSettings.status.confirm": "Publish these changes?",

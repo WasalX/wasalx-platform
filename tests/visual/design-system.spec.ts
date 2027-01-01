@@ -920,6 +920,9 @@ for (const locale of ["en", "ar"] as const) for (const width of [1216, 390]) {
     await button(t("platformSettings.status.reload")).click();
     await panel.getByRole("combobox").selectOption("notice");
     await button(t("platformSettings.status.add.notice")).click();
+    await input("scope").selectOption("GLOBAL");
+    await expect(input("autoClearAt")).toHaveAccessibleName(locale === "ar" ? "وقت الإخفاء التلقائي (UTC، اختياري)" : "Auto-clear time (UTC, optional)");
+    await input("scope").selectOption("TENANT");
     await review.click();
     await expect(input("tenantId")).toBeFocused();
     await input("tenantId").selectOption(tenant);
