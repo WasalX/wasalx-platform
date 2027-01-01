@@ -5,6 +5,7 @@ import {
   webChatSession,
   webChatSessionKey,
   webChatSessionPolicy,
+  webChatSessionRequestId,
   type WebChatSession,
   type WebChatSessionKey,
   type WebChatSessionStore,
@@ -100,6 +101,8 @@ export function createWebChatSessionStore(
 
   return {
     async createSession(input, proof) {
+      const request = webChatSessionRequestId.safeParse(requestId);
+      if (!request.success) return false;
       const parsed = webChatSession.safeParse(input);
       const claim = webChatNonceClaim.optional().safeParse(proof);
       if (!parsed.success || !claim.success || !matches(parsed.data))
@@ -128,6 +131,23 @@ export function createWebChatSessionStore(
           "SELECT pg_advisory_xact_lock_shared(hashtextextended($1,0))",
           [`privacy:${tenantId}`],
         );
+        // A retry can have a different proof, visitor and bearer. Only the
+        // transaction that claims the operation may issue a credential.
+        const requestHash = createHash("sha256")
+          .update(
+            JSON.stringify([
+              connectionId.replaceAll("-", "").toLowerCase(),
+              session.origin,
+              request.data,
+            ]),
+          )
+          .digest("hex");
+        const reserved = await client.query(
+          `INSERT INTO web_chat_session_requests(tenant_id,revision_id,request_hash)
+           VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`,
+          [tenantId, revisionId, requestHash],
+        );
+        if (reserved.rowCount !== 1) throw denied;
         if (claim.data) {
           const inserted = await client.query(
             `INSERT INTO web_chat_nonce_claims(tenant_id,nonce_hash,expires_at)
