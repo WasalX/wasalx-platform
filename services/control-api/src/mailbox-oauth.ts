@@ -1,3 +1,8 @@
+import {
+  mailboxAuthorizationEndpoint,
+  mailboxOAuthLifetimeSeconds,
+  type MailboxProvider,
+} from "@wasalx/core/mailbox-oauth-contract";
 import { createHash, randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { createLocalJWKSet, jwtVerify } from "jose";
@@ -14,7 +19,7 @@ export type MailboxOAuthScope = Readonly<{
   tenantId: string;
   actorId: string;
   mailboxId: string;
-  provider: "google_workspace" | "microsoft_365";
+  provider: MailboxProvider;
   redirectUri: string;
   clientId: string;
   mailboxAddress: string;
@@ -89,7 +94,7 @@ export type MailboxOAuthRefreshDependencies = Pick<
   ) => Promise<boolean>;
 };
 
-const stateLifetimeMs = 5 * 60_000;
+const stateLifetimeMs = mailboxOAuthLifetimeSeconds * 1000;
 const exchangeTimeoutMs = 10_000;
 const maxTokenLength = 32_768;
 const randomValue = () => randomBytes(32).toString("base64url");
@@ -169,7 +174,7 @@ function configuration(binding: MailboxOAuthScope) {
       scope,
       issuer: "https://accounts.google.com",
       maxTokenAgeSeconds: 5 * 60,
-      authorize: "https://accounts.google.com/o/oauth2/v2/auth",
+      authorize: mailboxAuthorizationEndpoint(provider, directoryId),
       token: "https://oauth2.googleapis.com/token",
       keys: "https://www.googleapis.com/oauth2/v3/certs",
       mail: googleMail,
@@ -187,7 +192,7 @@ function configuration(binding: MailboxOAuthScope) {
       issuer: `${authority}/v2.0`,
       // Entra can backdate iat by five minutes. Keep exp, nbf and future iat strict.
       maxTokenAgeSeconds: 10 * 60,
-      authorize: `${authority}/oauth2/v2.0/authorize`,
+      authorize: mailboxAuthorizationEndpoint(provider, directoryId),
       token: `${authority}/oauth2/v2.0/token`,
       keys: `${authority}/discovery/v2.0/keys`,
       mail: exchangeMail,

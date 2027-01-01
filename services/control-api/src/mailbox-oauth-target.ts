@@ -1,3 +1,4 @@
+import { mailboxCallbackUrl } from "@wasalx/core/mailbox-oauth-contract";
 import { isDeepStrictEqual } from "node:util";
 import { isUUID } from "class-validator";
 import {
@@ -19,15 +20,6 @@ const nativeVersion = (value: unknown): value is string =>
   typeof value === "string" && /^[0-9a-f]{64}$/u.test(value);
 const record = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
-
-function callback(provider: MailboxOAuthScope["provider"]) {
-  const base = process.env.PUBLIC_PORTAL_BASE_URL;
-  if (!base) return null;
-  const { origin, protocol } = new URL(base);
-  if (protocol !== "https:" || (base !== origin && base !== origin + "/"))
-    return null;
-  return `${origin}/api/mailbox-oauth/${provider}/callback`;
-}
 
 /** Only an explicit package-owned OAuth transport may trigger the team read. */
 export function nativeOAuthMailbox(mailbox: unknown, mailboxId: string) {
@@ -96,7 +88,10 @@ async function authorizedTarget(
     return null;
 
   try {
-    const redirectUri = callback(provider);
+    const redirectUri = mailboxCallbackUrl(
+      process.env.PUBLIC_PORTAL_BASE_URL,
+      provider,
+    );
     if (!redirectUri) return null;
     const approval: unknown = JSON.parse(
       await secrets.resolveMailboxOAuthValue({

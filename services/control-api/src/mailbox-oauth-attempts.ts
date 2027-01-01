@@ -102,15 +102,39 @@ function matches(
   );
 }
 
+async function attemptRoot(secrets: Options["secrets"], tenantId: string) {
+  const reference = `secret://tenants/${tenantId}/mailbox-oauth/attempts`;
+  const secret = await secrets.resolveHmac(reference, {
+    kind: "exact",
+    expectedReference: reference,
+  });
+  const root = Buffer.from(secret, "base64url");
+  if (root.length !== 32 || root.toString("base64url") !== secret)
+    throw unavailable();
+  return root;
+}
+
+// A cookie copied to another browser session or a different state cannot be opened.
+export async function mailboxRedirectKey(
+  secrets: Options["secrets"],
+  principal: Principal,
+  provider: MailboxOAuthScope["provider"],
+  state: string,
+) {
+  const { tenantId, userId, sessionId } = principal;
+  if (!sessionId) throw unavailable();
+  return createHmac("sha256", await attemptRoot(secrets, tenantId))
+    .update("mailbox-oauth/redirect/v1")
+    .update(JSON.stringify([tenantId, userId, sessionId, provider, state]))
+    .digest();
+}
+
 function protection(
-  secret: string,
+  root: Buffer,
   actor: Actor,
   target: MailboxOAuthTarget,
   stateDigest: string,
 ) {
-  const root = Buffer.from(secret, "base64url");
-  if (root.length !== 32 || root.toString("base64url") !== secret)
-    throw unavailable();
   const { scope } = target;
   // A different state produces a different MAC even for the same mailbox.
   const binding = createHmac("sha256", root)
@@ -176,12 +200,8 @@ export function mailboxOAuthAttempts(
     if (!actor) return null;
     const target = await resolveTarget(scope.mailboxId);
     if (!matches(target, scope, actor)) return null;
-    const reference = `secret://tenants/${tenantId}/mailbox-oauth/attempts`;
-    const secret = await secrets.resolveHmac(reference, {
-      kind: "exact",
-      expectedReference: reference,
-    });
-    const { binding, key } = protection(secret, actor, target, digest);
+    const root = await attemptRoot(secrets, tenantId);
+    const { binding, key } = protection(root, actor, target, digest);
     const values = [tenantId, userId, target.instanceId, digest, binding];
     const sealed =
       issue &&

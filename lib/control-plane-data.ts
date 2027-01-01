@@ -93,6 +93,20 @@ export async function getMetaBillingDiagnostic(id: string) {
   return call<MetaBillingDiagnosticView>(await currentPortalSession(), `/v1/connections/${encodeURIComponent(id)}/meta/billing-diagnostic`);
 }
 
+export async function mailboxOAuthRequest(
+  expected: { userId: string; tenantId: string },
+  operation: "start" | "complete",
+  body: unknown,
+) {
+  const session = await currentPortalSession();
+  if (session.userId !== expected.userId || session.tenantId !== expected.tenantId)
+    throw new ControlPlaneError("Session context changed", 403);
+  return call<unknown>(session, `/v1/mailbox-oauth/${operation}`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
 export async function requestProviderPing(
   expected: { userId: string; tenantId: string },
   url: string,
