@@ -510,3 +510,62 @@ test("grant expiry during secret lookup blocks dispatch", async () => {
   });
   deepEqual(f.calls, []);
 });
+
+test("Instagram Login without expiry cannot bind a sender or verifier", async () => {
+  const f = fixture();
+  f.grant.expiresAt = null;
+  const results = await Promise.allSettled([
+    f.registry(),
+    createMetaSocialVerifier(f.route, f.deps),
+  ]);
+  for (const result of results) {
+    equal(result.status, "rejected");
+    equal(result.reason.code, "META_CREDENTIAL");
+  }
+  deepEqual(f.authorizations, []);
+  deepEqual(f.fields, []);
+  deepEqual(f.reads, []);
+  deepEqual(f.calls, []);
+});
+
+test("grant expiry at the final policy clock prevents Graph dispatch", async () => {
+  const f = fixture();
+  const expires = f.grant.expiresAt * 1000;
+  let instant = expires - 1;
+  f.deps.now = () => {
+    const current = instant;
+    // The post-read credential check still passes. The next instant is
+    // the policy decision immediately before dispatch.
+    if (f.reads.length) instant = expires;
+    return current;
+  };
+  const adapter = await f.adapter();
+  await rejects(adapter.sendCanonicalMessage(f.message), {
+    code: "META_CREDENTIAL",
+    outcomeKnown: true,
+  });
+  equal(f.reads.length, 1);
+  deepEqual(f.calls, []);
+});
+
+test("Page grants without expiry and unexpired Instagram Login can still send and verify", async () => {
+  for (const f of [
+    fixture(),
+    fixture("instagram", page),
+    fixture("messenger", accountId),
+  ]) {
+    f.grant.expiresAt =
+      f.grant.authMode === "PAGE_OAUTH" ? null : now / 1000 + 1;
+    const adapter = await f.adapter();
+    equal((await adapter.sendCanonicalMessage(f.message)).externalId, "sent");
+    equal(f.calls.length, 1);
+    const verifier = await createMetaSocialVerifier(f.route, f.deps);
+    const query = new URLSearchParams({
+      "hub.mode": "subscribe",
+      "hub.verify_token": "synthetic-challenge",
+      "hub.challenge": "123",
+    });
+    equal(await verifier.verifyChallenge(query), "123");
+    deepEqual(f.fields, ["verifyToken"]);
+  }
+});

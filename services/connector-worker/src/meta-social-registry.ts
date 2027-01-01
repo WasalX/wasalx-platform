@@ -81,9 +81,12 @@ export type MetaSocialRegistryDependencies = Verification & {
 function checkGrant(grant: MetaSocialGrant, now: number) {
   if (
     !Number.isSafeInteger(now) ||
-    (grant.expiresAt !== null && now / 1000 >= grant.expiresAt)
+    (grant.expiresAt === null
+      ? grant.authMode !== "PAGE_OAUTH"
+      : now / 1000 >= grant.expiresAt)
   )
     fail("CREDENTIAL");
+  return now;
 }
 
 function validatedTarget({ provider, channelType, configuration }: Route) {
@@ -182,7 +185,8 @@ async function bind(
   checkGrant(grant, now());
   const runtime: MetaSocialRuntime = {
     signal,
-    now,
+    // The policy decision and the last grant check must use the same instant.
+    now: () => checkGrant(grant, now()),
     fetchImpl: send?.fetchImpl,
     async resolveSecret(reference, binding, field) {
       checkGrant(grant, now());
