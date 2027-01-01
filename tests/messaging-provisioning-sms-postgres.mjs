@@ -149,6 +149,7 @@ export async function verifySmsActivation({ db, owner, peer, other, stage }) {
     "callback",
     "revoked",
     "rotation",
+    "version",
     "credential",
     "route",
   ]) {
@@ -164,6 +165,7 @@ export async function verifySmsActivation({ db, owner, peer, other, stage }) {
         );
       }
       if (failure === "rotation") f.approval.revision = randomUUID();
+      if (failure === "version") f.approval.version += 1;
       if (failure === "revoked") delete f.approval.revision;
       if (failure === "credential")
         f.approval.credentialSha256 = "0".repeat(64);

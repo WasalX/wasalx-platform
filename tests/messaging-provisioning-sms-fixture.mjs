@@ -34,7 +34,9 @@ export function smsFixture(tenantId, { connectionId, version, provider }) {
     configuration: { ...binding, ...local },
     credentials,
   };
+  const reservedVersion = version + 1;
   const approval = {
+    version: reservedVersion,
     schema: 1,
     revision: "00000000-0000-4000-8000-000000000101",
     tenantId,
@@ -45,6 +47,9 @@ export function smsFixture(tenantId, { connectionId, version, provider }) {
     credentialSha256: createHash("sha256")
       .update(
         JSON.stringify([
+          tenantId,
+          connectionId,
+          reservedVersion,
           provider,
           credentials.token,
           credentials.apiKey,

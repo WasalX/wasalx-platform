@@ -55,7 +55,7 @@ type Scope = Readonly<Actor & Receipt>;
 type Verification = [scope: Scope, settings: object, credentials: object];
 type Verifier = {
   verifySender(...input: Verification): Promise<object | null>;
-  recheckForAdoption(...input: Verification): Promise<boolean>;
+  recheckForAdoption(scope: Scope, settings: object): Promise<boolean>;
 };
 type Preissued = Awaited<
   ReturnType<typeof preissueMessagingWebhookRoute<Provider>>
@@ -327,7 +327,7 @@ export class SmsActivationController {
         routeTokenHash !== preissued?.routeTokenHash
       )
         throw conflict();
-      const [scope, settings, credentials] = verified;
+      const [scope, settings] = verified;
       if (
         scope.tenantId !== tenantId ||
         scope.actorId !== actorId ||
@@ -389,10 +389,7 @@ export class SmsActivationController {
           requestId,
           newValue: publication,
         });
-        if (
-          (await verifier.recheckForAdoption(scope, settings, credentials)) !==
-          true
-        )
+        if ((await verifier.recheckForAdoption(scope, settings)) !== true)
           throw conflict();
         await requirePrivilegedAuthentication(client, actor, "activating SMS");
         return { connectionId, version: version + 1, state: "ACTIVE" as const };
