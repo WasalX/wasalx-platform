@@ -1,3 +1,8 @@
+import {
+  channelBadgeFor,
+  normalizeChannelType,
+  resolveConversationChannel,
+} from "./channels-catalog.ts";
 import type {
   Conversation,
   ConversationListInput,
@@ -8,6 +13,7 @@ import type { InboxTicket } from "./inbox-contract";
 export type ConversationFilters = {
   view: ConversationView;
   kind: NonNullable<ConversationListInput["kind"]> | null;
+  channel: string | null;
   closed: boolean;
   unassigned: boolean;
   team: string | null;
@@ -18,6 +24,7 @@ export type ConversationFilters = {
 export const DEFAULT_CONVERSATION_FILTERS: ConversationFilters = {
   view: "all",
   kind: null,
+  channel: null,
   closed: false,
   unassigned: false,
   team: null,
@@ -52,6 +59,11 @@ export function parseConversationFilters(
       filters.team = part.slice(5);
     else if (part.startsWith("number-") && CONNECTION.test(part.slice(7)))
       filters.number = part.slice(7).toLowerCase();
+    else if (part.startsWith("channel-")) {
+      const channel = normalizeChannelType(part.slice(8));
+      if (channel && channelBadgeFor(channel).channel === channel)
+        filters.channel = channel;
+    }
   }
   if (tag?.trim() && TAG.test(tag)) filters.tag = tag.trim();
   return filters;
@@ -65,6 +77,7 @@ export function formatConversationFilters(
     [
       filters.view === "all" ? null : filters.view,
       filters.kind,
+      filters.channel ? `channel-${filters.channel}` : null,
       filters.closed ? "closed" : null,
       filters.unassigned ? "unassigned" : null,
       filters.team ? `team-${filters.team}` : null,
@@ -80,6 +93,7 @@ export function formatConversationFilters(
 export function activeFilterCount(filters: ConversationFilters): number {
   return [
     filters.kind,
+    filters.channel,
     filters.closed,
     filters.unassigned,
     filters.team,
@@ -88,18 +102,39 @@ export function activeFilterCount(filters: ConversationFilters): number {
   ].filter(Boolean).length;
 }
 
+export function filterConversationsByChannel(
+  items: readonly Conversation[],
+  channel: string | null,
+) {
+  return channel
+    ? items.filter((item) => resolveConversationChannel(item) === channel)
+    : items;
+}
+
+// The legacy server rejects unknown keys. Only email maps to one server kind.
+export function serverConversationFilters(
+  filters: ConversationFilters,
+): ConversationFilters {
+  return {
+    ...filters,
+    channel: null,
+    kind: filters.kind ?? (filters.channel === "EMAIL" ? "email" : null),
+  };
+}
+
 export function conversationListInput(
   filters: ConversationFilters,
   query: string,
   limit: number,
   cursor?: string,
 ): ConversationListInput {
+  const { kind } = serverConversationFilters(filters);
   // Pasted text can hold tabs or line breaks, which the search refuses.
   const search = query.replace(/\p{Cc}+/gu, " ").trim();
   return {
     view: filters.view,
     limit,
-    ...(filters.kind ? { kind: filters.kind } : {}),
+    ...(kind ? { kind } : {}),
     ...(filters.closed ? { closed: true } : {}),
     ...(filters.unassigned ? { unassigned: true } : {}),
     ...(filters.team ? { team_id: filters.team } : {}),

@@ -1,0 +1,41 @@
+import type { DictionaryFor } from "../../translate.ts";
+import type { englishChannelLabels } from "../en/channel-catalog.ts";
+
+const tiktok = "تيك توك";
+
+export const arabicChannelLabels = {
+  "inboxList.channel": "القناة",
+  "channels.catalog.title": "القنوات والمزودون",
+  "channels.catalog.filterLabel": "تصفية القنوات",
+  "channels.catalog.filter.all": "الكل",
+  "channels.catalog.filter.connected": "المتصلة",
+  "channels.catalog.filter.available": "المتاحة",
+  "channels.catalog.status.active": "نشط",
+  "channels.catalog.status.configured": "مُعدّ",
+  "channels.catalog.status.available": "متاح",
+  "channels.catalog.status.comingSoon": "قريبًا",
+  "channels.catalog.activeCount": "نشط: {count}",
+  "channels.catalog.capabilitiesFor": "القدرات: {name}",
+  "channels.catalog.capability.text": "نصوص",
+  "channels.catalog.capability.media": "وسائط",
+  "channels.catalog.capability.templates": "قوالب",
+  "channels.catalog.capability.groups": "مجموعات",
+  "channels.catalog.capability.direct": "محادثات مباشرة",
+  "channels.catalog.capability.interactive": "تفاعلي",
+  "channels.catalog.emptyConnected": "لا توجد قنوات متصلة بعد",
+  "channels.catalog.entry.whatsappPhone": "واتساب (هاتف مرتبط)",
+  "channels.catalog.entry.whatsappOfficial": "واتساب (الواجهة الرسمية)",
+  "channels.catalog.entry.tiktokBusiness": `مراسلات ${tiktok} للأعمال`,
+  "channels.type.WHATSAPP": "واتساب",
+  "channels.type.EMAIL": "البريد الإلكتروني",
+  "channels.type.TELEGRAM": "تيليجرام",
+  "channels.type.SLACK": "سلاك",
+  "channels.type.INSTAGRAM": "إنستغرام",
+  "channels.type.MESSENGER": "ماسنجر",
+  "channels.type.X": "إكس",
+  "channels.type.TIKTOK": tiktok,
+  "channels.type.WEBCHAT": "المحادثة الفورية",
+  "channels.type.SMS": "الرسائل النصية",
+  "channels.type.CUSTOM_HTTP": "اتصال HTTP مخصص",
+  "channels.type.OTHER": "قناة أخرى",
+} as const satisfies DictionaryFor<typeof englishChannelLabels>;

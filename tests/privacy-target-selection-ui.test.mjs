@@ -123,7 +123,9 @@ test("friendly case references normalize without changing leading zeros or custo
 const operationId = "10000000-0000-4000-8000-000000000001";
 test("the persisted pending intent contains only a UUID and operation kind", () => {
   const parse = top("parsePrivacyPendingSubmission"), intent = { operationId, kind: "EXPORT" };
-  assert.deepEqual(parse(JSON.stringify(intent)), intent);
+  for (const kind of ["EXPORT", "DELETE", "CORRECTION", "HOLD"]) {
+    assert.deepEqual(parse(JSON.stringify({ operationId, kind })), { operationId, kind });
+  }
   for (const value of [{ ...intent, email: "customer@example.test" }, { ...intent, reason: "private" }, { ...intent, kind: "INVALID" }, { ...intent, kind: ["EXPORT"] }, { ...intent, operationId: "123" }, null]) assert.throws(() => parse(JSON.stringify(value)));
 });
 test("only authoritative acknowledgements and terminal cancellation proof resolve pending intents", () => {

@@ -129,7 +129,7 @@ function boundedDimension(value: string) {
     "privacy",
     "provisioning",
     "quarantine",
-    "provisioning",
+    "notification_email",
     "awaiting_auth",
     "connecting",
     "working",
