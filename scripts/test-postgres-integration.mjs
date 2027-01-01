@@ -103,6 +103,7 @@ import { verifyOperatorUuidReplays } from "../tests/operator-uuid-replay-postgre
 import { verifyPlatformSettings } from "../tests/platform-settings-postgres.mjs";
 import { verifyPlatformStatus } from "../tests/platform-status-postgres.mjs";
 import { verifyMessagingConnections } from "../tests/messaging-connections-postgres.mjs";
+import { verifyMessagingProvisioning } from "../tests/messaging-provisioning-postgres.mjs";
 import { verifyOmnichannelMessagingPrivacy } from "../tests/omnichannel-messaging-privacy-postgres.mjs";
 import { verifyClientRoutingPostgres } from "../tests/client-routing-postgres.mjs";
 import { verifyDeveloperAccess } from "../tests/developer-access-postgres.mjs";
@@ -6518,6 +6519,7 @@ if (shouldRun("workspaceClosure")) {
     })],
     ["messagingConnections",()=>verifyMessagingConnections(adminUrl,appUrl)],
     ["platformStatus",()=>verifyPlatformStatus(adminUrl,appUrl)],
+    ["messagingProvisioning",()=>verifyMessagingProvisioning(adminUrl,appUrl)],
     ["omnichannelMessagingPrivacy",()=>verifyOmnichannelMessagingPrivacy(adminUrl,appUrl)],
     ["productReleases",()=>verifyProductReleases(adminUrl,appUrl,platformOperationsUrl.toString())],
     ["qualificationFixtures", () => verifyQualificationFixtures(adminUrl, appUrl)],

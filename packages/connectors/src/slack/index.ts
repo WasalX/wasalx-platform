@@ -8,13 +8,13 @@ import {
   UTF8_FATAL_DECODER,
 } from "../../../core/src/http-pool.js";
 import {
-  ChannelCapabilitiesSchema,
   CanonicalMessageSchema,
   type CanonicalMessage,
   type CanonicalMessagingAdapter,
   type CanonicalMessagingEvent,
   type ChannelCapabilities,
 } from "../../../core/src/messaging-contract.js";
+import { providerCapabilities } from "../../../core/src/messaging-providers.js";
 import {
   ProviderError,
   type ConnectionState,
@@ -52,24 +52,8 @@ const MAX_RESPONSE_BYTES = 2_000_000;
 const MAX_RETRIES = 2;
 const SLACK_SIGNATURE = /^v0=([0-9a-f]{64})$/u;
 
-export const SLACK_CHANNEL_CAPABILITIES: ChannelCapabilities = Object.freeze(
-  ChannelCapabilitiesSchema.parse({
-    text: true,
-    media: true,
-    location: false,
-    choices: "NONE",
-    threads: true,
-    edits: true,
-    deletes: true,
-    authModes: ["OAUTH2"],
-    templates: false,
-    flows: false,
-    reactions: true,
-    groups: true,
-    direct: true,
-    customerServiceWindowSeconds: null,
-  }),
-);
+export const SLACK_CHANNEL_CAPABILITIES: ChannelCapabilities =
+  providerCapabilities.slack;
 
 export type ConnectorSecretResolver = (
   reference: string,

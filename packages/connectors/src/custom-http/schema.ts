@@ -1,3 +1,4 @@
+import { CustomChannelKind } from "../../../core/src/messaging-providers.js";
 import { z } from "zod";
 import {
   containsControlCharacters,
@@ -167,7 +168,7 @@ export const customProviderDefinitionSchema = z
           .default("1.0.0"),
       })
       .strict(),
-    channelKind: z.enum(["SMS", "CHAT", "VOICE", "WHATSAPP", "SOCIAL"]),
+    channelKind: CustomChannelKind,
     capabilities: z
       .object({
         sendText: z.boolean().default(true),
