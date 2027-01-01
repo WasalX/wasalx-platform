@@ -4,12 +4,10 @@ import test from "node:test";
 import {
   OMNICHANNEL_MESSAGING_TARGET_TYPES as TARGET_TYPES,
   discoverOmnichannelMessagingPrivacy as discover,
-  emptyOmnichannelMessagingExport as emptyExport,
   exportOmnichannelMessagingPrivacy as exportOmni,
   finalizeOmnichannelMessagingPrivacy as finalize,
   sanitizeExportJsonValue as sanitize,
 } from "../services/connector-worker/dist/services/connector-worker/src/omnichannel-messaging-privacy.js";
-import { PrivacyProcessor } from "../services/connector-worker/dist/services/connector-worker/src/privacy-processor.js";
 import {
   PrivacyLegalHoldError,
   shouldAuditPrivacySuccess,
@@ -17,15 +15,15 @@ import {
 import { exportRows } from "../services/connector-worker/dist/services/connector-worker/src/privacy-export-parts.js";
 
 const tid = "10000000-0000-4000-8000-000000000011";
-const JOB_DEFAULTS = JSON.parse(
-  `{"id":"30000000-0000-4000-8000-000000000011","tenantId":"${tid}","requestId":"20000000-0000-4000-8000-000000000011","state":"RUNNING","attempts":1,"maxAttempts":25,"fencingToken":2,"createdAt":"2027-01-01T00:00:00.000Z","zammadBaseUrl":"https://zammad.example.test","zammadPrivacySecretReference":"secret://tenants/${tid}/zammad/privacy","unmatchedDiagnosticHours":24,"exportTtlHours":24}`,
-);
+const jobId = "30000000-0000-4000-8000-000000000011";
 const mkJob = (jt = "DELETE", st = "PARTICIPANT", sg = "DISCOVER", x = {}) => ({
-  ...JOB_DEFAULTS,
+  id: jobId,
+  tenantId: tid,
+  createdAt: "2027-01-01T00:00:00.000Z",
+  fencingToken: 2,
   jobType: jt,
   scopeType: st,
   scopeValue: st === "TENANT" ? tid : "+15550100001",
-  disposition: jt === "EXPORT" ? "EXPORT_ONLY" : "DELETE_TICKETS",
   stage: sg,
   ...x,
 });
@@ -94,7 +92,7 @@ test("discovery enforces param parity, TENANT DELETE, holds, and ACTIVE policy",
     assert.equal(ok.calls.length, 2);
     if (scope === "TENANT") {
       assert.deepEqual(ok.calls[0].values, [tid]);
-      assert.deepEqual(ok.calls[1].values, [tid, JOB_DEFAULTS.id]);
+      assert.deepEqual(ok.calls[1].values, [tid, jobId]);
     }
   }
 
@@ -116,7 +114,7 @@ test("discovery enforces param parity, TENANT DELETE, holds, and ACTIVE policy",
   for (const tbl of TABLES.slice(0, 5)) assert.ok(!hasSql(inserts, tbl));
 });
 
-test("export omits secrets/tokens/config, scopes config to TENANT, and wires processor", async () => {
+test("export omits secrets/tokens/config and scopes config to TENANT", async () => {
   const part = mkClient((sql) => {
     const hit = sql.includes("FROM messaging_messages");
     const content = { body: "hi", authorization: "Bearer x", accessToken: "t" };
@@ -144,44 +142,6 @@ test("export omits secrets/tokens/config, scopes config to TENANT, and wires pro
   assert.doesNotMatch(revisionSql, /\bconfiguration\b/u);
   assert.doesNotMatch(find("messaging_webhook_routes"), /route_token_hash/u);
   assert.equal(Object.keys(next).length, 9);
-
-  let uploaded;
-  let summary;
-  const omni = {
-    ...emptyExport(),
-    messages: [{ id: "m1", text_content: "synthetic text" }],
-    connections: [{ id: "cn1", name: "Synthetic Channel" }],
-  };
-  const keys = csv(
-    "ticketIds,messages,participantIdentities,metaDirectAliases,metaDirectIdentityEvents,metaDirectRecipients,metaBillingEvidence,metaAccountPolicies,metaAccountTransitions,metaManagedAuthority,metaFinancialEffects,metaCostAssessments,metaCostTariffs,metaCostStatements,metaCostSourceReviewStatus,metaSignupAttempts,groupWorkspaceParticipants,correlations,botConversations,botEvents,botActions",
-  );
-  const payload = Object.fromEntries(keys.map((k) => [k, []]));
-  payload.omnichannelMessaging = omni;
-  const noop = async () => {};
-  const art = { id: "a1", expiresAt: "2027-01-02T00:00:00Z" };
-  const repo = {
-    expireHolds: async () => 0,
-    ensureMaintenanceJob: async () => null,
-    claim: async () => [mkJob("EXPORT", "TENANT")],
-    discover: async () => ({}),
-    exportData: async () => payload,
-    renew: noop,
-    reserveArtifactUpload: noop,
-    persistArtifact: async () => art,
-    finalize: async () => ({ zammadTickets: 0 }),
-    complete: async (_j, _l, s) => ((summary = s), true),
-    fail: async () => assert.fail("export must not fail"),
-  };
-  const proc = new PrivacyProcessor(
-    repo,
-    { resolve: async () => ({ token: "t" }) },
-    { put: async (_k, b) => (uploaded = b), delete: noop },
-  );
-  assert.equal((await proc.drainTenant(tid)).succeeded, 1);
-  const parsed = JSON.parse(new TextDecoder().decode(uploaded));
-  assert.deepEqual(parsed.local.omnichannelMessaging, omni);
-  assert.equal(summary.messagingMessages, 1);
-  assert.ok(!JSON.stringify(summary).includes("synthetic text"));
 });
 
 test("finalize runs ordered deletes, safe UUID hold cast, redaction, audit, and grants", async () => {

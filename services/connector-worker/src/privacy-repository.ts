@@ -4,14 +4,10 @@ import { safePrivacyFailureCode, type PrivacyFailureReason } from "./privacy-fai
 import { compareTicketIds, exportPartTickets, exportRows, type ExportCursors, type ExportPart } from "./privacy-export-parts.js";
 import { discoverCoexistencePrivacy, finalizeCoexistencePrivacy, exportCoexistencePrivacy } from "./meta-coexistence-privacy.js";
 import { discoverMetaRoutingPrivacy,finalizeMetaRoutingPrivacy,exportMetaRoutingPrivacy } from "./meta-routing-privacy.js";
-import { smsSource, smsRecipient } from "./sms-delivery.js";
+import { smsRecipient } from "./sms-delivery.js";
 import { exportWebChatSessions, finalizeWebChatSessions } from "./web-chat-session-privacy.js";
-import {
-  type MessagingTarget, messagingCounts,
-  discoverOmnichannelMessagingPrivacy,
-  exportOmnichannelMessagingPrivacy,
-  finalizeOmnichannelMessagingPrivacy,
-} from "./omnichannel-messaging-privacy.js";
+import { type MessagingTarget, messagingCounts, discoverOmnichannelMessagingPrivacy,
+  exportOmnichannelMessagingPrivacy, finalizeOmnichannelMessagingPrivacy } from "./omnichannel-messaging-privacy.js";
 
 export type PrivacyJob = {
   id: string;
@@ -112,9 +108,13 @@ const APPLICABLE_MESSAGE_HOLD_SQL = `EXISTS (
      AND app.has_applicable_privacy_hold('ZAMMAD_TICKET',protected_link.zammad_ticket_id)
 )`;
 
+// Source expiry removes carrier evidence, but a retained body still needs its original ownership and holds.
+const SMS_OWNERS_SQL = `SELECT tenant_id,id,source_id,recipient_binding FROM sms_submissions
+  UNION ALL SELECT tenant_id,id,source_id,recipient_binding FROM sms_delivery_owners`;
+
 const APPLICABLE_DELIVERY_HOLD_SQL = `(
   (delivery.channel_type='SMS' AND EXISTS (
-    SELECT 1 FROM sms_submissions sms WHERE sms.tenant_id=delivery.tenant_id AND sms.id=delivery.id
+    SELECT 1 FROM (${SMS_OWNERS_SQL}) sms WHERE sms.tenant_id=delivery.tenant_id AND sms.id=delivery.id
       AND (app.messaging_privacy_hold_active(sms.tenant_id,'MESSAGING_MESSAGE',sms.source_id)
         OR EXISTS (SELECT 1 FROM privacy_legal_holds h WHERE h.tenant_id=sms.tenant_id
           AND h.state='ACTIVE' AND h.scope_type='PARTICIPANT' AND (h.expires_at IS NULL OR h.expires_at>now())
@@ -212,19 +212,21 @@ const NON_TARGET_MESSAGE_REFERENCE_SQL = `EXISTS (
      )
 )`;
 
-// An SMS reply can belong to the participant without authorizing deletion of its ticket.
-// Match the exact handoff even after source expiry has purged the submission evidence.
+// A participant may erase the reply without owning the ticket. Require every attempt to agree
+// on the exact source and recipient, even when the carrier ID collides with another row's UUID.
 const PARTICIPANT_SMS_SQL = `EXISTS (
-  SELECT 1 FROM privacy_jobs j ${smsSource}
-  JOIN privacy_job_targets t ON t.tenant_id=j.tenant_id AND t.job_id=j.id
-    AND t.target_type='MESSAGING_CONVERSATION' AND t.target_id=v.id::text AND t.state='PENDING'
+  SELECT 1 FROM privacy_jobs j JOIN privacy_job_targets t ON t.tenant_id=j.tenant_id AND t.job_id=j.id
+  JOIN messaging_conversations v ON v.tenant_id=t.tenant_id AND v.id=delivery.messaging_conversation_record_id
+    AND v.connection_id=delivery.messaging_connection_id AND v.external_conversation_id=delivery.messaging_conversation_id
+  JOIN messaging_messages m ON m.tenant_id=v.tenant_id AND m.conversation_id=v.id
+    AND delivery.messaging_message_id IN (m.id::text,m.external_message_id)
+  JOIN messaging_participant_addresses a ON a.tenant_id=m.tenant_id AND a.conversation_id=v.id AND a.id=m.sender_address_id
   WHERE j.tenant_id=delivery.tenant_id AND j.id=$2 AND j.job_type='DELETE' AND j.scope_type='PARTICIPANT'
+    AND t.target_type='MESSAGING_CONVERSATION' AND t.target_id=v.id::text AND t.state='PENDING'
     AND delivery.channel_type='SMS' AND a.address_type='PHONE' AND jsonb_array_length(m.recipient_addresses)=1
     AND m.recipient_addresses#>>'{0,type}'='PHONE' AND ${smsRecipient}=j.scope_value
-    AND (least(m.retention_expires_at,v.retention_expires_at,a.retention_expires_at)<=j.created_at OR ${TARGETED_DELIVERY_SQL}
-      OR EXISTS (SELECT 1 FROM sms_submissions s WHERE s.tenant_id=j.tenant_id AND s.id=delivery.id))
-    AND NOT EXISTS (SELECT 1 FROM sms_submissions s WHERE s.tenant_id=j.tenant_id AND s.id=delivery.id
-      AND (s.source_id<>m.id OR s.recipient_binding<>app.sms_recipient_binding(s.id,j.scope_value)))
+    AND (SELECT bool_and(s.source_id=m.id AND s.recipient_binding=app.sms_recipient_binding(delivery.id,j.scope_value))
+           FROM (${SMS_OWNERS_SQL}) s WHERE s.tenant_id=delivery.tenant_id AND s.id=delivery.id)
 )`;
 
 const NON_TARGET_DELIVERY_REFERENCE_SQL = `(
@@ -887,10 +889,13 @@ export class PrivacyRepository {
       // Remove parts before the canonical route is detached. Shared ticket content
       // can outlive one participant's delivery evidence. Never broaden its scope.
       if (job.jobType === "DELETE" || job.jobType === "RETENTION_SWEEP") {
-        await client.query(`DELETE FROM sms_submissions s USING delivery_outbox delivery
+        await client.query(`WITH removed AS (DELETE FROM sms_submissions s USING delivery_outbox delivery
           WHERE s.tenant_id=$1 AND s.tenant_id=delivery.tenant_id AND s.id=delivery.id
             AND NOT ${APPLICABLE_DELIVERY_HOLD_SQL}
-            AND ((${TARGETED_DELIVERY_SQL} AND NOT ${NON_TARGET_DELIVERY_REFERENCE_SQL}) OR ${SMS_SCOPE_SQL})`,
+            AND ((${TARGETED_DELIVERY_SQL} AND NOT ${NON_TARGET_DELIVERY_REFERENCE_SQL}) OR ${SMS_SCOPE_SQL})
+          RETURNING s.tenant_id,s.id,s.source_id,s.recipient_binding,delivery.content_redacted_at)
+          INSERT INTO sms_delivery_owners (tenant_id,id,source_id,recipient_binding)
+          SELECT tenant_id,id,source_id,recipient_binding FROM removed WHERE content_redacted_at IS NULL ON CONFLICT DO NOTHING`,
           [job.tenantId,job.id]);
       }
       const metaSignupAttempts = targetCounts.META_SIGNUP_METADATA
@@ -992,6 +997,9 @@ export class PrivacyRepository {
               AND NOT ${NON_TARGET_DELIVERY_REFERENCE_SQL}`,
           [job.tenantId,job.id],
         );
+        await client.query(`DELETE FROM sms_delivery_owners s USING delivery_outbox delivery
+          WHERE s.tenant_id=$1 AND delivery.tenant_id=s.tenant_id AND delivery.id=s.id
+            AND delivery.content_redacted_at IS NOT NULL AND ${TARGETED_DELIVERY_SQL}`,[job.tenantId,job.id]);
         await client.query(
           `UPDATE group_disclosure_deliveries disclosure SET external_message_id=NULL,updated_at=now()
              FROM delivery_outbox delivery
@@ -1715,7 +1723,8 @@ export class PrivacyRepository {
                  AND message_group.id=COALESCE(delivery.group_workspace_group_id,delivery_binding.whatsapp_group_id)
             ))
             OR ($3::text='DELETE' AND $4::text='PARTICIPANT' AND (
-              ${PARTICIPANT_SMS_SQL} OR delivery.external_chat_id=$5 OR (delivery.direct_origin IS NOT NULL AND app.meta_direct_participant_matches(delivery.connection_id,delivery.external_chat_id,$5)) OR $5=ANY(delivery.mentions)
+              CASE WHEN delivery.channel_type='SMS' THEN ${PARTICIPANT_SMS_SQL} ELSE
+                delivery.external_chat_id=$5 OR (delivery.direct_origin IS NOT NULL AND app.meta_direct_participant_matches(delivery.connection_id,delivery.external_chat_id,$5)) OR $5=ANY(delivery.mentions) END
             ))
             OR ($3::text='RETENTION_SWEEP' AND EXISTS (
               SELECT 1

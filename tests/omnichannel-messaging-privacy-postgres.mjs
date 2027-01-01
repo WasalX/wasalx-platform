@@ -261,7 +261,7 @@ const MSG_SQL =
 const RCPT_SQL =
   "INSERT INTO messaging_receipts(id,tenant_id,message_id,external_message_id,status,received_at) VALUES ($1,$2,$3,$4,'DELIVERED',clock_timestamp())";
 const JOB_SQL =
-  'INSERT INTO privacy_jobs(id,tenant_id,job_type,scope_type,scope_value,disposition,idempotency_key,state,stage,attempts,lease_id,lease_expires_at,fencing_token,unmatched_diagnostic_hours_snapshot) VALUES ($1::uuid,$2::uuid,$3,$4,$5,$6,$1::text,\'RUNNING\',\'DISCOVER\',1,$7,clock_timestamp()+interval \'10 minutes\',1,CASE WHEN $3=\'RETENTION_SWEEP\' THEN 24 END) RETURNING id, tenant_id AS "tenantId", job_type AS "jobType", scope_type AS "scopeType", scope_value AS "scopeValue", disposition, lease_id AS "leaseId", to_char(created_at AT TIME ZONE \'UTC\',\'YYYY-MM-DD"T"HH24:MI:SS.US"Z"\') AS "createdAt"';
+  "INSERT INTO privacy_jobs(id,tenant_id,job_type,scope_type,scope_value,disposition,idempotency_key,state,stage,attempts,lease_id,lease_expires_at,fencing_token,unmatched_diagnostic_hours_snapshot) VALUES ($1::uuid,$2::uuid,$3,$4,$5,CASE $3 WHEN 'EXPORT' THEN 'EXPORT_ONLY' WHEN 'RETENTION_SWEEP' THEN 'RETENTION_DELETE' ELSE 'DELETE_TICKETS' END,$1::text,'RUNNING','DISCOVER',1,$6,clock_timestamp()+interval '10 minutes',1,CASE WHEN $3='RETENTION_SWEEP' THEN 24 END) RETURNING id, tenant_id AS \"tenantId\", job_type AS \"jobType\", scope_type AS \"scopeType\", scope_value AS \"scopeValue\", disposition, lease_id AS \"leaseId\", to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS \"createdAt\"";
 const OMNI_TABLES =
   "messaging_channel_types,messaging_provider_adapters,messaging_connections,messaging_connection_revisions,messaging_webhook_routes,messaging_conversations,messaging_participant_addresses,messaging_messages,messaging_receipts".split(
     ",",
@@ -281,10 +281,9 @@ async function verifyWorkerLifecycle(admin, workerConfig) {
     [..."abrph"].map((key, i) => [key, `+1555010900${i + 1}`]),
   );
   const eq = assert.equal;
+  const uuids = (n) => Array.from({ length: n }, () => randomUUID());
   const seed = async (tag) => {
-    const [t, u, ch, ad, cn, rv, rt] = Array.from({ length: 7 }, () =>
-      randomUUID(),
-    );
+    const [t, u, ch, ad, cn, rv, rt] = uuids(7);
     const params = [
       [t, `Omni ${tag}`, `omni-${t}`],
       [u, `u-${u}`, `u-${u}@example.invalid`, tag],
@@ -308,7 +307,7 @@ async function verifyWorkerLifecycle(admin, workerConfig) {
     return id;
   };
   const addMsg = async (base, cid, phone, ext, opt = {}) => {
-    const [aid, mid] = [randomUUID(), randomUUID()];
+    const [aid, mid] = uuids(2);
     const rid = opt.rcpt ? randomUUID() : null;
     const body = { body: ext };
     if (opt.secret) body.authorization = "Bearer nested-secret";
@@ -320,14 +319,7 @@ async function verifyWorkerLifecycle(admin, workerConfig) {
     return { msgId: mid, rcptId: rid };
   };
   const mkJob = async (jt, st, sv, tid = a.t) => {
-    const [id, leaseId] = [randomUUID(), randomUUID()];
-    const disp =
-      jt === "EXPORT"
-        ? "EXPORT_ONLY"
-        : jt === "RETENTION_SWEEP"
-          ? "RETENTION_DELETE"
-          : "DELETE_TICKETS";
-    const args = [id, tid, jt, st, sv, disp, leaseId];
+    const args = [randomUUID(), tid, jt, st, sv, randomUUID()];
     return { ...JOB_DEFAULTS, ...(await q(JOB_SQL, args)).rows[0] };
   };
   const setPolicy = (s) =>
@@ -343,8 +335,7 @@ async function verifyWorkerLifecycle(admin, workerConfig) {
     (await q(`SELECT count(*)::int n FROM ${tbl} WHERE ${col}=$1`, [val]))
       .rows[0].n;
   const noLeaks = (json, items, label) => {
-    for (const s of items)
-      assert.equal(json.includes(s), false, `${label} leaked ${s}`);
+    for (const s of items) eq(json.includes(s), false, `${label} leaked ${s}`);
   };
 
   try {
@@ -381,7 +372,7 @@ async function verifyWorkerLifecycle(admin, workerConfig) {
     noLeaks(JSON.stringify(pOut), [...secrets, "ext-b-sh"], "part export");
     noLeaks(JSON.stringify(tOut), secrets, "tenant export");
 
-    const [refHold, heldHold] = [randomUUID(), randomUUID()];
+    const [refHold, heldHold] = uuids(2);
     const hSql =
       "INSERT INTO privacy_legal_holds(id,tenant_id,scope_type,scope_value,scope_sha256,reason,created_by) VALUES ($1,$2,'REFERENCE','conv-solo-ref',$3,'Ref hold',$4),($5,$2,'PARTICIPANT',$6,$7,'Ret hold',$4)";
     const k1 = holdKey("REFERENCE", "conv-solo-ref");
