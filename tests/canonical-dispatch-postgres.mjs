@@ -30,7 +30,7 @@ export async function verifyCanonicalDispatch(
     assert.equal(row.bytes, expected);
     return row.id;
   }
-  await inTenant(async () => {
+  const first = await inTenant(async () => {
     await admin.query(
       "INSERT INTO tenants(id,name,slug,state) VALUES($1,'Dispatch',$2,'ACTIVE')",
       [tenant, `dispatch-${tenant}`],
@@ -82,25 +82,58 @@ export async function verifyCanonicalDispatch(
       FROM messaging_connection_revisions r WHERE c.id=$1 AND r.connection_id=c.id`,
       [connection],
     );
-    await queue();
+    return queue();
   });
   const pool = new Pool(workerConfig);
   const sends = [];
-  const repository = new OutboxRepository(pool, async (scope) =>
-    registry(async (m) => {
-      sends.push([scope.tenantId, scope.connectionId, m.recipients[0].value]);
-      return { ...m, externalId: "accepted" };
-    }),
+  const repository = new OutboxRepository(
+    pool,
+    async (scope, { client, job, route }) => {
+      // A second checkout could not acquire the dispatcher's row lock NOWAIT.
+      const verify = async (messageId) => {
+        assert.equal(client.getTransactionStatus(), "T");
+        assert.equal(messageId, job.id);
+        assert.equal(route.messageId, job.id);
+        assert.equal(route.sourceRecordId, source);
+        assert.equal(route.sourceId, "original");
+        const result = await client.query(
+          `SELECT d.messaging_message_id FROM delivery_outbox d
+          JOIN delivery_attempts a ON a.tenant_id=d.tenant_id AND a.delivery_id=d.id
+          WHERE d.tenant_id=$1 AND d.id=$2 AND d.lease_id=$3 AND d.attempts=$4
+            AND d.state='SENDING' AND a.attempt_number=$4 AND a.state='SENDING' AND a.finished_at IS NULL
+          FOR UPDATE OF d NOWAIT`,
+          [scope.tenantId, job.id, job.lease, job.attempts],
+        );
+        assert.equal(result.rowCount, 1);
+        return result.rows[0].messaging_message_id;
+      };
+      return registry(async (m) => {
+        const original = await verify(m.id);
+        sends.push([
+          scope.tenantId,
+          scope.connectionId,
+          m.recipients[0].value,
+          m.id,
+          original,
+        ]);
+        return { ...m, externalId: `accepted-${m.id}` };
+      });
+    },
   );
   const blocked = async () => {
     assert.equal(await repository.drainCanonical(tenant), 1);
-    assert.equal(sends.length, 1);
+    assert.equal(sends.length, 2);
   };
   try {
     assert.equal(await repository.drainCanonical(otherTenant), 0);
     assert.equal(await repository.drainCanonical(tenant), 1);
     assert.equal(await repository.drainCanonical(tenant), 0);
-    assert.deepEqual(sends, [[tenant, connection, peer]]);
+    const second = await inTenant(() => queue("original"));
+    assert.equal(await repository.drainCanonical(tenant), 1);
+    assert.deepEqual(sends, [
+      [tenant, connection, peer, first, source],
+      [tenant, connection, peer, second, "original"],
+    ]);
     const changed = await inTenant(async () => {
       const id = await queue("original");
       await admin.query(
@@ -119,7 +152,7 @@ export async function verifyCanonicalDispatch(
       );
       assert.deepEqual(
         result.rows.map((row) => row.state),
-        ["SENT", "FAILED_TERMINAL"],
+        ["SENT", "SENT", "FAILED_TERMINAL"],
       );
       const article = await queue();
       await admin.query(
