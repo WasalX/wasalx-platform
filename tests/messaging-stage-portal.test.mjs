@@ -18,10 +18,11 @@ const hooks = registerHooks({
         shortCircuit: true,
       };
     if (
-      specifier === "./messaging-contract.js" &&
-      context.parentURL?.endsWith("/messaging-providers.ts")
+      specifier.startsWith(".") &&
+      specifier.endsWith(".js") &&
+      context.parentURL?.includes("/packages/core/src/")
     )
-      return next("./messaging-contract.ts", context);
+      return next(specifier.replace(/\.js$/u, ".ts"), context);
     if (specifier.startsWith(".") && !/\.[a-z]+$/u.test(specifier))
       return next(specifier + ".ts", context);
     return next(specifier, context);
