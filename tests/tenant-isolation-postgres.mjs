@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Client } from "pg";
+import { verifySmsDelivery } from "./sms-delivery-postgres.mjs";
 import { verifySmsSuppression } from "./sms-suppression-postgres.mjs";
 import { verifyCanonicalHandoff } from "./canonical-zammad-handoff-postgres.mjs";
 import { verifyTikTokReply } from "./tiktok-reply-postgres.mjs";
@@ -188,6 +189,7 @@ export async function verifyTenantIsolation({
     );
     await verifyCanonicalHandoff(admin, worker, workerConfig, second.tenantId);
     await verifyMetaSocialReceipts(admin, first.tenantId, second.tenantId);
+    await verifySmsDelivery(admin, workerConfig, second.tenantId);
     await verifySmsSuppression({
       admin,
       app,
