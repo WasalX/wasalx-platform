@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import test from "node:test";
 import { RequestMethod } from "../services/control-api/node_modules/@nestjs/common/index.js";
 import { Reflector } from "../services/control-api/node_modules/@nestjs/core/index.js";
@@ -28,8 +29,8 @@ import {
 
 const now = 1_800_000_000;
 const owner = {
-  tenantId: "10000000-0000-4000-8000-000000000001",
-  userId: "20000000-0000-4000-8000-000000000002",
+  tenantId: "1abc0000-0000-4000-8000-000000000001",
+  userId: "2def0000-0000-4000-8000-000000000002",
   email: "owner@example.invalid",
   subject: "synthetic-operator",
   role: "tenant_owner",
@@ -195,7 +196,12 @@ test("reject scope overrides, unknown or legacy providers and malformed IDs befo
     await assert.rejects(invalidClaim({ expectedVersion }), status(400));
 });
 
-function fixture(t, current = owner.role, membership = "membership") {
+function fixture(
+  t,
+  current = owner.role,
+  membership = "membership",
+  principal = owner,
+) {
   t.mock.timers.enable({ apis: ["Date"], now: now * 1000 });
   const writes = [];
   const authorization = [];
@@ -207,18 +213,18 @@ function fixture(t, current = owner.role, membership = "membership") {
   };
   const db = {
     async withTenant(tenant, work) {
-      assert.equal(tenant, owner.tenantId);
+      assert.equal(tenant, principal.tenantId);
       return work({
         async query(sql, args) {
           if (sql.includes("lock_current_operator_principal")) {
-            const { userId, subject, email, role } = owner;
+            const { userId, subject, email, role } = principal;
             assert.doesNotMatch(sql, /tenant_memberships/u);
             assert.deepEqual(args, [userId, subject, email, role]);
             authorization.push("lock");
             return { rows: [{ role: current }] };
           }
           if (sql.includes("FROM tenant_memberships")) {
-            assert.deepEqual(args, [tenant, owner.userId, owner.role]);
+            assert.deepEqual(args, [tenant, principal.userId, principal.role]);
             authorization.push("membership");
             return { rows: membership ? [{ id: membership }] : [] };
           }
@@ -241,7 +247,7 @@ function fixture(t, current = owner.role, membership = "membership") {
             return { rowCount: rows.length, rows };
           }
           if (sql.includes("stage_recover_until>clock_timestamp()"))
-            return { rowCount: 1 };
+            return { rowCount: 1, rows: [{ version: "1" }] };
           if (sql.includes("FOR UPDATE")) return { rowCount: 1 };
           if (sql.includes("RETURNING version"))
             return { rows: [{ version: sql.includes("INSERT") ? "1" : "2" }] };
@@ -468,6 +474,37 @@ test("recovery authenticates again and audits only the original unconsumed recei
   );
 });
 
+test("UUID case cannot split one operation or change the actor binding", async (t) => {
+  const principal = {
+    ...owner,
+    tenantId: owner.tenantId.toUpperCase(),
+    userId: owner.userId.toUpperCase(),
+  };
+  const { db, writes } = fixture(t, owner.role, "membership", principal);
+  const controller = new MessagingStageController(db);
+  const request = { principal, id: "case" };
+  const receipt = await controller.stage(request, attempt);
+  const insert = writes.find((row) =>
+    row.sql.includes("INSERT INTO messaging_connections"),
+  );
+  assert.equal(
+    insert.args[7],
+    createHash("sha256")
+      .update(JSON.stringify([owner.tenantId, attempt.operationId]))
+      .digest("hex"),
+  );
+  Object.assign(principal, owner);
+  assert.deepEqual(await controller.recover(request, attempt), receipt);
+  await reserve(db, principal, "reserve", {
+    ...claim,
+    connectionId: receipt.connectionId,
+  });
+  const lock = writes.find((row) =>
+    row.sql.includes("provisioning_binding_sha256=$5"),
+  );
+  assert.equal(lock.args[4], insert.args[4]);
+});
+
 test("an ambiguous lookup cannot return even a matching first row", async (t) => {
   const { db, writes } = fixture(t);
   const controller = new MessagingStageController(db);
@@ -540,7 +577,11 @@ test("the setup context starts the Slack installer without a credential or activ
   const [insert, lock, update] = writes.filter(({ sql }) =>
     sql.includes("messaging_connections"),
   );
-  assert.deepEqual(lock.args, [...insert.args.slice(0, 5), staged.version]);
+  assert.deepEqual(lock.args, [
+    ...insert.args.slice(0, 5),
+    staged.version,
+    null,
+  ]);
   assert.deepEqual(update.args, [tenantId, connectionId]);
   assert.deepEqual(context, {
     ...staged,

@@ -115,10 +115,9 @@ async function lockAttempt(
   client: PoolClient,
   tenantId: string,
   catalog: Catalog,
-  operation: string | null,
+  operationId: string,
   name: string,
 ) {
-  if (!operation) throw conflict();
   const result = await client.query<{
     id: string;
     provisioning_binding_sha256: string;
@@ -127,7 +126,13 @@ async function lockAttempt(
       WHERE tenant_id=$1 AND stage_operation_sha256=$2
         AND channel_type_id=$3 AND provider_adapter_id=$4 AND name=$5
         AND version=1 AND ${unconsumed} FOR UPDATE`,
-    [tenantId, operation, catalog.channel_id, catalog.adapter_id, name],
+    [
+      tenantId,
+      operationDigest(tenantId, operationId),
+      catalog.channel_id,
+      catalog.adapter_id,
+      name,
+    ],
   );
   if (result.rowCount !== 1 || !result.rows[0]) throw conflict();
   return result.rows[0];
@@ -141,11 +146,28 @@ const noChildren = `NOT EXISTS (SELECT FROM messaging_connection_revisions
                     AND NOT EXISTS (SELECT FROM messaging_webhook_routes
                                 WHERE tenant_id=$1 AND connection_id=$2)`;
 
-async function provision(
+function operationDigest(tenantId: string, operationId: string) {
+  return createHash("sha256")
+    .update(JSON.stringify([tenantId.toLowerCase(), operationId.toLowerCase()]))
+    .digest("hex");
+}
+
+// The digest binds the staged version, even when rechecking a reservation
+// after the connection version has advanced.
+export async function withProvisioningBinding<T>(
   db: Database,
   actor: Principal,
   requestId: string,
   input: Stage | Reservation,
+  reserved: boolean,
+  work: (
+    client: import("pg").PoolClient,
+    args: string[],
+    binding: Pick<
+      ReturnType<typeof messagingProviderDescriptor>,
+      "provider" | "channelType"
+    > & { version: number },
+  ) => Promise<T>,
 ) {
   if (!isTenantRole(actor?.role) || !can(actor.role, "connection:write"))
     throw new ForbiddenException();
@@ -157,12 +179,6 @@ async function provision(
   const { provider, channelType, capabilities } = descriptor;
   const initial = "name" in input;
   const recovery = "recover" in input;
-  const operation =
-    initial && input.operationId
-      ? createHash("sha256")
-          .update(JSON.stringify([tenantId, input.operationId]))
-          .digest("hex")
-      : null;
   const version = initial ? 1 : input.expectedVersion;
   try {
     return await db.withTenant(tenantId, async (client) => {
@@ -174,7 +190,13 @@ async function provision(
         initial && !recovery,
       );
       const attempt = recovery
-        ? await lockAttempt(client, tenantId, catalog, operation, input.name)
+        ? await lockAttempt(
+            client,
+            tenantId,
+            catalog,
+            input.operationId,
+            input.name,
+          )
         : undefined;
       const connectionId = attempt
         ? attempt.id
@@ -183,43 +205,29 @@ async function provision(
           : input.connectionId;
       // A stage is bound to this membership incarnation and exact server policy.
       // The digest is not a credential. Advancing the version consumes it once.
-      const binding = createHash("sha256")
-        .update(
-          JSON.stringify([
-            tenantId,
-            userId,
-            membershipId,
-            actor.role,
-            connectionId,
-            version,
-            provider,
-            channelType,
-            catalog.channel_id,
-            catalog.channel_version,
-            catalog.adapter_id,
-            catalog.adapter_version,
-            capabilities,
-          ]),
-        )
-        .digest("hex");
-      async function auditedReceipt(action: string, currentVersion: number) {
-        const receipt = {
-          connectionId,
-          version: currentVersion,
-          provider,
-          channelType,
-          state: "PROVISIONING" as const,
-        };
-        await appendAudit(client, actor, {
-          action,
-          targetType: "messaging_connection",
-          targetId: connectionId,
-          requestId,
-          newValue: receipt,
-        });
-        return receipt;
-      }
-
+      // PostgreSQL UUID equality ignores case. Only UUIDs are folded, never
+      // OIDC subjects, channel keys or the capability snapshot.
+      const digest = (tenant: string, user: string) =>
+        createHash("sha256")
+          .update(
+            JSON.stringify([
+              tenant,
+              user,
+              membershipId.toLowerCase(),
+              actor.role,
+              connectionId.toLowerCase(),
+              version,
+              provider,
+              channelType,
+              catalog.channel_id.toLowerCase(),
+              catalog.channel_version,
+              catalog.adapter_id.toLowerCase(),
+              catalog.adapter_version,
+              capabilities,
+            ]),
+          )
+          .digest("hex");
+      const binding = digest(tenantId.toLowerCase(), userId.toLowerCase());
       if (recovery) {
         if (attempt?.provisioning_binding_sha256 !== binding) throw conflict();
         await requirePrivilegedAuthentication(
@@ -227,15 +235,6 @@ async function provision(
           actor,
           "recovering a messaging setup",
         );
-        // Recheck expiry and children in a fresh snapshot after all FK waits.
-        const clean = await client.query(
-          `SELECT 1 FROM messaging_connections
-            WHERE tenant_id=$1 AND id=$2 AND stage_recover_until>clock_timestamp()
-              AND ${noChildren}`,
-          [tenantId, connectionId],
-        );
-        if (clean.rowCount !== 1) throw conflict();
-        return auditedReceipt("messaging.connection.stage_recovered", version);
       }
       const args = [
         tenantId,
@@ -247,42 +246,27 @@ async function provision(
       if (!initial) {
         // Wait for child FK locks before taking the READ COMMITTED snapshot
         // used by both NOT EXISTS checks. Hold the parent until commit.
-        const locked = await client.query(
-          `SELECT id FROM messaging_connections
+        // Pre-recovery stages hashed the original tenant header verbatim.
+        // Allow that exact legacy spelling only on rows without an operation.
+        const legacy =
+          tenantId !== tenantId.toLowerCase() || userId !== userId.toLowerCase()
+            ? digest(tenantId, userId)
+            : null;
+        const locked = await client.query<{
+          provisioning_binding_sha256: string;
+        }>(
+          `SELECT provisioning_binding_sha256 FROM messaging_connections
             WHERE tenant_id=$1 AND id=$2 AND channel_type_id=$3 AND provider_adapter_id=$4
-              AND provisioning_binding_sha256=$5 AND version=$6
-              AND ${unconsumed} FOR UPDATE`,
-          [...args, version],
+              AND (provisioning_binding_sha256=$5 OR
+                   (stage_operation_sha256 IS NULL AND provisioning_binding_sha256=$7))
+              AND version=$6 AND ${unconsumed} FOR UPDATE`,
+          [...args, reserved ? version + 1 : version, legacy],
         );
         if (locked.rowCount !== 1) throw conflict();
+        if (legacy && locked.rows[0].provisioning_binding_sha256 === legacy)
+          args[4] = legacy;
       }
-      const row = initial
-        ? await client.query<{ version: string }>(
-            `INSERT INTO messaging_connections
-             (tenant_id,id,channel_type_id,provider_adapter_id,provisioning_binding_sha256,name,version,
-              stage_operation_sha256,stage_recover_until)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,
-             CASE WHEN $8::text IS NOT NULL THEN now() + (
-               SELECT make_interval(mins => privileged_reauth_minutes)
-                 FROM tenant_settings WHERE tenant_id=$1) END)
-           ON CONFLICT (tenant_id,stage_operation_sha256)
-             WHERE stage_operation_sha256 IS NOT NULL DO NOTHING RETURNING version`,
-            [...args, input.name, version, operation],
-          )
-        : await client.query<{ version: string }>(
-            `UPDATE messaging_connections c SET version=version+1,updated_at=now()
-            WHERE tenant_id=$1 AND id=$2
-              AND ${noChildren}
-           RETURNING version`,
-            [tenantId, connectionId],
-          );
-      if (!row.rows[0]) throw conflict();
-      return auditedReceipt(
-        initial
-          ? "messaging.connection.staged"
-          : "messaging.connection.reserved",
-        Number(row.rows[0].version),
-      );
+      return work(client, args, { provider, channelType, version });
     });
   } catch (error) {
     if (
@@ -294,6 +278,82 @@ async function provision(
       throw conflict();
     throw error;
   }
+}
+
+async function provision(
+  db: Database,
+  actor: Principal,
+  requestId: string,
+  input: Stage | Reservation,
+) {
+  return withProvisioningBinding(
+    db,
+    actor,
+    requestId,
+    input,
+    false,
+    async (client, args, { provider, channelType, version }) => {
+      const [tenantId, connectionId] = args;
+      const initial = "name" in input;
+      // Check expiry and children in a fresh snapshot after waiting on FK locks.
+      const row =
+        "recover" in input
+          ? await client.query<{ version: string }>(
+              `SELECT version FROM messaging_connections
+              WHERE tenant_id=$1 AND id=$2 AND stage_recover_until>clock_timestamp()
+                AND ${noChildren}`,
+              [tenantId, connectionId],
+            )
+          : initial
+            ? await client.query<{ version: string }>(
+                `INSERT INTO messaging_connections
+             (tenant_id,id,channel_type_id,provider_adapter_id,provisioning_binding_sha256,name,version,
+              stage_operation_sha256,stage_recover_until)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,
+             CASE WHEN $8::text IS NOT NULL THEN now() + (
+               SELECT make_interval(mins => privileged_reauth_minutes)
+                 FROM tenant_settings WHERE tenant_id=$1) END)
+           ON CONFLICT (tenant_id,stage_operation_sha256)
+             WHERE stage_operation_sha256 IS NOT NULL DO NOTHING RETURNING version`,
+                [
+                  ...args,
+                  input.name,
+                  version,
+                  input.operationId
+                    ? operationDigest(tenantId, input.operationId)
+                    : null,
+                ],
+              )
+            : await client.query<{ version: string }>(
+                `UPDATE messaging_connections c SET version=version+1,updated_at=now()
+            WHERE tenant_id=$1 AND id=$2
+              AND ${noChildren}
+           RETURNING version`,
+                [tenantId, connectionId],
+              );
+      if (!row.rows[0]) throw conflict();
+      const receipt = {
+        connectionId,
+        provider,
+        channelType,
+        state: "PROVISIONING" as const,
+        version: Number(row.rows[0].version),
+      };
+      await appendAudit(client, actor, {
+        action:
+          "recover" in input
+            ? "messaging.connection.stage_recovered"
+            : initial
+              ? "messaging.connection.staged"
+              : "messaging.connection.reserved",
+        targetType: "messaging_connection",
+        targetId: connectionId,
+        requestId,
+        newValue: receipt,
+      });
+      return receipt;
+    },
+  );
 }
 
 /** Allocate a real ID before the provider can issue a connection-scoped credential. */
