@@ -13,9 +13,14 @@ const job = { id: uuid(4), lease: uuid(5), attempts: 1 };
 const sourceRecordId = uuid(6);
 const prefix = `secret://${tenantId}/connections/${connectionId}/`;
 const routeToken = "r".repeat(43);
+const secret = {
+  token: "synthetic-token",
+  apiKey: "1234abcd",
+  routeToken,
+  hmacKey: "callback-only",
+};
 const digest = createHash("sha256").update(routeToken).digest("hex");
-const token = "synthetic-token",
-  apiKey = "1234abcd";
+const { token, apiKey } = secret;
 const accountSid = "AC" + "a".repeat(32);
 const sid = "SM" + "b".repeat(32);
 const sender = "+12025550101",
@@ -80,17 +85,21 @@ function fixture(provider, options = {}) {
     provider,
     channelType: "SMS",
     connectionVersion: "2",
-    configuration: { ...settings[provider], ...options.settings },
+    configuration: {
+      ...settings[provider],
+      zammadHandoff: { groupId: "8" },
+      ...options.settings,
+    },
     secretReference,
     providerConnectionId: null,
     ...options.binding,
   };
-  const source = {
-    ...binding,
+  const { configuration, secretReference: ref, ...identityFields } = binding;
+  const projected = {
+    ...identityFields,
     conversationId: "thread",
     messageType: "TEXT",
     sourceId: "original",
-    sourceRecordId,
     sourceTime: at,
     commentId: null,
     threadExternalId: null,
@@ -121,7 +130,7 @@ function fixture(provider, options = {}) {
   };
   const rows = (...rows) => ({ rows, rowCount: rows.length });
   const client = {
-    getTransactionStatus: () => options.transaction ?? "T",
+    getTransactionStatus: () => (active ? (options.transaction ?? "T") : null),
     async query(sql, args) {
       if (sql.includes("lock_canonical_delivery_route")) {
         events.push("lock");
@@ -130,7 +139,8 @@ function fixture(provider, options = {}) {
         if (options.stale || !isDeepStrictEqual(args, [...lease, ...version]))
           return rows();
         return rows({
-          route: source,
+          route: { ...projected, configuration, secretReference: ref },
+          source_record_id: sourceRecordId,
           message_body: "<span>" + text + "</span>",
           content_type: "text/html",
           route_token_hash: options.digest ?? digest,
@@ -144,12 +154,8 @@ function fixture(provider, options = {}) {
       if (sql.includes("FROM delivery_outbox delivery")) {
         const attempt = [job.id, job.lease, job.attempts];
         assert.deepEqual(args, [tenantId, connectionId, ...attempt]);
-        return rows({
-          source: sourceRecordId,
-          attempt: uuid(8),
-          sender,
-          recipient,
-        });
+        const addresses = { sender, recipient };
+        return rows({ source: sourceRecordId, attempt: uuid(8), ...addresses });
       }
       if (sql.includes("INSERT INTO sms_submissions")) {
         submissions.push(args);
@@ -166,13 +172,7 @@ function fixture(provider, options = {}) {
         events.push("secret");
         lookups.push([ref, { ...owner }]);
         if (options.cancel) signal.abort();
-        return {
-          token,
-          apiKey,
-          routeToken,
-          hmacKey: "callback-only",
-          ...options.secret,
-        };
+        return { ...secret, ...options.secret };
       },
     },
     async resolve() {
@@ -185,27 +185,24 @@ function fixture(provider, options = {}) {
       return (options.respond ?? replies[provider])();
     },
   });
-  const registry = () =>
-    factory(scope, {
+  let active = false;
+  const registry = async () => {
+    const route = { ...projected, messageId: job.id, sourceRecordId };
+    const result = await factory(scope, {
       client,
       job: { ...job, ...options.job },
-      route: { ...source, ...options.route },
+      route: { ...route, ...options.route },
     });
+    active = true;
+    return result;
+  };
   async function send(patch) {
     return (await registry())
       .require(provider, "SMS")
       .sendCanonicalMessage({ ...message, ...patch });
   }
-  return {
-    registry,
-    send,
-    events,
-    requests,
-    submissions,
-    lookups,
-    message,
-    secretReference,
-  };
+  const evidence = { events, requests, submissions, lookups };
+  return { registry, send, message, secretReference, ...evidence };
 }
 
 for (const [provider, ids, auth] of [
@@ -220,12 +217,8 @@ for (const [provider, ids, auth] of [
     const result = await adapter.sendCanonicalMessage(f.message);
     assert.equal(result.externalId, ids[0]);
     await assert.rejects(adapter.sendCanonicalMessage(f.message), blocked);
-    assert.deepEqual(f.events, [
-      "lock",
-      { tenantId, connectionId, recipient },
-      "secret",
-      "dns",
-    ]);
+    const permission = { tenantId, connectionId, recipient };
+    assert.deepEqual(f.events, ["lock", permission, "secret", "dns"]);
     const owner = {
       kind: "messaging-connection",
       ...identity,
@@ -252,16 +245,11 @@ for (const [provider, ids, auth] of [
       );
     if (provider === vonage) assert.equal(form.get("type"), "unicode");
     assert.doesNotMatch(body, /callback-only|secret|lease/);
-    const key = [
-      tenantId,
-      job.id,
-      connectionId,
-      revisionId,
-      sourceRecordId,
-      provider,
-    ];
-    const evidence = ["ACCEPTED", [], ids, recipient, uuid(8)];
-    assert.deepEqual(f.submissions, [[...key, ...evidence]]);
+    const key = [tenantId, job.id, connectionId, revisionId];
+    const evidence = [sourceRecordId, provider, "ACCEPTED", [], ids];
+    assert.deepEqual(f.submissions, [
+      [...key, ...evidence, recipient, uuid(8)],
+    ]);
   });
   test(provider + " denies revoked or cancelled sends", async () => {
     for (const options of [
@@ -282,11 +270,7 @@ for (const [provider, ids, auth] of [
     provider + " quarantines ambiguity and writer failures without a retry",
     async () => {
       for (const options of [
-        {
-          respond: () => {
-            throw new Error("sensitive");
-          },
-        },
+        { respond: () => Promise.reject(new Error("sensitive")) },
         { abortDuringSend: true },
         { writeFails: true },
       ]) {
@@ -332,7 +316,7 @@ test("rejects mismatched scope, pinned source, transaction and lease before secr
       connectionVersion: "3",
       provider: vonage,
       channelType: "EMAIL",
-      configuration: {},
+      configuration: { ...settings[twilio], accountSid: "AC" + "d".repeat(32) },
       secretReference: prefix + twilio + "/" + uuid(10),
       providerConnectionId: "other",
     }).map(([key, value]) => ({ scope: { [key]: value } })),
@@ -340,6 +324,8 @@ test("rejects mismatched scope, pinned source, transaction and lease before secr
     { transaction: "I" },
     { stale: true },
     { route: { sourceId: "other" } },
+    { route: { messageId: uuid(9) } },
+    { route: { configuration: {} } },
     { route: { sourceRecordId: uuid(9) } },
     { route: { sourceRecordId: undefined } },
     { route: { sender: address(sender) } },
@@ -376,6 +362,7 @@ test("outbound cannot substitute a different destination, delivery or body", asy
 test("Twilio needs a trusted HTTPS origin and the exact current callback digest", async () => {
   for (const options of [
     { digest: "0".repeat(64) },
+    { settings: { zammadHandoff: { groupId: "invalid" } } },
     { secret: { routeToken: undefined } },
     { origin: "http://hooks.example.invalid" },
     { origin: "https://hooks.example.invalid/path" },

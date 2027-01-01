@@ -75,17 +75,17 @@ Workspace owners and admins with `connection:write` can POST `{"url":"<outbound 
 
 HTTP 200 returns only `{status, latencyMs, code}`. `REACHABLE` means the origin replied, including 4xx and 5xx responses. It provides no assurance about credentials or message delivery. A 3xx returns `REDIRECT_BLOCKED`. Other diagnostics have null status (`INVALID_URL`, `PRIVATE_ADDRESS`, `DNS_FAILED`, `TIMEOUT`, `CONNECTION_FAILED`). The tenant audit records the same diagnostics without the URL. Malformed bodies return 400.
 
-## Native SMS outbox
-
-Pass the locked canonical scope and `{ client, job, route }` to [createSmsRegistryFactory](../services/connector-worker/src/sms-registry.ts)'s returned function once per delivery. Keep the tenant transaction and STOP lock through settlement. The job includes the delivery ID, lease and attempt number. The route includes the source row UUID and external ID. Never reuse a registry or replay uncertain submissions. This factory is not installed in the dispatcher yet.
-
-Use [native SMS settings](../services/connector-worker/src/sms-binding.ts) without tenant, connection or callback fields. The only credential lookup is the active revision's exact secret record. Store the Twilio Auth Token, Vonage API secret or Unifonic AppSid in `token`, the Vonage key in `apiKey`, and separate callback signing secrets in `hmacKey`. For Twilio, provisioning must supply the issued `routeToken` securely in that record and update it on rotation. The worker checks its SHA-256 digest against the locked active route and builds the status callback from the trusted HTTPS public origin. Keep tokens and URLs out of revision JSON and logs.
-
 ## Instagram and Messenger worker bindings
 
 [The registry factory](../services/connector-worker/src/meta-social-registry.ts) takes a locked canonical route and resolves its active OAuth grant independently. Supply the grant projection with expiry in Unix seconds, the app verification secret resolver, the worker secret resolver and a transactional `authorizeAndSend`. The latter must check conversation and comment ownership, reserve each delivery ID and request hash, and reconcile uncertain sends before retry. For Messenger the grant's Page is the account itself. Only linked Instagram settings include a separate Page ID.
 
 Use `createMetaSocialVerifier` for challenge handling and signed events. It only needs the grant and app verification dependencies. After compiling the worker, run `node --test tests/meta-social-registry.test.mjs tests/meta-social-adapter.test.mjs` against simulated Graph responses.
+
+## Native SMS outbox
+
+Pass the locked canonical scope and `{ client, job, route }` to [createSmsRegistryFactory](../services/connector-worker/src/sms-registry.ts)'s returned function once per delivery. Keep the tenant transaction and STOP lock through settlement. The job includes the delivery ID, lease and attempt number. Only the send callback may query the client. The route includes the delivery ID, source row UUID and external ID. Settings and the secret reference stay in the scope. Never reuse a registry or replay uncertain submissions. This factory is not installed in the dispatcher yet.
+
+Use [native SMS settings](../services/connector-worker/src/sms-binding.ts) without tenant, connection or callback fields. The shared `zammadHandoff.groupId` stays outside carrier settings. The only credential lookup is the active revision's exact secret record. Store the Twilio Auth Token, Vonage API secret or Unifonic AppSid in `token`, the Vonage key in `apiKey`, and separate callback signing secrets in `hmacKey`. For Twilio, provisioning must supply the issued `routeToken` securely in that record and update it on rotation. The worker checks its SHA-256 digest against the locked active route and builds the status callback from the trusted HTTPS public origin. Keep tokens and URLs out of revision JSON and logs.
 
 ## Background tenant sync
 

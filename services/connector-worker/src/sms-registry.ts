@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import type { PoolClient } from "pg";
 import { z } from "zod";
 import { customHttpPresets } from "../../../packages/connectors/src/custom-http/presets.js";
 import { MessagingAdapterRegistry } from "../../../packages/connectors/src/messaging-adapter-registry.js";
@@ -44,18 +43,21 @@ const phone = z.strictObject({
   type: z.literal("PHONE"),
   value: z.string().refine((value) => normalizeSmsE164(value) === value),
 });
-const routeSchema = binding.extend({
-  sourceRecordId: z.uuid(),
-  sourceId: CanonicalMessageSchema.shape.externalId,
-  sourceTime: z.iso.datetime({ offset: true }),
-  direction: CanonicalMessageSchema.shape.direction,
-  conversationId: CanonicalMessageSchema.shape.conversationId,
-  messageType: z.literal("TEXT"),
-  commentId: z.null(),
-  threadExternalId: z.null(),
-  sender: phone,
-  recipients: z.array(phone).length(1),
-});
+const routeSchema = binding
+  .omit({ configuration: true, secretReference: true })
+  .extend({
+    messageId: z.uuid(),
+    sourceRecordId: z.uuid(),
+    sourceId: CanonicalMessageSchema.shape.externalId,
+    sourceTime: z.iso.datetime({ offset: true }),
+    direction: CanonicalMessageSchema.shape.direction,
+    conversationId: CanonicalMessageSchema.shape.conversationId,
+    messageType: z.literal("TEXT"),
+    commentId: z.null(),
+    threadExternalId: z.null(),
+    sender: phone,
+    recipients: z.array(phone).length(1),
+  });
 const attempt = z.strictObject({
   id: z.uuid(),
   lease: z.uuid(),
@@ -68,8 +70,9 @@ type Scope = Readonly<
     authorizeSend(input: Permission): Promise<boolean>;
   }
 >;
+type Route = z.infer<typeof routeSchema> & z.infer<typeof binding>;
 type Context = Readonly<{
-  client: PoolClient;
+  client: Parameters<typeof createSmsSubmissionWriter>[0];
   job: z.infer<typeof attempt>;
   route: unknown;
 }>;
@@ -85,33 +88,32 @@ const presets = {
 };
 
 function denied(): never {
-  throw new ProviderError(
-    "SMS delivery unavailable",
-    false,
-    "SMS_SEND_BLOCKED",
-  );
+  throw new ProviderError("SMS unavailable", false, "SMS_SEND_BLOCKED");
 }
 
 // Compare the complete dispatcher projection with the pinned database route.
 // Neither a job ID alone nor a submitted callback URL is a send authority.
 async function lockAttempt(
-  client: PoolClient,
+  client: Context["client"],
   job: Context["job"],
-  route: z.infer<typeof routeSchema>,
+  route: Route,
   message: CanonicalMessage,
 ) {
   if (client.getTransactionStatus() !== "T") denied();
   const { rows } = await client.query<{
     route: unknown;
+    source_record_id: string;
     message_body: string;
     content_type: string;
     route_token_hash: string;
   }>(
-    `SELECT pinned.route,d.message_body,d.content_type,w.route_token_hash
+    `SELECT pinned.route,m.id AS source_record_id,d.message_body,d.content_type,w.route_token_hash
      FROM delivery_outbox d
      JOIN delivery_attempts a ON a.tenant_id=d.tenant_id AND a.delivery_id=d.id AND a.attempt_number=d.attempts
      JOIN messaging_webhook_routes w ON w.tenant_id=d.tenant_id AND w.connection_id=d.messaging_connection_id
      CROSS JOIN LATERAL app.lock_canonical_delivery_route(d) pinned
+     JOIN messaging_messages m ON m.tenant_id=d.tenant_id AND m.conversation_id=d.messaging_conversation_record_id
+       AND m.external_message_id=pinned.route->>'sourceId'
      WHERE d.tenant_id=app.current_tenant_id() AND d.tenant_id=$1 AND d.id=$2 AND d.lease_id=$3 AND d.attempts=$4
        AND current_setting('transaction_isolation')='read committed'
        AND d.state='SENDING' AND d.external_message_id IS NULL AND d.lease_expires_at>clock_timestamp()
@@ -129,7 +131,7 @@ async function lockAttempt(
        AND NOT EXISTS (SELECT FROM delivery_attempts prior WHERE prior.tenant_id=d.tenant_id
          AND prior.delivery_id=d.id AND prior.id<>a.id AND (prior.state<>'FAILED_RETRYABLE'
            OR prior.finished_at IS NULL OR prior.external_message_id IS NOT NULL))
-     FOR UPDATE OF d,a FOR SHARE OF w`,
+     FOR UPDATE OF d,a FOR SHARE OF w,m`,
     [
       route.tenantId,
       job.id,
@@ -142,9 +144,12 @@ async function lockAttempt(
     ],
   );
   const row = rows[0];
+  const { sourceRecordId, messageId, ...expected } = route;
   if (
     rows.length !== 1 ||
-    !isDeepStrictEqual(row.route, route) ||
+    messageId !== job.id ||
+    row.source_record_id !== sourceRecordId ||
+    !isDeepStrictEqual(row.route, expected) ||
     message.text !==
       renderOutboundText({
         text: row.message_body,
@@ -192,7 +197,7 @@ function makeAdapter(
 }
 
 async function prepareAdapter(
-  route: z.infer<typeof routeSchema>,
+  route: Route,
   signal: AbortSignal,
   digest: string,
   permission: Permission,
@@ -305,20 +310,23 @@ export function createSmsRegistryFactory(deps: Dependencies) {
     { client, job: input, route: source }: Context,
   ) => {
     const job = attempt.safeParse(input).data;
-    const route = routeSchema.safeParse(structuredClone(source)).data;
+    const projected = routeSchema.safeParse(source).data;
+    const setup = binding.safeParse(scope).data;
     const { signal, authorizeSend } = scope;
     if (
       !job ||
-      !route ||
-      !isDeepStrictEqual(route, source) ||
-      route.channelType !== "SMS" ||
-      !isDeepStrictEqual(binding.safeParse(scope).data, binding.parse(route)) ||
+      !projected ||
+      !setup ||
+      !isDeepStrictEqual(projected, source) ||
+      projected.channelType !== "SMS" ||
+      projected.messageId !== job.id ||
+      !isDeepStrictEqual(setup, binding.parse({ ...setup, ...projected })) ||
       !(signal instanceof AbortSignal) ||
       signal.aborted ||
-      typeof authorizeSend !== "function" ||
-      client.getTransactionStatus() !== "T"
+      typeof authorizeSend !== "function"
     )
       denied();
+    const route = { ...structuredClone(setup), ...projected };
     const { tenantId, connectionId, provider, conversationId } = route;
     const settings = parseSmsSettings(provider, route.configuration);
     const [from, to] =
@@ -335,11 +343,8 @@ export function createSmsRegistryFactory(deps: Dependencies) {
             route.providerConnectionId !== settings.configuration.accountId)))
     )
       denied();
-    const permission = Object.freeze({
-      tenantId,
-      connectionId,
-      recipient: to.value,
-    });
+    const recipient = to.value;
+    const permission = Object.freeze({ tenantId, connectionId, recipient });
     const recordSubmission = createSmsSubmissionWriter(client, route, job);
     const registry = new MessagingAdapterRegistry();
     let used = false;

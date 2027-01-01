@@ -1,4 +1,4 @@
-import type { PoolClient } from "pg";
+import type { PoolClient, QueryResult, QueryResultRow } from "pg";
 import { z } from "zod";
 import { smsPresetIdentities } from "../../../packages/connectors/src/sms-presets.js";
 import {
@@ -104,7 +104,20 @@ const addresses = `delivery.id,m.id AS source,t.id AS attempt,
   CASE WHEN delivery.attempts=t.attempt_number THEN delivery.state ELSE 'OUTCOME_UNKNOWN' END AS state,${smsRecipient} AS recipient,
   CASE WHEN m.direction='INBOUND' THEN m.recipient_addresses#>>'{0,value}' ELSE a.address_value END AS sender`;
 
-async function lockBinding(client: PoolClient, b: Binding, route?: Route) {
+// The dispatcher's send-only client exposes no connection lifecycle methods.
+type SubmissionClient = {
+  getTransactionStatus: PoolClient["getTransactionStatus"];
+  query<T extends QueryResultRow>(
+    sql: string,
+    args: unknown[],
+  ): Promise<QueryResult<T>>;
+};
+
+async function lockBinding(
+  client: SubmissionClient,
+  b: Binding,
+  route?: Route,
+) {
   if (client.getTransactionStatus() !== "T" || !partIds.has(b.provider))
     invalid();
   const result = await client.query(
@@ -154,7 +167,7 @@ function validateSubmission(provider: string, s: VonageSubmission) {
 /** Supply only inside the dispatcher transaction holding the SENDING lease.
  * Any failed write leaves the attempt uncertain. Never call transport here. */
 export function createSmsSubmissionWriter(
-  client: PoolClient,
+  client: SubmissionClient,
   binding: Binding,
   job: { id: string; attempts: number; lease: string },
 ): VonageSmsDependencies["recordSubmission"] {

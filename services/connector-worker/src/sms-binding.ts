@@ -33,7 +33,17 @@ const settings = z.discriminatedUnion("provider", [
 ]);
 
 export function parseSmsSettings(provider: string, configuration: unknown) {
-  const parsed = settings.safeParse({ provider, configuration }).data;
+  // The shared handoff destination belongs to routing, never to the gateway.
+  const revision = z
+    .looseObject({
+      zammadHandoff: z
+        .strictObject({ groupId: z.string().regex(/^[1-9]\d{0,9}$/u) })
+        .optional(),
+    })
+    .safeParse(configuration).data;
+  if (!revision) throw new Error("Invalid SMS revision");
+  delete revision.zammadHandoff;
+  const parsed = settings.safeParse({ provider, configuration: revision }).data;
   if (!parsed) throw new Error("Invalid SMS settings");
   return parsed;
 }
@@ -47,15 +57,17 @@ export function nativeSmsBinding(
   routeToken?: string,
 ) {
   const scope = { tenantId, connectionId };
-  const prefix = smsWebhookPrefix(provider);
+  if (routeToken !== undefined && !smsRouteToken.safeParse(routeToken).success)
+    throw new Error("SMS callback unavailable");
+  const path = smsWebhookPrefix(provider) + (routeToken ?? "");
   if (provider === SMS_PROVIDER_IDS.twilio) {
     if (
       !URL.canParse(publicOrigin) ||
       new URL(publicOrigin).origin !== publicOrigin ||
-      !smsRouteToken.safeParse(routeToken).success
+      !routeToken
     )
       throw new Error("SMS callback unavailable");
-    const inboundUrl = publicOrigin + prefix + routeToken;
+    const inboundUrl = publicOrigin + path;
     return {
       preset: "twilioSms",
       config: {
@@ -70,19 +82,8 @@ export function nativeSmsBinding(
   if (provider === SMS_PROVIDER_IDS.vonage) {
     // Only webhook verification consumes this path. Vonage uses the URL
     // registered on the account, never a callback supplied with a send.
-    if (
-      routeToken !== undefined &&
-      !smsRouteToken.safeParse(routeToken).success
-    )
-      throw new Error("SMS callback unavailable");
-    return {
-      preset: "vonageSms",
-      config: {
-        ...scope,
-        ...configuration,
-        webhookPath: prefix + (routeToken ?? ""),
-      },
-    } as const;
+    const config = { ...scope, ...configuration, webhookPath: path };
+    return { preset: "vonageSms", config } as const;
   }
   return {
     preset: "unifonicSms",
