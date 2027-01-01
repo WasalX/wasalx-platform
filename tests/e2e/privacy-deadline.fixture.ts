@@ -1,6 +1,7 @@
 import { expect, test, type Locator } from "@playwright/test";
 import { languageTag, type Locale } from "../../lib/i18n/locales.ts";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
+import { deadlineMessages } from "../../lib/i18n/messages/privacy-deadline.ts";
 import { createTranslator } from "../../lib/i18n/translate.ts";
 import { openSettingsSection } from "./tenant-view-ready";
 
@@ -25,8 +26,9 @@ async function expectFits(dialog: Locator) {
 
 export function registerPrivacyDeadlineJourneys(locale: Locale, role: string) {
   const t = createTranslator(getMessages(locale));
-  const action = t("tenant.privacy.extension.action");
-  const historyTitle = t("tenant.privacy.extension.history");
+  const extensionCopy = deadlineMessages[locale];
+  const action = extensionCopy("tenant.privacy.extension.action");
+  const historyTitle = extensionCopy("tenant.privacy.extension.history");
   const reason =
     locale === "ar" ? "بانتظار مراجعة المستندات" : "Awaiting document review";
   const data = { extensionDays: 7, reason };
@@ -102,7 +104,7 @@ export function registerPrivacyDeadlineJourneys(locale: Locale, role: string) {
     const editor = page.getByRole("dialog", { name: action, exact: true });
     await expectFits(editor);
     const days = editor.getByRole("spinbutton", {
-      name: t("tenant.privacy.extension.days"),
+      name: extensionCopy("tenant.privacy.extension.days"),
     });
     const note = editor.getByRole("textbox", {
       name: t("tenant.privacy.table.reason"),
@@ -126,7 +128,7 @@ export function registerPrivacyDeadlineJourneys(locale: Locale, role: string) {
     expect(key).toBeTruthy();
     expect(key).not.toContain(reason);
     await expect(
-      reader.getByText(t("tenant.privacy.extension.saved")),
+      reader.getByText(extensionCopy("tenant.privacy.extension.saved")),
     ).toBeVisible();
     const history = reader.getByRole("region", { name: historyTitle });
     const localTime = await page.evaluate(

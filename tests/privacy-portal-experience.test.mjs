@@ -140,6 +140,8 @@ test("extension limits fail closed on invalid states, days and reasons", () => {
     assert.equal(privacyExtensionReason(value), null);
   assert.equal(privacyExtensionReason("  سبب  "), "سبب");
   assert.equal(privacyExtensionReason("x".repeat(500)), "x".repeat(500));
+  assert.equal(privacyExtensionReason("🌐".repeat(500)), "🌐".repeat(500));
+  assert.equal(privacyExtensionReason("🌐".repeat(501)), null);
 });
 
 test("BFF fixture paths preserve permission checks while the control API enforces recent authentication", async () => {

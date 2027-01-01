@@ -224,9 +224,10 @@ export function privacyExtensionDaysAvailable(state: string, dueDays: unknown) {
 export function privacyExtensionReason(value: unknown) {
   if (typeof value !== "string") return null;
   const reason = value.trim();
+  const length = Array.from(reason).length;
   if (
-    reason.length > PRIVACY_EXTENSION.maxReason ||
-    Array.from(reason).length < PRIVACY_EXTENSION.minReason ||
+    length > PRIVACY_EXTENSION.maxReason ||
+    length < PRIVACY_EXTENSION.minReason ||
     /[\p{Cc}\p{Cf}\p{Cs}]/u.test(reason)
   ) return null;
   return reason;

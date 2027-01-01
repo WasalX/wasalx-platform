@@ -2,9 +2,7 @@
 
 import { useLayoutEffect, useRef, useState } from "react";
 import { formatNumber } from "../../lib/i18n/format.ts";
-import { arabicPrivacyDeadline } from "../../lib/i18n/messages/ar/privacy-deadline.ts";
-import { englishPrivacyDeadline } from "../../lib/i18n/messages/en/privacy-deadline.ts";
-import { createTranslator } from "../../lib/i18n/translate.ts";
+import { deadlineMessages } from "../../lib/i18n/messages/privacy-deadline.ts";
 import { operatorLocalFailure } from "../../lib/operator-ui.ts";
 import {
   PRIVACY_EXTENSION,
@@ -21,12 +19,6 @@ import { ModalDialog } from "../ModalDialog";
 import { useIncrementalWindow } from "../table-window";
 import { apiError, exactTime } from "../tenant-ui";
 import styles from "./Settings.module.css";
-
-// Load these messages with Settings, outside the initial workspace bundle.
-export const deadlineMessages = {
-  en: createTranslator(englishPrivacyDeadline),
-  ar: createTranslator(arabicPrivacyDeadline),
-};
 
 export type PrivacyExtension = {
   id: string;

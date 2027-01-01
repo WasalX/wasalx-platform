@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { expect } from "@playwright/test";
 import { Pool } from "pg";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
+import { deadlineMessages } from "../../lib/i18n/messages/privacy-deadline.ts";
 import { PrivacyProcessor } from "../../services/connector-worker/dist/services/connector-worker/src/privacy-processor.js";
 import {
   PrivacyRepository,
@@ -102,6 +103,55 @@ async function submitParticipantRequest(page, copy, kind, participant) {
   assert.equal(request.state, "QUEUED");
   await expect(dialog).toHaveCount(0);
   return request.id;
+}
+
+async function extendDeadline(page, row, participant, id, locale, copy) {
+  const deadline = deadlineMessages[locale];
+  const action = deadline("tenant.privacy.extension.action");
+  const reason = locale === "ar" ? "بانتظار مراجعة المستندات" : "Awaiting document review";
+  await row.getByRole("button", { name: new RegExp(participant, "u") }).click();
+  const detail = page.getByRole("dialog", {
+    name: copy["tenant.privacy.detail.title"],
+    exact: true,
+  });
+  const due = detail.locator(".privacy-detail-facts time");
+  const before = await due.getAttribute("datetime");
+  const after = new Date(Date.parse(before) + 7 * 86_400_000).toISOString();
+  await detail.getByRole("button", { name: action }).click();
+  const editor = page.getByRole("dialog", { name: action, exact: true });
+  await editor
+    .getByRole("spinbutton", { name: deadline("tenant.privacy.extension.days") })
+    .fill("7");
+  await editor
+    .getByRole("textbox", { name: copy["tenant.privacy.table.reason"] })
+    .fill(reason);
+  const path = requestsPath + "/" + id;
+  const [response] = await Promise.all([
+    page.waitForResponse(
+      (value) => new URL(value.url()).pathname === path + "/extend",
+    ),
+    editor.getByRole("button", { name: action }).click(),
+  ]);
+  assert.equal(response.status(), 200);
+  assert.deepEqual(await response.json(), {
+    id, due_at: after, extension_days: 7, duplicate: false,
+  });
+  await expect(detail.getByText(deadline("tenant.privacy.extension.saved"))).toBeVisible();
+  await expect(due).toHaveAttribute("datetime", after);
+  const read = await page.request.get(new URL(path, page.url()).href);
+  assert.equal(read.status(), 200);
+  const request = await read.json();
+  assert.equal(request.due_at, after);
+  assert.equal(request.extensions.length, 1);
+  const [entry] = request.extensions;
+  assert.equal(entry.reason, reason);
+  assert.equal(entry.extension_days, 7);
+  assert.equal(new Date(entry.previous_due_at).toISOString(), before);
+  assert.equal(new Date(entry.extended_due_at).toISOString(), after);
+  await privacyButton(detail, copy, "close")
+    .filter({ hasText: copy["tenant.privacy.action.close"] })
+    .click();
+  return { action, after, reason, history: deadline("tenant.privacy.extension.history") };
 }
 
 export async function assertSignedOwnerPrivacy(
@@ -251,7 +301,7 @@ export async function assertSignedOwnerPrivacy(
         );
 
         await t.test(
-          "signed phone owner retries, inspects and downloads the scoped export (" +
+          "signed phone owner extends the deadline, retries, inspects and downloads the scoped export (" +
             locale +
             ")",
           async () => {
@@ -276,6 +326,9 @@ export async function assertSignedOwnerPrivacy(
                 refreshed
                   .getByRole("listitem")
                   .filter({ hasText: exportParticipant });
+              const extension = await extendDeadline(
+                refreshed, row(), exportParticipant, id, locale, copy,
+              );
               await privacyButton(row(), copy, "retry").click();
               const retry = refreshed.getByRole("dialog", {
                 name: copy["tenant.privacy.retry.exportTitle"],
@@ -320,6 +373,25 @@ export async function assertSignedOwnerPrivacy(
                 await expect(
                   detail.getByText(exportParticipant, { exact: true }),
                 ).toBeVisible();
+                await expect(detail.locator(".privacy-detail-facts time"))
+                  .toHaveAttribute("datetime", extension.after);
+                const history = detail.getByRole("region", { name: extension.history });
+                await expect(history.getByRole("listitem")).toHaveCount(1);
+                await expect(history.getByText(extension.reason, { exact: true })).toBeVisible();
+                await expect(detail.getByRole("button", { name: extension.action })).toHaveCount(0);
+                const requestUrl = origin + requestsPath + "/" + id;
+                const denied = await context.request.post(requestUrl + "/extend", {
+                  headers: {
+                    origin,
+                    "x-wasalx-csrf": session.csrfToken,
+                    "idempotency-key": randomUUID(),
+                  },
+                  data: { extensionDays: 1, reason: "Already completed" },
+                });
+                assert.equal(denied.status(), 400);
+                const unchanged = await (await context.request.get(requestUrl)).json();
+                assert.equal(unchanged.due_at, extension.after);
+                assert.equal(unchanged.extensions.length, 1);
                 await expect(
                   detail.getByText(copy["tenant.status.completed"], {
                     exact: true,
@@ -406,12 +478,14 @@ export async function assertSignedOwnerPrivacy(
                   );
                 }
                 const audit = await admin.query(
-                  "SELECT action FROM audit_events WHERE tenant_id=$1 AND target_id=$2",
+                  "SELECT action, previous_value, new_value FROM audit_events WHERE tenant_id=$1 AND target_id=$2",
                   [tenantId, id],
                 );
+                assert(!JSON.stringify(audit.rows).includes(extension.reason));
                 assert.deepEqual(audit.rows.map((row) => row.action).sort(), [
                   "privacy.export_downloaded",
                   "privacy.export_requested",
+                  "privacy.request_deadline_extended",
                   "privacy.request_retry_requested",
                 ]);
               } finally {

@@ -12,6 +12,7 @@ import {
 import { flushSync } from "react-dom";
 import { isAbortError } from "../../lib/bot-conversations";
 import { formatNativeDateValue, formatNumber } from "../../lib/i18n/format.ts";
+import { deadlineMessages } from "../../lib/i18n/messages/privacy-deadline.ts";
 import { can, isTenantRole } from "../../lib/tenant-permissions.ts";
 import { privacyExtensionDaysAvailable } from "../../packages/core/src/operator-field-rules.ts";
 import { listAccessDenied } from "../../lib/list-page.ts";
@@ -48,7 +49,6 @@ import {
 import { useVisibleRefresh } from "../use-visible-refresh";
 import { Fact, SwitchRow, formatHours, formatRetention } from "./parts";
 import {
-  deadlineMessages,
   ExtensionHistory,
   PrivacyExtensionDialog,
   type PrivacyExtension,
