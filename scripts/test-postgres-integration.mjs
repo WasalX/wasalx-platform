@@ -8,6 +8,7 @@ import { verifyProductReleases } from "../tests/product-releases-postgres.mjs";
 import {verifyOwnAccount} from "../tests/own-account-postgres.mjs";
 import {verifyGroupDetails} from "../tests/group-details-postgres.mjs";
 import { verifyGroupChatReads } from "../tests/group-chat-reads-postgres.mjs";
+import { verifyWebChatMessages } from "../tests/web-chat-messages-postgres.mjs";
 import {verifyGroupNotes} from "../tests/group-notes-postgres.mjs";
 import {verifyCurrentOperatorLocks} from "../tests/current-operator-locks-postgres.mjs";
 import {verifyMetaNumberRelease} from "../tests/meta-number-release-postgres.mjs";
@@ -6608,6 +6609,7 @@ if (shouldRun("workspaceClosure")) {
     ["deliveryClaimScale",()=>verifyDeliveryClaimScale({adminUrl,workerConfig:connectorWorkerConfig})],
     ["metaWebhookBatches",()=>verifyMetaWebhookBatches(adminUrl,appUrl)],
     ["groupChatReads",()=>verifyGroupChatReads({adminUrl,appUrl})],
+    ["webChatMessages",()=>verifyWebChatMessages(adminUrl,appUrl)],
     ["ticketEventFeedbackInserts",()=>verifyTicketEventFeedbackInserts({adminUrl})],
     ["inboundClaimOrder",()=>verifyInboundClaimOrder({adminUrl,workerConfig:connectorWorkerConfig})],
     ["privacyTargetLookup",()=>verifyPrivacyTargetLookup({adminUrl})],

@@ -32,3 +32,9 @@ Deduplicate writes server-side by scope, operation and ID. Set `attachments: tru
 only when the API enforces scoped grants, scanning and media limits. Send
 heartbeat comments more often than every 45 seconds. Resume after the last
 complete cursor. Reopen chat after expiry or exhausted reconnects.
+
+The message endpoint accepts plain text with the session bearer in the
+Authorization header. Retries must keep the same message ID and content.
+A successful response confirms a committed message or an identical replay.
+A changed or redacted message cannot be acknowledged under the original ID.
+Keep attachment uploads disabled until scoped media grants are available.
