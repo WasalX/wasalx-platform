@@ -109,7 +109,7 @@ import { verifyMetaWebhookBatches } from "../tests/meta-webhook-batch-postgres.m
 import { verifyWorkspaceClosure } from "../tests/workspace-closure-postgres.mjs";
 import { rehearseCaseWorkspaceUpgrade, verifyCaseWorkspaceHealth } from "../tests/case-workspace-health-postgres.mjs";
 import { verifyTenantDiscovery } from "../tests/tenant-discovery-postgres.mjs";
-import { verifyFailingWorkspaces } from "../tests/failing-workspaces-postgres.mjs";
+import { seedLegacyRetryWorkspace, verifyFailingWorkspaces } from "../tests/failing-workspaces-postgres.mjs";
 import { verifyPolicyResolver } from "../tests/policy-resolver-postgres.mjs";
 import { verifyAuditChains } from "../tests/audit-chain-postgres.mjs";
 
@@ -273,6 +273,7 @@ if (workerMode) {
     : undefined;
 }
 let latestTemplateDb;
+let legacyRetryTenant;
 const SLOW_SCENARIO_TARGET_MS=2_000;
 const SLOW_SCENARIO_CEILING_MS=30_000;
 const scenarioTimings=[];
@@ -337,6 +338,18 @@ try{
     GRANT wasalx_platform_operations_client TO wasalx_platform_operations_runtime;
   END $$;`);
   if(!qualifyMigrations){
+    if (shouldRun("failingWorkspaces")) {
+      // Use a real pre-policy upgrade for the cascade case, even on a fresh shard.
+      const prefix = await mkdtemp(resolve(tmpdir(), "wasalx-retry-prefix-"));
+      try {
+        const files = migrationFiles.filter(file => file < "0283_hierarchical_policy_configuration.sql");
+        await Promise.all(files.map(async file => writeFile(resolve(prefix, file), await readFile(new URL(file, controlMigrationsUrl)))));
+        await migrate(prefix);
+        legacyRetryTenant = await seedLegacyRetryWorkspace(admin);
+      } finally {
+        await rm(prefix, { recursive: true, force: true });
+      }
+    }
     await migrate(controlMigrationsPath);
     return;
   }
@@ -600,6 +613,7 @@ try{
       "0259_invitation_teams.sql");
     const verifyHealthUpgrade = await rehearseCaseWorkspaceUpgrade(admin,
       await Promise.all(healthMigrations.map(file => readFile(new URL(file, controlMigrationsUrl), "utf8"))));
+    if (shouldRun("failingWorkspaces")) legacyRetryTenant = await seedLegacyRetryWorkspace(admin);
     await migrate(controlMigrationsPath);
     await verifyHealthUpgrade(appUrl);
     assert.deepEqual(
@@ -1952,7 +1966,7 @@ try{
     can_select:true,can_insert:true,can_update:false,can_delete:false,
   }]);
   const operationalMetrics=await app.query("SELECT metric,dimension,value FROM app.observability_runtime_metrics()");
-  assert.equal(operationalMetrics.rowCount,23);
+  assert.equal(operationalMetrics.rowCount,25);
   assert.deepEqual([...new Set(operationalMetrics.rows.map(row=>row.metric))].sort(),["connection_state","queue_age_seconds","queue_depth"]);
   assert.ok(operationalMetrics.rows.every(row=>typeof row.dimension==="string"&&Number.isFinite(Number(row.value))));
   const resumePrivileges=await Promise.all([
@@ -6625,7 +6639,7 @@ if (shouldRun("workspaceClosure")) {
     ["tenantDiscovery", () => verifyTenantDiscovery({ adminUrl, appUrl })],
     ["dueWorkDiscovery",()=>verifyDueWorkDiscovery({adminUrl,workerConfig:connectorWorkerConfig})],
     // After the scenarios above: it empties the shared work queues first.
-    ["failingWorkspaces", () => verifyFailingWorkspaces({ adminUrl, appUrl })],
+    ["failingWorkspaces", () => verifyFailingWorkspaces({ adminUrl, appUrl, legacyTenant: legacyRetryTenant })],
     // Last in shard 4, running in its own temporary database so plans stay isolated.
     ["databaseScale",()=>verifyDatabaseScale({adminUrl,appUrl,workerConfig:connectorWorkerConfig})],
     // Last, so it sweeps the rows the other scenarios leave behind.

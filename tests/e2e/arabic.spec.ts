@@ -1,4 +1,5 @@
 import { openAccount } from "./shell";
+import { expectAgentHome } from "./agent-home.fixture";
 import { expect, test } from "@playwright/test";
 import { arabicMessages } from "../../lib/i18n/messages/ar/index.ts";
 import { expectAxeClean } from "../helpers/axe";
@@ -83,5 +84,9 @@ test(
     }));
     expect(width.document).toBeLessThanOrEqual(width.viewport);
     await expectAxeClean(page);
+    if (role === "agent") {
+      await open(page, "overview");
+      await expectAgentHome(page, "ar");
+    }
   },
 );

@@ -41,6 +41,10 @@ import { testTls } from "./helpers/meta-simulation-fixture.mjs";
 import { conversationFromTicket } from "../lib/conversation-list.ts";
 import { getMessages } from "../lib/i18n/messages/index.ts";
 import { languageTag, textDirection } from "../lib/i18n/locales.ts";
+import {
+  LIST_CURSOR_HEADER,
+  MAX_LIST_PAGE_SIZE,
+} from "../packages/core/src/list-page.ts";
 import { chromium, expect } from "@playwright/test";
 import { pressWhenReady } from "./helpers/browser-readiness.mjs";
 import { ZammadGroupWorkspaceController } from "../services/control-api/dist/group-workspace.controller.js";
@@ -4480,11 +4484,41 @@ async function readPagedConnection(context, origin, locale) {
   try {
     await page.goto(`${origin}/app?view=connections`);
     await expect(page.locator("html")).toHaveAttribute("lang", locale);
-    const catalog = page.getByRole("region", {
+    await expect(page.locator("html")).toHaveAttribute(
+      "dir",
+      textDirection(locale),
+    );
+    const workspace = await waitForTenantView(page, "connections");
+    const catalog = workspace.getByRole("region", {
       name: copy["tenant.connections.messagingTitle"],
       exact: true,
     });
-    await catalog.getByText(finalConnectionName, { exact: true }).waitFor();
+    const actions = catalog.locator("[data-connection-action]");
+    await expect(actions).toHaveCount(MAX_LIST_PAGE_SIZE);
+    const finalName = catalog.getByText(finalConnectionName, { exact: true });
+    await expect(finalName).toHaveCount(0);
+    const cursor = await actions.last().getAttribute("data-connection-action");
+    assert.ok(cursor);
+    const more = catalog.getByRole("button", {
+      name: copy["tenant.connections.loadMore"],
+      exact: true,
+    });
+    const [continuation] = await Promise.all([
+      page.waitForResponse(
+        (response) =>
+          response.request().method() === "GET" &&
+          new URL(response.url()).pathname === "/api/connections",
+      ),
+      more.click(),
+    ]);
+    assert.equal(
+      new URL(continuation.url()).searchParams.get("cursor"),
+      cursor,
+    );
+    assert.equal(continuation.status(), 200);
+    assert.equal(continuation.headers()[LIST_CURSOR_HEADER], undefined);
+    await finalName.waitFor();
+    await expect(more).toHaveCount(0);
     const names = await catalog
       .locator("[data-connection-action] > bdi")
       .allTextContents();

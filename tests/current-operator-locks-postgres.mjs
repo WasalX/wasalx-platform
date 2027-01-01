@@ -1,5 +1,6 @@
 import { pollFor } from "./support/poll-for.mjs";
 import assert from "node:assert/strict";
+import { auditIdentity, settingsAudit } from "./support/tenant-audit.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { Client } from "pg";
 import { PrivacyController } from "../services/control-api/dist/privacy.controller.js";
@@ -106,6 +107,9 @@ export async function verifyCurrentOperatorLocks(adminUrl, appUrl, workerConfig)
     (SELECT count(*)::int FROM privacy_legal_holds WHERE tenant_id=$1) AS holds,
     (SELECT count(*)::int FROM bot_flow_operations WHERE tenant_id=$1) AS operations,
     (SELECT count(*)::int FROM audit_events WHERE tenant_id=$1) AS audits`, [f.tenantId])).rows[0];
+  const audits = async f => (await admin.query(
+    "SELECT * FROM audit_events WHERE tenant_id=$1 ORDER BY chain_seq", [f.tenantId],
+  )).rows;
   const waitBlocked = async (pid, blockerPid, advisory = false) => {
     await pollFor(async () => {
       const row = (await admin.query("SELECT $2::integer=ANY(pg_blocking_pids(pid)) AS blocked, wait_event_type, lower(wait_event) AS event FROM pg_stat_activity WHERE pid=$1", [pid, blockerPid])).rows[0];
@@ -353,8 +357,17 @@ export async function verifyCurrentOperatorLocks(adminUrl, appUrl, workerConfig)
     if (suspended.error) throw suspended.error;
     assert.equal(suspended.value.rowCount, 1);
     await racer.query("COMMIT");
-    await assert.rejects(() => settlement(provision));
-    assert.equal((await counts(provision)).audits, 0);
+    const setupAudits = await audits(provision);
+    assert.deepEqual(setupAudits.map(auditIdentity), [settingsAudit(provision.tenantId), settingsAudit(provision.tenantId)]);
+    const projection = async () => (await admin.query(
+      "SELECT * FROM native_membership_projections WHERE tenant_id=$1 AND user_id=$2", [provision.tenantId, provision.userId],
+    )).rows;
+    const beforeSettlement = await projection();
+    assert.equal(beforeSettlement.length, 1);
+    assert.equal(beforeSettlement[0].sync_state, "PROTECTED");
+    await assert.rejects(() => settlement(provision), /Workspace ownership changed/u);
+    assert.deepEqual(await projection(), beforeSettlement);
+    assert.deepEqual(await audits(provision), setupAudits);
     await admin.query("UPDATE tenants SET state='ACTIVE' WHERE id=$1", [provision.tenantId]);
     assert.equal(await settlement(provision), "12", "The original setup proof recovers after provisioning settles");
 
@@ -391,7 +404,18 @@ export async function verifyCurrentOperatorLocks(adminUrl, appUrl, workerConfig)
     await racer.query("COMMIT");
     const policyResult = await pending; pending = undefined;
     assert.equal(policyResult.error?.getResponse?.().code, "REAUTHENTICATION_REQUIRED");
-    assert.deepEqual(await counts(policy), policyBefore);
+    // Only the concurrent policy change may append an event while receipt lookup is blocked.
+    assert.deepEqual(await counts(policy), { ...policyBefore, audits: policyBefore.audits + 1 });
+    const policyAudits = await audits(policy);
+    assert.deepEqual(policyAudits.map(auditIdentity), [
+      settingsAudit(policy.tenantId),
+      settingsAudit(policy.tenantId),
+      { tenant_id: policy.tenantId, actor_type: "USER", actor_id: policy.userId, action: "privacy.export_requested",
+        target_type: "privacy_request", target_id: policyCreated.id, request_id: policy.request.id, outcome: "SUCCESS" },
+      settingsAudit(policy.tenantId),
+    ]);
+    assert.equal(policyAudits[1].new_value.privileged_reauth_minutes, 120);
+    assert.equal(policyAudits.at(-1).new_value.privileged_reauth_minutes, 5);
     assert.equal(wakes, policyWakes); assert.equal(nativeCalls, 0);
     assert.deepEqual(await privacy.receipt(policy.request, { kind: "EXPORT", operationId: policyKey, action: "LOOKUP" }), { state: "APPLIED", id: policyCreated.id });
 

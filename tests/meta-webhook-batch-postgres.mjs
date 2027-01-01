@@ -33,7 +33,6 @@ export async function verifyMetaWebhookBatches(adminUrl, appUrl) {
   const admin = new Client({ connectionString: adminUrl });
   const rival = new Client({ connectionString: adminUrl });
   const database = new DatabaseService();
-  const tenants = [];
   await admin.connect();
   await rival.connect();
   try {
@@ -43,7 +42,7 @@ export async function verifyMetaWebhookBatches(adminUrl, appUrl) {
       { resolveHmac: async () => APP_SECRET },
       { wakeInbound: async () => undefined },
     );
-    const context = { admin, rival, database, controller, statements, tenants };
+    const context = { admin, rival, database, controller, statements };
     const checks = {
       transactions: verifyTransactions,
       parity: verifyParityWithSingleAdmission,
@@ -79,9 +78,7 @@ export async function verifyMetaWebhookBatches(adminUrl, appUrl) {
   } finally {
     await rival.query("ROLLBACK").catch(() => undefined);
     await database.onModuleDestroy();
-    await admin.query("DELETE FROM tenants WHERE id=ANY($1::uuid[])", [
-      tenants,
-    ]);
+    // The scenario database owns the tenant and its append-only audit history.
     await Promise.all([admin.end(), rival.end()]);
     for (const [key, value] of Object.entries(saved)) {
       if (value === undefined) delete process.env[key];
@@ -90,8 +87,8 @@ export async function verifyMetaWebhookBatches(adminUrl, appUrl) {
   }
 }
 
-async function verifyTransactions({ statements, controller, admin, tenants }) {
-  const line = await connect(admin, tenants);
+async function verifyTransactions({ statements, controller, admin }) {
+  const line = await connect(admin);
   const ids = names("transactions", GROUP * 2 + 20);
   const body = webhook(line, [
     ...ids.slice(0, 100).map(message),
@@ -165,9 +162,9 @@ async function verifyTransactions({ statements, controller, admin, tenants }) {
   );
 }
 
-async function verifyParityWithSingleAdmission({ admin, tenants, controller }) {
-  const grouped = await connect(admin, tenants);
-  const single = await connect(admin, tenants, grouped);
+async function verifyParityWithSingleAdmission({ admin, controller }) {
+  const grouped = await connect(admin);
+  const single = await connect(admin, grouped);
   const ids = names("parity", 6);
   const items = [
     message(ids[0]),
@@ -222,8 +219,8 @@ async function verifyParityWithSingleAdmission({ admin, tenants, controller }) {
   assert.equal(together.length, items.length);
 }
 
-async function verifyRefusalInTheMiddle({ admin, tenants, controller }) {
-  const line = await connect(admin, tenants);
+async function verifyRefusalInTheMiddle({ admin, controller }) {
+  const line = await connect(admin);
   const ids = names("refused", 20);
   // The seventh event names another WhatsApp account, which this connection does not serve.
   const body = webhook(line, ids.slice(0, 6).map(message));
@@ -252,14 +249,8 @@ async function verifyRefusalInTheMiddle({ admin, tenants, controller }) {
   );
 }
 
-async function verifyDuplicates({
-  admin,
-  tenants,
-  controller,
-  database,
-  statements,
-}) {
-  const line = await connect(admin, tenants);
+async function verifyDuplicates({ admin, controller, database, statements }) {
+  const line = await connect(admin);
   const ids = names("duplicate", 8);
   await send(controller, webhook(line, [message(ids[0])]));
   const outcome = await send(
@@ -324,8 +315,8 @@ async function verifyDuplicates({
   );
 }
 
-async function verifyDatabaseFailure({ admin, tenants, controller }) {
-  const line = await connect(admin, tenants);
+async function verifyDatabaseFailure({ admin, controller }) {
+  const line = await connect(admin);
   const ids = names("failure", 12);
   const items = ids.map(message);
   // PostgreSQL cannot store this character, so the INSERT itself fails.
@@ -341,13 +332,8 @@ async function verifyDatabaseFailure({ admin, tenants, controller }) {
   );
 }
 
-async function verifyOverlappingWebhooks({
-  admin,
-  tenants,
-  controller,
-  database,
-}) {
-  const line = await connect(admin, tenants);
+async function verifyOverlappingWebhooks({ admin, controller, database }) {
+  const line = await connect(admin);
   for (let round = 0; round < 6; round++) {
     const ids = names(`overlap-${round}`, 60);
     const forward = webhook(line, ids.slice(0, 45).map(message));
@@ -378,8 +364,8 @@ async function verifyOverlappingWebhooks({
   assert.equal((await stored(admin, line)).length, 360);
 }
 
-async function verifyPause({ admin, rival, tenants, controller, statements }) {
-  const line = await connect(admin, tenants);
+async function verifyPause({ admin, rival, controller, statements }) {
+  const line = await connect(admin);
   const waiting = names("waiting", 10);
   await rival.query("BEGIN");
   await rival.query("SELECT set_config('app.tenant_id',$1,true)", [
@@ -446,11 +432,8 @@ async function verifyPause({ admin, rival, tenants, controller, statements }) {
   );
 }
 
-async function verifyTwoTenants({ admin, tenants, controller, database }) {
-  const [left, right] = [
-    await connect(admin, tenants),
-    await connect(admin, tenants),
-  ];
+async function verifyTwoTenants({ admin, controller, database }) {
+  const [left, right] = [await connect(admin), await connect(admin)];
   const ids = names("shared", 12);
   const body = webhook(left, ids.map(message));
   body.entry.push(...webhook(right, ids.map(message)).entry);
@@ -488,8 +471,8 @@ async function verifyTwoTenants({ admin, tenants, controller, database }) {
   );
 }
 
-async function verifyLookup({ admin, tenants, controller, database }) {
-  const line = await connect(admin, tenants);
+async function verifyLookup({ admin, controller, database }) {
+  const line = await connect(admin);
   const history = names("history", 200);
   await send(controller, webhook(line, history.map(message)));
   await admin.query("ANALYZE event_inbox");
@@ -644,7 +627,7 @@ function send(controller, body) {
   );
 }
 
-async function connect(admin, tenants, account) {
+async function connect(admin, account) {
   const tenantId = randomUUID(),
     connectionId = randomUUID(),
     sessionId = randomUUID();
@@ -655,7 +638,6 @@ async function connect(admin, tenants, account) {
     "INSERT INTO tenants(id,name,slug,state) VALUES($1,'Meta batch gate',$2,'ACTIVE')",
     [tenantId, `meta-batch-${tenantId}`],
   );
-  tenants.push(tenantId);
   await withFixtureTenant(admin, tenantId, async () => {
     await admin.query(
       "INSERT INTO connections(id,tenant_id,name,provider,engine,state,secret_reference) VALUES($1,$2,'Meta batch gate','META','CLOUD_API','WORKING',$3)",
