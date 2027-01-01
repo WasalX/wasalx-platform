@@ -92,7 +92,6 @@ const outboundPayload = (overrides = {}) => ({
   content_type: "text/plain",
   idempotency_key: "zammad:default:501:901",
   internal: false,
-  native_group_id: "4",
   agent: { id: 17, display_name: "Support Agent" },
   ...overrides,
 });
@@ -164,7 +163,7 @@ function createAuthService() {
 /** In-memory SQL fixture modeling tenant-scoped neutral handoffs, legacy WhatsApp routes, and delivery_outbox. */
 function createOutboxHarness({
   neutralHandoffs = [],
-  authority,
+  readiness,
   source = {},
   policy = {},
   legacyBindings = [],
@@ -189,6 +188,7 @@ function createOutboxHarness({
           connectionId,
           externalConvId,
           groupIds,
+          groupAdmin,
         ] = values;
         const normalizedConn = String(connectionId).toLowerCase();
         const match = neutralHandoffs.find(
@@ -196,15 +196,17 @@ function createOutboxHarness({
             h.tenant_id === tenantId &&
             h.zammad_instance_id === instanceId &&
             h.zammad_ticket_id === ticketId &&
-            h.messaging_connection_id.toLowerCase() === normalizedConn &&
-            !h.connection_id &&
+            (h.messaging_connection_id.toLowerCase() === normalizedConn ||
+              h.connection_id?.toLowerCase() === normalizedConn) &&
             h.external_conversation_id === externalConvId &&
             h.mc_state === "WORKING" &&
             h.ct_state === "ACTIVE" &&
             h.adapter_state === "ACTIVE" &&
             h.conv_state === "OPEN" &&
-            h.handoff_state === "OPEN" &&
-            groupIds.includes(h.zammad_group_id),
+            ["OPEN", "RESOLVED"].includes(h.handoff_state) &&
+            ((h.zammad_group_id !== null &&
+              groupIds.includes(h.zammad_group_id)) ||
+              (h.zammad_group_id === null && groupAdmin === true)),
         );
         return {
           rows: match
@@ -234,7 +236,7 @@ function createOutboxHarness({
             {
               id: values[1],
               state: "FAILED_RETRYABLE",
-              messaging_conversation_record_id: neutralConvTelegram,
+              neutral_reply: true,
             },
           ],
         };
@@ -258,6 +260,10 @@ function createOutboxHarness({
                 },
               ],
         };
+      }
+      if (sql.includes("app.lock_zammad_reply_source")) {
+        assert.deepEqual(values, [handoffId, sourceId]);
+        return { rows: [{ valid: policy.completed ?? true }] };
       }
       if (sql.includes("app.sms_sending_allowed")) {
         assert.deepEqual(values, [tenantA, "+12025550124"]);
@@ -395,14 +401,14 @@ function createOutboxHarness({
     },
     undefined,
     undefined,
-    authority,
+    readiness,
   );
   return { controller, deliveries, queries, wakes };
 }
 
 test("(a) neutral non-WhatsApp handoff succeeds without WhatsApp group_id or group_bindings", async () => {
   const { controller, deliveries, queries, wakes } = createOutboxHarness({
-    authority: { lockEligibleHandoff: async () => true },
+    readiness: { canSend: async () => true },
     neutralHandoffs: [
       handoffFixture(),
       handoffFixture({
@@ -423,6 +429,7 @@ test("(a) neutral non-WhatsApp handoff succeeds without WhatsApp group_id or gro
       channel: "TELEGRAM",
       conversation_id: "tg-chat-987654",
       message_id: "tg-msg-42",
+      native_group_id: "4",
       body: "Hello from Zammad to Telegram",
       idempotency_key: "zammad:telegram:501:901",
     }),
@@ -469,6 +476,7 @@ test("(a) neutral non-WhatsApp handoff succeeds without WhatsApp group_id or gro
         conversation_id: "C01234567",
         ticket_id: 502,
         article_id: 902,
+        native_group_id: "4",
       }),
     ),
     { status: 409 },
@@ -484,6 +492,7 @@ test("(a) neutral non-WhatsApp handoff succeeds without WhatsApp group_id or gro
       article_id: 902,
       body: "Hello Slack",
       message_id: "slack-source",
+      native_group_id: "4",
       idempotency_key: "zammad:slack:502:902",
     }),
   );
@@ -669,7 +678,7 @@ test("(b) invalid inputs, cross-tenant/ticket mismatches, and channel/provider m
 
 test("(c) idempotent retries return existing delivery while conflicting payloads fail closed with 409", async () => {
   const { controller, deliveries } = createOutboxHarness({
-    authority: { lockEligibleHandoff: async () => true },
+    readiness: { canSend: async () => true },
     neutralHandoffs: [handoffFixture()],
     legacyBindings: [wahaBindingFixture()],
   });
@@ -678,6 +687,7 @@ test("(c) idempotent retries return existing delivery while conflicting payloads
     channel: "TELEGRAM",
     conversation_id: "tg-chat-987654",
     message_id: "tg-msg-1",
+    native_group_id: "4",
     body: "Original neutral reply",
     idempotency_key: "zammad:generic:501:901",
   });
@@ -880,32 +890,20 @@ test("(e) timestamp migration and review sidecar enforce RLS, composite tenant F
 });
 
 test("an ordinary handoff and client claims never authorize a direct reply", async () => {
-  const { controller, deliveries, wakes } = createOutboxHarness({
-    neutralHandoffs: [handoffFixture()],
+  const { controller, deliveries, wakes, preflight, send } = smsHarness({
+    unregistered: true,
   });
   const auth = await issueToken("zammad:outbound");
-  const input = outboundPayload({
-    channel: "TELEGRAM",
-    conversation_id: "tg-chat-987654",
-    message_id: "tg-msg-42",
-    direct_text_reply: true,
-    native_group_id: "4",
+  const bare = { message_id: undefined, native_group_id: undefined };
+  assert.deepEqual(await preflight(auth, bare), {
+    available: true,
+    keep_open: false,
   });
-  await assert.rejects(
-    controller.outboundPreflight(
-      auth,
-      input.connection_id,
-      undefined,
-      "501",
-      undefined,
-      input.channel,
-      input.conversation_id,
-      input.message_id,
-      "4",
-    ),
-    { status: 409 },
-  );
-  await assert.rejects(controller.outbound(auth, input), { status: 409 });
+  await assert.rejects(preflight(auth), { status: 409 });
+  await assert.rejects(send(auth, { direct_text_reply: true }), {
+    status: 409,
+  });
+  await assert.rejects(send(auth, bare), { status: 409 });
   await assert.rejects(
     controller.retry(await issueToken("zammad:retry"), {
       tenant_id: tenantA,
@@ -935,17 +933,20 @@ function smsHarness(overrides = {}) {
     ],
     source: overrides.source,
     policy,
-    authority: {
-      lockEligibleHandoff: async (_client, binding) => {
-        calls.push(binding);
-        return policy.eligible;
-      },
-    },
+    readiness: overrides.unregistered
+      ? undefined
+      : {
+          canSend: async (_client, binding) => {
+            calls.push(binding);
+            return policy.eligible;
+          },
+        },
   });
   const payload = outboundPayload({
     channel: "SMS",
     conversation_id: "tg-chat-987654",
     message_id: "inbound",
+    native_group_id: "4",
   });
   const preflight = (auth, changes = {}) => {
     const target = { ...payload, ...changes };
@@ -978,6 +979,7 @@ test("both phases bind the actor and the exact current source, then recheck STOP
     {
       tenantId: tenantA,
       instanceId: instanceA,
+      userId: "17",
       ticketId: "501",
       groupId: "4",
       handoffId,
@@ -1002,6 +1004,7 @@ test("both phases bind the actor and the exact current source, then recheck STOP
   const receipt = await send(auth);
   assert.equal(receipt.state, "QUEUED");
   assert.equal(calls.length, 8);
+  assert.equal(calls.at(-1).replyText, "Reply text");
   policy.sms = false;
   assert.equal((await send(auth)).id, receipt.id);
   assert.equal(calls.length, 8);
@@ -1011,6 +1014,10 @@ test("both phases bind the actor and the exact current source, then recheck STOP
 test("missing, stale, mixed, public and ambiguous evidence denies both phases", async () => {
   const auth = await issueToken("zammad:outbound");
   for (const overrides of [
+    { route: { connection_id: legacyWahaConn } },
+    { route: { provider_key: "meta" } },
+    { policy: { completed: false } },
+    { policy: { completed: "true" } },
     { policy: { eligible: "true" } },
     { policy: { missing: true } },
     { policy: { sms: null } },
@@ -1094,43 +1101,20 @@ test("missing, stale, mixed, public and ambiguous evidence denies both phases", 
 
 test("native email and WhatsApp never receive the neutral composer grant", async () => {
   for (const channel of ["EMAIL", "WHATSAPP"]) {
-    const { controller, deliveries, wakes } = createOutboxHarness({
-      neutralHandoffs: [
-        handoffFixture({
-          channel_type: channel,
-          provider_key: channel === "EMAIL" ? "email" : "waha",
-        }),
-      ],
-      authority: {
-        lockEligibleHandoff: async () =>
-          assert.fail("unexpected neutral authority"),
+    const { preflight, send, calls, deliveries } = smsHarness({
+      route: {
+        channel_type: channel,
+        provider_key: channel === "EMAIL" ? "email" : "waha",
       },
     });
     const auth = await issueToken("zammad:outbound");
-    assert.deepEqual(
-      await controller.outboundPreflight(
-        auth,
-        neutralConnTelegram,
-        undefined,
-        "501",
-        undefined,
-        channel,
-        "tg-chat-987654",
-      ),
-      { available: true, keep_open: false },
-    );
-    await assert.rejects(
-      controller.outbound(
-        auth,
-        outboundPayload({
-          channel,
-          conversation_id: "tg-chat-987654",
-          message_id: "inbound",
-        }),
-      ),
-      { status: 409 },
-    );
-    assert.equal(deliveries.size, 0);
-    assert.deepEqual(wakes, []);
+    const legacy = { channel, native_group_id: undefined };
+    assert.deepEqual(await preflight(auth, legacy), {
+      available: true,
+      keep_open: false,
+    });
+    await send(auth, legacy);
+    assert.equal(deliveries.size, 1);
+    assert.deepEqual(calls, []);
   }
 });

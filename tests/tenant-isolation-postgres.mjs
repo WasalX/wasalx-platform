@@ -193,7 +193,8 @@ export async function verifyTenantIsolation({
     await verifyCanonicalHandoff(admin, worker, workerConfig, second.tenantId);
     await verifyMessagingProviderIdentity(admin, app, appUrl, first, second);
     await verifyMetaSocialReceipts(admin, first.tenantId, second.tenantId);
-    await verifyDirectText(admin, app, second.tenantId);
+    const reply = await seedWorkspace(admin, "reply", sharedId);
+    await verifyDirectText(admin, app, reply, second.tenantId);
     await verifySmsDelivery(admin, workerConfig, second.tenantId);
     await verifySmsSuppression({
       admin,

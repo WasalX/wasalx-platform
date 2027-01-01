@@ -53,6 +53,7 @@ const postgresTestScenarios = [
   ["tests/platform-settings-postgres.mjs", "platformSettings"],
   ["tests/platform-status-postgres.mjs", "platformStatus"],
   ["tests/workspace-closure-postgres.mjs", "workspaceClosure"],
+  ["tests/zammad-direct-text-postgres.mjs", "tenantIsolation"],
 ];
 const postgresScenarioHints = [
   [/routing/iu, ["nativeRouting", "clientRouting"]],

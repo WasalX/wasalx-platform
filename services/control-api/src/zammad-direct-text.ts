@@ -34,6 +34,7 @@ type Source = {
 type Binding = {
   tenantId: string;
   instanceId: string;
+  userId: string;
   ticketId: string;
   handoffId: string;
   groupId: string;
@@ -45,14 +46,13 @@ type Binding = {
   conversationId: string;
   messageId: string;
   capabilities: ChannelCapabilities;
+  replyText?: string;
 };
 
-// The registry and completed intent are worker-owned. An implementation must
-// lock the latest completed intent for this exact binding, verify its original
-// route digest and check live provider send policy without making a send.
-// No default implementation: an unwired dispatcher cannot authorize traffic.
-export abstract class DirectTextAuthority {
-  abstract lockEligibleHandoff(
+// Only a live worker registry can confirm provider policy for this locked
+// source. There is intentionally no default implementation or provider call.
+export abstract class DirectTextReadiness {
+  abstract canSend(
     client: PoolClient,
     binding: Readonly<Binding>,
   ): Promise<boolean>;
@@ -62,18 +62,19 @@ const classifySms = createSmsOptOutClassifier();
 
 export async function directTextEligible(
   client: PoolClient,
-  authority: DirectTextAuthority | undefined,
+  readiness: DirectTextReadiness | undefined,
   claims: ZammadClaims,
   route: NeutralOutboundRoute,
   ticketId: string,
   messageId: string | undefined,
   nativeGroupId: unknown,
+  replyText?: string,
 ): Promise<boolean> {
   const { tenantId, instanceId, userId, membershipRevision, expiresAt } =
     claims;
   const groupId = route.native_group_id;
   if (
-    !authority ||
+    !readiness ||
     !userId ||
     !Number.isSafeInteger(membershipRevision) ||
     !Number.isSafeInteger(expiresAt) ||
@@ -101,9 +102,8 @@ export async function directTextEligible(
        FROM messaging_connections c
        JOIN messaging_connection_revisions r ON r.tenant_id=c.tenant_id AND r.connection_id=c.id
          AND r.id=c.active_revision_id AND r.state='ACTIVE'
-       JOIN messaging_provider_adapters a ON a.tenant_id=c.tenant_id AND a.id=c.provider_adapter_id
-         AND a.capability_snapshot=r.capability_snapshot
        JOIN messaging_messages m ON m.tenant_id=c.tenant_id AND m.conversation_id=$3
+         AND public.digest(m.external_message_id,'sha256')=public.digest($4::text,'sha256')
          AND m.external_message_id=$4 AND m.created_at>=r.activated_at
        JOIN messaging_participant_addresses s ON s.tenant_id=m.tenant_id AND s.conversation_id=m.conversation_id
          AND s.id=m.sender_address_id AND s.address_sha256=encode(sha256(convert_to(s.address_value,'UTF8')),'hex')
@@ -123,10 +123,6 @@ export async function directTextEligible(
         AND m.direction='INBOUND' AND m.message_type='TEXT' AND m.content='{}'
         AND m.legacy_normalized_message_id IS NULL AND m.redacted_at IS NULL AND m.text_content IS NOT NULL
         AND m.sent_at>=r.activated_at AND m.sent_at<=clock_timestamp()
-        AND coalesce(least(m.retention_expires_at,s.retention_expires_at,d.retention_expires_at),'infinity')>clock_timestamp()
-        AND NOT EXISTS (SELECT FROM messaging_messages alias WHERE alias.tenant_id=m.tenant_id
-          AND alias.conversation_id=m.conversation_id AND alias.id<>m.id AND alias.id=CASE
-            WHEN m.external_message_id ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN m.external_message_id::uuid END)
         AND NOT EXISTS (SELECT FROM bot_conversations b WHERE b.tenant_id=c.tenant_id AND b.zammad_ticket_id=$9)
         AND NOT EXISTS (SELECT FROM case_correlations cc WHERE cc.tenant_id=c.tenant_id AND cc.zammad_ticket_id=$9)
         AND NOT EXISTS (SELECT FROM zammad_email_routes email WHERE email.tenant_id=c.tenant_id AND email.zammad_ticket_id=$9)
@@ -179,9 +175,16 @@ export async function directTextEligible(
     return false;
 
   if (
-    (await authority.lockEligibleHandoff(client, {
+    (
+      await client.query(
+        "SELECT app.lock_zammad_reply_source($1,$2) AS valid",
+        [route.handoff_id, source.source_id],
+      )
+    ).rows[0]?.valid !== true ||
+    (await readiness.canSend(client, {
       tenantId,
       instanceId,
+      userId,
       ticketId,
       handoffId: route.handoff_id,
       groupId,
@@ -193,6 +196,7 @@ export async function directTextEligible(
       conversationId: route.messaging_conversation_record_id,
       messageId: source.source_id,
       capabilities: caps,
+      ...(replyText === undefined ? {} : { replyText }),
     })) !== true
   )
     return false;
@@ -212,7 +216,7 @@ export async function directTextEligible(
   const result = await client.query(
     `SELECT app.platform_sending_enabled() AND app.is_valid_channel_capabilities($4::jsonb)
         AND clock_timestamp()<to_timestamp($5)
-        AND ($3::double precision IS NULL OR clock_timestamp()<m.sent_at+make_interval(secs=>$3)) AS allowed
+        AND ($3::double precision IS NULL OR extract(epoch FROM clock_timestamp()-m.sent_at)<$3) AS allowed
        FROM messaging_messages m JOIN tenant_settings ts ON ts.tenant_id=m.tenant_id
       WHERE m.tenant_id=$1 AND m.id=$2 AND ts.native_membership_sync_enabled`,
     [

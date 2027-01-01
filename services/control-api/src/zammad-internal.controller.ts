@@ -1,4 +1,4 @@
-import { DirectTextAuthority, directTextEligible, type NeutralOutboundRoute } from "./zammad-direct-text.js";
+import { DirectTextReadiness, directTextEligible, type NeutralOutboundRoute } from "./zammad-direct-text.js";
 import {parseRating, ratingExpiry, type RatingContent} from '@wasalx/core/direct-rating';
 import { uuidReplayDigests } from "./uuid-replay-digests.js";
 import { assertMetaCredentialProof } from '@wasalx/core/meta-account-relation';
@@ -65,7 +65,7 @@ const DELIVERY_CONTEXT_STATES=new Set(["QUEUED","CLAIMED","SENDING","SENT","DELI
 export class ZammadInternalController{
   constructor(private readonly database:DatabaseService,private readonly auth:ServiceAuthService,private readonly drain:TenantDrainService,
     private readonly metaCredentials:MetaCredentialService,private readonly metaClients:MetaGroupsClientFactory,
-    @Optional() private readonly directTextAuthority?:DirectTextAuthority){}
+    @Optional() private readonly directTextReadiness?:DirectTextReadiness){}
   private async claims(authorization:string|undefined,scope:string,request?:ZammadServiceRequest){const claims=await this.auth.verify(authorization,scope,request);const rows=await this.database.rows<{id:string}>(claims.tenantId,"SELECT id FROM zammad_instances WHERE tenant_id=$1 AND id=$2 AND state='WORKING'",[claims.tenantId,claims.instanceId]);if(!rows[0])throw new UnauthorizedException("Zammad instance is not active");return claims}
   @Get("health")async health(@Headers("authorization")authorization:string|undefined,@Req()request?:ZammadServiceRequest){const claims=await this.claims(authorization,"zammad:health",request);return{ok:true,tenant_id:claims.tenantId,instance_id:claims.instanceId,time:new Date().toISOString()}}
   @Post("privacy/admission")
@@ -470,8 +470,8 @@ async quotedCommandAdmission(@Headers('authorization') authorization:string|unde
       return this.database.withTenant(claims.tenantId,async client=>{
         await assertTicketCommandBarrier(client,{tenantId:claims.tenantId,ticketId});
         const route=await resolveNeutralOutboundRoute(client,claims,{connectionId,ticketId,channelType,messagingConversationId});
-        if(channelType==="WHATSAPP"||channelType==="EMAIL")return{available:true,keep_open:false};
-        if(!await directTextEligible(client,this.directTextAuthority,claims,route,ticketId,source,nativeGroupId))
+        if(channelType==="WHATSAPP"||channelType==="EMAIL"||(source===undefined&&nativeGroupId===undefined))return{available:true,keep_open:false};
+        if(!await directTextEligible(client,this.directTextReadiness,claims,route,ticketId,source,nativeGroupId))
           throw new ConflictException("Direct text reply is unavailable");
         return{available:true,keep_open:false,direct_text_reply:true};
       });
@@ -639,10 +639,11 @@ async quotedCommandAdmission(@Headers('authorization') authorization:string|unde
           agentIdentityPlacementSnapshot:input.agentDisplayName?"OFF":null,deliveryOrigin:"TICKET",
           directOrigin:null,mentions:[],channelType:route.channel_type,
           messagingConversationId:route.external_conversation_id,messagingMessageId:input.messagingMessageId??null,
-          attachments:[]},async()=>{
+          attachments:input.attachments.map(attachment=>({source:"ARTICLE" as const,...attachment}))},async()=>{
+          if(route.channel_type==="WHATSAPP"||route.channel_type==="EMAIL")return;
           if(input.contentType!=="text/plain"||input.attachments.length||input.replyToMessageId||input.replyToArticleId||
             body.native_reply_intent_id!==undefined||body.internal!==false||
-            !await directTextEligible(client,this.directTextAuthority,claims,route,input.ticketId,input.messagingMessageId,body.native_group_id))
+            !await directTextEligible(client,this.directTextReadiness,claims,route,input.ticketId,input.messagingMessageId,body.native_group_id,input.body))
             throw new ConflictException("Direct text reply is unavailable");
         });
         Reflect.deleteProperty(queued,"duplicate");
@@ -847,9 +848,10 @@ async quotedCommandAdmission(@Headers('authorization') authorization:string|unde
       const requestId=`zammad-retry:${input.idempotencyKey}`;
       const requestSha256=retryFingerprint(input);
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[`${claims.tenantId}:${requestId}`]);
-      const previous=(await client.query<{id:string;state:string;manual_retry_allowed:boolean;safe_error:string|null;bot_conversation_id:string|null;direct_origin:string|null;messaging_conversation_record_id:string|null}>(
+      const previous=(await client.query<{id:string;state:string;manual_retry_allowed:boolean;safe_error:string|null;bot_conversation_id:string|null;direct_origin:string|null;neutral_reply:boolean}>(
         `SELECT delivery.id,delivery.state,delivery.manual_retry_allowed,delivery.safe_error,
-                delivery.bot_conversation_id,delivery.direct_origin,delivery.messaging_conversation_record_id
+                delivery.bot_conversation_id,delivery.direct_origin,
+                delivery.messaging_conversation_record_id IS NOT NULL AND delivery.channel_type NOT IN ('WHATSAPP','EMAIL') AS neutral_reply
           FROM delivery_outbox delivery
           LEFT JOIN group_bindings binding ON binding.tenant_id=delivery.tenant_id AND binding.id=delivery.group_binding_id
           LEFT JOIN whatsapp_groups group_record ON group_record.tenant_id=delivery.tenant_id
@@ -887,7 +889,7 @@ async quotedCommandAdmission(@Headers('authorization') authorization:string|unde
       }
       await assertTicketCommandBarrier(client,{tenantId:claims.tenantId,ticketId:input.ticketId});
       // Manual retry has no fresh server-side neutral ticket snapshot.
-      if(previous.messaging_conversation_record_id)throw new ConflictException("Direct text reply is unavailable");
+      if(previous.neutral_reply)throw new ConflictException("Direct text reply is unavailable");
       if(!retryAllowed(previous.state,previous.manual_retry_allowed))throw new NotFoundException("Retryable delivery was not found");
       if(previous.direct_origin==='HUMAN'&&previous.bot_conversation_id&&!await directHumanDeliveryAllowed(client,{tenantId:claims.tenantId,conversationId:previous.bot_conversation_id,deliveryId:previous.id}))throw new BadRequestException('Agent reply ownership changed');
         if(previous.direct_origin==="BOT"&&previous.bot_conversation_id){const conversation=(await client.query<{state:string;resolution_kind:string|null}>(
@@ -1227,17 +1229,17 @@ async function resolveNeutralOutboundRoute(
        WHERE handoff.tenant_id=$1
          AND handoff.zammad_instance_id=$2
          AND handoff.zammad_ticket_id=$3
-         AND mc.id=$4 AND mc.legacy_connection_id IS NULL
+         AND (mc.id=$4 OR mc.legacy_connection_id=$4)
          AND conv.external_conversation_id=$5
          AND mc.state='WORKING'
          AND ct.state='ACTIVE'
          AND adapter.state='ACTIVE'
          AND conv.state='OPEN'
-         AND conv.legacy_whatsapp_group_id IS NULL
-         AND (conv.retention_expires_at IS NULL OR conv.retention_expires_at>clock_timestamp())
-         AND handoff.state='OPEN' AND handoff.zammad_group_id=ANY($6::text[])
+         AND handoff.state IN ('OPEN','RESOLVED')
+         AND ((handoff.zammad_group_id IS NOT NULL AND handoff.zammad_group_id=ANY($6::text[]))
+           OR (handoff.zammad_group_id IS NULL AND $7::boolean))
        FOR SHARE OF handoff,mc,conv,ct,adapter`,
-    [claims.tenantId,claims.instanceId,input.ticketId,input.connectionId,input.messagingConversationId,claims.groupIds],
+    [claims.tenantId,claims.instanceId,input.ticketId,input.connectionId,input.messagingConversationId,claims.groupIds,claims.groupAdmin],
   )).rows[0];
   if(!row)throw new NotFoundException("Messaging destination was not found");
   if(row.channel_type!==input.channelType)throw new BadRequestException("Channel does not match the bound messaging connection");

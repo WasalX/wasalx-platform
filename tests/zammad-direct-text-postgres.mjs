@@ -1,49 +1,28 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { ChannelCapabilitiesSchema } from "../packages/core/dist/messaging-contract.js";
+import { enqueueCanonicalZammadHandoff } from "../services/connector-worker/dist/services/connector-worker/src/canonical-zammad-handoff.js";
+import { directText } from "./support/canonical-zammad.mjs";
 import { ZammadInternalController } from "../services/control-api/dist/zammad-internal.controller.js";
 import { withFixtureTenant } from "./meta-routing-fixture.mjs";
 
-export async function verifyDirectText(admin, app, foreignTenant) {
-  const [
-    tenantId,
-    instanceId,
-    user,
-    connection,
-    conversation,
-    source,
-    revision,
-  ] = Array.from({ length: 7 }, () => randomUUID());
+export async function verifyDirectText(
+  admin,
+  app,
+  { tenantId, memberId },
+  foreignTenant,
+) {
+  const [instanceId, connection, conversation, source, revision] = Array.from(
+    { length: 5 },
+    () => randomUUID(),
+  );
+  const expired = randomUUID();
   const peer = "+12025550124";
-  const capabilities = ChannelCapabilitiesSchema.parse({
-    text: true,
-    direct: true,
-    media: false,
-    location: false,
-    choices: "NONE",
-    templates: false,
-    flows: false,
-    reactions: false,
-    groups: false,
-    customerServiceWindowSeconds: 3600,
-  });
+  const capabilities = { ...directText, customerServiceWindowSeconds: 3600 };
   const setup = (fn) => withFixtureTenant(admin, tenantId, fn);
   await setup(async () => {
     await admin.query(
-      "INSERT INTO tenants(id,name,slug,state) VALUES ($1,'Synthetic reply',$2,'ACTIVE')",
-      [tenantId, "reply-" + tenantId],
-    );
-    await admin.query(
       "INSERT INTO tenant_settings(tenant_id) VALUES ($1) ON CONFLICT DO NOTHING",
       [tenantId],
-    );
-    await admin.query(
-      "INSERT INTO users(id,oidc_subject,email,display_name) VALUES ($1,$2,$3,'Synthetic agent')",
-      [user, user, user + "@example.invalid"],
-    );
-    await admin.query(
-      "INSERT INTO tenant_memberships(tenant_id,user_id,role) VALUES ($1,$2,'tenant_owner')",
-      [tenantId, user],
     );
     await admin.query(
       `INSERT INTO zammad_instances(id,tenant_id,base_url,version,state,database_reference,search_namespace,
@@ -52,11 +31,13 @@ export async function verifyDirectText(admin, app, foreignTenant) {
         'secret://tenants/'||$1::text||'/zammad/service','secret://tenants/'||$1::text||'/zammad/privacy')`,
       [tenantId, instanceId],
     );
-    await admin.query("SELECT app.enable_native_membership_sync($1)", [user]);
+    await admin.query("SELECT app.enable_native_membership_sync($1)", [
+      memberId,
+    ]);
     await admin.query(
       `UPDATE native_membership_projections SET zammad_instance_id=$2,native_user_id='17',
-      sync_state='READY',applied_revision=revision WHERE tenant_id=$1`,
-      [tenantId, instanceId],
+      sync_state='READY',applied_revision=revision WHERE tenant_id=$1 AND user_id=$3`,
+      [tenantId, instanceId, memberId],
     );
     await admin.query(
       `WITH channel AS (
@@ -83,7 +64,7 @@ export async function verifyDirectText(admin, app, foreignTenant) {
       SELECT $1,source_id,$4,external_id,'INBOUND',id,'[{"type":"PHONE","value":"+12025550125"}]','TEXT','Hello',sent,content
         FROM addresses CROSS JOIN (VALUES
           ($5::uuid,'inbound',now(),'{}'::jsonb),
-          (gen_random_uuid(),'expired',now()-interval '1 hour','{}'::jsonb),
+          ($9::uuid,'expired',now()-interval '1 hour','{}'::jsonb),
           (gen_random_uuid(),'comment',now(),'{"commentId":"public"}'::jsonb)
         ) messages(source_id,external_id,sent,content) WHERE address_value=$7
     )
@@ -99,6 +80,7 @@ export async function verifyDirectText(admin, app, foreignTenant) {
         capabilities,
         peer,
         instanceId,
+        expired,
       ],
     );
     await admin.query(
@@ -126,22 +108,15 @@ export async function verifyDirectText(admin, app, foreignTenant) {
     withTenant: (tenant, run) => withFixtureTenant(app, tenant, () => run(app)),
   };
   const proofs = [];
-  const authority = {
-    lockEligibleHandoff: async (client, binding) => {
+  const readiness = {
+    canSend: async (client, binding) => {
       assert.equal(client, app);
       proofs.push(binding);
       return true;
     },
   };
-  const check = (changes = {}, message = "inbound") =>
-    new ZammadInternalController(
-      database,
-      { verify: async () => ({ ...claims, ...changes }) },
-      undefined,
-      undefined,
-      undefined,
-      authority,
-    ).outboundPreflight(
+  function check(changes = {}, message = "inbound") {
+    return controller(changes).outboundPreflight(
       "fixture",
       connection,
       undefined,
@@ -152,6 +127,16 @@ export async function verifyDirectText(admin, app, foreignTenant) {
       message,
       "4",
     );
+  }
+  const controller = (changes = {}) =>
+    new ZammadInternalController(
+      database,
+      { verify: async () => ({ ...claims, ...changes }) },
+      { wake: async () => {} },
+      undefined,
+      undefined,
+      readiness,
+    );
   await assert.rejects(check({ tenantId: foreignTenant }), { status: 401 });
   await assert.rejects(check({ userId: "18" }), { status: 409 });
   await assert.rejects(check({ membershipRevision: 2 }), { status: 409 });
@@ -159,27 +144,99 @@ export async function verifyDirectText(admin, app, foreignTenant) {
   await assert.rejects(check({}, "different"), { status: 409 });
   assert.equal(proofs.length, 0);
 
-  // Before the complete-snapshot migration even a healthy binding cannot
-  // be persisted. The API must refuse to advertise it on that schema.
-  const expanded = (
+  const update = (sql, args = []) => setup(() => admin.query(sql, args));
+  await assert.rejects(check(), { status: 409 }); // No completed intent.
+  assert.equal(proofs.length, 0);
+  const {
+    rows: [schema],
+  } = await admin.query(
+    `SELECT to_regprocedure('app.lock_canonical_delivery_route(public.delivery_outbox)') AS dispatch,
+      app.is_valid_channel_capabilities($1::jsonb) AS expanded`,
+    [capabilities],
+  );
+  const {
+    rows: [handoff],
+  } = await update(
+    "SELECT id FROM messaging_ticket_handoffs WHERE tenant_id=$1",
+    [tenantId],
+  );
+  await setup(async () => {
+    const work = {
+      tenantId,
+      connectionId: connection,
+      conversationId: conversation,
+      revisionId: revision,
+      messageId: source,
+    };
+    assert.equal(
+      await enqueueCanonicalZammadHandoff(admin, {
+        ...work,
+        messageId: expired,
+      }),
+      true,
+    );
+    assert.equal(await enqueueCanonicalZammadHandoff(admin, work), true);
     await admin.query(
-      "SELECT to_regprocedure('app.legacy_delivery_capabilities_check(jsonb)') IS NOT NULL AS ready",
-    )
-  ).rows[0].ready;
-  if (expanded)
+      `UPDATE messaging_handoff_intents SET attempt_id=gen_random_uuid(),customer_id='1',
+      ticket_id='50',handoff_id=$2,article_id=CASE WHEN id=$1 THEN '44' ELSE '43' END,completed_at=now() WHERE id IN ($1,$3)`,
+      [source, handoff.id, expired],
+    );
+  });
+  const access = await app.query(`SELECT
+    has_function_privilege(current_user,to_regprocedure('app.lock_canonical_delivery_route(public.delivery_outbox)'),'EXECUTE') AS route,
+    has_table_privilege(current_user,'messaging_handoff_intents','SELECT') AS intents`);
+  assert.deepEqual(access.rows, [
+    { route: schema.dispatch ? false : null, intents: false },
+  ]);
+  assert.deepEqual(
+    await database.rows(
+      foreignTenant,
+      "SELECT app.lock_zammad_reply_source($1,$2) AS valid",
+      [handoff.id, source],
+    ),
+    [{ valid: false }],
+  );
+  if (!schema.dispatch) {
+    await assert.rejects(check(), { status: 409 });
+    assert.equal(proofs.length, 0);
+    return;
+  }
+  if (schema.expanded) {
     assert.deepEqual(await check(), {
       available: true,
       keep_open: false,
       direct_text_reply: true,
     });
-  else await assert.rejects(check(), { status: 409 });
-  assert.equal(proofs.length, 1);
+    const receipt = await controller().outbound("fixture", {
+      tenant_id: tenantId,
+      connection_id: connection,
+      conversation_id: "direct",
+      channel: "SMS",
+      message_id: "inbound",
+      ticket_id: 50,
+      native_group_id: 4,
+      article_id: 45,
+      agent: { id: 17 },
+      body: "Reply",
+      content_type: "text/plain",
+      internal: false,
+      idempotency_key: randomUUID(),
+    });
+    assert.equal(receipt.state, "QUEUED");
+    await assert.rejects(
+      update(
+        "UPDATE delivery_outbox SET messaging_message_id='expired' WHERE id=$1",
+        [receipt.id],
+      ),
+      { code: "23514" },
+    );
+  } else await assert.rejects(check(), { status: 409 });
   assert.equal(proofs[0].messageId, source);
   assert.equal(proofs[0].revisionId, revision);
   assert.equal(proofs[0].conversationId, conversation);
-  const update = (sql, args = []) => setup(() => admin.query(sql, args));
+  const admitted = proofs.length;
   await assert.rejects(check({}, "comment"), { status: 409 });
-  assert.equal(proofs.length, 1);
+  assert.equal(proofs.length, admitted);
   await assert.rejects(check({}, "expired"), { status: 409 });
   await update("SELECT app.record_sms_opt_out($1,$2,$3,true,now(),$4)", [
     tenantId,
@@ -189,9 +246,9 @@ export async function verifyDirectText(admin, app, foreignTenant) {
   ]);
   await assert.rejects(check(), { status: 409 });
   await update(
-    "UPDATE native_membership_projections SET revision=revision+1,sync_state='PENDING' WHERE tenant_id=$1",
+    "UPDATE native_membership_projections SET revision=revision+1,sync_state='PENDING' WHERE tenant_id=$1 AND native_user_id='17'",
     [tenantId],
   );
   await assert.rejects(check(), { status: 409 });
-  assert.equal(proofs.length, 3);
+  assert.equal(proofs.length, admitted + 2);
 }
