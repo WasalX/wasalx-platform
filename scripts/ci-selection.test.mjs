@@ -147,6 +147,17 @@ test("full PR outputs keep PostgreSQL coverage for new migrations and mixed chan
   }
 });
 
+test("messaging setup and OAuth select provisioning once alongside other PostgreSQL tests", () => {
+  assert.deepEqual(
+    postgresScenarioSelection([
+      "tests/messaging-provisioning-postgres.mjs",
+      "tests/messaging-provisioning.test.mjs",
+      "tests/workspace-closure-postgres.mjs",
+    ]),
+    ["workspaceClosure", "messagingProvisioning"],
+  );
+});
+
 test("package changes retain the messaging provisioning PostgreSQL races", async (t) => {
   const cwd = mkdtempSync(join(tmpdir(), "ci-provisioning-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
