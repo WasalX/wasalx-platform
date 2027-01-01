@@ -1,10 +1,91 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Client } from "pg";
+import { parsePublicStatus } from "../packages/core/src/platform-status.ts";
 import { pollFor } from "./support/poll-for.mjs";
 
 const tenantA = "10000000-0000-4000-8000-0000000000a1";
 const tenantB = "20000000-0000-4000-8000-0000000000b2";
+
+async function verifyOperatorStatus(admin, noticeId) {
+  const id = randomUUID();
+  const save = (version, state) =>
+    admin.query(
+      "SELECT app.operator_save_status_record('component',$1,$2,$3,$4,$5) AS result",
+      [
+        id,
+        version,
+        {
+          key: `fixture-${id}`,
+          nameEn: "Inbox",
+          nameAr: "الوارد",
+          descriptionEn: "Messages",
+          descriptionAr: "الرسائل",
+          state,
+          position: 1,
+        },
+        "fixture-operator",
+        "fixture-request",
+      ],
+    );
+  await admin.query("BEGIN");
+  try {
+    await admin.query("SET LOCAL ROLE wasalx_platform_operations_client");
+    assert.deepEqual((await save(null, "OPERATIONAL")).rows[0].result, {
+      id,
+      kind: "component",
+      version: 1,
+    });
+    assert.deepEqual((await save(1, "DEGRADED")).rows[0].result, {
+      id,
+      kind: "component",
+      version: 2,
+    });
+    const { snapshot } = (
+      await admin.query("SELECT app.operator_status_snapshot() AS snapshot")
+    ).rows[0];
+    assert.deepEqual(Object.keys(snapshot).sort(), [
+      "components",
+      "incidents",
+      "maintenance",
+      "notices",
+    ]);
+    const row = snapshot.components.find((item) => item.id === id);
+    assert.ok(Number.isFinite(Date.parse(row.updated_at)));
+    assert.deepEqual(row, {
+      id,
+      key: `fixture-${id}`,
+      version: 2,
+      name_en: "Inbox",
+      name_ar: "الوارد",
+      description_en: "Messages",
+      description_ar: "الرسائل",
+      state: "DEGRADED",
+      position: 1,
+      updated_at: row.updated_at,
+    });
+    const notice = snapshot.notices.find((item) => item.id === noticeId);
+    assert.equal(notice.tenant_id, tenantA);
+    assert.deepEqual(Object.keys(notice).sort(), [
+      "acknowledgement_required",
+      "auto_clear_at",
+      "body_ar",
+      "body_en",
+      "ends_at",
+      "id",
+      "scope",
+      "starts_at",
+      "tenant_id",
+      "title_ar",
+      "title_en",
+      "updated_at",
+      "version",
+    ]);
+    await assert.rejects(save(1, "OUTAGE"), { code: "40001" });
+  } finally {
+    await admin.query("ROLLBACK");
+  }
+}
 
 async function verifyNoticeAcknowledgementUpdateRace(
   admin,
@@ -242,6 +323,24 @@ export async function verifyPlatformStatus(adminUrl, appUrl) {
       [tenantNoticeId, tenantA],
     );
 
+    const { rows } = await app.query(
+      "SELECT app.public_status_overview() AS overview",
+    );
+    const { notices } = parsePublicStatus(rows[0].overview);
+    const published = notices.find((notice) => notice.id === noticeId);
+    assert.equal(published?.scope, "GLOBAL");
+    assert.equal(published.tenantId, null);
+    assert.equal(published.acknowledgedAt, null);
+    assert.deepEqual(published.title, {
+      en: "Synthetic status notice",
+      ar: "إشعار حالة تجريبي",
+    });
+    assert.equal(
+      notices.some((notice) => notice.id === tenantNoticeId),
+      false,
+    );
+
+    await verifyOperatorStatus(admin, tenantNoticeId);
     await acknowledge(tenantA);
     await acknowledge(tenantA);
     await acknowledge(tenantB);

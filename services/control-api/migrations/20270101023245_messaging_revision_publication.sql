@@ -36,6 +36,9 @@ BEGIN
   IF OLD.state='RETIRED' AND OLD.published_at IS NOT NULL AND NEW.state<>'RETIRED' THEN
     RAISE EXCEPTION 'retired revisions cannot be reused' USING ERRCODE='23514';
   END IF;
+  IF OLD.state='DRAFT' AND OLD.published_at IS NOT NULL AND NEW.state='RETIRED' THEN
+    RAISE EXCEPTION 'a published draft must be activated before retirement' USING ERRCODE='23514';
+  END IF;
   IF OLD.state='ACTIVE' AND (NEW.state IS DISTINCT FROM OLD.state OR NEW.activated_at IS DISTINCT FROM OLD.activated_at) THEN
     -- Only permit retirement after the locked parent has selected a newer
     -- published successor. The one-active unique index remains in force.
@@ -55,3 +58,72 @@ BEGIN
   RETURN NEW;
 END;
 $$;
+
+-- The parent is selected first, then the predecessor retires, then the draft
+-- becomes ACTIVE. Validate both ends at commit, even if the writer has changed
+-- its tenant setting. Only the triggering row supplies the tenant and connection.
+CREATE FUNCTION app.check_messaging_revision_selection()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path=pg_catalog,pg_temp
+SET row_security=off
+AS $$
+DECLARE
+  parent_id uuid;
+  selected_id uuid;
+  retired_no bigint;
+  current_selection record;
+BEGIN
+  IF TG_TABLE_NAME='messaging_connections' THEN
+    parent_id := NEW.id;
+    selected_id := NEW.active_revision_id;
+  ELSE
+    parent_id := NEW.connection_id;
+    IF NEW.state='RETIRED' THEN retired_no := NEW.revision_no; END IF;
+  END IF;
+
+  SELECT c.active_revision_id,r.id,r.published_at,r.revision_no INTO current_selection
+    FROM public.messaging_connections c
+    LEFT JOIN public.messaging_connection_revisions r
+      ON r.tenant_id=c.tenant_id AND r.connection_id=c.id AND r.state='ACTIVE'
+   WHERE c.tenant_id=NEW.tenant_id AND c.id=parent_id
+   FOR NO KEY UPDATE OF c;
+  IF NOT FOUND THEN RETURN NULL; END IF; -- Parent removed by privacy cleanup.
+
+  -- Legacy adapters can create an unmarked ACTIVE row before linking it.
+  IF (current_selection.active_revision_id IS NOT NULL OR current_selection.published_at IS NOT NULL)
+     AND current_selection.active_revision_id IS DISTINCT FROM current_selection.id THEN
+    RAISE EXCEPTION 'connection must select its own active revision' USING ERRCODE='23514';
+  END IF;
+  IF TG_TABLE_NAME='messaging_connection_revisions' AND (
+    current_selection.published_at IS NULL OR current_selection.revision_no<=retired_no
+  ) THEN
+    RAISE EXCEPTION 'published revision requires an active published successor' USING ERRCODE='23514';
+  END IF;
+
+  -- A second pointer write cannot hide a skipped activation. A completed
+  -- activation can itself have been superseded within this transaction.
+  IF selected_id IS NOT NULL AND selected_id IS DISTINCT FROM current_selection.id
+     AND NOT EXISTS (
+       SELECT 1 FROM public.messaging_connection_revisions r
+        WHERE r.tenant_id=NEW.tenant_id AND r.connection_id=parent_id AND r.id=selected_id
+          AND r.state='RETIRED' AND r.published_at IS NOT NULL
+     ) THEN
+    RAISE EXCEPTION 'selected revision was never activated' USING ERRCODE='23514';
+  END IF;
+  RETURN NULL;
+END;
+$$;
+REVOKE ALL ON FUNCTION app.check_messaging_revision_selection() FROM PUBLIC;
+
+CREATE CONSTRAINT TRIGGER messaging_connection_selection
+AFTER INSERT OR UPDATE OF active_revision_id ON public.messaging_connections
+DEFERRABLE INITIALLY DEFERRED
+FOR EACH ROW EXECUTE FUNCTION app.check_messaging_revision_selection();
+
+CREATE CONSTRAINT TRIGGER messaging_revision_selection
+AFTER INSERT OR UPDATE OF state ON public.messaging_connection_revisions
+DEFERRABLE INITIALLY DEFERRED
+FOR EACH ROW WHEN (NEW.published_at IS NOT NULL AND NEW.state IN ('ACTIVE','RETIRED'))
+EXECUTE FUNCTION app.check_messaging_revision_selection();

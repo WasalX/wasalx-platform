@@ -116,12 +116,14 @@ export async function verifyPlatformSettings(adminUrl, appUrl, operationsUrl) {
     assert.deepEqual(list.items, [
       { tenantId: first, name: names[0], override: false, version: 2 },
     ]);
+    assert.equal(list.nextCursor, null);
     const found = await operations.featureWorkspaces(
       key,
       { query: first, cursor: null, limit: 1 },
       operator,
       "fixture-request",
     );
+    assert.equal(found.nextCursor, [first, second].sort()[0]);
     const next = await operations.featureWorkspaces(
       key,
       { query: first, cursor: found.nextCursor, limit: 1 },
@@ -133,6 +135,37 @@ export async function verifyPlatformSettings(adminUrl, appUrl, operationsUrl) {
       [first, second].sort(),
     );
     assert.equal(next.nextCursor, null);
+
+    // Clearing keeps the version needed for the next edit, scoped to this feature.
+    const bySlug = (feature) =>
+      operations.featureWorkspaces(
+        feature,
+        {
+          query: `SETTINGS-SECOND-${second.slice(0, 8)}`,
+          cursor: null,
+          limit: 1,
+        },
+        operator,
+        "fixture-request",
+      );
+    const cleared = {
+      tenantId: second,
+      name: names[1],
+      override: null,
+      version: 2,
+    };
+    assert.deepEqual(await bySlug(key), { items: [cleared], nextCursor: null });
+    assert.deepEqual(await bySlug("reports"), {
+      items: [{ ...cleared, version: 0 }],
+      nextCursor: null,
+    });
+    await assert.rejects(
+      database.rows(
+        first,
+        "SELECT app.operator_list_feature_workspaces('reports','settings',NULL,1,'fixture','fixture-request')",
+      ),
+      { code: "42501" },
+    );
 
     const history = [];
     let cursor = null;
@@ -162,13 +195,13 @@ export async function verifyPlatformSettings(adminUrl, appUrl, operationsUrl) {
     assert.deepEqual(visible, [
       {
         actor_type: "PLATFORM_OPERATOR",
-        previous_value: { enabled: null },
-        new_value: { enabled: true },
+        previous_value: { enabled: null, version: 0 },
+        new_value: { enabled: true, version: 1 },
       },
       {
         actor_type: "PLATFORM_OPERATOR",
-        previous_value: { enabled: true },
-        new_value: { enabled: null },
+        previous_value: { enabled: true, version: 1 },
+        new_value: { enabled: null, version: 2 },
       },
     ]);
 
@@ -230,6 +263,14 @@ export async function verifyPlatformSettings(adminUrl, appUrl, operationsUrl) {
       false,
     );
     const registry = await operations.platformSettings();
+    for (const item of registry.items) {
+      assert.deepEqual(Object.keys(item).sort(), [
+        "key",
+        "updatedAt",
+        "value",
+        "version",
+      ]);
+    }
     assert.deepEqual(
       registry.items.map((row) => row.key),
       [
@@ -250,6 +291,12 @@ export async function verifyPlatformSettings(adminUrl, appUrl, operationsUrl) {
       "fixture-request",
     );
     assert.equal(savedRetention.version, 2);
+    assert.deepEqual(Object.keys(savedRetention).sort(), [
+      "key",
+      "updatedAt",
+      "value",
+      "version",
+    ]);
     await assert.rejects(
       operations.setPlatformSetting(
         "retention",
@@ -290,8 +337,9 @@ export async function verifyPlatformSettings(adminUrl, appUrl, operationsUrl) {
         dedupe_key: "platform-setting:retention",
       },
     ]);
+    // Applying the draft clears it so the next version can upgrade automatically.
     await admin.query(
-      `UPDATE tenant_platform_setting_states SET applied_version=3,draft_version=3
+      `UPDATE tenant_platform_setting_states SET applied_version=3,draft_version=NULL
         WHERE tenant_id=$1 AND setting_key='retention'`,
       [first],
     );
@@ -302,6 +350,11 @@ export async function verifyPlatformSettings(adminUrl, appUrl, operationsUrl) {
       operator,
       "fixture-request",
     );
+    const upgraded = await database.rows(
+      first,
+      "SELECT applied_version,draft_version FROM tenant_platform_setting_states WHERE setting_key='retention'",
+    );
+    assert.deepEqual(upgraded, [{ applied_version: "4", draft_version: null }]);
     const resolved = await admin.query(
       `SELECT action FROM notification_events WHERE tenant_id=$1
         AND kind='workspace.upgrade_required' ORDER BY id`,

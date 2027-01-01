@@ -289,8 +289,11 @@ export class PrivacyProcessor {
       local: {
         messages: local.messages,
         participantIdentities: local.participantIdentities,
+        ...(local.smsDeliveries ? { smsDeliveries: local.smsDeliveries } : {}),
+        ...(local.smsSuppressions ? { smsSuppressions: local.smsSuppressions } : {}),
         ...(local.whatsappMarketingPreferences ? { whatsappMarketingPreferences: local.whatsappMarketingPreferences } : {}),
         ...(local.groupDetails ? { groupDetails: local.groupDetails } : {}),
+        ...(local.webChatSessions ? { webChatSessions: local.webChatSessions } : {}),
         ...(local.groupNotes ? { groupNotes: local.groupNotes } : {}),
         metaDirectAliases: local.metaDirectAliases,
         metaDirectIdentityEvents: local.metaDirectIdentityEvents,

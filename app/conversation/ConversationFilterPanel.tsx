@@ -30,6 +30,7 @@ function merged(...lists: Option[][]) {
 
 export function ConversationFilterPanel({
   basic,
+  channels,
   execute,
   filters,
   id,
@@ -38,6 +39,7 @@ export function ConversationFilterPanel({
 }: {
   /** The server lists cases only: channel and closed still work. */
   basic: boolean;
+  channels: ReturnType<typeof availableInboxChannels>;
   execute: WorkspaceExecutor;
   filters: ConversationFilters;
   id: string;
@@ -100,11 +102,11 @@ export function ConversationFilterPanel({
 
   const channelOptions = useMemo<Option[]>(
     () =>
-      availableInboxChannels(rows, filters.channel).map((id) => ({
+      availableInboxChannels([], filters.channel, channels).map((id) => ({
         id,
         name: channelText[locale](`channels.type.${id}`),
       })),
-    [filters.channel, rows, locale],
+    [channels, filters.channel, locale],
   );
 
   const chip = (label: string, on: boolean, next: ConversationFilters) => (

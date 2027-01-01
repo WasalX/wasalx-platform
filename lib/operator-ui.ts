@@ -1,3 +1,4 @@
+import { readOptionalJsonObject } from "./bounded-json.ts";
 import type { Locale } from "./i18n/locales.ts";
 import { localizedUiError, type UiErrorCode } from "./ui-error.ts";
 
@@ -37,7 +38,9 @@ export async function operatorResponseFailure(
   fallback: string,
   locale: Locale = documentLocale(),
 ): Promise<CodedOperatorError> {
-  const body = (await response.json().catch(() => ({}))) as { code?: unknown };
+  const body = await readOptionalJsonObject(response).catch(
+    (): Record<string, unknown> => ({}),
+  );
   const localized = localizedUiError(locale, {
     status: response.status,
     code: body.code,

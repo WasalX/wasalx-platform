@@ -1,4 +1,5 @@
-import { isMigrationFilename, migrationKind } from "../scripts/release/migration-format.mjs";
+import { migrationKind } from "../scripts/release/migration-format.mjs";
+import { postgresMigrationFiles } from "../scripts/postgres-template-runner.mjs";
 import {withFixtureTenant} from './meta-routing-fixture.mjs';
 import assert from 'node:assert/strict';
 import {createHash,randomUUID} from 'node:crypto';
@@ -456,14 +457,12 @@ export async function verifyMetaLegacyNullBilling(adminUrl,workerConfig,appUrl,r
   await maintenance.connect();
   await maintenance.query(templateDatabase?`CREATE DATABASE "${database}" TEMPLATE "${templateDatabase}"`:`CREATE DATABASE "${database}"`);
   created=true;
-  const source=new URL('../services/control-api/migrations/',import.meta.url),files=(await readdir(source)).filter(isMigrationFilename).sort();
+  const source=new URL('../services/control-api/migrations/',import.meta.url),files=postgresMigrationFiles(await readdir(source));
   const prefix=files.filter(file=>file<'0170_meta_account_policy.sql');assert.equal(prefix.length,169);
   const legacyFiles=files.filter(file=>migrationKind(file)==='legacy');
   const timestampFiles=files.filter(file=>migrationKind(file)==='timestamp');
   assert(legacyFiles.every((file,index)=>Number(file.slice(0,4))===index+1),'Only actual contiguous integrated legacy migration bytes');
-  const timestampIds=timestampFiles.map(file=>file.split('_',1)[0]);
-  assert(timestampIds.every(id=>/^20[0-9]{12}$/u.test(id)),'Timestamp migration IDs must be valid UTC timestamps');
-  assert.equal(new Set(timestampIds).size,timestampIds.length,'Timestamp migration IDs must be unique');
+  assert.equal(legacyFiles.length+timestampFiles.length,files.length,'Every migration must have a valid legacy or timestamp filename');
   assert(timestampFiles.every(file=>file>legacyFiles.at(-1)),'Timestamp migrations must sort after all legacy migrations');
   await Promise.all(prefix.map(async f=>writeFile(resolve(directory,f),await readFile(new URL(f,source)))));
   process.env.DATABASE_ADMIN_URL=databaseUrl.toString();

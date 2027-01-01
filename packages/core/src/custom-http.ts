@@ -1,18 +1,23 @@
-import { z } from "zod";
+import { renderOutboundBody } from "./custom-http-mapping.js";
 import { ChannelCapabilitiesSchema } from "./messaging-contract.js";
+import {
+  CustomChannelKind,
+  providerCapabilities,
+} from "./messaging-providers.js";
+import { z } from "zod";
+import {
+  containsControlCharacters,
+  decodePointer,
+  hasTargetCollision,
+} from "./custom-http-pointer.js";
+
+export { decodePointer };
 
 export const SECRET_REFERENCE =
   /^secret:\/\/[A-Za-z0-9][A-Za-z0-9._/-]{0,254}$/;
 export const secretReference = z
   .string()
   .regex(SECRET_REFERENCE, "must be a secret:// reference");
-function containsControlCharacters(value: string): boolean {
-  return [...value].some((character) => {
-    const code = character.codePointAt(0) ?? 0;
-    return code <= 0x1f || code === 0x7f;
-  });
-}
-
 export const CANONICAL_FIELDS = [
   "messageId",
   "participantId",
@@ -33,21 +38,25 @@ export const CANONICAL_FIELDS = [
   "receipt.timestamp",
 ] as const;
 export type CanonicalField = (typeof CANONICAL_FIELDS)[number];
-export const canonicalPath = z.string().refine((value) => {
-  const path = value.replace(/^\//, "").replaceAll("/", ".");
-  return CANONICAL_FIELDS.includes(path as CanonicalField);
-}, "target must be an allowed canonical field");
+// Field names use dots, but in a JSON Pointer a dot is part of a literal key.
+const canonicalPointers = new Set(
+  CANONICAL_FIELDS.map((field) => "/" + field.replaceAll(".", "/")),
+);
+export const canonicalPath = z
+  .string()
+  .refine(
+    (value) =>
+      canonicalPointers.has(value) ||
+      CANONICAL_FIELDS.includes(value as CanonicalField),
+    "target must be an allowed canonical field",
+  );
 
-const pointer = z.string().refine((value) => {
-  if (!value.startsWith("/")) return false;
-  if (value.length > 512 || containsControlCharacters(value)) return false;
-  return value
-    .split("/")
-    .slice(1)
-    .every(
-      (segment) => segment.length <= 128 && /^(?:[^~]|~[01])*$/.test(segment),
-    );
-}, "must be a bounded RFC 6901 JSON Pointer");
+const pointer = z
+  .string()
+  .refine(
+    (value) => decodePointer(value) !== undefined,
+    "must be a safe, bounded RFC 6901 JSON Pointer",
+  );
 
 const safeUrl = z
   .string()
@@ -100,6 +109,77 @@ export const customHttpCredentialFields = {
   OAUTH2_CLIENT_CREDENTIALS: ["clientSecret", "clientId"],
 } as const;
 
+// Keep the connector's validation errors in their original field order.
+const requiredAuthFields = {
+  BEARER: customHttpCredentialFields.BEARER,
+  API_KEY_HEADER: [...customHttpCredentialFields.API_KEY_HEADER, "header"],
+  BASIC: [...customHttpCredentialFields.BASIC].reverse(),
+  HMAC: [...customHttpCredentialFields.HMAC, "algorithm", "signatureHeader"],
+  OAUTH2_CLIENT_CREDENTIALS: [
+    ...customHttpCredentialFields.OAUTH2_CLIENT_CREDENTIALS,
+    "tokenUrl",
+  ].reverse(),
+};
+
+const mappingFields = z.object({
+  mappings: z
+    .object({
+      inbound: z
+        .array(mappingRule.extend({ target: canonicalPointer }))
+        .max(64)
+        .default([]),
+      outbound: z
+        .array(mappingRule.extend({ source: canonicalPointer }))
+        .max(64)
+        .default([]),
+    })
+    .strict(),
+  limits: z
+    .object({
+      maxMappingDepth: z.number().int().min(1).max(16).default(8),
+      maxMappingCount: z.number().int().min(1).max(64).default(64),
+    })
+    .strict()
+    .default({ maxMappingDepth: 8, maxMappingCount: 64 }),
+});
+
+function validateMappings(
+  definition: z.infer<typeof mappingFields>,
+  ctx: z.RefinementCtx,
+) {
+  if (
+    definition.mappings.inbound.length > definition.limits.maxMappingCount ||
+    definition.mappings.outbound.length > definition.limits.maxMappingCount
+  )
+    ctx.addIssue({
+      code: "custom",
+      path: ["mappings"],
+      message: "mapping count exceeds configured limit",
+    });
+  for (const [direction, rules] of Object.entries(definition.mappings)) {
+    if (hasTargetCollision(rules))
+      ctx.addIssue({
+        code: "custom",
+        path: ["mappings", direction],
+        message: "mapping targets must not overlap",
+      });
+    for (const rule of rules) {
+      if (
+        rule.source.split("/").length - 1 > definition.limits.maxMappingDepth ||
+        rule.target.split("/").length > definition.limits.maxMappingDepth + 1
+      )
+        ctx.addIssue({
+          code: "custom",
+          path: ["mappings", direction],
+          message: "mapping depth exceeds configured limit",
+        });
+    }
+  }
+}
+
+// The wizard may have only mapping fields while the transport is still incomplete.
+export const mappingDraftSchema = mappingFields.superRefine(validateMappings);
+
 export const customProviderDefinitionSchema = z
   .object({
     identity: z
@@ -116,7 +196,7 @@ export const customProviderDefinitionSchema = z
           .default("1.0.0"),
       })
       .strict(),
-    channelKind: z.enum(["SMS", "CHAT", "VOICE", "WHATSAPP", "SOCIAL"]),
+    channelKind: CustomChannelKind,
     capabilities: z
       .object({
         sendText: z.boolean().default(true),
@@ -160,17 +240,7 @@ export const customProviderDefinitionSchema = z
       })
       .strict()
       .superRefine((auth, ctx) => {
-        const required = {
-          BEARER: [],
-          API_KEY_HEADER: ["header"],
-          BASIC: [],
-          HMAC: ["algorithm", "signatureHeader"],
-          OAUTH2_CLIENT_CREDENTIALS: ["tokenUrl"],
-        };
-        for (const field of [
-          ...customHttpCredentialFields[auth.scheme],
-          ...required[auth.scheme],
-        ])
+        for (const field of requiredAuthFields[auth.scheme])
           if (!auth[field as keyof typeof auth])
             ctx.addIssue({
               code: "custom",
@@ -242,37 +312,11 @@ export const customProviderDefinitionSchema = z
         maxBodyBytes: z.number().int().min(1).max(4_194_304).default(1_048_576),
       })
       .strict(),
-    mappings: z
-      .object({
-        inbound: z
-          .array(mappingRule.extend({ target: canonicalPointer }))
-          .max(64)
-          .default([]),
-        outbound: z
-          .array(mappingRule.extend({ source: canonicalPointer }))
-          .max(64)
-          .default([]),
-      })
-      .strict(),
-    limits: z
-      .object({
-        maxMappingDepth: z.number().int().min(1).max(16).default(8),
-        maxMappingCount: z.number().int().min(1).max(64).default(64),
-      })
-      .strict()
-      .default({ maxMappingDepth: 8, maxMappingCount: 64 }),
+    ...mappingFields.shape,
   })
   .strict()
+  .superRefine(validateMappings)
   .superRefine((definition, ctx) => {
-    if (
-      definition.mappings.inbound.length > definition.limits.maxMappingCount ||
-      definition.mappings.outbound.length > definition.limits.maxMappingCount
-    )
-      ctx.addIssue({
-        code: "custom",
-        path: ["mappings"],
-        message: "mapping count exceeds configured limit",
-      });
     if (
       definition.inbound.signatureHeader &&
       !definition.inbound.hmacAlgorithm &&
@@ -283,19 +327,6 @@ export const customProviderDefinitionSchema = z
         path: ["inbound", "hmacAlgorithm"],
         message: "hmacAlgorithm is required with signatureHeader",
       });
-    for (const [direction, rules] of Object.entries(definition.mappings))
-      for (const rule of rules) {
-        if (
-          rule.source.split("/").length - 1 >
-            definition.limits.maxMappingDepth ||
-          rule.target.split("/").length > definition.limits.maxMappingDepth + 1
-        )
-          ctx.addIssue({
-            code: "custom",
-            path: ["mappings", direction],
-            message: "mapping depth exceeds configured limit",
-          });
-      }
   });
 
 export type CustomProviderDefinition = z.infer<
@@ -319,21 +350,27 @@ export type CustomHttpConfiguration = z.infer<
   typeof customHttpConfigurationSchema
 >;
 
+// A template can discard mapped values. Probe only the attachment field so
+// unrelated required inputs do not mask what is actually sent.
+function carriesMedia(definition: CustomProviderDefinition) {
+  const outbound = definition.mappings.outbound.filter(
+    (rule) => rule.source === "/media/url",
+  );
+  const config = { ...definition, mappings: { inbound: [], outbound } };
+  const body = (url: string) =>
+    JSON.stringify(renderOutboundBody(config, { media: { url } }));
+  return body("a") !== body("b");
+}
+
 export function customHttpCapabilities(definition: CustomProviderDefinition) {
   const { sendText, media, groups, receipts } = definition.capabilities;
   return ChannelCapabilitiesSchema.parse({
+    ...providerCapabilities.custom_http,
     text: sendText,
-    media,
+    media: media && carriesMedia(definition),
     groups,
     direct: true,
     readReceipts: receipts,
     deliveryReceipts: receipts,
-    location: false,
-    choices: "NONE",
-    templates: false,
-    flows: false,
-    reactions: false,
-    customerServiceWindowSeconds: null,
-    authModes: ["CUSTOM_HTTP"],
   });
 }

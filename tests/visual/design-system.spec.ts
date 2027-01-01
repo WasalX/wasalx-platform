@@ -1,11 +1,61 @@
 import { axeOnReady, pressWhenReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { createHash } from "node:crypto";
 import { formatNumber } from "../../lib/i18n/format.ts";
+import { englishPing } from "../../lib/i18n/messages/en/provider-ping.ts";
+import { arabicPing } from "../../lib/i18n/messages/ar/provider-ping.ts";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
 import { createTranslator } from "../../lib/i18n/translate.ts";
 import { expectFieldError } from "../e2e/field-errors";
 import { expectFocusOn, runHeldAction } from "../e2e/held-action";
 import { expect, test } from "@playwright/test";
+
+for (const [story, labels] of [["english", englishPing], ["arabic", arabicPing]] as const) {
+  test(`provider ping keeps only the current server check in ${story}`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`/iframe.html?id=product-provider-ping--${story}&viewMode=story&globals=a11y.manual:!true`);
+    const main = page.getByRole("main");
+    const panel = main.getByRole("region", { name: labels.title });
+    const button = panel.getByRole("button");
+    const status = panel.getByRole("status");
+    const response = main.getByRole("combobox");
+    const address = main.getByRole("textbox");
+    await expect(panel).toContainText(labels.scope);
+    await expect(panel).not.toContainText("/messages");
+    await pressWhenReady(button, "Enter");
+    await expect(status).toContainText(labels.REACHABLE);
+    await expect(status).toContainText(formatNumber(86, story === "arabic" ? "ar" : "en"));
+    await expect(status).not.toContainText("503");
+    await expect(main).toHaveAttribute("data-result", "REACHABLE");
+
+    await response.selectOption("pending");
+    await pressWhenReady(button, "Enter");
+    await expect(button).toBeFocused();
+    await expect(button).toHaveAttribute("aria-busy", "true");
+    await expect(button).toHaveAttribute("aria-disabled", "true");
+    await expect(main).not.toHaveAttribute("data-result");
+    await address.fill("https://provider.example.test/edited");
+    await expect(button).toHaveText(labels.check);
+    await expect(status).toBeEmpty();
+    await response.selectOption("TIMEOUT");
+    await button.click();
+    await expect(status).toContainText(labels.TIMEOUT);
+    await main.getByRole("button", { name: labels.release }).click();
+    await expect(main).toHaveAttribute("data-result", "TIMEOUT");
+    await expect(status).toContainText(labels.TIMEOUT);
+
+    for (const scenario of ["REDIRECT_BLOCKED", "INVALID_URL", "limited", "unavailable"] as const) {
+      await response.selectOption(scenario);
+      await button.click();
+      await expect(status).toContainText(labels[scenario]);
+      if (scenario !== "REDIRECT_BLOCKED") await expect(main).not.toHaveAttribute("data-result");
+    }
+    await address.fill("https://user:pass@provider.example.test/");
+    await expect(button).toBeDisabled();
+    await expect(status).toHaveText(labels.INVALID_URL);
+    await expect(panel).not.toContainText("user:pass");
+    expect(await main.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  });
+}
 
 const visualStories = [
   "design-system-foundation--light-tokens",
@@ -821,5 +871,76 @@ for (const [locale, width] of [
       path: `meta-costs/tenants/${tenantId}/tariffs/${tariffId}/activate`,
       body: { expectedDefinitionSha256: digest, policyVersionId: null },
     });
+  });
+}
+
+for (const locale of ["en", "ar"] as const) for (const width of [1216, 390]) {
+  test(`operators resolve incidents and target notices (${locale}, ${width})`, async ({ page }) => {
+    const t = createTranslator(getMessages(locale));
+    const id = "10000000-0000-4000-8000-000000000002", tenant = "10000000-0000-4000-8000-000000000003";
+    const incident = { id, version: 7, state: "MONITORING", component_key: null, started_at: "2027-01-01T15:00:00+03:00",
+      resolved_at: null, title_en: "Queue", title_ar: "الطابور", body_en: "Clearing", body_ar: "جارٍ التفريغ" };
+    const writes: {path: string; body: unknown}[] = [];
+    await page.route("**/api/platform-console/settings/**", route => route.fulfill({ json: { items: [] } }));
+    await page.route("**/api/platform-console/operations/tenants*", route => route.fulfill({ json: { items: [{ name: "Test", slug: "test", tenant_id: tenant }] } }));
+    await page.route(/\/api\/platform-console\/status(?:\/|$)/u, route => {
+      const request = route.request();
+      if (request.method() === "GET") return route.fulfill({ json: { components: [], incidents: [incident], maintenance: [], notices: [] } });
+      expect(request.method()).toBe("POST");
+      expect(request.headers()["x-wasalx-platform-csrf"]).toBe("storybook-platform-csrf");
+      writes.push({ path: request.url().split("/platform-console/")[1]!, body: request.postDataJSON() });
+      if (writes.length === 1) return route.fulfill({ status: 409, json: {} });
+      return route.fulfill({ json: { version: 1 } });
+    });
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(`/iframe.html?id=product-platform-operations--${locale === "ar" ? "arabic" : "dark"}&viewMode=story&globals=a11y.manual:!true#settings`);
+    const panel = page.getByRole("region", { name: t("platformSettings.status.title") });
+    const dialog = page.getByRole("dialog");
+    const input = (name: string) => dialog.locator(`[name="${name}"]`);
+    const button = (name:string) => page.getByRole("button", { name, exact: true });
+    await panel.getByRole("button", {name:t("platformSettings.status.manage")}).click();
+    const change = panel.getByRole("article").getByRole("button");
+    await expect(change).toHaveAccessibleName(`${t("platformSettings.change")}: ${locale === "ar" ? incident.title_ar : incident.title_en}`);
+    await change.click();
+    await expect(dialog).toHaveCSS("direction", locale === "ar" ? "rtl" : "ltr");
+    await expect(input("startedAt")).toHaveValue("2027-01-01T12:00");
+    await input("state").selectOption("RESOLVED");
+    await input("resolvedAt").fill("2027-01-01T12:30");
+    const review = button(t("platformSettings.status.review")), publish = button(t("platformSettings.status.publish"));
+    await review.click();
+    await expect(page.getByRole("alertdialog")).toContainText(t("platformSettings.status.public"));
+    await page.keyboard.press("Escape");
+    await expect(review).toBeFocused();
+    expect(writes).toHaveLength(0);
+    await review.click();
+    await publish.click();
+    await expect(dialog.getByRole("alert")).toContainText(t("platformSettings.status.conflict"));
+    expect(writes[0]).toEqual({path:`status/incident/${id}?expectedVersion=7`,body:{state:"RESOLVED", componentKey:null,
+      titleEn:"Queue",titleAr:"الطابور",bodyEn:"Clearing",bodyAr:"جارٍ التفريغ",startedAt:"2027-01-01T12:00:00.000Z",resolvedAt:"2027-01-01T12:30:00.000Z"}});
+    await runHeldAction(page, button(t("platformSettings.status.reload")), {
+      path: "/api/platform-console/status", method: "GET",
+      respond: route => route.fulfill({ json: { components: [], incidents: [{...incident, version: 8, state: "IDENTIFIED"}], maintenance: [], notices: [] } }),
+      settled: () => expect(panel.getByRole("article")).toContainText(t("platformSettings.status.IDENTIFIED")),
+    });
+    await panel.getByRole("combobox").selectOption("notice");
+    await button(t("platformSettings.status.add.notice")).click();
+    await input("scope").selectOption("GLOBAL");
+    await expect(input("autoClearAt")).toHaveAccessibleName(locale === "ar" ? "وقت الإخفاء التلقائي (UTC، اختياري)" : "Auto-clear time (UTC, optional)");
+    await input("scope").selectOption("TENANT");
+    await review.click();
+    await expect(input("tenantId")).toBeFocused();
+    await input("tenantId").selectOption(tenant);
+    for (const [name,value] of Object.entries({ titleEn:"Notice", titleAr:"إشعار", bodyEn:"Update", bodyAr:"تحديث",
+      startsAt:"2027-01-03T09:00", autoClearAt:"2027-01-03T10:00" })) await input(name).fill(value);
+    await input("acknowledgementRequired").check();
+    expect(await dialog.locator("section").evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
+    await review.click();
+    await expect(page.getByRole("alertdialog")).toContainText(`${t("platformSettings.status.TENANT")} Test (#00000003)`);
+    await expect(page.getByRole("alertdialog")).not.toContainText(tenant);
+    await publish.click();
+    await expect(panel.getByRole("status")).toHaveText(t("platformSettings.saved"));
+    expect(writes[1]?.path).toMatch(/^status\/notice\/[0-9a-f-]{36}$/u);
+    expect(writes[1]?.body).toMatchObject({scope:"TENANT",tenantId:tenant,endsAt:null,autoClearAt:"2027-01-03T10:00:00.000Z",acknowledgementRequired:true});
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);
   });
 }

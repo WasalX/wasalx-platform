@@ -10,6 +10,8 @@ pnpm run test:e2e
 
 The runner builds and starts the portal with synthetic fixtures and drives the five tenant roles in English and Arabic. It writes one Playwright JSON report per locale and role to `output/playwright/application/<locale>/results/<role>/report.json`. An English-only run uses `application-en` in place of `application`. Check the exit status and the results from that run.
 
+In CI, each tenant owner shard lists its weighted Playwright selection first. Two isolated fixture workers share that selection by case count, keeping each spec together and matching the exact project and test titles. The runner verifies their combined results against the original selection before publishing a passing shard report for the capture checks.
+
 These results are simulated-provider evidence. For a change, verify the affected journey and its outcome in the running app. For a fix, record the failing case before the change and the passing case after it, then rerun it on `main` after merge.
 
 For tenant workspace journeys, `waitForTenantView` waits for the access-verified, hydrated shell and the requested primary view to commit, then returns the active workspace locator. Scope primary-view controls to that locator so hidden streaming copies under `body` cannot match. For a locator defined before or shared across navigations, `tenantWorkspace` gives the same scope without waiting. Role queries skip the hidden copy; ID, CSS, label and text queries do not. Use role and accessible name where available. Sections that load independently expose their own loading and enabled states.
@@ -35,6 +37,12 @@ Audit, Meta usage, and Meta statement CSV downloads begin with one UTF-8 byte-or
 
 Two Storybook checks cover the new screens in English and Arabic with synthetic answers: [new conversation](../tests/new-conversation-browser.mjs) (an approved WhatsApp message, an email or phone case, and an unknown result) and [conversation settings](../tests/conversation-setup-browser.mjs) (tags and fields, saved replies and customer rating). They prove the screens only, not the help desk or the provider.
 
+The [X and TikTok setup stories](../app/design-system/XTikTokSetup.stories.tsx) exercise display-name staging, authorization and health in English and Arabic at 390 and 1440 px. The [browser checks](../tests/visual/x-tiktok-setup.ts) use synthetic callbacks only. The Channels parent owns each workspace and provider snapshot, changes its revision when authority or connection changes, and retains the stage receipt to reconcile pending or uncertain writes before offering setup again. Supply verified capabilities only from current runtime health. Neither the receipt nor a successful handoff proves messaging access.
+
+The [provider ping stories](../app/design-system/ProviderPing.stories.tsx) simulate an HTTPS server response, including a server error that still proves reachability. The [English and Arabic checks](../tests/visual/design-system.spec.ts) also cover delayed replies after a URL edit, blocked redirects and retry guidance. The [portal tests](../tests/provider-ping-portal.test.mjs) verify that only the origin reaches the authenticated control API. A successful check says nothing about credentials or delivery.
+
+The [provider review stories](../app/design-system/ProviderReview.stories.tsx) hold publication locally so the [English and Arabic checks](../tests/visual/provider-review.ts) can exercise keyboard submission, duplicate prevention, conflict and failure recovery. The review shows only the server origin, checks inbound signing independently of outbound authentication, and distinguishes publication from activation. The shell supplies the validated draft and current origin check and owns publication.
+
 Storybook exercises inbox replies and group messages through a generic synthetic operator in `synthetic inbox operators complete browser journeys` and `synthetic groups operators complete browser journeys`. The signed-in platform checks run in the platform operator CI job. [Storybook spec](../tests/visual/inbox-synthetic.spec.ts "synthetic ${surface} operators complete browser journeys") · [CI jobs](../DELIVERY.md#checks)
 
 Tenant administrator shards also save design captures of the Meta cost period fields, usage table and statement breakdown. They cover desktop and 390 px, light and dark, in English and Arabic, and are listed in the [capture manifest](../tests/e2e/journey-captures.mjs). The capture test holds the Data services chunk until Meta costs renders, then waits for the Data services row before scrolling. The usage frame requires each row's amount, and the statements frame the published statement and adjustment amounts, to be wholly on screen, so a phone table that scrolls an amount sideways fails. At 390 px the Clients table must not scroll sideways. [Meta cost captures](../tests/e2e/meta-cost-captures.fixture.ts)
@@ -48,6 +56,8 @@ Privacy captures cover the export, deletion request, and legal-hold dialogs at d
 Tenant administrator shards measure and capture one workflow step and the open Team sync card of a group, at desktop and 390 px in English and Arabic. The step's icon, title and summary must begin at the page's start edge. On the canvas, each branch name must stand between its output and the step it leads to, with the first branch on the reading side. The Team sync card must share its outer edges, text inset and single border with the cards above it. [Workflow step](../tests/e2e/workflow-output.fixture.ts) · [Team sync card](../tests/e2e/group-details.fixture.ts)
 
 The tablet routing journey runs at 820 px in English and Arabic. It verifies the draft and activation messages, checks that cancelling activation leaves the draft unchanged, and reads back the active and retired versions from the fixture API. [Tablet routing journey](../tests/e2e/slice-four-tablet.fixture.ts "tablet routing saves and activates an immutable client routing version")
+
+The [signed platform health journey](../tests/e2e/platform-operations.spec.ts) opens Health checks in English and Arabic on desktop and at 390 px. It reads all five queues through the signed portal and disposable database, then simulates a failed read. Confirm that Retry replaces the error with current service, connector and provisioning states. Operational is teal, degraded and action required are amber, and failures are coral. Unknown values show the translated fallback. A future retry shows zero waiting time.
 
 The saved Meta access journey holds the synthetic status and activation responses to verify that receiving stays disabled while checks are pending. It verifies the successful status after refresh and reload and counts writes to rule out replay after a lost response. [Saved access journey](../tests/e2e/meta-saved-activation.fixture.ts)
 
@@ -123,13 +133,29 @@ The tenant API 401 journey (every role but `tenant_owner`, English and Arabic, d
 
 Storybook runs the operators' console with mocked answers in English and Arabic, at desktop and 390 px: giving roles, stopping linked-phone sending, and closing a workspace when the first answer is lost. It also checks the plan and numbers columns of the workspace list, at 820 px too. PostgreSQL integration runs a whole closing, with the real privacy worker, and the role rules. The billing fixture checks that the list names only a live plan, counts only numbers that were connected and not removed, and is refused to other database roles. [Console journeys](../tests/visual/design-system.spec.ts) · [Closing fixture](../tests/workspace-closure-postgres.mjs)
 
-The public pages journey (run once, in the `agent` job, English and Arabic, desktop and 390 px) opens help, service status, request access, terms and privacy from the footer in both themes, and checks field errors, a failed send and the confirmation in the request form. The fixture backend has no services to check, so `/status` must show every service as unchecked, and the legal pages must show the default text with its date and no gap. [Public pages](../tests/e2e/public-pages.spec.ts)
+The public pages journey (run once, in the `agent` job, English and Arabic, desktop and 390 px) opens help, service status, request access, terms and privacy from the footer in both themes, and checks field errors, a failed send and the confirmation in the request form. By default the fixture backend has no services to check, so `/status` must show every service as unchecked, and the legal pages must show the default text with its date and no gap. [Public pages](../tests/e2e/public-pages.spec.ts)
+
+The [support oversight checks](../tests/support-oversight-postgres.mjs) verify the global status allowlist, audit attribution, database role separation, requester-only cancellation and phone redaction. The [signed support journey](../tests/support/slice-three-support.fixture.mjs) opens another operator’s request in English and Arabic at desktop and phone widths. It matches the visible request reference and exact detail ID, then follows that row into the active queue after approval alongside other requests for the same workspace. It checks that no workspace overview is fetched or cancellation offered, then exercises the requester’s own flow. Each subtest closes its own remaining live requests even after an assertion failure.
+
+The [signed console journey](../tests/e2e/platform-operations.spec.ts) loads the settings registry in English and Arabic, submits a mismatched version, and verifies the refreshed value before saving again.
+The [proxy tests](../tests/platform-management-proxy.test.mjs) check that only operators with `settings:manage` can read or update the registry and status records. The operator snapshot includes tenant IDs and targeted notice text, so `platform:read` alone cannot open it.
+Registry writes carry `expectedVersion` in the JSON body. Status writes omit it on creation and send it as a positive integer in the query on edits. The [registry](../tests/platform-settings-postgres.mjs) and [status](../tests/platform-status-postgres.mjs) database scenarios check the returned fields and stale-write conflicts.
 
 PostgreSQL integration verifies platform operator retries for provisioning, support access, metering and Meta routing reviews. See the [operator UUID replay fixture](../tests/operator-uuid-replay-postgres.mjs) for canonical and legacy receipts.
 
+The [messaging setup scenario](../tests/messaging-provisioning-postgres.mjs) stages and reserves X connections under recent MFA and checks tenant, operator and version binding. The tenant catalog advertises OAuth 2.0 with no messaging grants. Reservation leaves the connection in `PROVISIONING` without a credential, revision or webhook. The [adapter checks](../tests/messaging-provisioning.test.mjs) verify that [X capabilities](x-adapter.md) reflect the approved account’s scopes and subscriptions. A setup snapshot cannot satisfy dispatch equality with that account’s runtime projection.
+
 PostgreSQL integration also checks the audit filters, people list and paging for one tenant beside another, and that the operators' log lists each operator change once, leaves out member activity and is refused to the application role. Storybook runs the operators' log in English and Arabic at 1440 and 390 px: filters, older activity, export and accessibility. [Audit log fixture](../tests/audit-log-postgres.mjs) · [Operator log](../tests/visual/design-system.spec.ts "the operators' audit log filters, pages and exports in ${locale} at ${width}px")
 
+The [client routing scenario](../tests/routing-policy-postgres.mjs) verifies plan, tenant and active member overrides through the routing capabilities API under the application role. It checks that supplied scopes, foreign users and mismatched sign-in identities cannot select a policy. Workspace-wide routing has no selected team or mailbox. System webhooks use only the stored route tenant. The product feature switch must allow external connectors before a routing policy can enable them.
+
 The [policy resolver scenario](../tests/policy-resolver-postgres.mjs) checks that direct reads expose only the current workspace’s policy heads and versions. The resolver merges active system and plan defaults for that workspace. The [foreign key check](../tests/support/tenant-foreign-keys.mjs) verifies that each tenant key matches its parent tenant or has the specific trigger guards required for global policies and notices.
+
+## Canonical Zammad handoff
+
+The [worker](../services/connector-worker/src/canonical-zammad-handoff.ts) accepts only the internal tenant, connection, revision, conversation and message UUIDs from trusted automation. Call `enqueueCanonicalZammadHandoff(client, work)` inside the tenant transaction for a new, unsuppressed inbound. A server-approved active revision must explicitly set `configuration.zammadHandoff` to `{ "groupId": "8" }` with the destination’s numeric group ID. Omit the setting to disable handoff. Only unthreaded, direct-only text with no public capability is supported. The add-on must have the generic ticket columns and the compatibility group ID must fit 255 characters.
+
+After commit, call `handoffCanonicalMessage({ pool, secrets }, work)` in conversation order. The worker rechecks the channel and typed sender identity and skips redacted or expired messages only if they were never attempted. A committed attempt without a receipt permits only recovery from matching native ticket and customer article evidence. If the write cannot be confirmed, reconcile it before advancing the conversation. The [tenant isolation scenario](../tests/canonical-zammad-handoff-postgres.mjs) uses the worker database role and a synthetic Zammad endpoint to exercise rollback, recovery, append and replay.
 
 ## PostgreSQL scale and query-plan checks
 
@@ -201,13 +227,37 @@ The [signed portal integration test](../tests/multitenant-e2e.test.mjs) uses a d
 
 ### Platform status and first-workspace activation
 
+In Platform → Settings, only operators with `settings:manage` can manage status.
+In English and Arabic at desktop and 390 px, check that a component update keeps
+its key, resolving an incident sends its version, and a conflict requires reloading.
+Enter maintenance times in UTC and choose the IANA display zone. Verify the audience
+before publishing and confirm it stays locked on edit. Cancelling must send no write.
+Reload to check end, auto-clear and acknowledgement settings. Global notices disappear
+from Home and `/status` at the earlier of the end time and auto-clear time.
+
 Open `/status` in English and Arabic and confirm component states, active incidents,
 maintenance windows, and global notices use the selected language. Check the same page
 at a narrow viewport and with `dir="rtl"` to verify status badges and dates stay readable.
+The [public pages journey](../tests/e2e/public-pages.spec.ts) keeps all three probes
+healthy through a component outage, incident monitoring and recovery. The headline
+must move from outage to degraded to working. Upcoming maintenance remains visible
+throughout. A running window (start inclusive, end exclusive), component maintenance,
+a degraded component or any started, unresolved incident indicates degraded service.
+An explicit component or probe outage takes precedence, followed by degradation,
+unknown and working. The individual service badges report only their own checks.
+The portal shares probes for 30 seconds and rechecks published schedules on each read.
+Only active global notices appear, and notices never determine health. The public
+page reads `/public/v1/status`. The authenticated `/api/status` is for workspace notices.
+
 In an authenticated workspace, load Home as a member of a targeted tenant and confirm
 the compact platform notice appears only for that tenant, can be acknowledged once, and
 disappears after its scheduled auto-clear time. Load Home as an unrelated tenant to
-confirm it is absent. On a first-use workspace, verify the activation checklist exposes
-team and roles, number, routing, business hours, replies, billing, security, privacy,
-and developer rows in English and Arabic, with actions opening the matching workspace
-view.
+confirm it is absent.
+
+On a first-use workspace, check Home on desktop and at 390 px in English and Arabic
+(RTL). Owners and administrators can connect a number and open People, Customers
+(routing), Working hours, Saved replies, Billing, Sign-in, Privacy, and API and webhooks
+from the activation checklist. Verify each destination shows its own controls. Reload
+a Settings section and confirm it stays open on mobile, then use browser Back to return
+to Home. Agents, supervisors and auditors should see no checklist. Pasting a restricted
+link must still enforce the role’s view and section permissions.

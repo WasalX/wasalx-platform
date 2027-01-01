@@ -3,6 +3,7 @@ import {
   isControlPlaneBackend,
   isFixtureBackend,
 } from "../../../../../../lib/backend";
+import { BoundedBodyError, readOptionalJsonObject } from "../../../../../../lib/bounded-json";
 import { extendPrivacyRequest } from "../../../../../../lib/control-plane-data";
 import {
   authenticatePortalRequest,
@@ -21,7 +22,10 @@ export async function POST(
     );
     requirePermission(principal, "privacy:correction");
     const { id } = await context.params;
-    const body = (await request.json()) as Record<string, unknown>;
+    const { extensionDays, reason } = await readOptionalJsonObject(request);
+    if (typeof extensionDays !== "number" || typeof reason !== "string")
+      throw new BoundedBodyError(400, "Expected extension days and reason");
+    const body = { extensionDays, reason };
     const idempotencyKey = request.headers.get("idempotency-key") ?? "";
     if (isFixtureBackend())
       return NextResponse.json(
@@ -37,7 +41,7 @@ export async function POST(
     return NextResponse.json(
       await extendPrivacyRequest(
         id,
-        body as { extensionDays: number; reason: string },
+        body,
         idempotencyKey,
       ),
     );

@@ -100,26 +100,30 @@ export async function appendAuditEvent(client: PoolClient, input: AuditInput & {
   ]);
 }
 
-export async function appendSecurityAudit(client:PoolClient,input:{tenantId:string;actorType:string;actorId:string;action:string;targetType?:string;targetId?:string;requestId:string;metadata:AuditMetadata;newValue?:unknown}) {
-  const metadata = input.metadata;
-  await client.query(`INSERT INTO audit_events
-    (tenant_id,actor_type,actor_id,action,target_type,target_id,new_value,request_id,
-     trace_id,client_ip,user_agent,outcome,failure_code,event_source,impersonator_subject)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,[
-    input.tenantId,input.actorType,input.actorId,input.action,input.targetType??"security",input.targetId??input.tenantId,input.newValue??null,input.requestId,
-    metadata.traceId,metadata.clientIp,metadata.userAgent,metadata.outcome,metadata.failureCode,metadata.eventSource,metadata.impersonatorSubject,
-  ]);
+export async function appendSecurityAudit(
+  client: PoolClient,
+  input: PlatformSecurityAuditInput & { tenantId: string },
+) {
+  await appendAuditEvent(client, {
+    ...input,
+    targetType: input.targetType ?? "security",
+    targetId: input.targetId ?? input.tenantId,
+    previousValue: null,
+  });
 }
 
-/** Records a tenant-bound security event when a tenant is known, otherwise uses the platform audit sink. */
+/** Pass the resolved roles by reference, outside the serializable audit event. */
 export async function recordPlatformSecurityEventBestEffort(
-  sink: { recordPlatformSecurityAudit(input: PlatformSecurityAuditInput): Promise<void> },
-  request: AuditRequest | undefined,
+  sink: { recordPlatformSecurityAudit(input: PlatformSecurityAuditInput, roles?: string[]): Promise<void> },
+  request: (AuditRequest & { platformOperator?: { roles: string[] } }) | undefined,
   input: Omit<PlatformSecurityAuditInput, "metadata" | "requestId"> & { requestId?: string; metadata?: Partial<AuditMetadata> },
 ) {
   try {
     const metadata = { ...auditRequestMetadata(request), ...input.metadata } as AuditMetadata;
-    await sink.recordPlatformSecurityAudit({ ...input, requestId: input.requestId ?? metadata.traceId, metadata });
+    await sink.recordPlatformSecurityAudit(
+      { ...input, requestId: input.requestId ?? metadata.traceId, metadata },
+      request?.platformOperator?.roles,
+    );
   } catch (error) {
     recordStructuredLog("error", "audit.security_write_failed", {
       action: input.action,
@@ -170,6 +174,12 @@ export type PlatformSecurityAuditInput = {
   metadata: AuditMetadata;
   newValue?: unknown;
 };
+
+/** The database derives attribution and the failure code from the permitted denial. */
+export function platformDenialParameters({ action, requestId, metadata }: PlatformSecurityAuditInput) {
+  if (metadata.outcome !== "DENIED") throw new Error("Expected a security denial");
+  return [action, requestId, metadata.traceId, metadata.clientIp, metadata.userAgent];
+}
 
 /** Records a receipted operation once, so checking its receipt again adds no second entry. */
 export async function appendOperationAudit(client:PoolClient,principal:Principal,input:{action:string;targetType:string;targetId:string;requestId:string;newValue:{operation_id:string}&Record<string,unknown>}){

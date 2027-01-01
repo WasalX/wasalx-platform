@@ -6,6 +6,7 @@ import {
 import {
   customHttpCredentialFields as fields,
   customHttpConfigurationSchema,
+  decodePointer,
   type CustomHttpConfiguration,
 } from "@wasalx/core/custom-http";
 import { CanonicalBoundedJsonSchema } from "@wasalx/core/messaging-contract";
@@ -15,17 +16,20 @@ type AuthField = (typeof fields)[keyof typeof fields][number];
 export type CredentialField = AuthField | "webhook";
 export const authFields = Object.values(fields).flat();
 
-export function primaryReference({
-  definition: { auth },
-}: CustomHttpConfiguration) {
+export function primaryReference(config: CustomHttpConfiguration) {
+  const { auth } = config.definition;
   return auth[fields[auth.scheme][0]]!;
 }
 
 function invalid(): never {
   // Never forward parser issues, which can contain caller-supplied values.
-  throw new BadRequestException(
-    "Invalid custom provider configuration or credential binding",
-  );
+  throw new BadRequestException("Invalid provider or credential binding");
+}
+
+const optionalTemplate = CanonicalBoundedJsonSchema.optional();
+
+function sensitive(keys: string[]) {
+  return hasCredentialFields(keys) || keys.some((key) => /cookie/iu.test(key));
 }
 
 function safeTemplate(value: unknown): boolean {
@@ -34,11 +38,8 @@ function safeTemplate(value: unknown): boolean {
       value,
     );
   if (!value || typeof value !== "object") return true;
-  const keys = Object.keys(value);
   return (
-    !hasCredentialFields(keys) &&
-    !keys.some((key) => /cookie/iu.test(key)) &&
-    Object.values(value).every(safeTemplate)
+    !sensitive(Object.keys(value)) && Object.values(value).every(safeTemplate)
   );
 }
 
@@ -59,25 +60,22 @@ export function parseCustomHttpConfiguration(
   const required: readonly AuthField[] = fields[auth.scheme];
   const publicAuth = { ...auth };
   for (const field of authFields) {
-    if (
-      required.includes(field)
-        ? !owned(field, auth[field])
-        : auth[field] !== undefined
-    )
-      invalid();
+    if (required.includes(field)) {
+      if (!owned(field, auth[field])) invalid();
+    } else if (auth[field] !== undefined) invalid();
     delete publicAuth[field];
   }
-  const templates = [
-    outbound.body,
-    ...mappings.inbound.map((rule) => rule.default),
-    ...mappings.outbound.map((rule) => rule.default),
-  ];
+  const templates = [outbound.body];
+  for (const rule of [...mappings.inbound, ...mappings.outbound]) {
+    if (rule.default === undefined) continue;
+    const path = decodePointer(rule.target);
+    if (!path || sensitive(path)) invalid();
+    templates.push(rule.default);
+  }
+  for (const value of templates) {
+    if (!optionalTemplate.safeParse(value).success) invalid();
+  }
   if (
-    templates.some(
-      (value) =>
-        value !== undefined &&
-        !CanonicalBoundedJsonSchema.safeParse(value).success,
-    ) ||
     hasCredentialQueryParameter(new URL(outbound.url)) ||
     (auth.tokenUrl && hasCredentialQueryParameter(new URL(auth.tokenUrl))) ||
     Object.keys(outbound.headers).some(

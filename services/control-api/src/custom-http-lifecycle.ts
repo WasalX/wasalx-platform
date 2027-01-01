@@ -4,7 +4,7 @@ import {
   ForbiddenException,
   NotFoundException,
 } from "@nestjs/common";
-import { isUUID } from "class-validator";
+import { ReserveMessagingConnection } from "@wasalx/core/messaging-providers";
 import { isDeepStrictEqual } from "node:util";
 import { appendAudit } from "./audit.js";
 import {
@@ -16,17 +16,15 @@ import {
 import {
   customHttpCapabilities as snapshot,
   type CustomHttpBinding,
-  type CustomHttpConfiguration,
+  type CustomHttpConfiguration as Config,
 } from "@wasalx/core/custom-http";
 import type { DatabaseService } from "./database.service.js";
-import { requirePrivilegedAuthentication } from "./privileged-auth.js";
+import { authorizeMessagingSetup } from "./messaging-provisioning.js";
 import { can, isTenantRole } from "./rbac.js";
 import type { Principal } from "./types.js";
 
 type Target = { connectionId: string; expectedVersion: number };
-type Draft = Target & {
-  configuration: CustomHttpBinding;
-};
+type Draft = Target & { configuration: CustomHttpBinding };
 export type CustomHttpChange = Target &
   (
     | (Draft & { action: "draft" })
@@ -51,6 +49,9 @@ type Revision = {
 };
 type Database = Pick<DatabaseService, "withTenant">;
 
+const origin = ({ outbound }: CustomHttpBinding["definition"]) =>
+  new URL(outbound.url).origin;
+
 function conflict(): never {
   throw new ConflictException("Provider version or revision state changed");
 }
@@ -74,55 +75,44 @@ export async function changeCustomHttpProvider(
   requestId: string,
   input: CustomHttpChange | (Draft & { action: "create" }),
 ) {
-  const { tenantId, userId } = principal;
-  const { connectionId, expectedVersion, action } = input;
   if (!isTenantRole(principal.role) || !can(principal.role, "connection:write"))
     throw new ForbiddenException();
+  const actor = { ...principal, tenantId: principal.tenantId.toLowerCase() };
+  const { tenantId, userId } = actor;
+  const { connectionId, expectedVersion, action } = input;
+  const { connectionId: uuid, expectedVersion: version } =
+    ReserveMessagingConnection.shape;
   if (
-    !isUUID(connectionId) ||
-    connectionId !== connectionId.toLowerCase() ||
-    (action === "rollback" && !isUUID(input.revisionId))
+    !uuid.safeParse(tenantId).success ||
+    !uuid.safeParse(connectionId).success ||
+    ("revisionId" in input && !uuid.safeParse(input.revisionId).success)
   )
     throw new BadRequestException("Invalid provider identifier");
-  if (
-    !Number.isSafeInteger(expectedVersion) ||
-    expectedVersion < 1 ||
-    expectedVersion === Number.MAX_SAFE_INTEGER
-  )
-    conflict();
+  if (!version.safeParse(expectedVersion).success) conflict();
   return db.withTenant(tenantId, async (client) => {
-    await requirePrivilegedAuthentication(
-      client,
-      principal,
-      "changing a custom messaging provider",
-    );
+    await authorizeMessagingSetup(client, actor, requestId);
     const args = [tenantId, connectionId];
     const {
       rows: [connection],
     } = await client.query<Connection>(
-      `
-      SELECT c.state,c.active_revision_id,c.version,t.channel_key
+      `SELECT c.state,c.active_revision_id,c.version,t.channel_key
         FROM messaging_connections c
         JOIN messaging_provider_adapters a ON a.tenant_id=c.tenant_id AND a.id=c.provider_adapter_id
         JOIN messaging_channel_types t ON t.tenant_id=c.tenant_id AND t.id=c.channel_type_id AND t.id=a.channel_type_id
-       WHERE c.tenant_id=$1 AND c.id=$2 AND c.legacy_connection_id IS NULL
+       WHERE c.tenant_id=$1 AND c.id=$2 AND c.legacy_connection_id IS NULL AND c.secret_reference IS NOT NULL
          AND a.provider_key='custom_http' AND a.state='ACTIVE' AND t.state='ACTIVE'
          AND c.state IN ('PROVISIONING','WORKING','PAUSED')
        FOR UPDATE OF c FOR SHARE OF a,t`,
       args,
     );
     if (!connection) throw new NotFoundException();
-    if (
-      Number(connection.version) !== expectedVersion ||
-      (connection.state === "PROVISIONING") !== !connection.active_revision_id
-    )
-      conflict();
-
     const activeId = connection.active_revision_id;
+    if (Number(connection.version) !== expectedVersion) conflict();
+    if ((connection.state === "PROVISIONING") !== !activeId) conflict();
+
     // Lock at most three revisions in a consistent order: latest, active and rollback target.
     const { rows } = await client.query<Revision>(
-      `
-      SELECT id,state,revision_no,configuration,capability_snapshot,published_at IS NOT NULL AS published
+      `SELECT id,state,revision_no,configuration,capability_snapshot,published_at IS NOT NULL AS published
         FROM messaging_connection_revisions WHERE tenant_id=$1 AND connection_id=$2
          AND (id IN ($3,$4) OR revision_no=(
            SELECT max(revision_no) FROM messaging_connection_revisions WHERE tenant_id=$1 AND connection_id=$2))
@@ -140,62 +130,79 @@ export async function changeCustomHttpProvider(
       if (!row || row.state !== state || row.published !== published)
         conflict();
       const config = parse(row.configuration);
-      if (
-        !isDeepStrictEqual(row.capability_snapshot, snapshot(config.definition))
-      )
-        conflict();
+      const expected = snapshot(config.definition);
+      if (!isDeepStrictEqual(row.capability_snapshot, expected)) conflict();
       return config;
     }
-    async function append(config: CustomHttpConfiguration, published: boolean) {
+    // The parent lock serializes inserts. Include abandoned drafts and retired
+    // revisions, even after intervening rotations or a switch of auth scheme.
+    async function checkDestinations({ definition }: Config) {
+      const { auth, outbound } = definition;
+      const refs = authFields.map((key) => auth[key]).filter(Boolean);
+      const pageSize = 64;
+      const destination = origin(definition);
+      let after = "0";
+      for (;;) {
+        const history = await client.query<{
+          revision_no: string;
+          url: string;
+          issuer: string | null;
+        }>(
+          `SELECT revision_no,configuration#>>'{definition,outbound,url}' AS url,
+                  configuration#>>'{definition,auth,tokenUrl}' AS issuer
+             FROM messaging_connection_revisions
+            WHERE tenant_id=$1 AND connection_id=$2 AND revision_no>$3
+              AND (configuration#>>'{definition,outbound,url}' IS DISTINCT FROM $4
+                OR configuration#>>'{definition,auth,tokenUrl}' IS DISTINCT FROM $5)
+              AND EXISTS (SELECT FROM jsonb_each_text(configuration#>'{definition,auth}')
+                           WHERE value=ANY($6::text[]))
+            ORDER BY revision_no LIMIT $7`,
+          [...args, after, outbound.url, auth.tokenUrl ?? null, refs, pageSize],
+        );
+        for (const row of history.rows) {
+          if (
+            row.issuer !== (auth.tokenUrl ?? null) ||
+            !URL.canParse(row.url) ||
+            new URL(row.url).origin !== destination
+          )
+            conflict();
+          after = row.revision_no;
+        }
+        if (history.rows.length < pageSize) return;
+      }
+    }
+    async function append(config: Config, published: boolean) {
+      await checkDestinations(config);
       const last = latest?.revision_no ?? "0";
       const inserted = await client.query<{ id: string }>(
-        `
-        INSERT INTO messaging_connection_revisions
+        `INSERT INTO messaging_connection_revisions
           (tenant_id,connection_id,revision_no,configuration,capability_snapshot,created_by,published_at)
         SELECT $1,$2,$3::bigint+1,$4::jsonb,$5,$6,CASE WHEN $7 THEN now() END
         WHERE octet_length($4::jsonb::text)<=65536 RETURNING id`,
         [...args, last, config, snapshot(config.definition), userId, published],
       );
       if (!inserted.rowCount)
-        throw new BadRequestException(
-          "Provider configuration exceeds the storage limit",
-        );
+        throw new BadRequestException("Provider configuration too large");
       return inserted.rows[0].id;
     }
 
     let state = connection.state;
     let revisionId = activeId;
     let nextActive = activeId;
-    let binding: CustomHttpConfiguration | undefined;
+    let binding: Config | undefined;
     switch (action) {
       case "create":
       case "draft": {
         if (action === "create" ? latest || activeId : !latest) conflict();
         const config = parse({ schemaVersion: 1, ...input.configuration });
-        if (activeId) {
-          const active = load(activeId, "ACTIVE").definition;
-          const next = config.definition;
-          // Changing the destination must never forward a previously bound key to another host.
-          const changedOrigin =
-            new URL(next.outbound.url).origin !==
-            new URL(active.outbound.url).origin;
-          const changedIssuer = next.auth.tokenUrl !== active.auth.tokenUrl;
-          if (
-            (changedOrigin || changedIssuer) &&
-            authFields.some(
-              (field) =>
-                active.auth[field] && active.auth[field] === next.auth[field],
-            )
-          )
-            conflict();
-        }
+        if (activeId) load(activeId, "ACTIVE");
         revisionId = await append(config, false);
         if (!activeId) binding = config;
         break;
       }
       case "publish":
         if (latest?.id !== input.revisionId) conflict();
-        load(input.revisionId, "DRAFT", false);
+        await checkDestinations(load(input.revisionId, "DRAFT", false));
         revisionId = latest.id;
         await client.query(
           "UPDATE messaging_connection_revisions SET published_at=now() WHERE tenant_id=$1 AND connection_id=$2 AND id=$3",
@@ -210,6 +217,7 @@ export async function changeCustomHttpProvider(
           binding = load(latest.id, "DRAFT");
           nextActive = revisionId = latest.id;
         }
+        await checkDestinations(binding);
         state = "WORKING";
         break;
       case "pause":
@@ -221,31 +229,30 @@ export async function changeCustomHttpProvider(
         if (!activeId || state === "PROVISIONING") conflict();
         const current = load(activeId, "ACTIVE");
         if (action === "rollback") {
-          const previous = load(input.revisionId, "RETIRED");
+          const { definition } = load(input.revisionId, "RETIRED");
           // Never resurrect a superseded credential or send one to a different origin.
+          const { auth } = current.definition;
           if (
-            previous.definition.auth.scheme !==
-              current.definition.auth.scheme ||
-            new URL(previous.definition.outbound.url).origin !==
-              new URL(current.definition.outbound.url).origin
+            definition.auth.scheme !== auth.scheme ||
+            definition.auth.tokenUrl !== auth.tokenUrl ||
+            origin(definition) !== origin(current.definition)
           )
             conflict();
-          previous.definition.auth = current.definition.auth;
-          previous.webhookSecretRef = current.webhookSecretRef;
-          binding = parse(previous);
+          binding = parse({ ...current, definition: { ...definition, auth } });
         } else {
-          if (input.field === "webhook") {
-            if (input.reference === current.webhookSecretRef) conflict();
-            current.webhookSecretRef = input.reference;
+          const { field, reference } = input;
+          if (field === "webhook") {
+            if (reference === current.webhookSecretRef) conflict();
+            current.webhookSecretRef = reference;
           } else {
             const auth = current.definition.auth;
             if (
-              !authFields.includes(input.field) ||
-              !auth[input.field] ||
-              auth[input.field] === input.reference
+              !authFields.includes(field) ||
+              !auth[field] ||
+              auth[field] === reference
             )
               conflict();
-            auth[input.field] = input.reference;
+            auth[field] = reference;
           }
           binding = parse(current);
         }
@@ -258,10 +265,10 @@ export async function changeCustomHttpProvider(
     const reference = binding ? primaryReference(binding) : null;
     const live = binding && nextActive ? snapshot(binding.definition) : null;
     const changed = await client.query<{ version: string }>(
-      `
-      UPDATE messaging_connections SET version=version+1,updated_at=now(),state=$3,active_revision_id=$4,
+      `UPDATE messaging_connections SET version=version+1,updated_at=now(),state=$3,active_revision_id=$4,
              secret_reference=coalesce($5,secret_reference)
        WHERE tenant_id=$1 AND id=$2 AND version=$6
+         AND (active_revision_id IS NOT NULL OR $5::text IS NULL OR secret_reference=$5)
          AND ($7::jsonb IS NULL OR app.is_valid_channel_capabilities($7) IS TRUE)
        RETURNING version`,
       [...args, state, nextActive, reference, expectedVersion, live],
@@ -273,8 +280,7 @@ export async function changeCustomHttpProvider(
     }
     async function transition(id: string, state: "ACTIVE" | "RETIRED") {
       const updated = await client.query(
-        `
-        UPDATE messaging_connection_revisions SET state=$4,activated_at=CASE WHEN $4='ACTIVE' THEN now() END
+        `UPDATE messaging_connection_revisions SET state=$4,activated_at=CASE WHEN $4='ACTIVE' THEN now() END
          WHERE tenant_id=$1 AND connection_id=$2 AND id=$3 AND state=$5 AND published_at IS NOT NULL`,
         [...args, id, state, state === "ACTIVE" ? "DRAFT" : "ACTIVE"],
       );
@@ -285,8 +291,7 @@ export async function changeCustomHttpProvider(
       const prior = connection.state === "WORKING" ? "ACTIVE" : "PAUSED";
       const path = binding?.definition.inbound.path ?? null;
       const routes = await client.query(
-        `
-        WITH routes AS (
+        `WITH routes AS (
           SELECT id,state FROM messaging_webhook_routes WHERE tenant_id=$1 AND connection_id=$2
             AND state<>'REVOKED' LIMIT 2 FOR UPDATE
         )
@@ -303,7 +308,7 @@ export async function changeCustomHttpProvider(
       revisionId,
       activeRevisionId: nextActive,
     };
-    await appendAudit(client, principal, {
+    await appendAudit(client, actor, {
       action: `custom_http.${action}`,
       targetType: "messaging_connection",
       targetId: connectionId,
