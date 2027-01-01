@@ -41,6 +41,14 @@ For refresh, the broker must hold a cross-replica mailbox lock from grant lookup
 
 Persist only the state digest alongside its five-minute server record. Protect the PKCE verifier as a secret and atomically consume the scoped record once, including on denial. Recheck ownership and permissions when storing the grant. Keep tokens in scoped secret storage. Exclude callback query strings, provider responses, account details and state records from logs and browser responses. Only the provider redirect and a fixed outcome may leave this contract.
 
+### Authenticated portal authorization
+
+`POST /api/mailbox-oauth/start` accepts only `mailboxId` and `provider` with the usual session, origin and CSRF checks. Navigate to the returned `url`. The control API requires a signed-in operator with settings write access and recent MFA on both legs. Configure `PORTAL_PUBLIC_ORIGIN` and `PUBLIC_PORTAL_BASE_URL` to the same HTTPS origin.
+
+Each attempt uses a separate five-minute Secure, HttpOnly, SameSite=Lax cookie. The control API authenticates and encrypts the mailbox ID, membership ID and version, durable slot version, and previous grant ID and generation with a key derived from the tenant attempt key, operator, OIDC session, provider and state. The callback submits only the sealed context and validated response fields to `POST /v1/mailbox-oauth/complete`. Never log callback URLs. Denial consumes the attempt. The callback checks membership and slot versions before exchange and the grant store checks them atomically at save. Disconnecting a mailbox leaves its slot version intact so a delayed callback cannot reconnect it. The workspace's connection operation retention period determines the grant's idle lifetime.
+
+The callback clears its own cookie and redirects without caching or sending a referrer to `/app?view=settings&tab=mailboxes` with `mailboxOAuth=authorized`, `denied` or `failed`. Treat the result as a hint to refresh. Authorization does not enable a mailbox or change password transports.
+
 ### Interactive mailbox targets
 
 Create [mailboxOAuthTargets](services/control-api/src/mailbox-oauth-target.ts) once per authenticated start or callback request. Resolve the mailbox ID before invoking the OAuth contract. Supply the same resolver to the attempt and grant stores and its `clientSecret` to the exchange. On callback recover the mailbox selection from protected server state and match the route provider. Never return a target to the browser.

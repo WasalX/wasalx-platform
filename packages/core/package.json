@@ -316,6 +316,10 @@
       "types": "./dist/messaging-providers.d.ts",
       "default": "./dist/messaging-providers.js"
     },
+    "./mailbox-oauth-contract": {
+      "types": "./dist/mailbox-oauth-contract.d.ts",
+      "default": "./dist/mailbox-oauth-contract.js"
+    },
     "./sms": {
       "types": "./dist/sms.d.ts",
       "default": "./dist/sms.js"

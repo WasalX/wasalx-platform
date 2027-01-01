@@ -103,6 +103,18 @@ async function matchingPortalSession(expected: SessionIdentity) {
   return session;
 }
 
+export async function mailboxOAuthRequest(
+  expected: SessionIdentity,
+  operation: "start" | "complete",
+  body: unknown,
+) {
+  const session = await matchingPortalSession(expected);
+  return call<unknown>(session, `/v1/mailbox-oauth/${operation}`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
 export async function requestMessagingStage(
   expected: SessionIdentity,
   input: MessagingStageInput,

@@ -88,6 +88,7 @@
     "src/web-chat-session.ts",
     "src/messaging-contract.ts",
     "src/messaging-providers.ts",
+    "src/mailbox-oauth-contract.ts",
     "src/sms.ts",
     "src/platform-status.ts",
     "src/platform-settings.ts"
