@@ -1,3 +1,5 @@
+import type { MediaService, WebChatUpload } from "../../../packages/core/src/media.js";
+import { storeWebChatUpload } from "./web-chat-upload.js";
 import { productFeatureEnabled } from "../../../packages/core/src/product-features.js";
 import type {ManagedFundingStore,ManagedFundingContext,FinancialCheckpoint,FundingReservation} from "./meta-managed-funding.js";
 import type {MetaActualRequestExecution} from "../../../packages/core/src/meta-account-policy.js";
@@ -235,6 +237,12 @@ export class WahaWorkerAssignmentUnavailableError extends Error {
 
 export class ConnectionOperationRepository implements ConnectionOperationStore {
   constructor(private readonly pool: Pool) {}
+  // Keep the privacy fence on the connection pool so media staging can
+  // acquire an independent inbound pool client even at upload capacity.
+  storeWebChatUpload(media: MediaService, input: WebChatUpload) {
+    return this.tenant(input.tenantId, (client) => storeWebChatUpload(client, media, input));
+  }
+
   async cleanupFinished(tenantId: string, limit = 100) {
     const result = await this.pool.query<{ cleanup_connection_operations: number | string }>(
       "SELECT app.cleanup_connection_operations($1,$2) AS cleanup_connection_operations", [tenantId, limit],

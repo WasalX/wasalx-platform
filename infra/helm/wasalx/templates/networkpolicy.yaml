@@ -86,6 +86,9 @@ spec:
       ports: [{ protocol: TCP, port: 3001 }]
   egress:
     - to:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: wasalx-worker, wasalx.io/plane: control } }
+      ports: [{ protocol: TCP, port: 8080 }]
+    - to:
         - podSelector: { matchLabels: { app.kubernetes.io/managed-by: wasalx-workspace-controller, wasalx.io/plane: tenant } }
       ports: [{ protocol: TCP, port: 8080 }]
     {{- if .Values.managedWaha.enabled }}
@@ -117,6 +120,7 @@ spec:
   ingress:
     - from:
         - podSelector: { matchLabels: { app.kubernetes.io/name: wasalx-portal, wasalx.io/plane: control } }
+        - podSelector: { matchLabels: { app.kubernetes.io/name: wasalx-api, wasalx.io/plane: control } }
       ports: [{ protocol: TCP, port: 8080 }]
   egress:
     - to:

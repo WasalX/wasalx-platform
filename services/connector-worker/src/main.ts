@@ -4,7 +4,9 @@ import { Redis } from "ioredis";
 import { Pool } from "pg";
 import { ServiceAuthenticationError, signServiceJwt, verifyServiceJwt } from "../../../packages/core/src/service-auth.js";
 import { DIRECT_TICKET_READ_SCOPE } from "../../../packages/core/src/delivery.js";
-import { MediaUploadAdmission, MediaValidationError } from "../../../packages/core/src/media.js";
+import { MediaUploadBodyError, MediaUploadReadTimeoutError, readRequestBytes } from "./media-upload-body.js";
+import { handleWebChatUpload } from "./web-chat-upload-http.js";
+import { MediaService, MediaUploadAdmission, MediaValidationError, WEB_CHAT_UPLOAD, type WebChatUpload } from "../../../packages/core/src/media.js";
 import { validatedRedisUrl } from "../../../packages/core/src/redis-security.js";
 import { ConnectionOperationProcessor } from "./connection-operation-processor.js";
 import { ConnectionOperationRepository } from "./connection-operation-repository.js";
@@ -243,6 +245,10 @@ const server = createServer(async (request, response) => {
     requestId: request.headers["x-request-id"],
   }, safeRequestId(typeof request.headers["x-request-id"] === "string" ? request.headers["x-request-id"] : undefined));
   for (const [name, value] of Object.entries(telemetry)) response.setHeader(name, value);
+  if (request.url?.startsWith(WEB_CHAT_UPLOAD.path)) {
+    await handleWebChatUpload(request, response, jobSecret, mediaUploadAdmission, mediaRuntime?.webChatUpload);
+    return;
+  }
   const costSource=request.url?.match(/^\/internal\/meta-cost-sources\/([0-9a-f-]{36})$/iu);
   if(costSource){
     if(request.method!=="PUT"&&request.method!=="GET"){response.writeHead(405,{allow:"PUT, GET"}).end();return;}
@@ -497,7 +503,9 @@ function configuredMediaRuntime() {
     environment: process.env.WASALX_ENVIRONMENT,
     timeoutMs: Number(process.env.MEDIA_STORAGE_TIMEOUT_MS ?? 30_000),
   });
+  const webChatMedia = new MediaService(scanner, storage, inboundRepository);
   return {
+    webChatUpload: (input: WebChatUpload) => connectionRepository.storeWebChatUpload(webChatMedia, input),
     inbound: new DefaultInboundMediaPipeline(
       resolver,
       new WahaMediaDownloader(undefined, Number(process.env.MEDIA_DOWNLOAD_TIMEOUT_MS ?? 20_000)),
@@ -511,14 +519,6 @@ function configuredMediaRuntime() {
     costSource: new MetaCostSourceService(new MetaCostSourceRepository(connectionPool),scanner,storage),
     storage,
   };
-}
-
-class MediaUploadReadTimeoutError extends Error{}
-class MediaUploadBodyError extends Error{}
-async function readRequestBytes(request:import("node:http").IncomingMessage,maximum:number,timeoutMs:number){
-  const declared=Number(request.headers["content-length"]??0);if(!Number.isSafeInteger(declared)||declared<1||declared>maximum)throw new MediaUploadBodyError();
-  const chunks:Uint8Array[]=[];let size=0;const deadline=Date.now()+timeoutMs;const iterator=request[Symbol.asyncIterator]();try{for(;;){const remaining=deadline-Date.now();if(remaining<=0)throw new MediaUploadReadTimeoutError();let timeout:ReturnType<typeof setTimeout>|undefined;const result=await Promise.race([iterator.next(),new Promise<never>((_resolve,reject)=>{timeout=setTimeout(()=>reject(new MediaUploadReadTimeoutError()),remaining)})]).finally(()=>{if(timeout)clearTimeout(timeout)});if(result.done)break;const chunk=result.value;const bytes=typeof chunk==="string"?new TextEncoder().encode(chunk):new Uint8Array(chunk);size+=bytes.length;if(size>maximum)throw new MediaUploadBodyError();chunks.push(bytes)}}catch(error){request.pause();throw error}
-  if(size!==declared)throw new MediaUploadBodyError();const result=new Uint8Array(size);let offset=0;for(const chunk of chunks){result.set(chunk,offset);offset+=chunk.length}return result;
 }
 
 function unavailablePrivacyStorage(): PrivacyObjectStorage {

@@ -1260,6 +1260,18 @@ test("Helm can own persistent, private, drain-safe GOWS and NOWEB pools", async 
   }
 });
 
+test("control API can send reserved uploads to the private worker in full Compose and Helm", async () => {
+  const { services } = parseYaml(await read("compose.full.yaml"), { merge: true, logLevel: "error" });
+  const origin = services["control-api"].environment.CONNECTOR_WORKER_INTERNAL_URL;
+  assert.equal(origin, "http://connector-worker:" + services["connector-worker"].environment.PORT);
+  assert.equal(origin, services.portal.environment.CONNECTOR_WORKER_INTERNAL_URL);
+  const policies = (await read("infra/helm/wasalx/templates/networkpolicy.yaml")).split("---");
+  const api = policies.find(policy => policy.includes("name: wasalx-api-traffic,"));
+  const worker = policies.find(policy => policy.includes("name: wasalx-worker-egress,"));
+  assert.match(api?.split("  egress:")[1] ?? "", /name: wasalx-worker, wasalx\.io\/plane: control \} \}\n +ports: \[\{ protocol: TCP, port: 8080 \}\]/u);
+  assert.match(worker?.split("  egress:")[0] ?? "", /name: wasalx-api, wasalx\.io\/plane: control \} \}\n +ports: \[\{ protocol: TCP, port: 8080 \}\]/u);
+});
+
 test("Helm networking is deny-by-default and selects controller-owned tenant pods", async () => {
   const network = await read("infra/helm/wasalx/templates/networkpolicy.yaml");
   assert.match(network, /name: wasalx-control-default-deny/);

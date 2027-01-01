@@ -258,6 +258,7 @@ services:
     environment:
       NODE_ENV: development
       PORT: "3001"
+      CONNECTOR_WORKER_INTERNAL_URL: &connector-worker-url http://connector-worker:8080
       DATABASE_URL: postgresql://wasalx_runtime:${WASALX_APP_PASSWORD:?Set WASALX_APP_PASSWORD}@postgres:5432/wasalx
       REDIS_URL: redis://redis:6379
       WORKER_JOB_JWT_SECRET: ${WORKER_JOB_JWT_SECRET:?Set WORKER_JOB_JWT_SECRET}
@@ -452,7 +453,7 @@ services:
       PORTAL_COOKIE_SECURE: ${WASALX_DEV_REVIEW_PORTAL_COOKIE_SECURE:-false}
       VINEXT_TRUSTED_HOSTS: ${WASALX_DEV_REVIEW_VINEXT_TRUSTED_HOSTS:-}
       CONTROL_API_URL: http://control-api:3001
-      CONNECTOR_WORKER_INTERNAL_URL: http://connector-worker:8080
+      CONNECTOR_WORKER_INTERNAL_URL: *connector-worker-url
       OIDC_ISSUER: ${WASALX_DEV_REVIEW_OIDC_ISSUER:-http://127.0.0.1:8080/realms/wasalx}
       OIDC_CLIENT_ID: wasalx-portal
       OIDC_AUTHORIZATION_ENDPOINT: ${WASALX_DEV_REVIEW_OIDC_AUTHORIZATION_ENDPOINT:-http://127.0.0.1:8080/realms/wasalx/protocol/openid-connect/auth}
