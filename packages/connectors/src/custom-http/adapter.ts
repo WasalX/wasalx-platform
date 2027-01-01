@@ -114,7 +114,20 @@ export class CustomHttpMessagingAdapter implements CanonicalMessagingAdapter {
     private readonly local: ParticipantAddress,
     private readonly webhookSecretRef: string,
   ) {
-    if (Object.values(definition.auth).includes(webhookSecretRef))
+    // Starter definitions can be unsigned. Only a fully bound revision can
+    // publish capabilities to the registry.
+    const { signatureHeader, timestampHeader, hmacAlgorithm } =
+      definition.inbound;
+    if (
+      !signatureHeader ||
+      !timestampHeader ||
+      !hmacAlgorithm ||
+      signatureHeader.toLowerCase() === timestampHeader.toLowerCase() ||
+      Object.values(definition.auth).includes(webhookSecretRef) ||
+      typeof config.resolveSecret !== "function" ||
+      typeof config.acceptOnce !== "function" ||
+      typeof config.quarantine !== "function"
+    )
       throw unavailable();
     this.channelType = definition.channelKind;
     const { sendText, media, groups, receipts } = definition.capabilities;

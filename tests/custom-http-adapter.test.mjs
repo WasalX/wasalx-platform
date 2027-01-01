@@ -20,7 +20,16 @@ const secret = "synthetic-value";
 const webhookSecretRef = "secret://synthetic/webhook";
 const webhookKey = "synthetic-webhook";
 const signed = customHttpPresets.lineViberWebhookBridge;
-const bearer = customHttpPresets.genericRestWebhookChat;
+const generic = customHttpPresets.genericRestWebhookChat;
+const bearer = {
+  ...generic,
+  inbound: {
+    ...generic.inbound,
+    signatureHeader: "X-Signature",
+    timestampHeader: "X-Timestamp",
+    hmacAlgorithm: "SHA256",
+  },
+};
 const raw = Buffer.from(
   ' { "event":{"id":"m-1","sender":{"id":"sender"},"message":{"text":"hello"}}}\n',
 );
@@ -64,11 +73,11 @@ async function fixture(
   overrides = {},
   requested = scope,
   binding = {},
+  registry = new MessagingAdapterRegistry(),
 ) {
   const accepted = new Map();
   const quarantine = [];
   const calls = [];
-  const registry = new MessagingAdapterRegistry();
   await CustomHttpMessagingAdapter.register(registry, requested, {
     resolveActive: async (context) => ({
       ...context,
@@ -146,10 +155,43 @@ test("normalization independently verifies the signed bytes and quarantines only
   assert.equal(accepted.size, 0);
   const unsigned = await fixture(bearer);
   assert.equal(await unsigned.adapter.verifyWebhook(raw, new Headers()), false);
-  const noTimestamp = structuredClone(signed);
-  delete noTimestamp.inbound.timestampHeader;
-  const missing = await fixture(noTimestamp);
-  assert.equal(await missing.adapter.verifyWebhook(raw, headers(raw)), false);
+  const noTimestamp = headers(raw);
+  noTimestamp.delete("X-Timestamp");
+  assert.equal(await adapter.verifyWebhook(raw, noTimestamp), false);
+});
+
+test("registration cannot expose receive capabilities without independent inbound signing", async () => {
+  const registry = new MessagingAdapterRegistry();
+  for (const partial of [
+    { signatureHeader: undefined },
+    { timestampHeader: undefined },
+    { hmacAlgorithm: undefined },
+    { timestampHeader: signed.inbound.signatureHeader.toLowerCase() },
+  ]) {
+    const definition = {
+      ...signed,
+      inbound: { ...signed.inbound, ...partial },
+    };
+    await assert.rejects(fixture(definition, {}, scope, {}, registry), denied);
+    assert.equal(registry.getCanonical("custom_http"), undefined);
+  }
+  for (const key of ["resolveSecret", "acceptOnce", "quarantine"]) {
+    await assert.rejects(
+      fixture(signed, { [key]: undefined }, scope, {}, registry),
+      denied,
+    );
+  }
+  await assert.rejects(fixture(generic, {}, scope, {}, registry), denied);
+  assert.deepEqual(registry.list(), []);
+  const { adapter } = await fixture(bearer, {}, scope, {}, registry);
+  assert.equal(adapter.capabilities.deliveryReceipts, true);
+  const body = JSON.stringify({
+    id: "m-1",
+    text: "hello",
+    sender: { id: "sender" },
+  });
+  assert.equal(await adapter.verifyWebhook(body, new Headers()), false);
+  assert.equal(await adapter.verifyWebhook(body, headers(body)), true);
 });
 
 test("receipts use configured nested pointers and reject invalid statuses before claiming the event", async () => {
