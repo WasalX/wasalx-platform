@@ -28,12 +28,10 @@ test("registration shares a fresh opaque token only by explicit property access"
       if (sql.includes("lock_current_active_tenant"))
         return { rows: [{ active: true }] };
       if (sql.includes("FROM messaging_connections")) return { rowCount: 1 };
-      if (sql.includes("SELECT id,route_token_hash"))
-        return {
-          rows: stored
-            ? [{ id: context.routeId, route_token_hash: stored }]
-            : [],
-        };
+      if (sql.includes("SELECT id,route_token_hash")) {
+        const row = { id: context.routeId, route_token_hash: stored };
+        return { rows: stored ? [row] : [] };
+      }
       if (sql.includes("INSERT INTO messaging_webhook_routes")) {
         stored = params.at(-1);
         return { rows: [{ id: context.routeId }] };
@@ -79,11 +77,8 @@ test("malformed and ambiguous lookups cannot produce a tenant context", async ()
   ]) {
     assert.equal(await resolveRoute(db, provider, hash), null);
   }
-  const ambiguous = {
-    query: async () => ({
-      rows: [binding, { ...binding, tenantId: randomUUID() }],
-    }),
-  };
+  const rows = [binding, { ...binding, tenantId: randomUUID() }];
+  const ambiguous = { query: async () => ({ rows }) };
   assert.equal(await resolveRoute(ambiguous, binding.provider, digest), null);
   const stale = /binding is not current/u;
   await assert.rejects(issue(db, binding), stale);
