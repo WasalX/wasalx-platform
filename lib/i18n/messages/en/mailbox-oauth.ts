@@ -1,0 +1,15 @@
+export const englishMailboxOAuth = {
+  method: "Sign-in method",
+  password: "Password (IMAP and SMTP)",
+  google_workspace: "Google Workspace",
+  microsoft_365: "Microsoft 365",
+  inactive: "Inactive",
+  authorize: "Authorize access",
+  reauthorize: "Authorize again",
+  unavailable: "Authorization is unavailable for this address.",
+  startFailed: "Could not start authorization. Try again.",
+  authorized: "Authorization completed. This does not turn on email.",
+  denied: "Access was denied. Open the address to try again.",
+  failed: "Authorization failed. Open the address to try again.",
+  emailInvalid: "Enter a valid email address.",
+} as const;

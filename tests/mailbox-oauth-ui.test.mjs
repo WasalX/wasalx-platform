@@ -7,10 +7,12 @@ import {
 } from "../lib/mailbox-contract.ts";
 import {
   authorizationUrl,
+  mailboxOAuthMessages,
   mailboxReturn,
   mailboxStepUp,
   startMailboxOAuth,
 } from "../app/email-setup/oauth.ts";
+import { getWorkspaceMessages } from "../lib/i18n/messages/workspace.ts";
 import { canAccessSettingsTab } from "../app/places.ts";
 
 const google = "google_workspace";
@@ -205,4 +207,21 @@ test("step-up returns to the writable Email tab and only unambiguous callback st
     ),
     null,
   );
+});
+
+test("mailbox authorization labels stay in the lazy Email feature in both locales", () => {
+  const { en, ar } = mailboxOAuthMessages;
+  assert.deepEqual(Object.keys(ar).sort(), Object.keys(en).sort());
+  for (const locale of ["en", "ar"]) {
+    const labels = mailboxOAuthMessages[locale];
+    const firstLoad = getWorkspaceMessages(locale);
+    for (const [name, text] of Object.entries(labels)) {
+      assert.ok(text.trim());
+      assert.equal(Object.hasOwn(firstLoad, `emailSetup.${name}`), false);
+    }
+    assert.equal(labels[google], "Google Workspace");
+    assert.equal(labels[microsoft], "Microsoft 365");
+  }
+  assert.match(ar.authorize, /\p{Script=Arabic}/u);
+  assert.notEqual(ar.authorize, en.authorize);
 });

@@ -1,10 +1,14 @@
 import { expect, test } from "@playwright/test";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
 import { textDirection } from "../../lib/i18n/locales.ts";
-import { mailboxStepUp } from "../../app/email-setup/oauth.ts";
+import {
+  mailboxOAuthMessages,
+  mailboxStepUp,
+} from "../../app/email-setup/oauth.ts";
 
 for (const locale of ["en", "ar"] as const) {
   const messages = getMessages(locale);
+  const oauth = mailboxOAuthMessages[locale];
   const story = locale === "ar" ? "arabic" : "english";
   const url = `/iframe.html?id=product-administration--mailbox-settings-${story}&viewMode=story&globals=a11y.manual:!true`;
   test(`enroll an inactive mailbox and step up without exposing credentials (${locale})`, async ({
@@ -68,7 +72,7 @@ for (const locale of ["en", "ar"] as const) {
     const button = (name: string) =>
       main.getByRole("button", { name, exact: true });
     const method = main.getByRole("combobox", {
-      name: messages["emailSetup.method"],
+      name: oauth.method,
     });
     const address = main.getByRole("textbox", {
       name: messages["mailboxes.address"],
@@ -100,7 +104,7 @@ for (const locale of ["en", "ar"] as const) {
       .getByRole("combobox", { name: messages["mailboxes.team"], exact: true })
       .selectOption("3");
     await save.click();
-    const authorize = button(messages["emailSetup.authorize"]);
+    const authorize = button(oauth.authorize);
     await expect(authorize).toBeEnabled();
     expect(writes).toEqual([
       {
@@ -113,9 +117,7 @@ for (const locale of ["en", "ar"] as const) {
     await expect(save).toHaveCount(0);
     await expect(passwords).toHaveCount(0);
     await expect(address).toBeDisabled();
-    await expect(
-      main.getByText(messages["emailSetup.inactive"], { exact: true }),
-    ).toBeVisible();
+    await expect(main.getByText(oauth.inactive, { exact: true })).toBeVisible();
     await expect(button(messages["mailboxes.activate"])).toHaveCount(0);
     await authorize.click();
     const stepUp = main.getByRole("link", {
@@ -127,8 +129,6 @@ for (const locale of ["en", "ar"] as const) {
     await expect(main).not.toContainText("RAW_ERROR");
     await expect(main).not.toContainText(messages["mailboxes.failed"]);
     await expect(authorize).toBeDisabled();
-    await expect(
-      main.getByText(messages["emailSetup.inactive"], { exact: true }),
-    ).toBeVisible();
+    await expect(main.getByText(oauth.inactive, { exact: true })).toBeVisible();
   });
 }

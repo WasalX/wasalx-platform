@@ -8,6 +8,7 @@ import {
   type MailboxProvider,
   type MailboxRow,
 } from "../../lib/mailbox-contract";
+import { mailboxOAuthMessages } from "./oauth";
 import styles from "../teams/AdminPages.module.css";
 
 export function MailboxAuthorization({
@@ -25,20 +26,21 @@ export function MailboxAuthorization({
   onAuthorize: () => void;
   onPause: () => void;
 }) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
+  const oauth = mailboxOAuthMessages[locale];
   const provider = mailboxProvider(row);
   const available = provider && providers.includes(provider);
   return (
     <div className={styles.band} data-hue={row.active ? "teal" : "gray"}>
       <MarketingIcon name="email" />
       <div className={styles.bandText}>
-        <b>{row.active ? t("mailboxes.active") : t("emailSetup.inactive")}</b>
+        <b>{row.active ? t("mailboxes.active") : oauth.inactive}</b>
         {provider ? (
           <p>
-            <bdi>{t(`emailSetup.${provider}`)}</bdi>
+            <bdi>{oauth[provider]}</bdi>
           </p>
         ) : null}
-        {!available ? <p role="status">{t("emailSetup.unavailable")}</p> : null}
+        {!available ? <p role="status">{oauth.unavailable}</p> : null}
       </div>
       <div className={styles.actions}>
         {row.active ? (
@@ -53,11 +55,9 @@ export function MailboxAuthorization({
             onClick={onAuthorize}
             variant="primary"
           >
-            {t(
-              row.active || row.verification === "VERIFIED"
-                ? "emailSetup.reauthorize"
-                : "emailSetup.authorize",
-            )}
+            {row.active || row.verification === "VERIFIED"
+              ? oauth.reauthorize
+              : oauth.authorize}
           </Button>
         ) : null}
       </div>

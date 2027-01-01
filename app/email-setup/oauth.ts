@@ -1,3 +1,5 @@
+import { englishMailboxOAuth } from "../../lib/i18n/messages/en/mailbox-oauth.ts";
+import { arabicMailboxOAuth } from "../../lib/i18n/messages/ar/mailbox-oauth.ts";
 import { settingsDestination } from "../places.ts";
 import { hasCredentialQueryParameter } from "../../packages/core/src/client-routing.ts";
 import { readBoundedJson } from "../../lib/bounded-json.ts";
@@ -7,6 +9,11 @@ import {
   type MailboxProvider,
   type MailboxRow,
 } from "../../lib/mailbox-contract.ts";
+
+export const mailboxOAuthMessages = {
+  en: englishMailboxOAuth,
+  ar: arabicMailboxOAuth,
+};
 
 const { view, tab } = settingsDestination("email");
 const mailboxPath = `/app?view=${view}&tab=${tab}`;

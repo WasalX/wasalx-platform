@@ -1,18 +1,4 @@
 export const englishEmailSetupMessages = {
-  "emailSetup.method": "Sign-in method",
-  "emailSetup.password": "Password (IMAP and SMTP)",
-  "emailSetup.google_workspace": "Google Workspace",
-  "emailSetup.microsoft_365": "Microsoft 365",
-  "emailSetup.inactive": "Inactive",
-  "emailSetup.authorize": "Authorize access",
-  "emailSetup.reauthorize": "Authorize again",
-  "emailSetup.unavailable": "Authorization is unavailable for this address.",
-  "emailSetup.startFailed": "Could not start authorization. Try again.",
-  "emailSetup.authorized":
-    "Authorization completed. This does not turn on email.",
-  "emailSetup.denied": "Access was denied. Open the address to try again.",
-  "emailSetup.failed": "Authorization failed. Open the address to try again.",
-  "emailSetup.emailInvalid": "Enter a valid email address.",
   "emailSetup.signatureTeam": "Team",
   "emailSetup.moreSettings": "More settings",
   "emailSetup.notTestedTitle": "Not tested yet",

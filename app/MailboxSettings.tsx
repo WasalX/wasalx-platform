@@ -10,7 +10,7 @@ import { Card } from "./design-system/kit";
 import { Field, PendingChange } from "./teams/AdminParts";
 import { EditorField, EditorForm } from "./EditorForm";
 import { MailboxAuthorization } from "./email-setup/MailboxAuthorization";
-import { mailboxReturn, mailboxStepUp, startMailboxOAuth } from "./email-setup/oauth";
+import { mailboxOAuthMessages, mailboxReturn, mailboxStepUp, startMailboxOAuth } from "./email-setup/oauth";
 import { MailboxList } from "./email-setup/MailboxList";
 import { MailboxSignature, type Signature } from "./email-setup/MailboxSignature";
 import { MailboxTest } from "./email-setup/MailboxTest";
@@ -41,7 +41,8 @@ const empty = (team_id: string): MailboxConfig => ({ email: "", name: "", team_i
   outbound: { host: "", port: 587, user: "", security: "STARTTLS" } });
 
 export function MailboxSettings({ execute, scope, teams, mutationHeaders }: { mutationHeaders?: Record<string, string>; execute: MailboxExecute; scope: string; teams: Array<{ id: string; name: string }> }) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
+  const oauth = mailboxOAuthMessages[locale];
   // A new address starts with the first team and its name as the sender.
   const blank = withTeam(empty(""), teams, teams[0]?.id ?? "");
   const [rows, setRows] = useState<MailboxRow[]>([]);
@@ -356,24 +357,24 @@ export function MailboxSettings({ execute, scope, teams, mutationHeaders }: { mu
     {!mailReady && !loading && !feedbackError ? <Card><p className="workspace-access-state" role="status">{t("mailboxes.templateReview")}</p></Card> : null}
     {feedbackError && !(pending && feedbackError === t("mailboxes.unknown")) ? <div className={`settings-feedback error ${styles.feedback}`}><p role="alert">{feedbackError}</p><Button disabled={busy || !recoveryReady || recoveryCorrupt} onClick={() => void reload()}>{t("common.actions.retry")}</Button></div> : null}
     {reauthenticate ? <a ref={stepUpLink} className="button secondary wx-button" href={mailboxStepUp}>{t("tenant.privacy.action.reauthenticate")}</a> : null}
-    {returned && providers.length > 0 && !feedbackError ? <p className={returned === "authorized" ? "settings-feedback" : "settings-feedback error"} role="status">{t(`emailSetup.${returned}`)}</p> : null}
-    {authorizationFailed && !feedbackError ? <p role="alert" className="settings-feedback error">{t("emailSetup.startFailed")}</p> : null}
+    {returned && providers.length > 0 && !feedbackError ? <p className={returned === "authorized" ? "settings-feedback" : "settings-feedback error"} role="status">{oauth[returned]}</p> : null}
+    {authorizationFailed && !feedbackError ? <p role="alert" className="settings-feedback error">{oauth.startFailed}</p> : null}
     {message ? <p className="settings-feedback success" role="status">{message}</p> : null}
     {pending && (!busy || checking) ? <PendingChange busy={busy} message={t("mailboxes.unknown")} check={t("mailboxes.check")} cancel={t("mailboxes.cancelMissing")} onCheck={() => settle(false)} onCancel={() => settle(true)} /> : null}
     {editing ? <>
-      {!selected && (providers.length > 0 || enrollment) ? <Field label={t("emailSetup.method")}>
+      {!selected && (providers.length > 0 || enrollment) ? <Field label={oauth.method}>
         <select disabled={disabled} value={enrollment ?? ""} onChange={event => {
           setMethod(providers.find(provider => provider === event.target.value) ?? null);
           setPasswords({ inbound: "", outbound: "" });
         }}>
-          <option value="">{t("emailSetup.password")}</option>
-          {providers.map(provider => <option key={provider} value={provider}>{t(`emailSetup.${provider}`)}</option>)}
-          {unavailable ? <option disabled value={enrollment}>{t("emailSetup.unavailable")}</option> : null}
+          <option value="">{oauth.password}</option>
+          {providers.map(provider => <option key={provider} value={provider}>{oauth[provider]}</option>)}
+          {unavailable ? <option disabled value={enrollment}>{oauth.unavailable}</option> : null}
         </select>
       </Field> : null}
       <Form id="mailbox-form" className={styles.form} onSubmit={submit}>
         <Card as="div"><fieldset className={styles.plainSet} disabled={locked}><div className={`${styles.fields} ${styles.pair}`}>
-          <IdentityField className={styles.field} label={t("mailboxes.address")} formatError={t("emailSetup.emailInvalid")}><input required dir="ltr" type="email" maxLength={enrollment ? 255 : 320} value={config.email} onChange={event => setConfig(current => selected ? { ...current, email: event.target.value } : withAddress(current, event.target.value))}/></IdentityField>
+          <IdentityField className={styles.field} label={t("mailboxes.address")} formatError={oauth.emailInvalid}><input required dir="ltr" type="email" maxLength={enrollment ? 255 : 320} value={config.email} onChange={event => setConfig(current => selected ? { ...current, email: event.target.value } : withAddress(current, event.target.value))}/></IdentityField>
           <IdentityField className={styles.field} label={t("mailboxes.team")}><select required value={config.team_id} onChange={event => setConfig(current => selected ? { ...current, team_id: event.target.value } : withTeam(current, teams, event.target.value))}><option value="">{t("mailboxes.chooseTeam")}</option>{selected && !teams.some(team => team.id === selected.config.team_id) ? <option value={selected.config.team_id}>{selected.team_name || t("mailboxes.currentTeam")}</option> : null}{teams.map(team => <option key={team.id} value={team.id}>{team.name}</option>)}</select></IdentityField>
           <IdentityField className={styles.field} label={t("mailboxes.name")}><input required maxLength={160} value={config.name} onChange={event => setConfig(current => ({ ...current, name: event.target.value }))}/></IdentityField>
         </div></fieldset></Card>

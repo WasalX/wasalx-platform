@@ -1,18 +1,4 @@
 export const arabicEmailSetupMessages = {
-  "emailSetup.method": "طريقة تسجيل الدخول",
-  "emailSetup.password": "كلمة المرور (IMAP وSMTP)",
-  "emailSetup.google_workspace": "Google Workspace",
-  "emailSetup.microsoft_365": "Microsoft 365",
-  "emailSetup.inactive": "غير مفعّل",
-  "emailSetup.authorize": "السماح بالوصول",
-  "emailSetup.reauthorize": "تجديد إذن الوصول",
-  "emailSetup.unavailable": "لا يمكن منح إذن الوصول لهذا العنوان حاليًا.",
-  "emailSetup.startFailed": "تعذّر بدء طلب الإذن. حاول مجددًا.",
-  "emailSetup.authorized":
-    "تم منح الإذن. لا يؤدي ذلك إلى تشغيل البريد الإلكتروني.",
-  "emailSetup.denied": "رُفض طلب الوصول. افتح العنوان للمحاولة مجددًا.",
-  "emailSetup.failed": "تعذّر الحصول على الإذن. افتح العنوان للمحاولة مجددًا.",
-  "emailSetup.emailInvalid": "أدخل عنوان بريد إلكتروني صالحًا.",
   "emailSetup.signatureTeam": "الفريق",
   "emailSetup.moreSettings": "إعدادات إضافية",
   "emailSetup.notTestedTitle": "لم يُختبر بعد",
