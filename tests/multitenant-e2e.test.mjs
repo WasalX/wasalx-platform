@@ -37,7 +37,11 @@ import {
 } from "./support/slice-six-mailbox.fixture.mjs";
 import { assertWorkspacePicker } from "./support/workspace-picker.fixture.mjs";
 import { withFixtureTenant } from "./meta-routing-fixture.mjs";
-import { channelBadgeFor, channelText } from "../lib/channels-catalog.ts";
+import {
+  channelBadgeFor,
+  channelText,
+  resolveConversationChannel,
+} from "../lib/channels-catalog.ts";
 import { testTls } from "./helpers/meta-simulation-fixture.mjs";
 import { conversationFromTicket } from "../lib/conversation-list.ts";
 import { getMessages } from "../lib/i18n/messages/index.ts";
@@ -3650,12 +3654,18 @@ async function assertSignedOwnerPhone(
           switch (operation) {
             case "CHECK":
               return { allowed: true };
-            case "CONVERSATION_LIST":
+            case "CONVERSATION_LIST": {
+              const matches = items.filter(
+                (item) =>
+                  !input.channel ||
+                  resolveConversationChannel(item) === input.channel,
+              );
               return {
-                items,
+                items: matches,
                 next_cursor: null,
-                counts: { all: items.length, waiting: 0, mine: 0 },
+                counts: { all: matches.length, waiting: 0, mine: 0 },
               };
+            }
             case "WAITING_SUMMARY":
               return { teams: [], longest: [] };
             case "CONVERSATION_START_OPTIONS":
