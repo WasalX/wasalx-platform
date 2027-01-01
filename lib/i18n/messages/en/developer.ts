@@ -36,7 +36,7 @@ export const englishDeveloperMessages = {
   "developer.keys.rotate": "Rotate",
   "developer.keys.created": "Your new API key",
   "developer.keys.key": "API key",
-  "developer.keys.once": "Copy this key now. It won’t be shown again.",
+  "developer.keys.once": "Copy now. Shown once.",
   "developer.keys.namePlaceholder": "Where it will be used",
   "developer.keys.scopes": "Access rights",
   "developer.keys.scopeRequired": "Choose at least one.",
@@ -58,7 +58,7 @@ export const englishDeveloperMessages = {
   "developer.keys.revokeNamed": "Revoke {name}",
   "developer.keys.revokeTitle": "Revoke {name}?",
   "developer.keys.revokeBody":
-    "Calls using this key stop right away. This can’t be undone.",
+    "This key stops working now, permanently.",
   "developer.webhooks.new": "New webhook",
   "developer.webhooks.create": "Create webhook",
   "developer.webhooks.created": "Your new webhook",
@@ -66,20 +66,20 @@ export const englishDeveloperMessages = {
   "developer.webhooks.about": "About this webhook",
   "developer.webhooks.empty": "No webhooks yet",
   "developer.webhooks.url": "Address",
-  "developer.webhooks.urlHint": "WasalX sends each event to this address.",
+  "developer.webhooks.urlHint": "Public HTTPS URL",
   "developer.webhooks.description": "Name (optional)",
   "developer.webhooks.events": "Events to send",
   "developer.webhooks.eventRequired": "Choose at least one event.",
   "developer.webhooks.secret": "Signing secret",
   "developer.webhooks.secretOnce":
-    "Copy now — shown once. Use it to verify WasalX events.",
+    "Copy now to verify events. Shown once.",
   "developer.webhooks.replaceSecret": "Replace signing secret",
   "developer.webhooks.replaceConfirm": "Replace secret",
   "developer.webhooks.replaceBody":
-    "Old and new secrets both work for {time}.",
+    "Both work for {time}.",
   "developer.webhooks.deleteTitle": "Delete this webhook?",
   "developer.webhooks.deleteBody":
-    "Stops sending events and deletes its log. This can’t be undone.",
+    "Permanently stops delivery and deletes the log.",
   "developer.webhooks.lastSuccess": "Last event received",
   "developer.webhooks.lastFailure": "Last failed try",
   "developer.webhooks.never": "Never",
@@ -87,7 +87,7 @@ export const englishDeveloperMessages = {
   "developer.webhooks.state.off": "Off",
   "developer.webhooks.state.failing": "Not getting through",
   "developer.webhooks.test": "Send test",
-  "developer.webhooks.testSent": "Test sent. Its result shows in the log.",
+  "developer.webhooks.testSent": "Test queued. See event log.",
   "developer.circuit.CLOSED": "Circuit closed",
   "developer.circuit.OPEN": "Circuit open",
   "developer.circuit.HALF_OPEN": "Testing recovery",
@@ -105,7 +105,7 @@ export const englishDeveloperMessages = {
   "developer.log.attempts": "Tries: {count}",
   "developer.log.next": "Next try {date}",
   "developer.log.resend": "Send again",
-  "developer.log.resent": "The event will be sent again.",
+  "developer.log.resent": "Queued.",
   "developer.log.details": "Details",
   "developer.log.answer": "Answer {status} in {milliseconds} ms",
   "developer.log.state.PENDING": "Waiting",
@@ -113,24 +113,24 @@ export const englishDeveloperMessages = {
   "developer.log.state.RETRYING": "Will try again",
   "developer.log.state.SUCCEEDED": "Received",
   "developer.log.state.FAILED": "Failed",
-  "developer.log.error.HTTP_ERROR": "The address answered with error {status}.",
+  "developer.log.error.HTTP_ERROR": "HTTP error {status}.",
   "developer.log.error.REDIRECT_NOT_FOLLOWED":
-    "The address sent WasalX to another address ({status}). Use the final address.",
+    "Redirect {status}. Use the final URL.",
   "developer.log.error.RESPONSE_TOO_LARGE":
-    "The answer was too long. An empty answer is enough.",
+    "Response too large. Return no body.",
   "developer.log.error.TIMED_OUT":
-    "The address took more than 10 seconds to answer.",
+    "Timed out after 10s.",
   "developer.log.error.ADDRESS_NOT_PUBLIC":
-    "The address leads to a private network, so nothing was sent.",
+    "Private address blocked.",
   "developer.log.error.CONNECTION_FAILED":
-    "WasalX couldn’t connect to the address.",
+    "Connection failed.",
   "developer.log.error.SIGNING_UNAVAILABLE":
-    "WasalX couldn’t sign the event. It will try again.",
+    "Signing failed.",
   "developer.api.start": "Getting started",
   "developer.api.startBody":
-    "Send your API key with each request. Keep it on your server only.",
+    "Send the key with each request. Server only.",
   "developer.api.paging":
-    "One page per response in data. Pass next_cursor as cursor. Limit defaults to {limit} (max {maximum}).",
+    "One page in data. Use next_cursor as cursor. Default {limit}, max {maximum}.",
   "developer.api.openapi": "Download OpenAPI file",
   "developer.api.requests": "Requests",
   "developer.api.operation.connections": "List WhatsApp numbers",
@@ -149,12 +149,12 @@ export const englishDeveloperMessages = {
     "Events arrive as JSON POST. Return 2xx within 10s and skip duplicates by id.",
   "developer.api.verify": "Check the signature",
   "developer.api.verifyBody":
-    "Uses Standard Webhooks format. Verify with its libraries or check the raw body:",
+    "Verify the raw body or use a Standard Webhooks library.",
   "developer.api.errors": "When a request fails",
   "developer.api.error.400": "limit or cursor is wrong.",
   "developer.api.error.401": "The key is missing, wrong, expired or revoked.",
-  "developer.api.error.403": "The key isn’t allowed to read this.",
-  "developer.api.error.429": "Too many requests. Wait, then try again.",
+  "developer.api.error.403": "Read access denied.",
+  "developer.api.error.429": "Rate limited. Retry later.",
   "developer.api.error.5xx":
-    "Something went wrong here. Try again, waiting longer each time.",
+    "Retry with backoff.",
 } as const;

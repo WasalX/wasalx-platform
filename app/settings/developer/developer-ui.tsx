@@ -198,26 +198,21 @@ export function CopyButton({ value, source }: { value: string; source: React.Ref
   }, [result]);
   const copy = async () => {
     try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(value);
-        setResult("copied");
-        return;
+      await navigator.clipboard.writeText(value);
+      setResult("copied");
+    } catch {
+      // Keep the selection for manual copying if both clipboard APIs fail.
+      const element = source.current;
+      if (!element) return;
+      if (element instanceof HTMLInputElement) {
+        element.focus();
+        element.select();
+      } else window.getSelection()?.selectAllChildren(element);
+      try {
+        setResult(document.execCommand?.("copy") ? "copied" : "failed");
+      } catch {
+        setResult("failed");
       }
-    } catch {
-      // A denied clipboard permission can still allow copying the current selection.
-    }
-    const element = source.current;
-    if (!element) return;
-    if (element instanceof HTMLInputElement) {
-      element.focus();
-      element.select();
-    } else {
-      window.getSelection()?.selectAllChildren(element);
-    }
-    try {
-      setResult(document.execCommand?.("copy") ? "copied" : "failed");
-    } catch {
-      setResult("failed");
     }
   };
   return (

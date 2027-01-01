@@ -257,15 +257,11 @@ test("preview holds queued events behind an open circuit and replays only select
   assert.equal(row.dead_letter_reason, "TIMED_OUT");
   assert.throws(() => request("POST", "deliveries/replay"), { code: "WEBHOOK_CIRCUIT_OPEN" });
   const hook = request("POST", "circuit/reset");
-  assert.equal(hook.circuit_state, "CLOSED");
-  assert.equal(hook.dlq_count, 1);
-  assert.equal(hook.last_duration_ms, 10000);
+  assert.partialDeepStrictEqual(hook, { circuit_state: "CLOSED", dlq_count: 1, last_duration_ms: 10000 });
   assert.throws(() => request("POST", "deliveries/replay", { limit: 0 }), { status: 400 });
   assert.equal(request("POST", "deliveries/replay", { deliveryIds: [id] }).replayed, 0);
   assert.deepEqual(request("POST", "deliveries/replay", { limit: 1 }), { replayed: 1, ids: [row.id] });
   assert.equal(dead().length, 0);
   assert.equal(hook.dlq_count, 0);
-  assert.equal(row.state, "PENDING");
-  assert.equal(row.dead_lettered_at, null);
-  assert.equal(row.dead_letter_reason, null);
+  assert.partialDeepStrictEqual(row, { state: "PENDING", dead_lettered_at: null, dead_letter_reason: null });
 });

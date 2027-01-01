@@ -5,25 +5,23 @@ import { createTranslator } from "../../lib/i18n/translate.ts";
 
 export function registerDeveloperJourneys(locale: "en" | "ar") {
   const t = createTranslator(getMessages(locale));
+  const dir = locale === "ar" ? "rtl" : "ltr";
   for (const action of ["expire", "revoke"]) {
     test(`rotate an API key and ${action} its predecessor during grace`, async ({
       page,
     }) => {
       await page.clock.install();
       await page.goto("/app?view=settings&tab=developer");
-      await expect(page.locator("html")).toHaveAttribute(
-        "dir",
-        locale === "ar" ? "rtl" : "ltr",
-      );
+      await expect(page.locator("html")).toHaveAttribute("dir", dir);
       const dialog = page.getByRole("dialog");
       const rotate = { name: t("developer.keys.rotate"), exact: true };
       const keys = page.getByLabel(t("developer.area.keys"), { exact: true });
       const state = (name: "active" | "overlap" | "revoked") =>
         keys.getByText(t(`developer.keys.state.${name}`), { exact: true });
-      const revoke = keys.getByRole("button", {
-        name: t("developer.keys.revoke"),
-      });
-      const name = await revoke.getAttribute("aria-label");
+      const revoke = { name: t("developer.keys.revoke") };
+      const name = await keys
+        .getByRole("button", revoke)
+        .getAttribute("aria-label");
       const previous = keys.getByRole("button", { name: name!, exact: true });
       await keys.getByRole("button", rotate).click();
       await dialog.getByRole("button", rotate).click();
@@ -36,9 +34,7 @@ export function registerDeveloperJourneys(locale: "en" | "ar") {
         await page.clock.fastForward("01:00:01");
       } else {
         await previous.click();
-        await dialog
-          .getByRole("button", { name: t("developer.keys.revoke") })
-          .click();
+        await dialog.getByRole("button", revoke).click();
       }
       await expect(previous).toHaveCount(0);
       await expect(state("overlap")).toHaveCount(0);
@@ -56,10 +52,7 @@ export function registerDeveloperJourneys(locale: "en" | "ar") {
       document.execCommand = () => false;
     });
     await page.goto("/app?view=settings&tab=developer&filter=webhooks");
-    await expect(page.locator("html")).toHaveAttribute(
-      "dir",
-      locale === "ar" ? "rtl" : "ltr",
-    );
+    await expect(page.locator("html")).toHaveAttribute("dir", dir);
     const button = (name: string) =>
       page.getByRole("button", { name, exact: true });
     await button("Order system").click();

@@ -218,6 +218,10 @@ function WebhookDetail({
   const circuit = webhook.circuit_state;
   const dead = Number(webhook.dlq_count);
   const facts: [string, React.ReactNode][] = [
+    ["tenant.status.delivered", formatNumber(Number(webhook.delivered_count), locale)],
+    ["developer.log.state.FAILED", formatNumber(Number(webhook.failed_count), locale)],
+    ["developer.log.state.DEAD_LETTER", formatNumber(dead, locale)],
+    ["developer.circuit.duration", webhook.last_duration_ms === null ? "—" : formatNumber(webhook.last_duration_ms, locale)],
     [
       "developer.webhooks.url",
       <bdi dir="ltr" key="url">
@@ -296,12 +300,6 @@ function WebhookDetail({
             </span>
           ) : null}
         </div>
-        <dl className={styles.metrics}>
-          <div><dt>{t("tenant.status.delivered")}</dt><dd>{formatNumber(Number(webhook.delivered_count), locale)}</dd></div>
-          <div><dt>{t("developer.log.state.FAILED")}</dt><dd>{formatNumber(Number(webhook.failed_count), locale)}</dd></div>
-          <div><dt>{t("developer.log.state.DEAD_LETTER")}</dt><dd>{formatNumber(dead, locale)}</dd></div>
-          <div><dt>{t("developer.circuit.duration")}</dt><dd>{webhook.last_duration_ms === null ? "—" : formatNumber(webhook.last_duration_ms, locale)}</dd></div>
-        </dl>
         <dl className={setup.facts}>
           {facts.map(([label, value]) => (
             <div key={label}>
