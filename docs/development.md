@@ -95,6 +95,8 @@ The connector worker reuses a resolved secret in memory for `SECRET_CACHE_TTL_MS
 
 For native messaging credentials, create `bindMessagingSecretResolver(resolver, binding)` inside the operation that locks and verifies the active revision. Pass the trusted tenant, connection, provider, revision ID and reserved `secretReference` from that read. Never build this binding from a job or webhook payload or reuse the callback across operations. The provider can request only that versioned reference. Pending reads and cached values are scoped to the revision. Keep the worker's exact allowlist restricted to configured WAHA references.
 
+For Slack and Telegram, call `createSlackTelegramRegistryFactory(deps)(scope)` from [the worker registry helper](../services/connector-worker/src/slack-telegram-registry.ts) inside that lock. Supply the connection version, operation signal and verified installation identity. Slack configuration contains only `teamId`, `appId` and `botUserId`. Telegram configuration contains only `botId`. The locked `providerConnectionId` must match the bot user ID or bot ID respectively. Supply bot credentials through `deps.secrets` and Slack signing references and their resolver through the trusted `deps.slackSigning` app registration. The helper does not enable dispatch, ingress or lifecycle operations.
+
 ## Case workspace health
 
 Set `ZAMMAD_HEALTH_CHECK_INTERVAL_SECONDS` on the control API to change how often
