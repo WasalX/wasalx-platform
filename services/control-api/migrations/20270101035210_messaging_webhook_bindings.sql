@@ -93,7 +93,8 @@ CREATE FUNCTION app.messaging_route_candidate(provider_value text, token_hash_va
 RETURNS TABLE (
   tenant_id uuid, connection_id uuid, revision_id uuid, connection_version bigint,
   route_id uuid, route_version bigint, channel_type text, provider text,
-  legacy_connection_id uuid, provider_path text, hmac_secret_reference text, legacy_route_key text
+  legacy_connection_id uuid, provider_path text, hmac_secret_reference text, legacy_route_key text,
+  legacy_working boolean
 )
 LANGUAGE sql STABLE
 SET search_path=pg_catalog,pg_temp
@@ -105,7 +106,8 @@ AS $$
     SELECT c.tenant_id,c.id,r.revision_id,r.connection_version,r.id AS route_id,r.version,
            t.channel_key,a.provider_key,c.legacy_connection_id,r.provider_path,
            legacy.hmac_secret_reference,
-           CASE WHEN legacy.provider='WAHA' THEN legacy.route_token_sha256 ELSE legacy.external_key END
+           CASE WHEN legacy.provider='WAHA' THEN legacy.route_token_sha256 ELSE legacy.external_key END,
+           source.state='WORKING' AND s.state='WORKING'
       FROM matches r
       JOIN public.tenants tenant ON tenant.id=r.tenant_id AND tenant.state='ACTIVE'
       JOIN public.messaging_connections c ON c.tenant_id=r.tenant_id AND c.id=r.connection_id
@@ -116,11 +118,11 @@ AS $$
       LEFT JOIN public.messaging_connection_revisions rev ON rev.tenant_id=c.tenant_id
        AND rev.connection_id=c.id AND rev.id=c.active_revision_id AND rev.state='ACTIVE'
       LEFT JOIN public.connections source ON source.tenant_id=c.tenant_id AND source.id=c.legacy_connection_id
-       AND source.provider=upper(a.provider_key) AND source.state='WORKING'
+       AND source.provider=upper(a.provider_key) AND source.state NOT IN ('PAUSED','REVOKED')
       LEFT JOIN public.webhook_routes legacy ON legacy.tenant_id=source.tenant_id AND legacy.connection_id=source.id
        AND legacy.provider=source.provider AND legacy.state='ACTIVE' AND legacy.reservation_release_id IS NULL
       LEFT JOIN public.provider_sessions s ON s.tenant_id=source.tenant_id AND s.connection_id=source.id
-       AND s.ownership_state='ACTIVE' AND s.state='WORKING'
+       AND s.ownership_state='ACTIVE' AND s.state NOT IN ('PAUSED','REVOKED')
        AND (legacy.provider<>'META' OR legacy.external_key=s.opaque_session_id)
      WHERE (SELECT count(*) FROM matches)=1
        AND r.state='ACTIVE' AND a.provider_key=provider_value AND c.state='WORKING'
@@ -158,13 +160,13 @@ AS $$
   SELECT c.tenant_id,c.connection_id,c.revision_id,c.connection_version,
          c.route_id,c.route_version,c.channel_type,c.provider
     FROM app.messaging_route_candidate(provider_value,token_hash_value) c
-   WHERE c.revision_id IS NOT NULL;
+   WHERE c.revision_id IS NOT NULL AND (c.legacy_connection_id IS NULL OR c.legacy_working);
 $$;
 REVOKE ALL ON FUNCTION app.resolve_active_messaging_webhook_route(text,text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION app.resolve_active_messaging_webhook_route(text,text) TO wasalx_app;
 
--- Keep the seven legacy columns and legacy connection identity. A stale
--- bound token must not be accepted by falling back to the older resolver.
+-- Resolve ownership before signature verification. Only the signed event and
+-- locked admission can distinguish lifecycle updates from ordinary traffic.
 CREATE OR REPLACE FUNCTION app.resolve_messaging_webhook_route(provider_value text, token_hash_value text)
 RETURNS TABLE (
   tenant_id uuid, connection_id uuid, legacy_connection_id uuid, provider text,
