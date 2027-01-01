@@ -7,7 +7,7 @@ import { MetadataScanner, Reflector } from "../services/control-api/node_modules
 import { signServiceJwt } from "../services/connector-worker/dist/packages/core/src/service-auth.js";
 import { AppModule } from "../services/control-api/dist/app.module.js";
 import { API_KEY_SCOPES } from "../services/connector-worker/dist/packages/core/src/developer-api.js";
-import { API_KEY_ROUTE } from "../services/control-api/dist/api-key.js";
+import { API_KEY_ROUTE, ApiKeyRoute } from "../services/control-api/dist/api-key.js";
 import { CaseWorkspaceHealthConfig } from "../services/control-api/dist/case-workspace-health.config.js";
 import { CaseWorkspaceHealthWorker } from "../services/control-api/dist/case-workspace-health.worker.js";
 import { PUBLIC_ROUTE } from "../services/control-api/dist/auth.guard.js";
@@ -15,7 +15,7 @@ import { HealthController } from "../services/control-api/dist/health.controller
 import { TenantHealthController } from "../services/control-api/dist/tenant-health.controller.js";
 import { GroupsController } from "../services/control-api/dist/groups.controller.js";
 import { MetaGroupsController } from "../services/control-api/dist/meta-groups.controller.js";
-import { PermissionGuard, Requires } from "../services/control-api/dist/permission.guard.js";
+import { PermissionGuard, Requires, RequiresBindingDelegation } from "../services/control-api/dist/permission.guard.js";
 import { tenantPermissions } from "../services/control-api/dist/rbac.js";
 import { ServiceAuthService } from "../services/control-api/dist/service-auth.service.js";
 import { SessionController } from "../services/control-api/dist/session.controller.js";
@@ -52,6 +52,77 @@ test("the permission guard enforces a controller's required permission", () => {
   assert.equal(guard.canActivate(permissionContext(WahaAuthorizationController, qr, { role: "tenant_owner" })), true);
   assert.throws(() => guard.canActivate(permissionContext(WahaAuthorizationController, qr, { role: "agent" })), ForbiddenException);
   assert.throws(() => guard.canActivate(permissionContext(WahaAuthorizationController, qr)), ForbiddenException);
+});
+
+test("scoped permission denial is fail-closed and emits one tenant audit event", async () => {
+  const userId = "20000000-0000-4000-8000-000000000001";
+  const events = [];
+  const platform = [];
+  const database = {
+    recordPlatformSecurityAudit: async input => platform.push(input),
+    withTenant: async (tenant, operation) => operation({
+      query: async (sql, values) => events.push({ tenant, sql, values }),
+    }),
+  };
+  class Probe { bind() {} }
+  RequiresBindingDelegation("requestedBinding")(Probe.prototype, "bind", Object.getOwnPropertyDescriptor(Probe.prototype, "bind"));
+  const guard = new PermissionGuard(new Reflector(), database);
+  const request = {
+    id: "scoped-rbac-denial",
+    principal: {
+      tenantId,
+      userId,
+      role: "agent",
+      scopedCapabilities: [{ scope: "TEAM", scopeId: "team-a", permissions: ["team:write"] }],
+    },
+    params: { teamId: "team-b" },
+    query: { scope_id: "team-a" },
+    body: { scope: "TEAM", scope_id: ["team-a"], user_id: userId, role_id: "30000000-0000-4000-8000-000000000001" },
+  };
+  const context = {
+    ...permissionContext(Probe, Probe.prototype.bind),
+    switchToHttp: () => ({ getRequest: () => request }),
+  };
+  await assert.rejects(() => guard.canActivate(context), ForbiddenException);
+  assert.deepEqual(platform, []);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].tenant, tenantId);
+  assert.match(events[0].sql, /INSERT INTO audit_events/u);
+  const { values } = events[0];
+  assert.deepEqual(values.slice(0, 6), [
+    tenantId, "USER", userId, "permission.denied", "authorization", "route",
+  ]);
+  assert.deepEqual(values.slice(-9), [
+    null, request.id, request.id, null, null, "DENIED", "permission_denied", "control_api", null,
+  ]);
+  assert.doesNotMatch(JSON.stringify(values), /team-[ab]/u);
+});
+
+test("ordinary routes never promote a scoped grant or mix staff and API key authority", () => {
+  class Probe { staff() {} key() {} }
+  const { staff, key } = Probe.prototype;
+  Requires("team:write")(Probe.prototype, "staff", Object.getOwnPropertyDescriptor(Probe.prototype, "staff"));
+  ApiKeyRoute("group:read")(Probe.prototype, "key", Object.getOwnPropertyDescriptor(Probe.prototype, "key"));
+  const guard = new PermissionGuard(new Reflector());
+  const request = {
+    principal: {
+      role: "agent",
+      scopedCapabilities: [{ scope: "TENANT", scopeId: null, permissions: ["team:write"] }],
+    },
+    apiKey: { scopes: ["group:read"] },
+  };
+  const context = handler => ({
+    ...permissionContext(Probe, handler),
+    switchToHttp: () => ({ getRequest: () => request }),
+  });
+  assert.throws(() => guard.canActivate(context(staff)), ForbiddenException);
+  assert.equal(guard.canActivate(context(key)), true);
+  request.principal.role = "tenant_admin";
+  request.apiKey.scopes = [];
+  assert.equal(guard.canActivate(context(staff)), true);
+  assert.throws(() => guard.canActivate(context(key)), ForbiddenException);
+  request.principal.role = "unknown";
+  assert.throws(() => guard.canActivate(context(staff)), ForbiddenException);
 });
 
 test("only tenant administrators can access group invite links through the control API", () => {

@@ -51,6 +51,7 @@ const directPostgresScenarios = [
   ["tests/meta-primary-delivery-postgres.mjs", "metaNumberRelease"],
   ["tests/meta-social-setup-postgres.mjs", "messagingProvisioning"],
   ["tests/platform-settings-postgres.mjs", "platformSettings"],
+  ["tests/scoped-rbac-postgres.mjs", "scopedRbac"],
   ["tests/platform-status-postgres.mjs", "platformStatus"],
   ["tests/workspace-closure-postgres.mjs", "workspaceClosure"],
   ["tests/access-requests-postgres.mjs", "accessRequests"],

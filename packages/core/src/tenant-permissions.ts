@@ -27,6 +27,24 @@ export const tenantPermissions = [
 
 export type Permission = (typeof tenantPermissions)[number];
 
+export const customRolePermissions = [
+  "team:read", "team:write", "team:invite", "settings:read", "settings:write",
+] as const satisfies readonly Permission[];
+
+export const authorizationScopes = ["TENANT", "TEAM", "MAILBOX"] as const;
+export type AuthorizationScope = (typeof authorizationScopes)[number];
+export type ScopeTarget = { kind: AuthorizationScope; id: string | null };
+export type ScopeCapability = {
+  scope: AuthorizationScope;
+  scopeId: string | null;
+  permissions: readonly Permission[];
+};
+export type ScopedPrincipal = {
+  role: TenantRole;
+  userId?: string;
+  scopedCapabilities?: readonly ScopeCapability[];
+};
+
 const rolePermissions: Record<TenantRole, ReadonlySet<Permission>> = {
   tenant_owner: new Set(tenantPermissions),
   tenant_admin: new Set([
@@ -61,4 +79,30 @@ export function isTenantRole(value: unknown): value is TenantRole {
 
 export function can(role: TenantRole, permission: Permission) {
   return rolePermissions[role].has(permission);
+}
+
+export function isScopeTarget(target: { kind: unknown; id: unknown }): target is ScopeTarget {
+  if (target?.kind === "TENANT") return target.id === null;
+  return (target?.kind === "TEAM" || target?.kind === "MAILBOX")
+    && typeof target.id === "string" && target.id.length > 0 && target.id.length <= 128
+    && target.id.trim() === target.id && !/[\p{Cc}\p{Cf}]/u.test(target.id);
+}
+
+export function isCustomRolePermissions(value: unknown): value is Permission[] {
+  if (!Array.isArray(value) || !value.length || value.length > customRolePermissions.length) return false;
+  const permissions = new Set(value);
+  return permissions.size === value.length && [...permissions].every(item => customRolePermissions.includes(item));
+}
+
+/** The caller supplies only active grants for this member of this tenant. */
+export function canScoped(
+  principal: ScopedPrincipal,
+  permission: Permission,
+  scope: ScopeTarget = { kind: "TENANT", id: null },
+) {
+  if (!isTenantRole(principal?.role) || !isScopeTarget(scope)) return false;
+  if (can(principal.role, permission)) return true;
+  return Array.isArray(principal.scopedCapabilities) && principal.scopedCapabilities.some(binding =>
+    binding?.scope === scope.kind && binding.scopeId === scope.id &&
+    isCustomRolePermissions(binding.permissions) && binding.permissions.includes(permission));
 }

@@ -47,4 +47,4 @@ export class AuthGuard implements CanActivate{
     return this.database?recordSecurityEventBestEffort(this.database,request,{tenantId,actorType:"SYSTEM",actorId:"auth.guard",action,targetType:"authentication",targetId:tenantId??"unknown",metadata:{outcome:"DENIED",failureCode:action.replace("auth.","")}}):Promise.resolve();
   }
 }
-function isUuid(value:string){return/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)}
+export function isUuid(value:string){return/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)}
