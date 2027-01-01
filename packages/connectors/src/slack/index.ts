@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { z } from "zod";
 import {
   cancelResponseBody,
   fetchWithPool,
@@ -42,7 +43,6 @@ import {
   slackId,
   userId,
   validateSend,
-  type SlackInstallation,
 } from "./canonical.js";
 
 const DEFAULT_BASE_URL = "https://slack.com/api";
@@ -139,13 +139,13 @@ export function slackUrlVerificationChallenge(payload: unknown): string | null {
 }
 
 export function verifySlackSignature(
-  rawBody: string,
+  rawBody: string | Uint8Array,
   headers: Headers,
   signingSecret: string,
   now: (() => number) | number = Date.now,
 ): true {
   if (
-    typeof rawBody !== "string" ||
+    (typeof rawBody !== "string" && !(rawBody instanceof Uint8Array)) ||
     Buffer.byteLength(rawBody) > MAX_RESPONSE_BYTES
   ) {
     throw invalidWebhook("Slack webhook body is invalid");
@@ -172,7 +172,8 @@ export function verifySlackSignature(
     throw invalidWebhook("Slack webhook signature is malformed");
   }
   const expected = createHmac("sha256", signingSecret)
-    .update(`v0:${timestamp}:${rawBody}`, "utf8")
+    .update(`v0:${timestamp}:`)
+    .update(rawBody)
     .digest("hex");
   const actualBytes = Buffer.from(parsed[1]!, "hex");
   const expectedBytes = Buffer.from(expected, "hex");
@@ -206,6 +207,25 @@ export function slackOAuthV2AuthorizeUrl(config: {
   return url.toString();
 }
 
+export const SlackInstallationSchema = z
+  .strictObject({
+    tenantId: z.string().refine(boundedContextId),
+    connectionId: z.string().refine(boundedContextId),
+    teamId: z.string().regex(/^T[A-Z0-9]{1,63}$/u),
+    appId: z.string().regex(/^A[A-Z0-9]{1,63}$/u),
+    botUserId: z.string().regex(userId),
+  })
+  .readonly();
+export type SlackInstallation = z.infer<typeof SlackInstallationSchema>;
+
+export function createSlackAdapter(
+  config: SlackConfig & { installation: SlackInstallation },
+): SlackAdapter {
+  if (!config?.installation)
+    throw credentialContextError("Slack installation is required");
+  return new SlackAdapter(config);
+}
+
 export class SlackAdapter
   implements MessagingProviderAdapter, CanonicalMessagingAdapter
 {
@@ -220,22 +240,18 @@ export class SlackAdapter
   constructor(config: SlackConfig) {
     if (!config || typeof config !== "object")
       throw new Error("Slack configuration is required");
-    const installation =
-      config.installation && Object.freeze({ ...config.installation });
-    if (
-      installation &&
-      (!validConnectionContext(installation, installation.connectionId) ||
-        !slackId(installation.teamId, /^T[A-Z0-9]{1,63}$/u) ||
-        !slackId(installation.appId, /^A[A-Z0-9]{1,63}$/u) ||
-        !slackId(installation.botUserId, userId))
-    )
+    const parsed = SlackInstallationSchema.optional().safeParse(
+      config.installation,
+    );
+    if (!parsed.success)
       throw credentialContextError("Invalid Slack installation");
+    const installation = parsed.data;
     this.config = { ...config, installation };
     this.baseUrl = apiBaseUrl(config.baseUrl ?? DEFAULT_BASE_URL);
     this.timeoutMs = boundedTimeout(config.timeoutMs ?? DEFAULT_TIMEOUT_MS);
     if (!installation && !config.connectionContextFor)
       throw new Error("Slack connection context resolver is required");
-    if (!config.credentialsFor)
+    if (typeof config.credentialsFor !== "function")
       throw new Error("Slack connection credentials resolver is required");
   }
 
@@ -301,13 +317,15 @@ export class SlackAdapter
   }
 
   private async verifiedBody(
-    connectionId: string,
     payload: unknown,
     headers: Headers,
+    connectionId = this.installation().connectionId,
   ) {
     const rawBody =
-      typeof payload === "string" ? payload : record(payload)?.rawBody;
-    if (typeof rawBody !== "string")
+      payload instanceof Uint8Array || typeof payload === "string"
+        ? payload
+        : record(payload)?.rawBody;
+    if (typeof rawBody !== "string" && !(rawBody instanceof Uint8Array))
       throw invalidWebhook("Slack requires the raw webhook body");
     const binding = await this.resolveBinding(connectionId);
     const secret = await this.resolveSecret(
@@ -318,7 +336,11 @@ export class SlackAdapter
     verifySlackSignature(rawBody, headers, secret, this.config.now ?? Date.now);
     let body;
     try {
-      body = record(JSON.parse(rawBody));
+      const json =
+        typeof rawBody === "string"
+          ? rawBody
+          : UTF8_FATAL_DECODER.decode(rawBody);
+      body = record(JSON.parse(json));
     } catch {
       throw invalidWebhook("Invalid Slack JSON");
     }
@@ -334,11 +356,7 @@ export class SlackAdapter
 
   async verifyWebhook(payload: unknown, headers: Headers): Promise<boolean> {
     try {
-      await this.verifiedBody(
-        this.installation().connectionId,
-        payload,
-        headers,
-      );
+      await this.verifiedBody(payload, headers);
       return true;
     } catch (error) {
       if (
@@ -354,12 +372,7 @@ export class SlackAdapter
     payload: unknown,
     headers: Headers,
   ): Promise<CanonicalMessagingEvent[]> {
-    const installation = this.installation();
-    const body = await this.verifiedBody(
-      installation.connectionId,
-      payload,
-      headers,
-    );
+    const body = await this.verifiedBody(payload, headers);
     const challenge = slackUrlVerificationChallenge(body);
     if (challenge)
       return [
@@ -370,7 +383,7 @@ export class SlackAdapter
           metadata: { challenge },
         },
       ];
-    return slackEvents(body, installation);
+    return slackEvents(body, this.installation());
   }
 
   async sendCanonicalMessage(
@@ -404,7 +417,7 @@ export class SlackAdapter
     payload: unknown,
     headers: Headers,
   ): Promise<ProviderMessage | null> {
-    const body = await this.verifiedBody(connectionId, payload, headers);
+    const body = await this.verifiedBody(payload, headers, connectionId);
     if (slackUrlVerificationChallenge(body) !== null) return null;
     const event = record(body?.event);
     const eventType =

@@ -4,13 +4,7 @@ import type {
   CanonicalMessagingEvent,
 } from "../../../core/src/messaging-contract.js";
 import { ProviderError } from "../types.js";
-import type { ConnectorConnectionContext } from "./index.js";
-
-export type SlackInstallation = ConnectorConnectionContext & {
-  teamId: string;
-  appId: string;
-  botUserId: string;
-};
+import type { ConnectorConnectionContext, SlackInstallation } from "./index.js";
 
 type Fields = Record<string, unknown>;
 

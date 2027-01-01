@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import test, { mock } from "node:test";
 import { MessagingAdapterRegistry } from "../services/connector-worker/dist/packages/connectors/src/messaging-adapter-registry.js";
+import {
+  createSlackAdapter,
+  SlackInstallationSchema,
+} from "../services/connector-worker/dist/packages/connectors/src/slack/index.js";
 
 const scope = { tenantId: "tenant-a", connectionId: "connection-a" };
 const installation = { ...scope, teamId: "T1", appId: "A1", botUserId: "U1" };
@@ -34,18 +38,19 @@ const outbound = {
   replyToExternalId: ts,
 };
 
+const config = {
+  installation,
+  now: () => now,
+  credentialsFor: (ctx) => ({ ...ctx, signingSecret, botToken }),
+  resolveDns: async () => [{ address: "1.1.1.1", family: 4 }],
+  fetchImpl: async () => assert.fail("Unexpected HTTP call"),
+};
 function adapter(overrides = {}) {
   const registry = new MessagingAdapterRegistry();
-  registry.registerSlack({
-    installation,
-    now: () => now,
-    credentialsFor: (ctx) => ({ ...ctx, signingSecret, botToken }),
-    resolveDns: async () => [{ address: "1.1.1.1", family: 4 }],
-    fetchImpl: async () => assert.fail("Unexpected HTTP call"),
-    ...overrides,
-  });
+  registry.registerSlack({ ...config, ...overrides });
   return registry.getCanonical("slack");
 }
+
 function signed(body, time = now) {
   const raw = typeof body === "string" ? body : JSON.stringify(body, null, 2);
   const hmac = createHmac("sha256", signingSecret)
@@ -64,6 +69,22 @@ function normalize(event, outer = {}) {
     ...signed({ ...envelope, event, ...outer }),
   );
 }
+
+test("provider factory preserves signed bytes and external dedupe IDs", async () => {
+  const registry = new MessagingAdapterRegistry();
+  const slack = registry.registerCanonicalAdapter(createSlackAdapter(config));
+  const [raw, headers] = signed(envelope);
+  const bytes = Buffer.from(raw);
+  const [{ message }] = await slack.normalizeWebhookEvents(bytes, headers);
+  assert.equal(message.conversationId, event.channel);
+  assert.equal(message.externalId, ts);
+  assert.equal(message.id, envelope.event_id);
+  bytes[0] ^= 1;
+  assert.equal(await slack.verifyWebhook(bytes, headers), false);
+  const bad = { ...installation, teamId: "" };
+  assert.equal(SlackInstallationSchema.safeParse(bad).success, false);
+  assert.throws(() => createSlackAdapter({ ...config, installation: bad }));
+});
 
 test("registry verifies exact raw bytes independently, with a five-minute window and signed challenge", async () => {
   const slack = adapter();
@@ -210,13 +231,9 @@ test("text and reactions use the correct target and endpoint", async () => {
   const sent = await slack.sendCanonicalMessage(outbound);
   assert.equal(sent.externalId, ts);
   assert.equal(sent.sentAt, "2024-03-09T16:00:00.002Z");
+  const action = { ...outbound, type: "REACTION", text: "heart" };
   for (const removed of [false, true])
-    await slack.sendCanonicalMessage({
-      ...outbound,
-      type: "REACTION",
-      text: "heart",
-      metadata: { removed },
-    });
+    await slack.sendCanonicalMessage({ ...action, metadata: { removed } });
   const reaction = { channel: "C1", name: "heart", timestamp: ts };
   const reply = { channel: "C1", text: "أهلاً", thread_ts: root };
   assert.deepEqual(requests, [
@@ -239,13 +256,8 @@ test("prepared upload is only confirmed with a matching share, never a text-only
         calls.push(url.pathname);
         if (url.pathname === "/api/files.info") {
           assert.equal(init.body.get("file"), "F1");
-          return Response.json({
-            ok: true,
-            file: {
-              id: "F1",
-              shares: { private: { C1: [{ ts, thread_ts }] } },
-            },
-          });
+          const shares = { private: { C1: [{ ts, thread_ts }] } };
+          return Response.json({ ok: true, file: { id: "F1", shares } });
         }
         assert.deepEqual(JSON.parse(init.body), {
           files: [{ id: "F1" }],
@@ -307,9 +319,7 @@ test("cross-tenant, ambiguous and unsupported messages fail before HTTP or secre
 
 test("failures are redacted and ambiguous mutations cannot retry", async () => {
   for (const response of [
-    () => {
-      throw Error(botToken);
-    },
+    () => Promise.reject(Error(botToken)),
     () => new Response(botToken),
     () => Response.json({ ts }),
     () => Response.json({ ok: true }),
