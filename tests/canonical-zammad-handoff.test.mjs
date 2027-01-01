@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
+import { scopedId } from "../services/connector-worker/dist/packages/connectors/src/web-chat/session.js";
 import * as handoff from "../services/connector-worker/dist/services/connector-worker/src/canonical-zammad-handoff.js";
 import * as mock from "./support/canonical-zammad.mjs";
 
@@ -23,6 +24,14 @@ function fixture() {
   };
   const server = mock.syntheticZammad(work.tenantId);
   let intent, binding, digest;
+  const session = {
+    id: randomUUID(),
+    visitor: "verified:" + "1".repeat(64),
+    expires: "2030-01-01T00:00:00Z",
+    live: true,
+    locks: 0,
+    expired: false,
+  };
   const client = {
     getTransactionStatus: () => "T",
     release() {},
@@ -31,6 +40,15 @@ function fixture() {
         return { rowCount: 0 };
       if (sql.includes(" AS acquired")) return { rows: [{ acquired: true }] };
       if (sql.includes("lock_handoff_catalog")) return { rows: [row] };
+      if (sql.includes("lock_web_chat_handoff")) {
+        assert.deepEqual(params, [work.messageId, session.id, row.expires]);
+        session.locks++;
+        return { rows: session.live ? [session] : [] };
+      }
+      if (sql.includes("clock_timestamp()<$1")) {
+        assert.deepEqual(params, [session.expires]);
+        return { rowCount: session.expired ? 0 : 1 };
+      }
       if (sql.includes("INSERT INTO messaging_handoff_intents")) {
         digest = params[3];
         intent = {};
@@ -64,6 +82,7 @@ function fixture() {
   const pool = { connect: async () => client };
   return {
     server,
+    session,
     work,
     row,
     enqueue: () => handoff.enqueueCanonicalZammadHandoff(client, work),
@@ -197,4 +216,43 @@ test("an unbound search hit or malformed search response never authorizes a crea
   server.fetchImpl = async () => Response.json({});
   await assert.rejects(send(), /Invalid Zammad ticket search response/);
   assert.deepEqual(server.writes, []);
+});
+
+test("web chat requires a locked visitor session on admission, dispatch and replay", async () => {
+  const { row, work, session, server, enqueue, send } = fixture();
+  Object.assign(row, {
+    channel_key: "WEB_CHAT",
+    provider_key: "web-chat",
+    external_conversation_id: scopedId(work, "conversation", session.visitor),
+    external_message_id: scopedId(work, "message", session.visitor, "one"),
+    recipient_addresses: [{ type: "EXTERNAL_ID", value: work.connectionId }],
+    expires: null,
+  });
+  for (const marker of [null, "invalid"]) {
+    row.web_chat_session_id = marker;
+    assert.equal(await enqueue(), false);
+  }
+  row.web_chat_session_id = session.id;
+  row.provider_key = "synthetic";
+  assert.equal(await enqueue(), false);
+  row.provider_key = "web-chat";
+  session.live = false;
+  assert.equal(await enqueue(), false);
+  session.live = true;
+  const visitor = session.visitor;
+  session.visitor = "verified:" + "2".repeat(64);
+  assert.equal(await enqueue(), false);
+  session.visitor = visitor;
+  assert.equal(await enqueue(), true);
+  assert.equal(session.locks, 3);
+  session.expired = true;
+  await assert.rejects(send(), /unavailable/);
+  assert.equal(server.requests, 0);
+  session.expired = false;
+  assert.deepEqual(await send(), { ticketId: "47", articleId: "61" });
+  assert.equal(session.locks, 6);
+  session.live = false;
+  await assert.rejects(send(), /unavailable/);
+  assert.deepEqual(server.writes, ["users", "tickets"]);
+  assert.ok(!JSON.stringify(server.tickets).includes(session.id));
 });

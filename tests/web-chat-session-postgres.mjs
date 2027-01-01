@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { Client } from "pg";
+import { webChatProvider } from "../services/connector-worker/dist/packages/connectors/src/web-chat/index.js";
+import { verifyWebChatHandoff } from "./web-chat-handoff-postgres.mjs";
 import { DatabaseService } from "../services/control-api/dist/database.service.js";
 import { createWebChatSessionStore } from "../services/control-api/dist/web-chat-session-store.js";
 import { exportRows } from "../services/connector-worker/dist/services/connector-worker/src/privacy-export-parts.js";
@@ -13,7 +15,8 @@ const hash = (value) => createHash("sha256").update(value).digest("hex");
 const origin = "https://chat.example.invalid";
 const secondOrigin = "https://another.example.invalid";
 
-async function fixture(admin) {
+async function fixture(admin, zammadHandoff) {
+  const capabilities = zammadHandoff ? webChatProvider().capabilities : {};
   const tenantId = randomUUID(),
     connectionId = randomUUID(),
     revisionId = randomUUID();
@@ -29,8 +32,8 @@ async function fixture(admin) {
   );
   await admin.query(
     `INSERT INTO messaging_provider_adapters(id,tenant_id,channel_type_id,provider_key,display_name,capability_snapshot)
-     VALUES ($1,$2,$3,'web-chat','Chat','{}')`,
-    [adapter, tenantId, channel],
+     VALUES ($1,$2,$3,'web-chat','Chat',$4)`,
+    [adapter, tenantId, channel, capabilities],
   );
   await admin.query(
     `INSERT INTO messaging_connections(id,tenant_id,channel_type_id,provider_adapter_id,name,secret_reference)
@@ -40,12 +43,17 @@ async function fixture(admin) {
   await admin.query(
     `INSERT INTO messaging_connection_revisions
        (id,tenant_id,connection_id,revision_no,configuration,capability_snapshot,state,activated_at)
-     VALUES ($1,$2,$3,1,$4,'{}','ACTIVE',now())`,
+     VALUES ($1,$2,$3,1,$4,$5,'ACTIVE',now())`,
     [
       revisionId,
       tenantId,
       connectionId,
-      { allowedOrigins: [origin, secondOrigin], allowAnonymous: true },
+      {
+        allowedOrigins: [origin, secondOrigin],
+        allowAnonymous: true,
+        zammadHandoff,
+      },
+      capabilities,
     ],
   );
   await admin.query(
@@ -75,6 +83,15 @@ export async function verifyWebChatSessions(adminUrl, appUrl, workerConfig) {
     const binding = await fixture(admin),
       other = await fixture(admin);
     const { tenantId, connectionId } = binding;
+    await verifyWebChatHandoff({
+      admin,
+      db,
+      worker,
+      workerConfig,
+      origin,
+      otherTenantId: other.tenantId,
+      binding: await fixture(admin, { groupId: "8" }),
+    });
     const store = createWebChatSessionStore(db, binding);
     const second = createWebChatSessionStore(replica, binding);
     const key = { tenantId, connectionId, origin, tokenHash: hash("first") };

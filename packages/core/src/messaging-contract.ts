@@ -9,6 +9,10 @@ export const ChannelTypeSchema = z
   .regex(/^[A-Z][A-Z0-9_]*$/u, "Channel type must be an uppercase identifier");
 export type ChannelType = z.infer<typeof ChannelTypeSchema>;
 
+export const ZammadHandoffDestinationSchema = z.strictObject({
+  groupId: z.string().regex(/^[1-9]\d{0,9}$/u),
+});
+
 export const ParticipantAddressTypeSchema = z.enum([
   "PHONE",
   "EMAIL",

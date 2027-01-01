@@ -74,6 +74,8 @@ test("active revision policy fails closed on bad configuration, anonymous access
     { ...policy, sessionTtlSeconds: 86401 },
     { ...policy, allowedOrigins: [key.origin, "*"] },
     { ...policy, unexpected: true },
+    { ...policy, zammadHandoff: { groupId: "0" } },
+    { ...policy, zammadHandoff: { groupId: "8", url: key.origin } },
   ]) {
     let queries = 0;
     const store = createWebChatSessionStore(
@@ -111,4 +113,26 @@ test("an outage never returns success or exposes row values", async () => {
       message: "Web chat session store unavailable",
     });
   }
+});
+
+test("session lookup accepts a validated server-side handoff destination", async () => {
+  const configuration = {
+    allowedOrigins: [key.origin],
+    allowAnonymous: true,
+    zammadHandoff: { groupId: "8" },
+  };
+  const store = createWebChatSessionStore(
+    {
+      withTenant: (_, run) =>
+        run({
+          query: async (sql) => ({
+            rows: sql.includes("web_chat_sessions")
+              ? [anonymous]
+              : [{ configuration, version: "2" }],
+          }),
+        }),
+    },
+    binding,
+  );
+  assert.deepEqual(await store.findSession(key), anonymous);
 });
