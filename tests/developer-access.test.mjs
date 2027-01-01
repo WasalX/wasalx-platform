@@ -10,6 +10,9 @@ import {
   openApiDocument,
   parseWebhookUrl,
   WEBHOOK_EVENT_TYPES,
+  WEBHOOK_RETRY_SECONDS,
+  webhookSettings,
+  webhookReplay,
 } from "../packages/core/dist/developer-api.js";
 import {
   can,
@@ -19,6 +22,7 @@ import { safeHttpsRequest } from "../services/connector-worker/dist/services/con
 import {
   signWebhook,
   WebhookSender,
+  WebhookDeliveryRepository,
 } from "../services/connector-worker/dist/services/connector-worker/src/webhook-sender.js";
 
 const tenantId = "10000000-0000-4000-8000-000000000001";
@@ -231,4 +235,59 @@ test("the OpenAPI file lists every route and event", () => {
   assert.equal(isApiRoute("GET", "/api/v1/groups/example/notes"), false);
   assert.deepEqual(Object.keys(document.webhooks), [...WEBHOOK_EVENT_TYPES]);
   assert.doesNotThrow(() => JSON.stringify(document));
+});
+
+test("webhook settings and replay accept only bounded, typed options", () => {
+  assert.deepEqual(webhookReplay({}), { limit: 25, state: "DEAD_LETTER", deliveryIds: undefined });
+  assert.deepEqual(webhookReplay({ state: "FAILED", limit: 100, deliveryIds: [endpointId] }),
+    { state: "FAILED", limit: 100, deliveryIds: [endpointId] });
+  for (const input of [{ limit: 101 }, { limit: 0 }, { limit: 1.5 }, { limit: "2" }, { state: "SUCCEEDED" },
+    { deliveryIds: [] }, { deliveryIds: ["bad"] }, { deliveryIds: Array(101).fill(endpointId) }, { tenantId }])
+    assert.equal(webhookReplay(input), null);
+  for (const input of [{ failureThreshold: 2 }, { failureThreshold: 101 }, { failureThreshold: null },
+    { circuitCooldownSeconds: 29 }, { circuitCooldownSeconds: 86401 }, { circuitCooldownSeconds: 30.1 }])
+    assert.equal(webhookSettings(input), null);
+  const settings = { failureThreshold: 100, circuitCooldownSeconds: 86400 };
+  assert.deepEqual(webhookSettings(settings), settings);
+});
+
+test("only current leases and circuit revisions can change webhook health", async () => {
+  async function finish({ failures, probe = false, delivered = false, stale = false, reset = false }) {
+    const writes = {};
+    const endpoint = { failures, url: "https://hooks.example.com/", failure_threshold: 4,
+      revision: reset ? "2" : "1", circuit_state: probe ? "HALF_OPEN" : "CLOSED" };
+    const client = {
+      release() {},
+      async query(sql, args) {
+        if (sql.startsWith("SELECT consecutive_failures")) return { rows: [endpoint] };
+        if (sql.startsWith("UPDATE webhook_deliveries")) {
+          writes.delivery = args.slice(3);
+          return { rowCount: stale ? 0 : 1 };
+        }
+        if (sql.startsWith("UPDATE webhook_endpoints")) writes.health = args.slice(2);
+        if (sql.includes("app.raise_notification")) writes.alert = "raise";
+        if (sql.includes("app.resolve_notification")) writes.alert = "resolve";
+      },
+    };
+    const repository = new WebhookDeliveryRepository({ connect: async () => client });
+    const job = { id: "delivery", endpointId, probe, revision: "1", attempts: WEBHOOK_RETRY_SECONDS.length + 1 };
+    await repository.finish(tenantId, "lease", job, { delivered, durationMs: 9,
+      responseStatus: delivered ? 204 : 500, errorCode: delivered ? null : "HTTP_ERROR" });
+    return writes;
+  }
+  const warning = await finish({ failures: 2 });
+  assert.equal(warning.alert, "raise");
+  assert.deepEqual(warning.health, [false, 9, true, false]);
+  const opened = await finish({ failures: 3 });
+  assert.equal(opened.alert, undefined);
+  assert.deepEqual(opened.health, [false, 9, true, true]);
+  assert.deepEqual(opened.delivery, ["DEAD_LETTER", 0, 500, "HTTP_ERROR", 9]);
+  assert.deepEqual((await finish({ failures: 1, probe: true })).health, [false, 9, true, true]);
+  const recovered = await finish({ failures: 4, probe: true, delivered: true });
+  assert.deepEqual(recovered.health, [true, 9, true, false]);
+  assert.equal(recovered.alert, "resolve");
+  assert.equal((await finish({ failures: 2, stale: true })).health, undefined);
+  const fenced = await finish({ failures: 2, reset: true });
+  assert.deepEqual(fenced.health, [false, 9, false, false]);
+  assert.equal(fenced.alert, undefined);
 });
