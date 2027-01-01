@@ -1,6 +1,6 @@
 import { z } from "zod";
 import {
-  fetchWithPool,
+  fetchOnceWithPool,
   getSharedOutboundHttpPool,
 } from "../../../core/src/http-pool.js";
 import { MessagingAdapterRegistry } from "../messaging-adapter-registry.js";
@@ -112,9 +112,9 @@ export function createTikTokRuntime(
         expiresAtMs,
       },
       transport: (url, init) =>
-        fetchWithPool(
+        fetchOnceWithPool(
           url,
-          init,
+          init ?? {},
           getSharedOutboundHttpPool("tiktok"),
           fetchImpl,
         ),

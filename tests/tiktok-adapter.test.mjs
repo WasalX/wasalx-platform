@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, createHmac } from "node:crypto";
 import test from "node:test";
+import { mockPoolDispatcher } from "./helpers/x-mock-dispatcher.mjs";
 import { MediaService } from "../services/connector-worker/dist/packages/core/src/media.js";
 import { MessagingAdapterRegistry } from "../services/connector-worker/dist/packages/connectors/src/messaging-adapter-registry.js";
 import { getSharedOutboundHttpPool } from "../services/connector-worker/dist/packages/core/src/http-pool.js";
@@ -209,22 +210,26 @@ test("maps provider media IDs without URLs, Q&A cards and answer identifiers", a
   assert.deepEqual(post.mediaAttachments, [
     { type: "OTHER", providerMediaId: "item", metadata },
   ]);
-  await adapter.sendCanonicalMessage(card("QA_BUTTON_CARD", "Yes"));
-  const id = calls[0].body.template.buttons[0].id;
-  assert.equal(id, "option one");
-  const template = {
-    type: "qa_button_card",
-    elements: [{ title: "OK?", buttons: [{ type: "REPLY", text: "Yes", id }] }],
-  };
-  assert.deepEqual(
-    (await receive("template", { template })).interactive,
-    template,
-  );
-  const answer = { reply_source_msg_id: "m2", reply_source_unique_id: id };
-  const text = { body: "Yes" };
-  const m = await receive("text", { text, reply_source_payload: answer });
-  assert.equal(m.type, "CHOICE");
-  assert.deepEqual(m.interactive, answer);
+  for (const type of ["QA_BUTTON_CARD", "QA_LINK_CARD"]) {
+    await adapter.sendCanonicalMessage(card(type, "Yes"));
+    const id = calls.pop().body.template.buttons[0].id;
+    assert.equal(id, "option one");
+    const template = {
+      type: type.toLowerCase(),
+      elements: [
+        { title: "OK?", buttons: [{ type: "REPLY", text: "Yes", id }] },
+      ],
+    };
+    assert.deepEqual(
+      (await receive("template", { template })).interactive,
+      template,
+    );
+    const answer = { reply_source_msg_id: "m2", reply_source_unique_id: id };
+    const text = { body: "Yes" };
+    const m = await receive("text", { text, reply_source_payload: answer });
+    assert.equal(m.type, "CHOICE");
+    assert.deepEqual(m.interactive, answer);
+  }
 });
 
 test("unapproved accounts and missing permissions fail closed, including extra US reviews", () => {
@@ -494,6 +499,9 @@ function approved(req, bytes = png) {
   return grant;
 }
 
+const uploadCheck =
+  "capabilities/get/?business_id=shop&conversation_id=room%2B1%3D&conversation_type=STRANGER&capability_types=%5B%22IMAGE_SEND%22%5D";
+
 test("a single reservation gates IMAGE_SEND, multipart upload and the existing dispatch", async () => {
   const calls = [];
   const bytes = Buffer.from(png);
@@ -527,11 +535,7 @@ test("a single reservation gates IMAGE_SEND, multipart upload and the existing d
     imageSource: "LOCAL",
     assetId: "stored",
   });
-  assert.equal(
-    check.url,
-    base +
-      "capabilities/get/?business_id=shop&conversation_id=room%2B1%3D&conversation_type=STRANGER&capability_types=%5B%22IMAGE_SEND%22%5D",
-  );
+  assert.equal(check.url, base + uploadCheck);
   for (const call of [check, upload, send]) {
     assert.equal(call.headers["Access-Token"], account.accessToken);
     assert.equal(call.redirect, "error");
@@ -945,7 +949,8 @@ function canonical(result) {
   return result.registry.getCanonical("tiktok");
 }
 
-test("one fresh scoped registry authenticates the webhook and dispatches an authorized reply through the shared pool", async () => {
+test("one fresh scoped registry authenticates the webhook and dispatches an authorized reply through the shared pool", async (t) => {
+  const compose = t.mock.method(getSharedOutboundHttpPool("tiktok"), "compose");
   const calls = [];
   const proof = evidence();
   const result = runtime(
@@ -997,30 +1002,78 @@ test("one fresh scoped registry authenticates the webhook and dispatches an auth
   assert.equal(call.signal, claim.signal);
   assert.equal(call.url, base + "send/");
   assert.equal(call.method, "POST");
-  assert.equal(call.dispatcher, getSharedOutboundHttpPool("tiktok"));
+  assert.equal(compose.mock.callCount(), 1);
+  assert.equal(call.dispatcher, compose.mock.calls[0].result);
   assert.equal(call.headers["Access-Token"], account.accessToken);
   assert.equal(JSON.parse(call.body).recipient, message.conversationId);
   assert.ok(!JSON.stringify(result).includes(account.appSecret));
 });
 
+const mockTikTok = (t) => mockPoolDispatcher(t, "tiktok", new URL(base).origin);
+for (const status of [200, 421]) {
+  test(`native fetch dispatches one TikTok upload on HTTP ${status}`, async (t) => {
+    const { calls, reply } = mockTikTok(t);
+    const { pathname } = new URL(base);
+    const check = pathname + uploadCheck;
+    const upload = pathname + "media/upload/";
+    const send = pathname + "send/";
+    reply(check, 200, await capability().json(), "GET");
+    reply(upload, status, { code: 0, data: { media_id: "uploaded" } });
+    reply(send, 200, { code: 0, data: { message: { message_id: "sent" } } });
+    const adapter = canonical(
+      runtime({
+        fetchImpl: undefined,
+        reserveReply: async (req) => approved(req),
+      }),
+    );
+    const sent = adapter.sendCanonicalMessage(local);
+    const expected = [
+      ["GET", check],
+      ["POST", upload],
+    ];
+    if (status === 421)
+      await assert.rejects(sent, {
+        code: "TIKTOK_REPLY_DENIED",
+        retryable: false,
+      });
+    else {
+      assert.equal((await sent).externalId, "sent");
+      expected.push(["POST", send]);
+    }
+    assert.deepEqual(calls, expected);
+  });
+
+  test(`native fetch dispatches one TikTok reply on HTTP ${status}`, async (t) => {
+    const { calls, reply } = mockTikTok(t);
+    const path = new URL("send/", base).pathname;
+    reply(path, status, { code: 0, data: { message: { message_id: "sent" } } });
+    const adapter = canonical(runtime({ fetchImpl: undefined }));
+    const sent = adapter.sendCanonicalMessage(outgoing);
+    if (status === 421)
+      await assert.rejects(sent, {
+        code: "TIKTOK_OUTCOME_UNKNOWN",
+        retryable: false,
+        outcomeKnown: false,
+      });
+    else assert.equal((await sent).externalId, "sent");
+    assert.deepEqual(calls, [["POST", path]]);
+  });
+}
+
 test("every proof must match the independent server binding and be current", () => {
+  const missing = {
+    approval: "TIKTOK_APPROVAL_REQUIRED",
+    region: "TIKTOK_REGION_DENIED",
+    route: "TIKTOK_ROUTE_REQUIRED",
+    grant: "TIKTOK_GRANT_REQUIRED",
+  };
   for (const key of Object.keys(evidence())) {
     for (const field of Object.keys(target)) {
       const proof = evidence();
       proof[key].binding[field] = field === "version" ? 5 : "other";
-      const { status, ...rest } = runtime({}, proof);
-      assert.equal(
-        status,
-        field === "provider"
-          ? {
-              approval: "TIKTOK_APPROVAL_REQUIRED",
-              region: "TIKTOK_REGION_DENIED",
-              route: "TIKTOK_ROUTE_REQUIRED",
-              grant: "TIKTOK_GRANT_REQUIRED",
-            }[key]
-          : "TIKTOK_BINDING_MISMATCH",
-      );
-      assert.deepEqual(rest, {});
+      assert.deepEqual(runtime({}, proof), {
+        status: field === "provider" ? missing[key] : "TIKTOK_BINDING_MISMATCH",
+      });
     }
     const proof = evidence();
     proof[key].expiresAtMs = now;
@@ -1029,7 +1082,7 @@ test("every proof must match the independent server binding and be current", () 
     proof[key].verifiedAtMs = now + 1;
     assert.deepEqual(runtime({}, proof), { status: "TIKTOK_INVALID_EVIDENCE" });
     delete proof[key];
-    assert.equal(runtime({}, proof).registry, undefined);
+    assert.deepEqual(runtime({}, proof), { status: missing[key] });
   }
   for (const change of [
     { version: 0 },
@@ -1044,6 +1097,13 @@ test("every proof must match the independent server binding and be current", () 
 });
 
 test("only approved apps, eligible regions, owned app routes and resolved delegated grants are ready", () => {
+  for (const field of Object.keys(evidence().approval.value)) {
+    const proof = evidence();
+    delete proof.approval.value[field];
+    assert.deepEqual(runtime({}, proof), {
+      status: "TIKTOK_APPROVAL_REQUIRED",
+    });
+  }
   for (const [key, status, changes] of [
     [
       "approval",

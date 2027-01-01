@@ -1,7 +1,7 @@
 import { z } from "zod";
 import {
   cancelResponseBody,
-  fetchWithPool,
+  fetchOnceWithPool,
   getSharedOutboundHttpPool,
   readBoundedBytes,
   UTF8_FATAL_DECODER,
@@ -193,9 +193,9 @@ export function createTikTokBusinessOAuth({
   }
 
   async function request(url: URL, init: RequestInit) {
-    const response = await fetchWithPool(
+    const response = await fetchOnceWithPool(
       url,
-      { ...init, redirect: "error", signal: AbortSignal.timeout(15_000) },
+      { ...init, signal: AbortSignal.timeout(15_000) },
       getSharedOutboundHttpPool("tiktok"),
       fetchImpl,
     );
