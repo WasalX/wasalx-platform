@@ -2,11 +2,11 @@ import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
 import { z } from "zod";
+import { tiktokReplySeconds as windowSeconds } from "../../../packages/core/src/messaging-providers.js";
 import {
   binding,
   reservation,
   target,
-  windowSeconds,
   type ReplyRequest,
 } from "../../../packages/connectors/src/tiktok/reply.js";
 import {
