@@ -191,7 +191,7 @@ export const arabicPlatformMessages = {
   "platform.support.newRequest": "طلب",
   "platform.support.empty": "لا توجد طلبات دعم للمشغّلين.",
   "platform.support.inspect": "مراجعة",
-  "platform.support.inspectLabel": "{tenant}، مراجعة طلب الدعم",
+  "platform.support.inspectLabel": "{tenant}، مراجعة طلب الدعم #{code}",
   "platform.support.workspaceFallback": "طلب دعم",
   "platform.support.requested": "طُلب {time}",
   "platform.support.state": "التصريح",
