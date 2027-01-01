@@ -102,12 +102,13 @@ function finishJob(admin, id) {
   );
 }
 
-async function privacyOperation(
+export async function privacyOperation(
   admin,
   privacy,
   tenantId,
   jobType,
   participant,
+  list = "smsSuppressions",
 ) {
   const id = randomUUID();
   const leaseId = randomUUID();
@@ -158,7 +159,7 @@ async function privacyOperation(
 
   const data = await privacy.exportData({ ...job, stage: "EXPORT" }, leaseId);
   await withFixtureTenant(admin, tenantId, () => finishJob(admin, id));
-  return data.smsSuppressions;
+  return data[list];
 }
 
 /** Uses the migration gate's tenant isolation fixtures and real service roles. */

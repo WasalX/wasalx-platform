@@ -27,6 +27,19 @@ Provision a separate random 32-byte key per tenant as unpadded base64url in the 
 
 Google ID tokens must have an issuer of `https://accounts.google.com` or `accounts.google.com` and be at most five minutes old. Entra ID tokens may be up to ten minutes old to allow for backdated `iat` timestamps. Both providers require strict expiry, not-before and future issuance checks.
 
+Dispatch authorization codes and refresh tokens at most once per exchange, including on HTTP 421. An ambiguous response must never save or revoke a grant. Only the signing-key GET may be retried.
+
 For refresh, the broker must hold a cross-replica mailbox lock from grant lookup through commit. Load the verified grant's original binding from trusted storage. Recheck ownership, binding, active grant ID and generation atomically before replacing credentials or requiring reauthorization. Advance the generation in either case. Never replay an ambiguous exchange. [Google](https://developers.google.com/identity/protocols/oauth2/web-server#offline) and [Microsoft](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow#refresh-the-access-token) may omit a replacement token. Retain the existing token only on omission and replace it on rotation. A refresh never establishes a new identity.
 
 Persist only the state digest alongside its five-minute server record. Protect the PKCE verifier as a secret and atomically consume the scoped record once, including on denial. Recheck ownership and permissions when storing the grant. Keep tokens in scoped secret storage. Exclude callback query strings, provider responses, account details and state records from logs and browser responses. Only the provider redirect and a fixed outcome may leave this contract.
+
+### Interactive mailbox targets
+
+Create [mailboxOAuthTargets](services/control-api/src/mailbox-oauth-target.ts) once per authenticated start or callback request. Resolve the mailbox ID before invoking the OAuth contract. Supply the same resolver to the attempt and grant stores and its `clientSecret` to the exchange. On callback recover the mailbox selection from protected server state and match the route provider. Never return a target to the browser.
+
+Each resolution requires current mailbox write access and recent MFA. Signed `MAILBOX_SHOW` and `TEAM_SHOW` reads must confirm the same applied operator, a manageable active team and an explicit `oauth_provider` on a password-free, non-editable mailbox. The add-on must emit this field only for a validated, package-owned OAuth transport and unambiguous team sender. An older add-on without the field denies OAuth. The target's configuration revision joins the native mailbox version, team version and approval revision with `:`. A change to any part invalidates the authorization.
+
+Provision two records under `secret://tenants/{tenantId}/mailbox-oauth/` through the audited secret manager. Restrict writes to trusted provisioning identities and keep the approving identity, time and reason under a new UUID revision for each change. The resolver has no provisioning endpoint. Both records accept a single string field named `value`.
+
+- `targets/{instanceId}/{mailboxId}` holds compact JSON with exactly `schema` (1), `approved` (true), `revision` (approval UUID), `tenantId`, `instanceId`, `mailboxId`, `teamId`, `mailboxVersion` (native version covering the sender and transports), `provider`, `clientId`, `directoryId`, `accountId` and `redirectUri`. Obtain immutable account and directory identifiers from verified provider administration. Register the exact HTTPS callback `{PUBLIC_PORTAL_BASE_URL}/api/mailbox-oauth/{provider}/callback` at the portal origin, with `google_workspace` or `microsoft_365` as the provider.
+- `clients/{provider}/{clientId}` holds the client secret. Rotate it separately from the approval and the attempt and grant keys. Remove the approval to revoke the target.

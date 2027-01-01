@@ -180,6 +180,17 @@ function matchesVonageDelivery(
   );
 }
 
+export function vonagePartStatus(status: VonagePartReceipt["status"]) {
+  switch (status) {
+    case "expired":
+    case "failed":
+    case "rejected":
+      return "FAILED";
+    case "delivered":
+      return "DELIVERED";
+  }
+}
+
 export function normalizeVonageReceipt(
   event: VonagePartReceipt,
   stored: VonageDelivery,
@@ -199,12 +210,10 @@ export function normalizeVonageReceipt(
     externalMessageId: partIds[0],
     receivedAt: event.timestamp,
   };
-  switch (event.status) {
-    case "expired":
-    case "failed":
-    case "rejected":
+  switch (vonagePartStatus(event.status)) {
+    case "FAILED":
       return { ...receipt, status: "FAILED", errorCode: event.errorCode };
-    case "delivered": {
+    case "DELIVERED": {
       if (delivered.has(event.externalId)) return;
       delivered.add(event.externalId);
       if (partIds.every((id) => delivered.has(id)))
