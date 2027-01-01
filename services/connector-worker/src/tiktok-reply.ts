@@ -3,7 +3,15 @@ import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { tiktokReplySeconds as windowSeconds } from "../../../packages/core/src/messaging-providers.js";
-import { verifiedReplyEvent } from "../../../packages/connectors/src/tiktok/runtime.js";
+import {
+  type Dispatch,
+  eventDigest,
+  eventTransaction,
+  sourcePrivacy,
+  installation,
+  replyEvidence,
+  validForDispatch,
+} from "./tiktok-inbound.js";
 import {
   binding,
   reservation,
@@ -44,7 +52,7 @@ const jobSchema = z.strictObject({
     owned: z.literal(true),
     active: z.literal(true),
   }),
-  replyEvent: verifiedReplyEvent,
+  replyEvent: replyEvidence,
   // Independent server assessment of conversation initiation and current policy.
   inbound: proof.extend({
     conversationId: localId,
@@ -70,7 +78,7 @@ type Transaction = <T>(run: (client: PoolClient) => Promise<T>) => Promise<T>;
 // The dispatcher keeps its original route, privacy and outbox locks through
 // transport. Do not lock the attempt here: the independent claim must commit.
 async function current(
-  client: PoolClient,
+  client: Dispatch,
   job: TikTokReplyJob,
   subject: Buffer,
   claimed: boolean,
@@ -78,7 +86,7 @@ async function current(
   const { account: a, inbound: m, route, replyEvent } = job;
   if (
     client.getTransactionStatus() !== "T" ||
-    !verifiedReplyEvent.safeParse(replyEvent).success
+    !validForDispatch(client, replyEvent)
   )
     return false;
   const result = await client.query(
@@ -121,27 +129,27 @@ async function current(
         (prior.tiktok_reply_deadline IS NOT NULL OR prior.state<>'FAILED_RETRYABLE'
           OR prior.finished_at IS NULL OR prior.external_message_id IS NOT NULL))
       AND c.id=$7 AND c.version=$8 AND c.provider_connection_id=$9 AND c.state='WORKING' AND c.legacy_connection_id IS NULL
+      AND w.revision_id=r.id AND w.connection_version=c.version AND w.channel_key='TIKTOK' AND w.provider_key='tiktok'
+      AND app.lock_tiktok_installation(c.id,c.version,$23)
+      AND EXISTS (SELECT 1 FROM tiktok_inbound_events e WHERE e.tenant_id=m.tenant_id AND e.id=m.id
+        AND ($24::text IS NULL OR pg_current_xact_id()::text=$24) AND e.proof=$22 AND e.verified_at<=clock_timestamp() AND e.expires_at>clock_timestamp())
+      AND NOT EXISTS (SELECT 1 FROM messaging_messages other WHERE other.tenant_id=m.tenant_id
+        AND other.conversation_id=m.conversation_id AND other.id<>m.id
+        AND (other.id=CASE WHEN d.messaging_message_id ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+          THEN d.messaging_message_id::uuid END OR (digest(other.external_message_id,'sha256')=digest(d.messaging_message_id,'sha256')
+          AND other.external_message_id=d.messaging_message_id)))
       AND r.id=$10 AND r.state='ACTIVE' AND r.capability_snapshot=d.messaging_capability_snapshot
       AND app.lock_tiktok_catalog(c.channel_type_id,c.provider_adapter_id,r.capability_snapshot)
       AND v.external_conversation_id=$11 AND v.state='OPEN'
       AND s.address_type='EXTERNAL_ID' AND s.address_value=$12
       AND s.address_sha256=encode(sha256(convert_to(s.address_value,'UTF8')),'hex')
-      AND (dest.retention_expires_at IS NULL OR dest.retention_expires_at>clock_timestamp())
       AND m.recipient_addresses=jsonb_build_array(jsonb_build_object('type','EXTERNAL_ID','value',c.provider_connection_id))
       AND m.id=$13 AND m.external_message_id=$14 AND m.direction='INBOUND' AND m.redacted_at IS NULL
       AND m.message_type='TEXT' AND m.content='{}'::jsonb
       AND encode(sha256(convert_to(m.text_content,'UTF8')),'hex')=$21
       AND m.sent_at=$15 AND m.sent_at<=d.created_at AND m.sent_at<=clock_timestamp() AND m.sent_at>clock_timestamp()-make_interval(secs=>$16)
       AND clock_timestamp()>=$17::timestamptz AND clock_timestamp()<$18::timestamptz
-      AND (m.retention_expires_at IS NULL OR m.retention_expires_at>clock_timestamp())
-      AND (v.retention_expires_at IS NULL OR v.retention_expires_at>clock_timestamp())
-      AND (s.retention_expires_at IS NULL OR s.retention_expires_at>clock_timestamp())
-      AND NOT EXISTS (SELECT 1 FROM privacy_job_targets p WHERE p.tenant_id=d.tenant_id
-        AND p.state IN ('PENDING','EXTERNAL_COMPLETE','COMPLETE') AND (p.target_type,p.target_id) IN
-        (('MESSAGING_CHANNEL_TYPE',c.channel_type_id::text),('MESSAGING_PROVIDER_ADAPTER',c.provider_adapter_id::text),
-         ('MESSAGING_CONNECTION',c.id::text),('MESSAGING_CONNECTION_REVISION',r.id::text),
-         ('MESSAGING_WEBHOOK_ROUTE',w.id::text),('MESSAGING_CONVERSATION',v.id::text),('MESSAGING_MESSAGE',m.id::text),('MESSAGING_PARTICIPANT_ADDRESS',s.id::text),
-         ('MESSAGING_PARTICIPANT_ADDRESS',dest.id::text)))
+      ${sourcePrivacy}
     FOR UPDATE OF d FOR SHARE OF c,r,v,h,m,s,dest,w`,
     [
       a.tenantId,
@@ -169,11 +177,12 @@ async function current(
       a.routeId,
       a.routeVersion,
       replyEvent.textSha256,
+      eventDigest(m.sourceRecordId, replyEvent),
+      installation(a),
+      eventTransaction(replyEvent),
     ],
   );
-  return (
-    result.rowCount === 1 && verifiedReplyEvent.safeParse(replyEvent).success
-  );
+  return result.rowCount === 1 && validForDispatch(client, replyEvent);
 }
 
 async function claim(
@@ -227,7 +236,7 @@ async function claim(
  * a separately committing tenant transaction and independently verified proofs.
  * Never derive either proof from the adapter request or editable settings. */
 export function createTikTokReplyReservation(
-  dispatch: PoolClient,
+  dispatch: Dispatch,
   transaction: Transaction,
   input: TikTokReplyJob,
 ) {

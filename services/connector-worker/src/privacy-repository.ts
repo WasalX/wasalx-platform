@@ -857,7 +857,10 @@ export class PrivacyRepository {
             AND lease_id=$3 AND fencing_token=$4 AND lease_expires_at>=clock_timestamp()
           RETURNING id`,[job.tenantId,job.id,leaseId,job.fencingToken]);
       if (local.rowCount !== 1) throw new Error("Privacy job lease or local stage was lost");
-      if (job.jobType === "RETENTION_SWEEP") await client.query("SELECT app.purge_expired_sms_nonces()");
+      if (job.jobType === "RETENTION_SWEEP") {
+        await client.query("SELECT app.purge_expired_sms_nonces()");
+        await client.query("SELECT app.purge_tiktok_events()");
+      }
       // Remove parts before the canonical route is detached. Shared ticket content
       // can outlive one participant's delivery evidence. Never broaden its scope.
       if (job.jobType === "DELETE" || job.jobType === "RETENTION_SWEEP") {

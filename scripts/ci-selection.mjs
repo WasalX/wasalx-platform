@@ -46,6 +46,7 @@ const postgresCoreScenarios = [
 // Worker SQL and nested test helpers can run inside a larger registered
 // scenario even when no migration or control API file changed.
 const postgresTestScenarios = [
+  ["services/connector-worker/src/tiktok-inbound.ts", "tenantIsolation"],
   ["services/connector-worker/src/tiktok-reply.ts", "tenantIsolation"],
   ["tests/direct-keep-open-postgres.mjs", "sharedCore"],
   ["tests/meta-number-release-postgres.mjs", "metaNumberRelease"],

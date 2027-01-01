@@ -268,7 +268,9 @@ test("the signed source is checked against the locked row before and after a sep
     [false, true],
   );
   for (const row of calls) {
-    assert.deepEqual(row.slice(10), [
+    assert.equal(row[21].byteLength, 32);
+    assert.match(row[22], /^[a-f0-9]{64}$/u);
+    assert.deepEqual(row.slice(10, 21), [
       "chat",
       "peer",
       inbound.sourceRecordId,
