@@ -15,14 +15,24 @@ import { expect } from "@playwright/test";
  * animation restarts it rather than resuming it. A cancelled CSS animation
  * starts again when its element remounts or its `animation-name` changes.
  * @param {import("@playwright/test").Page} page
+ * @param {{ forAudit?: boolean }} [options]
  */
-function pageSettled(page) {
-  return page.evaluate(async () => {
+function pageSettled(page, { forAudit = false } = {}) {
+  return page.evaluate(async (audit) => {
     await document.fonts.ready;
     for (const animation of document.getAnimations()) {
       if (animation.effect?.getComputedTiming().endTime === Infinity) {
         animation.cancel();
       }
+    }
+    // Storybook emits "completed" before addon-a11y runs in afterEach.
+    // Wait for this render, including a pending import of the shared axe runtime.
+    if (
+      audit &&
+      document.getElementById("storybook-root") &&
+      globalThis.__STORYBOOK_PREVIEW__?.currentRender?.phase !== "finished"
+    ) {
+      return false;
     }
     return (
       document.fonts.status === "loaded" &&
@@ -30,7 +40,7 @@ function pageSettled(page) {
         .getAnimations()
         .every(({ pending, playState }) => !pending && playState !== "running")
     );
-  });
+  }, forAudit);
 }
 
 /**
@@ -99,8 +109,9 @@ export async function axeOnReady(page, ...selectors) {
     audit.include(selector);
   }
   await expect
-    .poll(() => pageSettled(page), {
-      message: "Fonts and finite animations must settle before an axe audit",
+    .poll(() => pageSettled(page, { forAudit: true }), {
+      message:
+        "Fonts, finite animations and Storybook hooks must settle before an axe audit",
     })
     .toBe(true);
   return audit;

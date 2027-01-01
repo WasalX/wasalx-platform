@@ -1,0 +1,50 @@
+.setup,
+.setup form,
+.ids,
+.setup label {
+  display: grid;
+  min-inline-size: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--wx-space-4);
+}
+
+.setup {
+  max-inline-size: 42rem;
+}
+
+.ids {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  align-items: start;
+}
+
+.setup label {
+  gap: var(--wx-space-2);
+}
+
+.setup label,
+.setup small,
+.method {
+  color: var(--wx-color-text-muted);
+  font-size: var(--wx-font-size-2);
+}
+
+.setup :is(input, select) {
+  min-inline-size: 0;
+  min-block-size: var(--wx-control-height);
+  padding-inline: var(--wx-space-3);
+  border: 1px solid var(--wx-color-border-field);
+  border-radius: var(--wx-radius-control);
+  background: var(--wx-color-surface);
+  color: var(--wx-color-text);
+}
+
+.setup input[dir="ltr"] {
+  padding-inline: var(--wx-space-2);
+  font-family: var(--wx-font-sans);
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+
+.setup :is(input, select):focus {
+  border-color: var(--wx-color-accent);
+}
