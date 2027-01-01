@@ -1,21 +1,16 @@
-import type { PoolClient } from "pg";
-import { z } from "zod";
+import type { TicketEventTransaction as Transaction } from "./ticket-event-runtime.js";
 import {
   CanonicalConversationSchema,
   CanonicalMessageSchema,
   type CanonicalConversation,
   type CanonicalMessage,
-} from "../../../packages/core/src/messaging-contract.ts";
-import type {
-  DirectProviderMessage,
-  ProviderMessage,
-} from "../../../packages/connectors/src/types.js";
-
-type Binding = {
+} from "./messaging-contract.ts";
+export type Binding = {
   tenantId: string;
   connectionId: string;
   revisionId: string;
   channelType: string;
+  validUntil?: Date;
   provider: string;
 };
 
@@ -26,148 +21,54 @@ type LegacySource = {
   direct: boolean;
 };
 
-export type NormalizedInsert = {
-  id: string;
-  mapping: Pick<Binding, "connectionId" | "revisionId"> | null;
-};
-
-// A scalar subquery rejects multiple working mappings. Keep this inside the
-// INSERT so unmapped traffic and duplicates need no additional round trip.
-export const mappedConnectionSql = `(SELECT jsonb_build_object(
-    'connectionId',mc.id,'revisionId',mc.active_revision_id)
-  FROM messaging_connections mc
-  WHERE mc.tenant_id=normalized_messages.tenant_id
-    AND mc.legacy_connection_id=normalized_messages.connection_id
-    AND mc.state='WORKING')`;
-
-// Provider identities are opaque. Trimming them can merge distinct messages,
-// participants or chats, and breaks the exact join back to the legacy row.
-const opaqueId = (max: number) =>
-  z
-    .string()
-    .min(1)
-    .max(max)
-    .regex(/^[^\p{Cc}]+$/u);
-const chatId = opaqueId(512);
-const address = CanonicalMessageSchema.shape.sender.extend({ value: chatId });
-function mappedSchema(messageId: z.ZodString) {
-  return CanonicalMessageSchema.extend({
-    conversationId: chatId,
-    externalId: messageId,
-    replyToExternalId: messageId.optional(),
-    sender: address,
-    recipients: z.array(address).length(1),
-  });
-}
-const mappedMessages = {
-  waha: mappedSchema(opaqueId(1024)),
-  meta: mappedSchema(chatId),
-};
-
-export function whatsAppMessage(
-  source: ProviderMessage | DirectProviderMessage,
-  text: string,
-  normalizedId: string,
-): CanonicalMessage {
-  const direct = "input" in source;
-  const chat = direct ? source.chatId : source.groupId;
-  const participant = direct ? source.senderId : source.participantId;
-  const self = { type: "EXTERNAL_ID", value: source.connectionId } as const;
-  const remote = {
-    type: /^\+[1-9]\d{5,14}$/u.test(participant) ? "PHONE" : "EXTERNAL_ID",
-    value: participant,
-  } as const;
-  const types = {
-    text: "TEXT",
-    choice: "CHOICE",
-    location: "LOCATION",
-    reaction: "REACTION",
-    unsupported: "UNSUPPORTED",
-    flow_response: "FLOW",
-  } as const;
-  const parsed = mappedMessages[source.provider].safeParse({
-    id: normalizedId,
-    conversationId: chat,
-    externalId: source.messageId,
-    provider: source.provider,
-    direction: source.fromMe ? "OUTBOUND" : "INBOUND",
-    sender: source.fromMe ? self : remote,
-    recipients: [
-      direct && !source.fromMe ? self : { type: "EXTERNAL_ID", value: chat },
-    ],
-    type: source.media
-      ? "MEDIA"
-      : direct
-        ? types[source.input.type]
-        : source.eventKind === "REACTION" || source.eventKind === "CHOICE"
-          ? source.eventKind
-          : "TEXT",
-    // Form submissions may contain tokens or arbitrary provider fields.
-    text: direct && source.input.type === "flow_response" ? undefined : text,
-    sentAt: source.timestamp,
-    replyToExternalId: source.quotedMessageId,
-  });
-  if (!parsed.success) throw new Error("Invalid canonical WhatsApp message");
-  return parsed.data;
-}
-
-export async function persistMappedWhatsAppMessage(
-  client: PoolClient,
-  event: Pick<Binding, "tenantId" | "connectionId" | "provider"> & {
-    id: string;
-  },
-  row: NormalizedInsert,
-  source: ProviderMessage | DirectProviderMessage,
-  text: string,
-) {
-  if (!row.mapping) return;
-  if (
-    event.connectionId !== source.connectionId ||
-    event.provider !== source.provider ||
-    source.fromApi
-  )
-    throw new Error("Canonical legacy message binding mismatch");
-  return persist(
-    client,
-    {
-      ...row.mapping,
-      tenantId: event.tenantId,
-      channelType: "WHATSAPP",
-      provider: event.provider,
-    },
-    whatsAppMessage(source, text, row.id),
-    undefined,
-    {
-      normalizedId: row.id,
-      connectionId: event.connectionId,
-      eventId: event.id,
-      direct: "input" in source,
-    },
-  );
-}
-
 /** Call within the verified ingress tenant transaction. Without a separate
  * conversation event, message.conversationId is the provider conversation ID.
  * Only an inserted result may start downstream work. */
 export async function persistCanonicalMessage(
-  client: PoolClient,
+  client: Transaction,
   binding: Binding,
   message: CanonicalMessage,
   conversation?: CanonicalConversation,
+  timestampSource: "PROVIDER" | "SERVER_RECEIPT" = "PROVIDER",
 ) {
   const parsed = CanonicalMessageSchema.safeParse(message);
   const thread = CanonicalConversationSchema.optional().safeParse(conversation);
   if (!parsed.success || !thread.success)
     throw new Error("Invalid canonical message or conversation");
-  return persist(client, binding, parsed.data, thread.data);
+  const receiptTime = timestampSource === "SERVER_RECEIPT";
+  if (
+    receiptTime &&
+    (parsed.data.direction !== "INBOUND" ||
+      !["WEB_CHAT", "SMS"].includes(binding.channelType))
+  )
+    throw new Error("Invalid canonical timestamp source");
+  return persist(
+    client,
+    binding,
+    parsed.data,
+    thread.data,
+    undefined,
+    receiptTime,
+  );
+}
+
+/** The worker validates opaque legacy identifiers without canonical trimming. */
+export function persistLegacyProjection(
+  client: Transaction,
+  binding: Binding,
+  message: CanonicalMessage,
+  legacy: LegacySource,
+) {
+  return persist(client, binding, message, undefined, legacy);
 }
 
 async function persist(
-  client: PoolClient,
+  client: Transaction,
   binding: Binding,
   message: CanonicalMessage,
   conversation?: CanonicalConversation,
   legacy?: LegacySource,
+  receiptTime = false,
 ) {
   const { tenantId, connectionId, channelType, provider } = binding;
   if (
@@ -213,6 +114,8 @@ async function persist(
     message.sentAt,
     message.text,
     content,
+    // Only adapters assigning local receipt times may ignore timestamp drift.
+    receiptTime,
   ];
   const existing = (
     await client.query<{
@@ -225,7 +128,7 @@ async function persist(
       (v.channel_type_id=$5 AND v.legacy_whatsapp_group_id IS NOT DISTINCT FROM $6::uuid
        AND m.legacy_normalized_message_id IS NOT DISTINCT FROM $7::uuid
        AND m.direction=$8 AND s.address_type=$9 AND s.address_value=$10
-       AND m.recipient_addresses=$11::jsonb AND m.message_type=$12 AND m.sent_at=$13
+       AND m.recipient_addresses=$11::jsonb AND m.message_type=$12 AND ($16::boolean OR m.sent_at=$13)
        AND (m.redacted_at IS NOT NULL OR
          (m.text_content IS NOT DISTINCT FROM $14::text AND m.content=$15::jsonb))) AS matches
     FROM messaging_conversations v
@@ -336,7 +239,7 @@ async function persist(
 }
 
 async function resolveScope(
-  client: PoolClient,
+  client: Transaction,
   binding: Binding,
   external: string,
   messageId: string,
@@ -383,6 +286,7 @@ async function resolveScope(
       LEFT JOIN group_workspace_settings w ON w.tenant_id=g.tenant_id AND w.whatsapp_group_id=g.id
         AND w.capture_enabled AND n.provider_timestamp>=w.enabled_at
       WHERE c.tenant_id=$1 AND c.id=$2 AND c.state='WORKING' AND r.id=$3
+        AND ($12::timestamptz IS NULL OR $12>clock_timestamp())
         AND c.legacy_connection_id IS NOT DISTINCT FROM $6::uuid
         AND ($6 IS NULL OR (e.id=$10 AND NOT n.from_api
           AND NOT EXISTS (SELECT 1 FROM messaging_connections other
@@ -407,6 +311,7 @@ async function resolveScope(
         messageId,
         legacy?.eventId,
         legacy?.direct ?? false,
+        binding.validUntil,
       ],
     )
   ).rows[0];

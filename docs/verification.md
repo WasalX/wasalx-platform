@@ -135,7 +135,13 @@ The [policy resolver scenario](../tests/policy-resolver-postgres.mjs) checks tha
 
 The [worker PostgreSQL fixture](../tests/canonical-message-persistence-postgres.mjs) runs in the `sharedCore` direct-message transaction. It checks exact WAHA and Meta identifiers through replay, tenant isolation, the active revision and provider binding, the group capture start time, retention, legal holds and replay. Run `node --test tests/canonical-message-persistence.test.mjs` for the provider projections alone.
 
-Verified generic ingress calls [persistCanonicalMessage](../services/connector-worker/src/canonical-message-persistence.ts) with the tenant, connection and active revision from the trusted binding. Keep the call in the tenant transaction and start downstream work only when `inserted` is true. Mapped WhatsApp messages use the same persistence path after legacy admission. Group history requires capture at the provider timestamp.
+[Internal control intake](../services/control-api/src/messaging-intake.ts) accepts the authenticated web chat session and normalized adapter message, or verified Zammad service claims and an existing open email handoff. New mailbox mappings require separate provisioning. Keep the session digest server-side. Only publish newly inserted messages after commit.
+
+For [worker webhook intake](../services/connector-worker/src/canonical-inbound.ts), pass the verified active route, request UUID, normalized inbound message, SMS suppression recorder and transactional automation enqueue function. Use the same tenant transaction for nonce admission, [canonical persistence](../packages/core/src/canonical-message-persistence.ts) and opt-out. Roll back on any error. STOP and replays never enqueue automation. Web chat and Twilio assign local receipt times, so retries preserve the original time. Provider timestamps must match exactly.
+
+Run `node --test tests/messaging-intake.test.mjs` after compiling the services. The PostgreSQL fixture also checks route versions, tenant isolation, replay and expiry under the service roles.
+
+Mapped WhatsApp messages use the same persistence path after legacy admission. Group history requires capture at the provider timestamp.
 
 ## PostgreSQL scale and query-plan checks
 

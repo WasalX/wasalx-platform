@@ -2,7 +2,8 @@ import { equal, deepEqual, rejects } from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { channelCapabilitiesForProvider } from "../services/connector-worker/dist/packages/core/src/messaging-contract.js";
 import { InboundRepository } from "../services/connector-worker/dist/services/connector-worker/src/inbound-repository.js";
-import { persistCanonicalMessage } from "../services/connector-worker/dist/services/connector-worker/src/canonical-message-persistence.js";
+import { admitVerifiedWebhookMessage } from "../services/connector-worker/dist/services/connector-worker/src/canonical-inbound.js";
+import { persistCanonicalMessage } from "../services/connector-worker/dist/packages/core/src/canonical-message-persistence.js";
 
 // Reuse the direct worker fixture's assigned WAHA line, transaction and role savepoints.
 export async function verifyCanonicalMessagePersistence(client, fixture) {
@@ -27,7 +28,7 @@ export async function verifyCanonicalMessagePersistence(client, fixture) {
   const channel = await makeChannel("WHATSAPP");
   async function bind(provider, legacy, channelId = channel) {
     const capabilities = channelCapabilitiesForProvider(
-      provider === "synthetic" ? "waha" : provider,
+      legacy ? provider : "waha",
     );
     const [adapter] = await read(
       `INSERT INTO messaging_provider_adapters
@@ -273,6 +274,22 @@ export async function verifyCanonicalMessagePersistence(client, fixture) {
   const channelType = "SYNTHETIC";
   const generic = await makeChannel(channelType);
   const scope = { ...(await bind("synthetic", null, generic)), channelType };
+  const [{ id: routeId, version: routeVersion }] = await read(
+    `INSERT INTO messaging_webhook_routes(tenant_id,connection_id,route_token_hash,provider_path)
+     VALUES ($1,$2,$3,'synthetic') RETURNING id,version`,
+    [
+      tenantId,
+      scope.connectionId,
+      createHash("sha256").update(scope.connectionId).digest("hex"),
+    ],
+  );
+  const route = {
+    ...scope,
+    routeId,
+    routeVersion,
+    connectionVersion: "2",
+    requestId: randomUUID(),
+  };
   const asset = { type: "IMAGE", providerMediaId: "asset" };
   const canonical = {
     id: "logical-id",
@@ -288,6 +305,76 @@ export async function verifyCanonicalMessagePersistence(client, fixture) {
     metadata: { token: "private" },
     mediaAttachments: [{ ...asset, url: "https://example.invalid/private" }],
   };
+  await trial(async () => {
+    const calls = [];
+    const enqueueAutomation = async (tx, ids) => {
+      equal(tx, client);
+      calls.push(ids);
+    };
+    const submit = (change = {}) =>
+      worker(() =>
+        admitVerifiedWebhookMessage(
+          client,
+          { ...route, ...change },
+          canonical,
+          {
+            enqueueAutomation,
+            recordSmsOptOut: async () => {
+              throw new Error("Unexpected SMS");
+            },
+          },
+        ),
+      );
+    for (const change of [
+      { routeVersion: "2" },
+      { connectionVersion: "1" },
+      { tenantId: foreignTenantId },
+      { revisionId: meta.revisionId },
+      { connectionId: meta.connectionId },
+      { channelType: "SMS" },
+    ]) {
+      await rejects(submit(change), /route unavailable/u);
+    }
+    const { messageId, conversationId, inserted } = await submit();
+    equal(inserted, true);
+    equal((await submit()).inserted, false);
+    deepEqual(calls, [{ messageId, conversationId }]);
+  });
+  await trial(async () => {
+    const chat = {
+      ...(await bind("web-chat", null, await makeChannel("WEB_CHAT"))),
+      channelType: "WEB_CHAT",
+    };
+    const input = {
+      ...canonical,
+      provider: chat.provider,
+      type: "TEXT",
+      sender: { type: "EXTERNAL_ID", value: "visitor" },
+    };
+    const submit = (change = {}, binding = chat) =>
+      scoped(tenantId, "wasalx_app", () =>
+        persistCanonicalMessage(
+          client,
+          binding,
+          { ...input, ...change },
+          undefined,
+          "SERVER_RECEIPT",
+        ),
+      );
+    const first = await submit();
+    const later = { sentAt: "2027-01-01T00:03:00Z" };
+    deepEqual(await submit(later), { ...first, inserted: false });
+    await rejects(submit({ ...later, text: "conflict" }), /identity conflict/u);
+    await rejects(
+      submit({}, { ...chat, validUntil: new Date(0) }),
+      /binding unavailable/u,
+    );
+    await checkRows(
+      "SELECT sent_at=$2 AS original FROM messaging_messages WHERE id=$1",
+      [first.messageId, input.sentAt],
+      [{ original: true }],
+    );
+  });
   const conversation = {
     id: canonical.conversationId,
     externalId: "remote-chat",
@@ -310,6 +397,10 @@ export async function verifyCanonicalMessagePersistence(client, fixture) {
   equal(result.inserted, true);
   const before = await audit();
   deepEqual(await write(), { ...result, inserted: false });
+  await rejects(
+    write({ sentAt: "2027-01-01T00:03:00Z" }),
+    /identity conflict/u,
+  );
   await rejects(write({ text: "conflicting replay" }), /identity conflict/u);
   const stale = { ...scope, revisionId: meta.revisionId };
   const foreign = { ...scope, tenantId: foreignTenantId };

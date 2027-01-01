@@ -1,4 +1,4 @@
-import { mappedConnectionSql, persistMappedWhatsAppMessage, type NormalizedInsert } from "./canonical-message-persistence.js";
+import { mappedConnectionSql, persistMappedWhatsAppMessage, type NormalizedInsert } from "./mapped-whatsapp-message.js";
 import { recordWhatsAppMarketingRejection } from "./whatsapp-marketing-preferences.js";
 import { createHash, randomUUID } from "node:crypto";
 import { applyMetaLifecycleObservation, assertMetaLifecycleAccess, classifyMetaLifecycleValue, metaLifecycleAccountId, metaLifecycleBlockingReasons, metaLifecyclePayloadSha256, MetaLifecycleError, normalizeMetaDisplayPhoneNumber, parseMetaLifecycleObservation, parseMetaLifecycleState } from "../../../packages/core/src/meta-account-relation.js";

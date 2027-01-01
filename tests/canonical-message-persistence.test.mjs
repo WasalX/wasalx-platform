@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { persistCanonicalMessage as persistCanonical } from "../packages/core/src/canonical-message-persistence.ts";
 import {
-  persistCanonicalMessage as persistCanonical,
   persistMappedWhatsAppMessage as persistMapped,
   whatsAppMessage,
-} from "../services/connector-worker/src/canonical-message-persistence.ts";
+} from "../services/connector-worker/src/mapped-whatsapp-message.ts";
 
 const { equal, deepEqual, rejects, doesNotMatch, fail } = assert;
 const mapping = { connectionId: "neutral", revisionId: "revision" };
