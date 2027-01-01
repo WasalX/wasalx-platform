@@ -292,6 +292,10 @@
       "types": "./dist/http-pool.d.ts",
       "default": "./dist/http-pool.js"
     },
+    "./canonical-message-persistence": {
+      "types": "./dist/canonical-message-persistence.d.ts",
+      "default": "./dist/canonical-message-persistence.js"
+    },
     "./messaging-contract": {
       "types": "./dist/messaging-contract.d.ts",
       "default": "./dist/messaging-contract.js"

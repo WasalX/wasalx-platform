@@ -7,7 +7,7 @@
     "rootDir": "src",
     "outDir": "dist",
     "declaration": true,
-    "allowImportingTsExtensions": false,
+    "rewriteRelativeImportExtensions": true,
     "noEmit": false,
     "incremental": false,
     "types": [
@@ -82,6 +82,7 @@
     "src/workspace-sizes.ts",
     "src/product-features.ts",
     "src/http-pool.ts",
+    "src/canonical-message-persistence.ts",
     "src/messaging-contract.ts",
     "src/sms.ts",
     "src/platform-status.ts",
