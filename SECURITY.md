@@ -4,6 +4,12 @@ We support `main` and, once published, the latest release.
 
 To report a vulnerability, open the repository's **Security** (or **Security and quality**) tab and select **Report a vulnerability**. Keep vulnerability reports out of public issues.
 
+## Mailbox authorization attempts
+
+The [attempt store](services/control-api/src/mailbox-oauth-attempts.ts) expects a fresh, authorized help-desk read and server-side provider configuration on both legs. Bind the native mailbox and team IDs, the mailbox configuration version, the instance and the applied membership revision. Never supply this snapshot from browser parameters. The caller must check ownership again before saving a grant.
+
+Provision a separate random 32-byte key per tenant as unpadded base64url in the secret manager's `hmacKey` field at `secret://tenants/{tenantId}/mailbox-oauth/attempts`. The store derives a distinct authenticated encryption key for each attempt. Missing or rotated keys invalidate pending authorizations. Start a fresh authorization after rotation.
+
 ## Security boundaries and controls
 
 - **Infrastructure-enforced isolation:** Never place production credentials, production database access, or real customer data on developer workstations or agent machines. Enforce isolation via OS, network, IAM, PostgreSQL RLS, and GitHub Environment boundaries rather than prompt instructions.

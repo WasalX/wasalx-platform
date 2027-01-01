@@ -8,6 +8,7 @@ import { NativeMembershipService } from "../services/control-api/dist/native-mem
 import { ServiceAuthService } from "../services/control-api/dist/service-auth.service.js";
 import { SignJWT } from "jose";
 import { verifyInvitationTeams } from "./invitation-teams-postgres.mjs";
+import { verifyMailboxOAuthAttempts } from "./mailbox-oauth-attempts-postgres.mjs";
 import { verifyNativeMembershipPaging } from "./native-membership-paging-postgres.mjs";
 
 // Reuse the release gate's migrated isolated database. The CLI is only for a
@@ -147,10 +148,11 @@ export async function verifyNativeMembership(adminUrl) {
     await admin.query("UPDATE tenants SET state='SUSPENDED' WHERE id=$1",[reverse.tenantId]);
     await begin(owner,reverse.tenantId,true);
     await assert.rejects(()=>owner.query("SELECT app.enable_native_membership_sync($1)",[reverse.ownerId]),{code:"42501"});await owner.query("ROLLBACK");
+    await verifyMailboxOAuthAttempts({admin,owner,racer,begin,f,foreign,instanceId});
     const serviceAuthSecurity = await verifyServiceAuthSecurity(adminUrl);
     const paging = await verifyNativeMembershipPaging(admin, owner);
     await verifyInvitationTeams(adminUrl);
-    return {invitation_teams:"passed",membership_lifecycle:"passed",enable_concurrency:"passed",immutable_binding:"passed",tenant_isolation:"passed",projection_privileges:"passed",instance_app_admission:"passed",service_auth_security:serviceAuthSecurity,paging};
+    return {mailbox_oauth_attempts:"passed",invitation_teams:"passed",membership_lifecycle:"passed",enable_concurrency:"passed",immutable_binding:"passed",tenant_isolation:"passed",projection_privileges:"passed",instance_app_admission:"passed",service_auth_security:serviceAuthSecurity,paging};
   } finally {
     await Promise.all(clients.map(async client=>{await client.query("ROLLBACK").catch(()=>{});await client.end();}));
   }
