@@ -341,6 +341,17 @@ export async function verifyTikTokReply(admin, workerConfig, otherTenant) {
       assert.deepEqual(event, job.replyEvent);
       assert.ok(Object.isFrozen(event));
       assert.ok(Object.isFrozen(event.binding));
+      let active = true;
+      const cancelled = await load({
+        getTransactionStatus: () => (active ? "T" : null),
+        query: async (...args) => {
+          const rows = await client.query(...args);
+          active = false;
+          return rows;
+        },
+      });
+      assert.equal(active, false);
+      assert.equal(cancelled, null);
       for (const drift of [
         { sourceRecordId: randomUUID() },
         { sourceId: "another" },
@@ -774,47 +785,25 @@ export async function verifyTikTokReply(admin, workerConfig, otherTenant) {
       await admin.query("UPDATE privacy_jobs SET stage='LOCAL' WHERE id=$1", [
         privacy,
       ]);
-      const receipt = await admin.query(
-        "SELECT replay_key FROM tiktok_inbound_events WHERE id=$1",
-        [inbound.sourceRecordId],
+      const keys = await admin.query(
+        "SELECT replay_key FROM tiktok_inbound_events WHERE id=ANY($1::uuid[]) AND proof IS NOT NULL",
+        [[inbound.sourceRecordId, retry.messageId]],
       );
+      assert.equal(keys.rowCount, 2);
       await admin.query(
         `UPDATE messaging_messages SET redacted_at=clock_timestamp(),text_content=NULL,content='{"redacted":true}'::jsonb WHERE id=$1`,
         [inbound.sourceRecordId],
       );
-      assert.deepEqual(
-        (
-          await admin.query(
-            "SELECT id,proof,origin,verified_at,expires_at FROM tiktok_inbound_events WHERE replay_key=$1",
-            [receipt.rows[0].replay_key],
-          )
-        ).rows,
-        [
-          {
-            id: null,
-            proof: null,
-            origin: null,
-            verified_at: null,
-            expires_at: null,
-          },
-        ],
-      );
-      const deleted = await admin.query(
-        "SELECT replay_key FROM tiktok_inbound_events WHERE id=$1 AND proof IS NOT NULL",
-        [retry.messageId],
-      );
       await admin.query("DELETE FROM messaging_messages WHERE id=$1", [
         retry.messageId,
       ]);
-      assert.deepEqual(
-        (
-          await admin.query(
-            "SELECT id,proof FROM tiktok_inbound_events WHERE replay_key=$1",
-            [deleted.rows[0].replay_key],
-          )
-        ).rows,
-        [{ id: null, proof: null }],
-      );
+      const detached = () =>
+        admin.query(
+          `SELECT replay_key FROM tiktok_inbound_events WHERE replay_key=ANY($1::bytea[])
+          AND num_nonnulls(id,proof,origin,verified_at,expires_at,inserted_in)=0`,
+          [keys.rows.map((row) => row.replay_key)],
+        );
+      assert.equal((await detached()).rowCount, 2);
       await admin.query("SAVEPOINT replay");
       await assert.rejects(
         admin.query(
@@ -835,15 +824,7 @@ export async function verifyTikTokReply(admin, workerConfig, otherTenant) {
         ).rowCount,
         0,
       );
-      assert.equal(
-        (
-          await admin.query(
-            "SELECT replay_key FROM tiktok_inbound_events WHERE replay_key=$1",
-            [receipt.rows[0].replay_key],
-          )
-        ).rowCount,
-        1,
-      );
+      assert.equal((await detached()).rowCount, 2);
     });
   } finally {
     await pool.end();

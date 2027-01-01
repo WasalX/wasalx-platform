@@ -93,7 +93,9 @@ async function current(
     return false;
   const result = await client.query(
     `
-    SELECT 1 FROM delivery_outbox d
+    -- Evaluate the deadline after row-lock waits.
+    WITH locked AS MATERIALIZED (
+    SELECT d.lease_expires_at FROM delivery_outbox d
     JOIN delivery_attempts u ON u.tenant_id=d.tenant_id AND u.delivery_id=d.id AND u.attempt_number=d.attempts
     JOIN messaging_connections c ON c.tenant_id=d.tenant_id AND c.id=d.messaging_connection_id
     JOIN messaging_webhook_routes w ON w.tenant_id=c.tenant_id AND w.connection_id=c.id
@@ -150,9 +152,10 @@ async function current(
       AND m.message_type='TEXT' AND m.content='{}'::jsonb
       AND encode(sha256(convert_to(m.text_content,'UTF8')),'hex')=$21
       AND m.sent_at=$15 AND m.sent_at<=d.created_at AND m.sent_at<=clock_timestamp() AND m.sent_at>clock_timestamp()-make_interval(secs=>$16)
-      AND clock_timestamp()>=$17::timestamptz AND clock_timestamp()<$18::timestamptz
       ${sourcePrivacy}
-    FOR UPDATE OF d FOR SHARE OF c,r,v,h,m,s,dest,w`,
+    FOR UPDATE OF d FOR SHARE OF c,r,v,h,m,s,dest,w)
+    SELECT 1 FROM locked WHERE clock_timestamp()>=$17::timestamptz
+      AND clock_timestamp()<least($18::timestamptz,lease_expires_at)`,
     [
       a.tenantId,
       job.messageId,

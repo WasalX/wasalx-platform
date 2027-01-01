@@ -215,6 +215,8 @@ async function lockSource(
     return null;
   const result = await client.query<Receipt>(
     `
+    -- Evaluate the deadline after row-lock waits.
+    WITH locked AS MATERIALIZED (
     SELECT pg_current_xact_id()::text AS transaction_id,e.proof,e.origin,e.verified_at,e.expires_at,
       encode(sha256(convert_to(m.text_content,'UTF8')),'hex') AS text_hash
     FROM tiktok_inbound_events e
@@ -243,9 +245,10 @@ async function lockSource(
       AND m.external_message_id=$12 AND m.direction='INBOUND' AND m.redacted_at IS NULL
       AND m.legacy_normalized_message_id IS NULL AND m.message_type='TEXT' AND m.content='{}'::jsonb AND m.text_content IS NOT NULL
       AND m.sent_at=$13 AND m.sent_at<=clock_timestamp() AND m.sent_at>clock_timestamp()-make_interval(secs=>$14)
-      AND (e.proof IS NULL OR (e.verified_at>=m.sent_at AND e.verified_at<=clock_timestamp() AND e.expires_at>clock_timestamp()))
+      AND (e.proof IS NULL OR e.verified_at>=m.sent_at)
       ${sourcePrivacy}
-    FOR SHARE OF m,v,c,r,w,s,dest`,
+    FOR SHARE OF m,v,c,r,w,s,dest)
+    SELECT * FROM locked WHERE proof IS NULL OR (verified_at<=clock_timestamp() AND expires_at>clock_timestamp())`,
     [
       a.tenantId,
       id,
@@ -263,6 +266,7 @@ async function lockSource(
       tiktokReplySeconds,
     ],
   );
+  if (client.getTransactionStatus() !== "T") return null;
   return result.rowCount === 1 ? result.rows[0] : null;
 }
 
@@ -296,14 +300,8 @@ export async function loadTikTokReplyEvent(
   route: Source,
 ) {
   const binding = Object.freeze({ ...account, provider: "tiktok" as const });
-  const {
-    sourceRecordId: id,
-    sourceId,
-    sourceTime,
-    conversationId,
-    sender,
-    recipients,
-  } = route;
+  const { sourceRecordId: id, sourceId, sourceTime } = route;
+  const { conversationId, sender, recipients } = route;
   if (
     !z.uuid().safeParse(id).success ||
     !z.iso.datetime({ offset: true }).safeParse(sourceTime).success ||
