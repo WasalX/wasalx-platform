@@ -1,6 +1,20 @@
-import dns from "node:dns/promises";
-import net from "node:net";
-import { Agent } from "undici";
+import type { Agent } from "undici";
+import {
+  OutboundRequestError,
+  defaultResolveDns,
+  pinnedDispatcher,
+  resolveAndValidate,
+  validateUrl,
+  type ResolveDns,
+} from "../../../core/src/custom-http-transport.js";
+export {
+  isBlockedAddress,
+  OutboundRequestError,
+  pingCustomProvider,
+  resolveAndValidate,
+  type ResolveDns,
+  type ProviderPingResult,
+} from "../../../core/src/custom-http-transport.js";
 import type { CustomProviderDefinition } from "./schema.js";
 import { prepareOutbound } from "./mapping.js";
 
@@ -12,161 +26,6 @@ export type OutboundResult = {
   body?: unknown;
   attempts: number;
 };
-export class OutboundRequestError extends Error {
-  constructor(
-    public readonly code:
-      | "INVALID_URL"
-      | "DNS_FAILED"
-      | "PRIVATE_ADDRESS"
-      | "REQUEST_TOO_LARGE"
-      | "RESPONSE_TOO_LARGE"
-      | "TIMEOUT"
-      | "OUTCOME_UNKNOWN"
-      | "AUTH_FAILED",
-    message: string,
-  ) {
-    super(message);
-    this.name = "OutboundRequestError";
-  }
-}
-export type ResolveDns = (
-  hostname: string,
-) => Promise<Array<{ address: string; family: number }>>;
-
-function ipv4Blocked(value: string): boolean {
-  const octets = value.split(".").map(Number);
-  if (
-    octets.length !== 4 ||
-    octets.some((octet) => !Number.isInteger(octet) || octet < 0 || octet > 255)
-  )
-    return true;
-  const [a, b] = octets;
-  return (
-    a === 0 ||
-    a === 10 ||
-    a === 127 ||
-    a >= 224 ||
-    (a === 100 && b >= 64 && b <= 127) ||
-    (a === 169 && b === 254) ||
-    (a === 172 && b >= 16 && b <= 31) ||
-    (a === 192 && (b === 0 || b === 168)) ||
-    (a === 198 && b >= 18 && b <= 19) ||
-    (a === 203 && b === 0)
-  );
-}
-function ipv6Blocked(value: string): boolean {
-  const normalized = value.toLowerCase().split("%", 1)[0];
-  const halves = normalized.split("::");
-  if (halves.length > 2) return true;
-  const left = halves[0] ? halves[0].split(":") : [];
-  const right = halves.length === 2 && halves[1] ? halves[1].split(":") : [];
-  if ([...left, ...right].some((part) => !/^[0-9a-f]{1,4}$/u.test(part)))
-    return true;
-  const missing = 8 - left.length - right.length;
-  if (missing < 0 || (halves.length === 1 && missing !== 0)) return true;
-  const groups = [
-    ...left,
-    ...Array.from({ length: missing }, () => "0"),
-    ...right,
-  ].map((part) => Number.parseInt(part, 16));
-  if (groups.length !== 8) return true;
-  const first = groups[0];
-  if (
-    groups.every((group) => group === 0) ||
-    (groups.slice(0, 7).every((group) => group === 0) && groups[7] === 1)
-  )
-    return true;
-  if (
-    (first & 0xfe00) === 0xfc00 ||
-    (first & 0xffc0) === 0xfe80 ||
-    (first & 0xff00) === 0xff00
-  )
-    return true;
-  if (
-    groups.slice(0, 5).every((group) => group === 0) &&
-    groups[5] === 0xffff
-  ) {
-    return ipv4Blocked(
-      `${groups[6] >> 8}.${groups[6] & 255}.${groups[7] >> 8}.${groups[7] & 255}`,
-    );
-  }
-  return (
-    groups.slice(0, 6).every((group) => group === 0) &&
-    ipv4Blocked(
-      `${groups[6] >> 8}.${groups[6] & 255}.${groups[7] >> 8}.${groups[7] & 255}`,
-    )
-  );
-}
-export function isBlockedAddress(address: string): boolean {
-  const family = net.isIP(address);
-  return family === 4
-    ? ipv4Blocked(address)
-    : family === 6
-      ? ipv6Blocked(address)
-      : true;
-}
-
-export async function resolveAndValidate(
-  hostname: string,
-  resolve: ResolveDns,
-): Promise<Array<{ address: string; family: number }>> {
-  if (net.isIP(hostname)) {
-    if (isBlockedAddress(hostname))
-      throw new OutboundRequestError(
-        "PRIVATE_ADDRESS",
-        "destination address is not allowed",
-      );
-    return [{ address: hostname, family: net.isIP(hostname) }];
-  }
-  let addresses: Array<{ address: string; family: number }>;
-  try {
-    addresses = await resolve(hostname);
-  } catch {
-    throw new OutboundRequestError(
-      "DNS_FAILED",
-      "destination DNS resolution failed",
-    );
-  }
-  if (
-    !addresses.length ||
-    addresses.some(({ address }) => isBlockedAddress(address))
-  )
-    throw new OutboundRequestError(
-      "PRIVATE_ADDRESS",
-      "destination resolves to a disallowed address",
-    );
-  return addresses;
-}
-function validateUrl(raw: string): URL {
-  if (
-    [...raw].some((character) => {
-      const code = character.codePointAt(0) ?? 0;
-      return code <= 0x1f || code === 0x7f;
-    })
-  )
-    throw new OutboundRequestError(
-      "INVALID_URL",
-      "URL contains control characters",
-    );
-  let url: URL;
-  try {
-    url = new URL(raw);
-  } catch {
-    throw new OutboundRequestError("INVALID_URL", "URL is invalid");
-  }
-  if (
-    url.protocol !== "https:" ||
-    url.username ||
-    url.password ||
-    url.hash ||
-    (url.port && url.port !== "443")
-  )
-    throw new OutboundRequestError(
-      "INVALID_URL",
-      "URL violates outbound policy",
-    );
-  return url;
-}
 
 async function readBounded(
   response: Response,
@@ -223,19 +82,7 @@ async function fetchOAuthToken(
       "DNS_FAILED",
       "token endpoint has no usable address",
     );
-  const dispatcher = new Agent({
-    connect: {
-      lookup: (
-        _hostname: string,
-        _options: unknown,
-        callback: (
-          error: NodeJS.ErrnoException | null,
-          address: string | { address: string; family: number }[],
-          family?: number,
-        ) => void,
-      ) => callback(null, pinned.address, pinned.family),
-    },
-  });
+  const dispatcher = pinnedDispatcher(pinned);
   const body = new URLSearchParams({ grant_type: "client_credentials" });
   if (auth.scopes?.length) body.set("scope", auth.scopes.join(" "));
   try {
@@ -305,15 +152,8 @@ export async function executeCustomOutbound(
       "INVALID_URL",
       "rendered URL origin does not match configured origin",
     );
-  const addresses = await resolveAndValidate(
-    url.hostname,
-    options.resolve ??
-      (async (host) =>
-        (await dns.lookup(host, { all: true })).map(({ address, family }) => ({
-          address,
-          family,
-        }))),
-  );
+  const resolve = options.resolve ?? defaultResolveDns;
+  const addresses = await resolveAndValidate(url.hostname, resolve);
   const pinned = addresses[0];
   if (!pinned)
     throw new OutboundRequestError(
@@ -347,13 +187,6 @@ export async function executeCustomOutbound(
   )
     headers["content-type"] = "application/json";
   const fetchImpl = options.fetch ?? fetch;
-  const resolve =
-    options.resolve ??
-    (async (host) =>
-      (await dns.lookup(host, { all: true })).map(({ address, family }) => ({
-        address,
-        family,
-      })));
   if (
     auth.scheme === "OAUTH2_CLIENT_CREDENTIALS" &&
     auth.tokenUrl &&
@@ -361,19 +194,7 @@ export async function executeCustomOutbound(
     auth.clientSecret
   )
     headers.Authorization = `Bearer ${await fetchOAuthToken(auth, secretResolver, fetchImpl, resolve)}`;
-  const dispatcher = new Agent({
-    connect: {
-      lookup: (
-        _hostname: string,
-        _options: unknown,
-        callback: (
-          error: NodeJS.ErrnoException | null,
-          address: string | { address: string; family: number }[],
-          family?: number,
-        ) => void,
-      ) => callback(null, pinned.address, pinned.family),
-    },
-  });
+  const dispatcher = pinnedDispatcher(pinned);
   let attempts = 0;
   try {
     for (;;) {

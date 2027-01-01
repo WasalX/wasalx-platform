@@ -20,6 +20,7 @@ import {
 import type { FastifyReply } from "fastify";
 import { Redis } from "ioredis";
 import type { ApiKeyRequest } from "./api-key.js";
+import { can } from "./rbac.js";
 import { DatabaseService } from "./database.service.js";
 import type { AuthenticatedRequest } from "./types.js";
 import { recordSecurityEventBestEffort } from "./audit.js";
@@ -46,6 +47,9 @@ return {count, redis.call('ttl',KEYS[1])}`;
 export const LimitsInvitationEmail = () =>
   SetMetadata(RATE_LIMIT, "invitation-email");
 
+export const LimitsProviderPing = () =>
+  SetMetadata(RATE_LIMIT, "custom-provider-ping");
+
 @Injectable()
 export class RateLimitService implements OnModuleInit, OnModuleDestroy {
   readonly memberPerMinute = boundedInteger(
@@ -53,6 +57,12 @@ export class RateLimitService implements OnModuleInit, OnModuleDestroy {
     1_200,
     60,
     100_000,
+  );
+  readonly providerPingsPerMinute = boundedInteger(
+    "RATE_LIMIT_PROVIDER_PINGS_PER_MINUTE",
+    10,
+    1,
+    60,
   );
   readonly invitationsPerHour = boundedInteger(
     "RATE_LIMIT_INVITATIONS_PER_HOUR",
@@ -215,12 +225,19 @@ export class RateLimitGuard implements CanActivate {
         MINUTE,
         apiKey ? "strict" : "degraded",
       );
-      if (
-        this.reflector.getAllAndOverride<string>(RATE_LIMIT, [
-          context.getHandler(),
-          context.getClass(),
-        ]) === "invitation-email"
-      )
+      const limit = this.reflector.getAllAndOverride<string>(RATE_LIMIT, [
+        context.getHandler(),
+        context.getClass(),
+      ]);
+      // PermissionGuard runs next. A non-admin must not exhaust the shared quota.
+      if (limit === "custom-provider-ping" && principal && can(principal.role, "connection:write"))
+        await this.limits.spend(
+          `custom-provider-ping:${tenantId}`,
+          this.limits.providerPingsPerMinute,
+          MINUTE,
+          "strict",
+        );
+      if (limit === "invitation-email")
         await this.limits.spend(
           `invitation:${tenantId}`,
           this.limits.invitationsPerHour,

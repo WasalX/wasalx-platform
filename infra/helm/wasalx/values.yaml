@@ -154,6 +154,7 @@ apiRateLimits:
   trustedProxyHops: "1"
   memberPerMinute: "1200"
   invitationsPerHour: "200"
+  providerPingsPerMinute: "10"
   publicFailuresPerMinute: "120"
 
 # Independent daily logical recovery artifact. Production must replace the
