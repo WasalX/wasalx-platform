@@ -10,6 +10,8 @@ pnpm run test:e2e
 
 The runner builds and starts the portal with synthetic fixtures and drives the five tenant roles in English and Arabic. It writes one Playwright JSON report per locale and role to `output/playwright/application/<locale>/results/<role>/report.json`. An English-only run uses `application-en` in place of `application`. Check the exit status and the results from that run.
 
+In CI, each tenant owner shard lists its weighted Playwright selection first. Two isolated fixture workers share that selection by case count, keeping each spec together and matching the exact project and test titles. The runner verifies their combined results against the original selection before publishing a passing shard report for the capture checks.
+
 These results are simulated-provider evidence. For a change, verify the affected journey and its outcome in the running app. For a fix, record the failing case before the change and the passing case after it, then rerun it on `main` after merge.
 
 For tenant workspace journeys, `waitForTenantView` waits for the access-verified, hydrated shell and the requested primary view to commit, then returns the active workspace locator. Scope primary-view controls to that locator so hidden streaming copies under `body` cannot match. For a locator defined before or shared across navigations, `tenantWorkspace` gives the same scope without waiting. Role queries skip the hidden copy; ID, CSS, label and text queries do not. Use role and accessible name where available. Sections that load independently expose their own loading and enabled states.
