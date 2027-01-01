@@ -446,6 +446,11 @@
   },
   {
     "path": "scripts/validate-infra.sh",
+    "literal": "https://github.com/prometheus/blackbox_exporter/releases/download/v",
+    "reason": "Public release and checksum manifest for the pinned loopback TLS probe test."
+  },
+  {
+    "path": "scripts/validate-infra.sh",
     "literal": "https://github.com/prometheus/prometheus/releases/download/v",
     "reason": "Public release download used by the pinned infrastructure validation toolchain."
   },

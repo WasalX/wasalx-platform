@@ -51,6 +51,12 @@ The control API counts requests in Redis under `wasalx:rate:*`, so its Redis ACL
 
 `TRUSTED_PROXY_HOPS` (1) is the number of proxies in front of the API. Set these through `apiRateLimits` in the Helm values.
 
+## Custom provider request bodies
+
+Outbound requests use JSON by default. To send a form, set one static `Content-Type` header in `outbound.headers` to `application/x-www-form-urlencoded` with an optional `charset=utf-8`. Header names and media types are case-insensitive. Templates, authentication and idempotency headers cannot set the content type.
+
+The mapping preview shows the rendered fields. For forms, supply a nonempty flat object with nonblank field names and string, boolean or finite number values. Use an empty string for a blank value. The connector URL-encodes the fields once, checks `maxRequestBytes` against the encoded bytes before any network call and passes that same string to the signing transport.
+
 ## Custom provider draft ping
 
 Workspace owners and admins with `connection:write` can POST `{"url":"<outbound HTTPS URL>"}` (up to 2,048 characters) to `/v1/custom-providers/test-ping` before saving a draft. Only the origin receives a single `HEAD /` over port 443. The five-second deadline includes DNS and TLS. All addresses must be public. The connection targets the first validated IP directly and keeps the provider hostname for TLS certificate verification and the HTTP `Host` header. The probe omits the configured path, query, headers and credentials and never follows redirects.

@@ -66,6 +66,10 @@ Security denials with a known workspace stay in its audit log. For requests with
 
 Tenant retention settings keep resolved cases and media for 1 to 3,650 days, with a default of 90 days. Group history, with its notes, uses its own setting with the same range and default. Unmatched webhook diagnostics are eligible for purge within 24 hours, subject to legal holds. Privacy exports expire within 168 hours. The export made for closing a workspace stays available for the whole grace period, 7 to 90 days. Cancelling starts the workspace's normal export lifetime for all files, including uploads that finish later. Earlier expiry dates still apply, and retries cannot extend access. Staff alerts are deleted 90 days after they were last raised, and with their alert choices when the member is removed.
 
+A Telegram bot or Slack app and workspace pair can belong to only one connection. The control API derives a digest from provider-verified IDs. The reservation contains no token or raw provider ID. It is internal routing state, excluded from participant exports. Audit events record the connection, actor, request and operation without the digest or claim ID.
+
+Pausing, rotating credentials or losing a provider response keeps the reservation. Before deleting the connection or closing its workspace, reconcile pending operations and confirm removal with the provider while the workspace is active. Applicable legal holds block release. Confirmation clears the digest. The last operation ID and version remain with the connection to reject stale requests and are removed with it.
+
 ## Closing a workspace
 
 A platform owner closes a workspace from the console. The steps run on their own:
@@ -80,7 +84,7 @@ Each step is written to the workspace's audit history and the platform's. What s
 
 Issued invoices, credit notes and payments are kept as tax records after a workspace is closed, for the number of years set in the console (10 by default, at least 6), and then deleted. The billing details and billing email are deleted soon after closing; a document keeps the legal name, tax and registration numbers and address it was issued with. A privacy deletion does not remove these records. See [Billing](billing.md).
 
-After suspension, the workspace stays in `STORAGE_REMOVAL_BLOCKED` and cannot be reactivated while either storage removal flag is off. Once both flags are on, the worker picks up waiting closures automatically. Only confirmed provider removal moves a workspace to `CLOSED`. Turning a flag off again does not stop a deletion that has started.
+After suspension, the workspace stays in `STORAGE_REMOVAL_BLOCKED` and cannot be reactivated while either storage removal flag is off. Once both flags are on, the worker picks up waiting closures automatically. A platform owner can also reopen the workspace details and select **Retry storage removal**. This checks the current closing version, completed privacy deletion and suspension, then queues removal for that workspace only. It records the retry in both audit histories without repeating the export or deletion. Only confirmed provider removal moves a workspace to `CLOSED`. Turning a flag off again does not stop a deletion that has started.
 
 Before enabling step 5 in production, test it on a test cluster. Check that only the closing workspace's volumes, database, files, search data, sign-in client and secrets are gone, and that the services which own them delete on lifecycle `Absent` and report it. Volumes are really deleted only when their storage class has the `Delete` reclaim policy. After this proof, set `WORKSPACE_STORAGE_REMOVAL_PRODUCTION_READY=true`, then enable `WORKSPACE_STORAGE_REMOVAL_ENABLED` (`provisioner.removeClosedWorkspaceStorage` in Helm).
 
