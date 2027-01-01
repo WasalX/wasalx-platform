@@ -159,7 +159,7 @@ test("the immutable package registers through Zammad's native file options", asy
   assert.doesNotMatch(installer, /Package\.define_singleton_method|native package file contract changed/u);
 });
 
-test("package verification uses the installed archive to confirm frontend files", () => {
+test("package verification checks frontend files and the rating window schema for archives that require it", () => {
   const verifier = path.join(workspace, "infra/docker/full/zammad/verify-package.rb");
   const probe = String.raw`
     require 'base64'
@@ -214,16 +214,31 @@ test("package verification uses the installed archive to confirm frontend files"
 
     Dir.mktmpdir do |root|
       Rails = Struct.new(:root).new(root)
-      verifier, location = ARGV
+      verifier, location, rating_schema = ARGV
+      locations = [location]
+      if rating_schema
+        locations << 'db/addon/wasalx/202701010001_add_wasalx_rating_delivery_window.rb'
+        column = Struct.new(:type, :null, :default, :default_function).new(:jsonb, true, nil, nil)
+        column.type = :text if rating_schema == 'wrong-type'
+        column.null = false if rating_schema == 'required'
+        column.default = '{}' if rating_schema == 'default'
+        column.default_function = 'jsonb_build_object()' if rating_schema == 'function'
+        WasalxRatingRequest = Class.new do
+          def self.reset_column_information; end
+          define_singleton_method(:columns_hash) { rating_schema == 'missing' ? {} : { 'delivery_window' => column } }
+        end
+      end
       source = 'synthetic package content'
-      installed = File.join(root, location)
-      FileUtils.mkdir_p(File.dirname(installed))
-      File.write(installed, source)
-      File.chmod(0o644, installed)
+      files = locations.map do |name|
+        installed = File.join(root, name)
+        FileUtils.mkdir_p(File.dirname(installed))
+        File.write(installed, source)
+        File.chmod(0o644, installed)
+        { location: name, permission: '644', content: Base64.strict_encode64(source) }
+      end
       artifact = File.join(root, 'contrib', 'wasalx.zpm')
       FileUtils.mkdir_p(File.dirname(artifact))
-      archive = JSON.generate(name: 'wasalx', version: '0.0.1',
-        files: [{ location: location, permission: '644', content: Base64.strict_encode64(source) }])
+      archive = JSON.generate(name: 'wasalx', version: '0.0.1', files: files)
       File.binwrite(artifact, archive)
       ENV['WASALX_PACKAGE_VERSION'] = '0.0.1'
       ENV['WASALX_PACKAGE_SHA256'] = Digest::SHA256.hexdigest(archive)
@@ -231,8 +246,8 @@ test("package verification uses the installed archive to confirm frontend files"
       load verifier
     end
   `;
-  const verify = (location: string) =>
-    spawnSync("ruby", ["-e", probe, verifier, location], { encoding: "utf8", timeout: 10_000 });
+  const verify = (location: string, ...schema: string[]) =>
+    spawnSync("ruby", ["-e", probe, verifier, location, ...schema], { encoding: "utf8", timeout: 10_000 });
   const frontend = verify("app/frontend/shared/fixture.ts");
   assert.ifError(frontend.error);
   assert.equal(frontend.status, 0, frontend.stderr);
@@ -242,6 +257,16 @@ test("package verification uses the installed archive to confirm frontend files"
   assert.ifError(backend.error);
   assert.equal(backend.status, 1, backend.stderr);
   assert.match(backend.stderr, /WasalX frontend package files are not registered/u);
+
+  const current = verify("app/frontend/shared/fixture.ts", "nullable");
+  assert.ifError(current.error);
+  assert.equal(current.status, 0, current.stderr);
+  for (const schema of ["missing", "wrong-type", "required", "default", "function"]) {
+    const invalid = verify("app/frontend/shared/fixture.ts", schema);
+    assert.ifError(invalid.error);
+    assert.equal(invalid.status, 1, schema);
+    assert.match(invalid.stderr, /WasalX rating delivery storage is unavailable/u);
+  }
 });
 
 test("the service identity fixture reports the Ruby failure location and filters credentials", async () => {

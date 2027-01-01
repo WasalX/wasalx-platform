@@ -69,7 +69,7 @@ native_close_proof = lambda do |owner:, customer:, group:, service_token:, names
     raise 'Native GET actor mismatch' unless actor && actor[:user_id].to_i == owner.id
     raise 'Native GET ticket mismatch' unless owned_tickets.include?(query['ticket_id'].to_i)
     raise 'Native GET connection/group mismatch' unless query['connection_id'] == '00000000-0000-4000-8000-000000000011' && query['group_id'] == "#{namespace}@g.us"
-    { 'available' => true }
+    { 'available' => true, 'keep_open' => false }
   end
   Wasalx::Client.define_singleton_method(:post) do |path, payload, scope:, actor: nil|
     raise 'Native POST ticket mismatch' unless owned_tickets.include?(payload[:ticket_id].to_i)
@@ -116,6 +116,10 @@ native_close_proof = lambda do |owner:, customer:, group:, service_token:, names
       CommunicateWasalxJob.new.perform(a.id)
       raise 'Native article admission not persisted' if a.reload.preferences['wasalx_delivery_id'].to_s.empty?
       raise 'Native admission count mismatch' unless admissions.length == admitted_before + 1
+      admission = admissions.last
+      raise 'Native reply destination changed' unless admission.values_at(:ticket_id, :connection_id, :group_id) ==
+        [t.id, t.wasalx_connection_id, t.wasalx_group_id]
+      raise 'Ordinary reply acquired survey fields' if admission.key?(:rating) || admission.key?(:rating_invalidated)
       callback_state = 'BLOCKED_EFFECTS'
       2.times { hold.call(payload) }
       raise 'Native unknown/pending hold replayed output' unless admissions.length == admitted_before + 1
@@ -252,7 +256,7 @@ native_direct_keep_open_proof = lambda do |owner:, customer:, group:, service_to
   end
   Wasalx::Client.define_singleton_method(:get) do |path, scope:, actor: nil|
     if path.start_with?('/internal/v1/zammad/outbound/preflight?')
-      { 'keep_open' => true }
+      { 'available' => true, 'keep_open' => true }
     elsif path.start_with?('/internal/v1/zammad/direct-customer-closes/')
       raise 'Missing direct close test snapshot' unless snapshot
       snapshot.deep_dup

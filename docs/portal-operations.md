@@ -48,4 +48,24 @@ For a closed private WhatsApp case, the help desk can include `rating: {version:
 
 If a reopen, state change or customer change invalidates a committed, reserved survey before communication, send top-level `rating_invalidated: true` on `outbound` with the original rating proof, native intent ID, article, actor, destination and idempotency key. This settles the reservation with a non-retryable `FAILED_TERMINAL` receipt even when the window is open. Omit the flag otherwise. A matching request that already won admission keeps its existing receipt. Invalidation cannot recall an accepted send.
 
-The deadline is the linked customer message's provider time plus at most 24 hours. A shorter connection limit wins. A new customer message, a newer ticket transition or missing evidence invalidates the original window. Retries never extend it. Roll out the platform API and workers before enabling the add-on contract. Replies without rating metadata keep their existing behavior.
+The deadline is the linked customer message's provider time plus at most 24 hours. A shorter connection limit wins. A new customer message, a newer ticket transition or missing evidence invalidates the original window. Retries never extend it. Ordinary replies omit both `rating` and `rating_invalidated`.
+
+#### Upgrading to add-on 0.5.121
+
+1. Upgrade the control API and delivery workers first. An older API can ignore `rating_invalidated` and send a cancelled question.
+2. Pause new rating questions and native agent replies. Drain queued replies and confirm that committed survey articles and native reply reservations have settled. Repeat this step before rollback. Older workers cannot enforce the deadline.
+3. Install the package, run its migrations and verify it before restarting all help-desk workers together. The verifier requires a nullable JSONB `delivery_window` with no default. Resume questions and replies only after all workers support the contract.
+
+An older pending close can request a preview using its original close time. A committed survey without delivery proof fails closed and must never be retried as an ordinary reply. Customers can still answer already delivered questions under the existing 24-hour answer rule.
+
+Rating retries use the sanitized sender name saved on the article, even after an agent rename. Each attempt uses current permissions. An older attempted survey with conflicting sender evidence stops before posting.
+
+### Native agent replies
+
+Preflight must return `available: true` and a boolean `keep_open`. Queued replies need a saved ticket, connection and chat binding. Older replies without that proof fail terminally. Check the recipient and delivery history before composing a new reply. A WhatsApp survey can instead prove its original destination from its rating record.
+
+For channels other than WhatsApp and email, direct replies require explicit `direct_text_reply: true` and `keep_open: false` at preflight. The control API must verify the source message and native group at preflight and delivery. Until it supports that contract, these replies stay unavailable. Only plain text without attachments or quotes is eligible.
+
+### Mailbox compatibility
+
+The bundled Google Workspace and Microsoft 365 XOAUTH2 drivers are server-only. This upgrade leaves password mailboxes and their verification jobs unchanged. It does not register the new drivers, connect a token broker or enable OAuth enrollment. Keep existing channels on their configured adapters.
