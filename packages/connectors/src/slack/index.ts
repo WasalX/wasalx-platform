@@ -19,6 +19,7 @@ import {
   type ProviderMessage,
   type SendMessage,
 } from "../types.js";
+import { prepareSlackMedia, validateSlackMedia } from "./media.js";
 import {
   assertPublicProviderEndpoint,
   canonicalProviderBaseUrl,
@@ -176,6 +177,24 @@ export class SlackAdapter implements MessagingProviderAdapter {
   async getState(connectionId: string): Promise<{ state: ConnectionState }> {
     await this.resolveBinding(connectionId);
     return { state: "WORKING" };
+  }
+
+  async prepareMedia({ tenantId, connectionId, media }: SendMessage) {
+    if (!boundedContextId(tenantId) || !boundedContextId(connectionId))
+      throw credentialContextError("Slack media requires a connection scope");
+    const upload = validateSlackMedia(media);
+    const binding = await this.resolveBinding(connectionId).catch(() => {
+      throw credentialContextError("Slack media credentials are unavailable");
+    });
+    if (binding.tenantId !== tenantId || binding.connectionId !== connectionId)
+      throw credentialContextError("Slack media connection scope mismatch");
+    return prepareSlackMedia(upload, {
+      reserve: (body) =>
+        this.api("files.getUploadURLExternal", body, true, binding),
+      fetchImpl: this.config.fetchImpl,
+      resolveDns: this.config.resolveDns,
+      timeoutMs: this.timeoutMs,
+    });
   }
 
   async getIdentity(connectionId: string): Promise<ProviderIdentity> {
