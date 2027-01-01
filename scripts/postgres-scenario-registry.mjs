@@ -11,6 +11,7 @@ export const postgresScenarioGroups = [
     "policyResolver",
     "sharedCore",
     "platformOperatorAudit",
+    "messagingProvisioning",
     "auditChains",
     "clientRouting",
     "lastOwnerConcurrency",

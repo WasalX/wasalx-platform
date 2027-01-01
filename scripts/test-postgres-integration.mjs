@@ -103,6 +103,7 @@ import { verifyOperatorUuidReplays } from "../tests/operator-uuid-replay-postgre
 import { verifyPlatformSettings } from "../tests/platform-settings-postgres.mjs";
 import { verifyPlatformStatus } from "../tests/platform-status-postgres.mjs";
 import { verifyWebChatSessions } from "../tests/web-chat-session-postgres.mjs";
+import { verifyMessagingProvisioning } from "../tests/messaging-provisioning-postgres.mjs";
 import { verifyOmnichannelMessagingPrivacy } from "../tests/omnichannel-messaging-privacy-postgres.mjs";
 import { verifyClientRoutingPostgres } from "../tests/client-routing-postgres.mjs";
 import { verifyDeveloperAccess } from "../tests/developer-access-postgres.mjs";
@@ -6397,7 +6398,7 @@ if (shouldRun("platformOperatorAudit")) {
   console.log(JSON.stringify({ platformOperatorAudit: result }));
 }
 if (shouldRun("auditChains")) {
-  const result = await runRegisteredScenario("auditChains", () => verifyAuditChains(adminUrl, appUrl));
+  const result = await runRegisteredScenario("auditChains", () => verifyAuditChains(adminUrl, appUrl, connectorWorkerConfig));
   console.log(JSON.stringify({ auditChains: result }));
 }
 if (!workerMode) {
@@ -6518,6 +6519,7 @@ if (shouldRun("workspaceClosure")) {
     })],
     ["platformStatus",()=>verifyPlatformStatus(adminUrl,appUrl)],
     ["webChatSessions",()=>verifyWebChatSessions(adminUrl,appUrl,connectorWorkerConfig)],
+    ["messagingProvisioning",()=>verifyMessagingProvisioning(adminUrl,appUrl)],
     ["omnichannelMessagingPrivacy",()=>verifyOmnichannelMessagingPrivacy(adminUrl,appUrl)],
     ["productReleases",()=>verifyProductReleases(adminUrl,appUrl,platformOperationsUrl.toString())],
     ["qualificationFixtures", () => verifyQualificationFixtures(adminUrl, appUrl)],
