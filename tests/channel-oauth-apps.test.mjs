@@ -1440,3 +1440,63 @@ test("client secret lookup rejects swapped scopes, reference aliases and unsafe 
     assert.deepEqual([f.requests, f.publications], [[], []]);
   }
 });
+
+for (const [change, consent, returned] of [
+  ["expanded", scope, scope + ",optional"],
+  ["reduced", scope + ",optional", scope],
+  ["reordered", scope, scope.split(",").reverse().join(",")],
+]) {
+  test(`TikTok checks ${change} refresh scope before identity requests`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now });
+    const f = rotation(t, {
+      ...tiktok,
+      authorizationUrl: tiktok.authorizationUrl + "%2Coptional",
+    });
+    f.replace({ consentedScope: consent });
+    f.row.oauth.scope = f.locked.oauth.scope = consent;
+    const send = f.deps.fetchImpl;
+    f.deps.fetchImpl = async (...args) => {
+      const body = await (await send(...args)).json();
+      body.data.scope = returned;
+      return Response.json(body);
+    };
+    if (change === "reordered") {
+      assert.equal((await f.refresh()).businessId, f.locked.oauth.businessId);
+      assert.equal(f.requests.length, 3);
+      assert.equal(f.publications.length, 1);
+      return;
+    }
+    await assert.rejects(f.refresh(), refreshDenied);
+    assert.equal(f.requests.length, 1);
+    assert.match(f.requests[0].url, /refresh_token\/$/u);
+    assert.deepEqual([f.stages, f.publications], [[], []]);
+  });
+}
+
+for (const [app, count] of [
+  [offline, 1],
+  [tiktok, 1],
+  [tiktok, 2],
+]) {
+  test(`${app.provider} checks replacement expiry after reauthorization for identity request ${count}`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now });
+    const f = rotation(t, app);
+    const send = f.deps.fetchImpl;
+    f.deps.fetchImpl = async (...args) => {
+      const response = await send(...args);
+      if (f.requests.length !== 1) return response;
+      const body = await response.json();
+      (body.data ?? body).expires_in = 1;
+      return Response.json(body);
+    };
+    let clock = now;
+    f.deps.now = () => clock;
+    f.deps.authorize = async () => {
+      if (f.requests.length === count) clock = now + 1000;
+      return f.locked;
+    };
+    await assert.rejects(f.refresh(), refreshDenied);
+    assert.equal(f.requests.length, count);
+    assert.deepEqual([f.stages, f.publications], [[], []]);
+  });
+}

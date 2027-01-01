@@ -32,7 +32,7 @@ await apps.refresh({
 
 ### Refresh checks
 
-- The connector rereads the app and account at each boundary. Only token lifetimes and credential UUIDs come from the active grant. The approved account supplies identity even when the original registration did not yet specify it. Changes to the approval, consent, actor, registration or active revision invalidate the operation. TikTok needs independent scope and advanced-access evidence before refresh and fresh provider verification afterward.
+- The connector rereads the app and account at each boundary. Only token lifetimes and credential UUIDs come from the active grant. The approved account supplies identity even when the original registration did not yet specify it. Changes to the approval, consent, actor, registration or active revision invalidate the operation. TikTok needs independent scope and advanced-access evidence before refresh. The returned scope set must exactly match consent before any identity check. Both providers recheck replacement access-token expiry after reauthorization immediately before every identity request.
 - Pass the supplied `scope`, synchronous `evidence` and `clientSecret` callbacks unchanged into the binder. A confidential X app resolves its exact client secret after the claim. Public X needs none. The TikTok binder calls the resolver after claiming the refresh slot. Setup, callback exchange and delivery cannot be used as refresh fallbacks.
 
 The owned refresh slot holds a single `value`. Stage new credentials in fresh slots outside the transaction and adopt them with the supplied transaction client. Publication must install the exact successor at version + 1 and return its new revision UUID for readback.

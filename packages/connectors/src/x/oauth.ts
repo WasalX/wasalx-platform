@@ -188,12 +188,14 @@ export function createXOAuth({
   store,
   redirectUri,
   fetchImpl,
+  beforeRequest,
   now = Date.now,
 }: {
   store: XOAuthStore;
   /** Exact registered URI from trusted deployment config. Never from a request or tenant. */
   redirectUri: string;
   fetchImpl?: typeof fetch;
+  beforeRequest?: () => Promise<void>;
   now?: () => number;
 }) {
   validateXOAuthRedirect(redirectUri);
@@ -262,6 +264,7 @@ export function createXOAuth({
       headers.set("authorization", `Basic ${basic}`);
     }
     // Neither grant can safely be retried after an ambiguous response.
+    if (beforeRequest) await persisted(beforeRequest);
     const started = now();
     const result = validate(
       tokens,
@@ -280,6 +283,8 @@ export function createXOAuth({
     ) {
       throw new Error("X OAuth grant mismatch");
     }
+    if (beforeRequest) await persisted(beforeRequest);
+    if (!(expiresAt > now())) throw new Error("X OAuth grant expired");
     const { data } = validate(
       identity,
       await request(identityUrl, {

@@ -58,11 +58,6 @@ export async function refreshProtocol({
   }) {
   const { tenantId, connectionId, actorId } = scope;
   const target = { tenantId, connectionId };
-  const transport: typeof fetch = async (url, init) => {
-    // Every outbound step follows a wait (claim, token or identity response).
-    await check();
-    return fetchImpl(url, init);
-  };
   if (oauth.provider === "x") {
     const { clientId, mode, scopes, accountId, primaryId: revision } = oauth;
     const grant = { ...target, clientId, mode, scopes, accountId, revision };
@@ -78,7 +73,8 @@ export async function refreshProtocol({
       return disabled();
     const client = createXOAuth({
       redirectUri,
-      fetchImpl: transport,
+      fetchImpl,
+      beforeRequest: check,
       now,
       store: {
         create: disabled,
@@ -110,7 +106,9 @@ export async function refreshProtocol({
   const client = createTikTokBusinessOAuth({
     redirectUri,
     apiBaseUrl: tikTokOAuthApiBaseUrl,
-    fetchImpl: transport,
+    fetchImpl,
+    beforeRequest: check,
+    refreshScope: oauth.scope,
     now,
     lifecycle: {
       issueState: disabled,
