@@ -5,6 +5,7 @@
   gap: var(--wx-space-3);
 }
 
+.failure,
 .heading,
 .capabilities,
 .detail {
@@ -13,9 +14,34 @@
   gap: var(--wx-space-2);
 }
 
+.failure,
 .heading {
   flex-wrap: wrap;
   justify-content: space-between;
+}
+
+.legend {
+  color: var(--muted);
+  font-size: var(--wx-font-size-2);
+}
+
+.failure {
+  padding-block: var(--wx-space-3);
+  color: var(--wx-hue-coral-text);
+}
+
+.setup {
+  grid-column: 1 / -1;
+  min-inline-size: 0;
+}
+
+.setup > button {
+  display: flex;
+  margin-inline-start: auto;
+}
+
+.setup > div:not([hidden]) {
+  padding-block: var(--wx-space-3);
 }
 
 .card.card {
@@ -49,7 +75,8 @@
 }
 
 .count {
-  grid-column: 4;
+  grid-area: 1 / 4;
+  overflow-wrap: anywhere;
   border-radius: var(--wx-radius-tag);
   background: var(--surface-2);
   padding: var(--wx-space-1) var(--wx-space-2);
@@ -58,6 +85,7 @@
 }
 
 .status {
+  grid-area: 1 / -2;
   justify-self: end;
 }
 
@@ -73,16 +101,32 @@
   block-size: var(--wx-icon-size-inline);
 }
 
-@container (width < 39rem) {
+@container (width < 43rem) {
   .row {
-    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    grid-template-columns: auto minmax(0, 1fr) auto;
   }
 
   .count {
-    grid-column: 3;
+    grid-area: 2 / 1 / auto / 3;
+    justify-self: start;
   }
 
   .capabilities {
-    grid-area: 2 / 1 / auto / -1;
+    grid-area: 2 / 3;
+    flex-wrap: wrap;
+  }
+}
+
+@container (width < 24rem) {
+  .name {
+    grid-column: 2 / -1;
+  }
+
+  .status {
+    grid-area: 2 / -2;
+  }
+
+  .capabilities {
+    grid-area: 3 / 1 / auto / -1;
   }
 }

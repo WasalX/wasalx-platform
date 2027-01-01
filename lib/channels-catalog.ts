@@ -1,11 +1,13 @@
 import {
+  catalogChannels,
   channelCapabilitiesForProvider,
   type ChannelCapabilities,
 } from "../packages/core/src/messaging-contract.ts";
 import { SMS_PROVIDER_IDS } from "../packages/core/src/sms.ts";
 import type { Hue } from "../app/design-system/kit";
 import type { IconName } from "../app/MarketingIcon";
-import { channelState } from "./channel-state.ts";
+import type { ReactNode } from "react";
+import type { ConnectionCatalogTotal } from "./connection-catalog.ts";
 import { CHANNEL_TOKEN, type Conversation } from "./conversations-contract.ts";
 import { arabicChannelLabels } from "./i18n/messages/ar/channel-catalog.ts";
 import { englishChannelLabels } from "./i18n/messages/en/channel-catalog.ts";
@@ -38,57 +40,62 @@ function indicators(caps: ChannelCapabilities) {
   );
 }
 
+// Only public server identities can have counts or setup. The other two
+// identifiers are display-only for the preview and historical conversations.
+const channels = {
+  ...catalogChannels,
+  custom_http: "CUSTOM_HTTP",
+  other: "OTHER",
+} as const;
 function adapter(
-  channel: Channel,
+  provider: keyof typeof channels,
   icon: IconName,
   hue: Hue,
   capabilities?: readonly Capability[],
-  provider = channel.toLowerCase(),
-  nameKey: Label = `channels.type.${channel}`,
+  label?: Label,
 ) {
+  const channel = channels[provider];
+  const nameKey: Label = label ?? `channels.type.${channel}`;
   return { channel, icon, hue, provider, nameKey, capabilities };
 }
 
-// Providers without published capabilities are previews, never offered as ready.
-const webChat = adapter("WEB_CHAT", "globe", "teal", undefined, "webchat");
-const sms = adapter("SMS", "phone", "amber");
+// Capability icons describe the adapter, never workspace availability.
+const webChat = adapter("webchat", "globe", "teal");
+const sms = adapter("sms", "phone", "amber");
 export const CHANNEL_CATALOG = [
   adapter(
-    "WHATSAPP",
+    "waha",
     "chat",
     "teal",
     indicators(channelCapabilitiesForProvider("waha")),
-    "waha",
     "channels.catalog.entry.whatsappPhone",
   ),
   adapter(
-    "WHATSAPP",
+    "meta",
     "chat",
     "sky",
     indicators(channelCapabilitiesForProvider("meta")),
-    "meta",
     "channels.catalog.entry.whatsappOfficial",
   ),
-  adapter("EMAIL", "email", "sky", ["text", "media", "direct"]),
-  adapter("TELEGRAM", "send", "sky"),
-  adapter("SLACK", "at", "violet"),
-  adapter("INSTAGRAM", "camera", "pink"),
-  adapter("MESSENGER", "message", "violet"),
-  adapter("X", "at", "gray"),
+  adapter("email", "email", "sky", ["text", "media", "direct"]),
+  adapter("telegram", "send", "sky"),
+  adapter("slack", "at", "violet"),
+  adapter("instagram", "camera", "pink"),
+  adapter("messenger", "message", "violet"),
+  adapter("x", "at", "gray"),
   adapter(
-    "TIKTOK",
+    "tiktok",
     "play",
     "pink",
     undefined,
-    "tiktok",
     "channels.catalog.entry.tiktokBusiness",
   ),
   webChat,
   sms,
-  adapter("CUSTOM_HTTP", "plugin", "lime", ["text", "direct"]),
+  adapter("custom_http", "plugin", "lime"),
 ] as const;
 
-const byProvider = new Map(
+const byProvider = new Map<string, ReturnType<typeof adapter>>(
   CHANNEL_CATALOG.map((entry) => [entry.provider, entry]),
 );
 const byChannel = new Map<string, ReturnType<typeof adapter>>();
@@ -102,38 +109,80 @@ for (const id of Object.values(SMS_PROVIDER_IDS)) byProvider.set(id, sms);
 
 export type CatalogFilter = "all" | "connected" | "available";
 export type CatalogStatus =
-  "active" | "configured" | "available" | "comingSoon";
+  "active" | "configured" | "available" | "unconfigured" | "preview";
+
+type SetupBinding = {
+  workspaceKey: string;
+  provider: string;
+  revision: string;
+};
+
+/** The renderer's binding must still match the current server projection. */
+export type ChannelSetup = SetupBinding & {
+  authority: (SetupBinding & { authorized: boolean }) | null;
+  render: (context: SetupBinding & { onChanged: () => void }) => ReactNode;
+};
+
+function matchesAuthority(setup: ChannelSetup) {
+  const { authority } = setup;
+  return (
+    authority?.authorized === true &&
+    authority.workspaceKey === setup.workspaceKey &&
+    authority.provider === setup.provider &&
+    authority.revision === setup.revision &&
+    typeof setup.revision === "string" &&
+    setup.revision.trim().length > 0 &&
+    typeof setup.render === "function"
+  );
+}
+
+export type CatalogAccess = {
+  workspaceKey: string;
+  canConfigure: boolean;
+  setups?: readonly ChannelSetup[];
+};
 
 export function summarizeCatalogConnections(
-  rows: readonly Record<string, unknown>[],
+  totals: readonly ConnectionCatalogTotal[],
+  access?: CatalogAccess,
 ) {
   const counts = new Map<string, { active: number; configured: number }>();
-  for (const row of rows) {
-    const key = String(
-      row.provider || row.channel_type || row.channel || "",
-    ).toLowerCase();
-    if (!byProvider.get(key)?.capabilities) continue;
-    const state = channelState(row).id;
-    if (state === "disconnected" || row.state === "DISCONNECTED") continue;
-    const count = counts.get(key) ?? { active: 0, configured: 0 };
-    if (
-      state === "working" ||
-      (row.state === "ACTIVE" && !("provider_state" in row))
-    )
-      count.active++;
-    else count.configured++;
-    counts.set(key, count);
+  for (const row of totals) {
+    const entry = byProvider.get(row.provider.toLowerCase());
+    if (!entry || entry.channel !== normalizeChannelType(row.channel)) continue;
+    const count = counts.get(entry.provider) ?? { active: 0, configured: 0 };
+    count.active += row.active;
+    count.configured += row.configured;
+    counts.set(entry.provider, count);
+  }
+
+  const authorized = new Map<string, ChannelSetup | null>();
+  if (access?.canConfigure && access.workspaceKey.trim()) {
+    for (const setup of access.setups ?? []) {
+      if (setup.workspaceKey !== access.workspaceKey) continue;
+      // Ambiguous or revoked snapshots must never mount an old editor.
+      authorized.set(
+        setup.provider,
+        !authorized.has(setup.provider) && matchesAuthority(setup)
+          ? setup
+          : null,
+      );
+    }
   }
   return CHANNEL_CATALOG.map((entry) => {
     const { active = 0, configured = 0 } = counts.get(entry.provider) ?? {};
-    const status: CatalogStatus = active
-      ? "active"
-      : configured
-        ? "configured"
-        : entry.capabilities
-          ? "available"
-          : "comingSoon";
-    return { ...entry, active, status };
+    const preview = !Object.hasOwn(catalogChannels, entry.provider);
+    const setup = preview ? null : authorized.get(entry.provider);
+    const status: CatalogStatus = preview
+      ? "preview"
+      : active
+        ? "active"
+        : configured
+          ? "configured"
+          : setup
+            ? "available"
+            : "unconfigured";
+    return { ...entry, active, configured, status, setup };
   });
 }
 
@@ -141,8 +190,9 @@ export function filterCatalogSummaries(
   rows: ReturnType<typeof summarizeCatalogConnections>,
   filter: CatalogFilter,
 ) {
-  if (filter === "connected") return rows.filter((row) => row.active > 0);
-  if (filter === "available") return rows.filter((row) => row.capabilities);
+  if (filter === "connected")
+    return rows.filter((row) => row.active > 0 && row.status !== "preview");
+  if (filter === "available") return rows.filter((row) => row.setup);
   return rows;
 }
 
@@ -168,7 +218,7 @@ export function resolveConversationChannel(item: Source) {
   return "OTHER";
 }
 
-const other = adapter("OTHER", "inbox", "gray");
+const other = adapter("other", "inbox", "gray");
 export function channelBadgeFor(channel: string) {
   return byChannel.get(channel) ?? other;
 }
@@ -179,10 +229,10 @@ export function availableInboxChannels(
   known: readonly Channel[] = [],
 ) {
   return [
-    ...new Set([
-      ...CHANNEL_CATALOG.filter((entry) => entry.capabilities).map(
-        (entry) => entry.channel,
-      ),
+    // Legacy conversations expose these kinds even without provider metadata.
+    ...new Set<Channel>([
+      "WHATSAPP",
+      "EMAIL",
       ...known,
       ...rows.map(resolveConversationChannel),
       ...(selected ? [channelBadgeFor(selected).channel] : []),

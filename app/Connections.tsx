@@ -20,7 +20,7 @@ import {
   Tag,
   type Hue,
 } from "./design-system/kit";
-import { ChannelsCatalog } from "./channels/ChannelsCatalog";
+import { ChannelsCatalog, type ChannelSetup } from "./channels/ChannelsCatalog";
 import { groupDestination, groupHasRule, groupHasTeam } from "./groups/model";
 import {
   activeBots,
@@ -66,6 +66,8 @@ const stateOf = (row: RecordRow) =>
 type ConnectionPage = { rows: RecordRow[]; nextCursor: string | null };
 
 export function Connections({
+  workspaceKey,
+  setups,
   rows,
   query,
   setQuery,
@@ -81,6 +83,8 @@ export function Connections({
   nextCursor = null,
   loadPage,
 }: {
+  workspaceKey: string;
+  setups?: readonly ChannelSetup[];
   rows: RecordRow[];
   query: string;
   setQuery: (q: string) => void;
@@ -292,7 +296,13 @@ export function Connections({
           </Card>
         )}
       </section>
-      <ChannelsCatalog rows={displayedRows} hasMore={Boolean(cursor)} />
+      <ChannelsCatalog
+        key={workspaceKey}
+        workspaceKey={workspaceKey}
+        canConfigure={canConfigure}
+        setups={setups}
+        refreshKey={rows}
+      />
       <Suspense fallback={<SectionLoading />}>
         <ConnectedDataServices
           canWrite={canConfigure}

@@ -140,11 +140,20 @@ export function registerConnectionListJourneys(
     ).toHaveCount(0);
     await choose("available");
     await expect(
-      catalog.locator('[data-catalog-provider="email"]'),
+      catalog.getByText(channelText[locale]("channels.catalog.emptyAvailable")),
     ).toBeVisible();
+    await expect(catalog.getByRole("listitem")).toHaveCount(0);
     await expect(preview).toHaveCount(0);
     await choose("all");
     await expect(preview).toBeVisible();
+    await expect(
+      catalog.locator('[data-catalog-provider="email"]'),
+    ).toBeVisible();
+    const custom = catalog.locator('[data-catalog-provider="custom_http"]');
+    await expect(custom).toContainText(
+      channelText[locale]("channels.catalog.status.preview"),
+    );
+    await expect(custom.getByRole("button")).toHaveCount(0);
     const hint = linked.getByRole("button");
     await hint.focus();
     await expect(linked.getByRole("tooltip")).toContainText(
@@ -152,6 +161,35 @@ export function registerConnectionListJourneys(
     );
     await hint.press("Escape");
     await expect(linked.getByRole("tooltip")).toHaveCount(0);
+
+    await test.step("A failed refresh clears counts until the catalog is reloaded", async () => {
+      const label = channelText[locale];
+      const path = "/api/connections/catalog";
+      const counts = label("channels.catalog.counts", {
+        count: formatNumber(1, locale),
+        total: formatNumber(2, locale),
+      });
+      await expect(linked.getByTitle(counts, { exact: true })).toBeVisible();
+      expectFailure(page, path, 503);
+      await page.route(`**${path}`, (route) =>
+        route.fulfill({ status: 503, json: {} }),
+      );
+      await page.evaluate(() =>
+        document.dispatchEvent(new Event("visibilitychange")),
+      );
+      await expect(catalog.getByRole("alert")).toContainText(
+        label("channels.catalog.failed"),
+      );
+      await expect(catalog.getByRole("listitem")).toHaveCount(0);
+      await expect(catalog.getByRole("group")).toHaveCount(0);
+      await page.unroute(`**${path}`);
+      const retry = catalog.getByRole("button", {
+        name: messages["common.actions.retry"],
+      });
+      await pressWhenReady(retry, "Enter");
+      await expect(linked.getByTitle(counts, { exact: true })).toBeVisible();
+      await expect(catalog.getByRole("alert")).toHaveCount(0);
+    });
   });
 
   for (const theme of ["dark", "light"] as const) {

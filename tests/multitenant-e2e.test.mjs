@@ -45,6 +45,7 @@ import {
 import { testTls } from "./helpers/meta-simulation-fixture.mjs";
 import { conversationFromTicket } from "../lib/conversation-list.ts";
 import { getMessages } from "../lib/i18n/messages/index.ts";
+import { formatNumber } from "../lib/i18n/format.ts";
 import { languageTag, textDirection } from "../lib/i18n/locales.ts";
 import {
   LIST_CURSOR_HEADER,
@@ -584,6 +585,7 @@ test(
           "ALPHA-ONLY-CONNECTION",
           "BETA-ONLY-CONNECTION",
         );
+        await expectCatalogTotals(page, "en", 2);
         const sessionA = await portalSession(
           context,
           resources.redis,
@@ -656,6 +658,7 @@ test(
           "BETA-ONLY-CONNECTION",
           "ALPHA-ONLY-CONNECTION",
         );
+        await expectCatalogTotals(page, "en", 1);
         const sessionB = await portalSession(
           context,
           resources.redis,
@@ -3814,6 +3817,15 @@ async function assertSignedOwnerPhone(
       () =>
         openPhone(locale, async (page) => {
           const workspace = await openChannels(page, locale);
+          const catalog = workspace.getByRole("region", {
+            name: channelText[locale]("channels.catalog.title"),
+          });
+          await expect(catalog.getByRole("list")).toBeVisible();
+          expect(
+            await catalog.evaluate(
+              (element) => element.scrollWidth <= element.clientWidth,
+            ),
+          ).toBe(true);
           for (const { channel } of previews) {
             const { provider, nameKey } = channelBadgeFor(channel);
             const preview = workspace.locator(
@@ -3823,7 +3835,7 @@ async function assertSignedOwnerPhone(
               preview.getByText(channelText[locale](nameKey), { exact: true }),
             ).toBeVisible();
             await expect(preview).toContainText(
-              channelText[locale]("channels.catalog.status.comingSoon"),
+              channelText[locale]("channels.catalog.status.unconfigured"),
             );
             await expect(preview.getByRole("button")).toHaveCount(0);
             await expect(preview.getByRole("link")).toHaveCount(0);
@@ -4600,6 +4612,23 @@ function readHistory(history) {
   });
 }
 
+// These fixtures have no verified working session, even on rows with a heartbeat.
+async function expectCatalogTotals(page, locale, configured) {
+  const row = page.locator('[data-catalog-provider="waha"]');
+  const counts = channelText[locale]("channels.catalog.counts", {
+    count: formatNumber(0, locale),
+    total: formatNumber(configured, locale),
+  });
+  const ratio = row.getByTitle(counts, { exact: true });
+  await expect(ratio).toBeVisible();
+  await expect(ratio.locator("bdi")).toHaveText(
+    `${formatNumber(0, locale)} / ${formatNumber(configured, locale)}`,
+  );
+  await expect(row).toContainText(
+    channelText[locale]("channels.catalog.status.configured"),
+  );
+}
+
 async function readPagedConnection(context, origin, locale) {
   const copy = getMessages(locale);
   const finalConnectionId = "23000000-0000-4000-8000-000000000001";
@@ -4618,6 +4647,15 @@ async function readPagedConnection(context, origin, locale) {
       exact: true,
     });
     const actions = catalog.locator("[data-connection-action]");
+    await expect(actions).toHaveCount(MAX_LIST_PAGE_SIZE);
+    await expectCatalogTotals(page, locale, 202);
+    const search = catalog.getByRole("textbox", {
+      name: copy["tenant.connections.search"],
+    });
+    await search.fill("BETA-ONLY-CONNECTION");
+    await expect(actions).toHaveCount(1);
+    await expectCatalogTotals(page, locale, 202);
+    await search.clear();
     await expect(actions).toHaveCount(MAX_LIST_PAGE_SIZE);
     const finalName = catalog.getByText(finalConnectionName, { exact: true });
     await expect(finalName).toHaveCount(0);
@@ -4642,6 +4680,7 @@ async function readPagedConnection(context, origin, locale) {
     assert.equal(continuation.status(), 200);
     assert.equal(continuation.headers()[LIST_CURSOR_HEADER], undefined);
     await finalName.waitFor();
+    await expectCatalogTotals(page, locale, 202);
     await expect(more).toHaveCount(0);
     const names = await catalog
       .locator("[data-connection-action] > bdi")
@@ -5269,6 +5308,7 @@ async function seed(client) {
       ('31000000-0000-4000-8000-000000000001','${tenantA}','https://alpha.invalid','test','WORKING','db://alpha','alpha','alpha/','secret://tenants/${tenantA}/zammad/service','secret://tenants/${tenantA}/zammad/privacy',now()),
       ('32000000-0000-4000-8000-000000000002','${tenantB}','https://beta.invalid','test','WORKING','db://beta','beta','beta/','secret://tenants/${tenantB}/zammad/service','secret://tenants/${tenantB}/zammad/privacy',now());
     INSERT INTO connections (id,tenant_id,name,provider,engine,state,secret_reference,last_heartbeat_at) VALUES
+      ('11000000-0000-4000-8000-000000000002','${tenantA}','Alpha paused line','WAHA','GOWS','PAUSED','secret://alpha/paused',NULL),
       ('${connectionA}','${tenantA}','ALPHA-ONLY-CONNECTION','WAHA','GOWS','WORKING','secret://alpha/waha',now()),
       ('${connectionB}','${tenantB}','BETA-ONLY-CONNECTION','WAHA','GOWS','WORKING','secret://beta/waha',now());
   `);
