@@ -13,8 +13,12 @@
   color: var(--accent);
 }
 
-[dir="rtl"] .form :placeholder-shown {
-  text-align: match-parent;
+[dir="rtl"] .form input:placeholder-shown {
+  direction: rtl;
+}
+
+[dir="rtl"] .form textarea:placeholder-shown {
+  text-align: end;
 }
 
 @media (width <= 760px) {
