@@ -7,6 +7,7 @@ import {
   stageMessagingConnection,
   reserveMessagingConnection,
 } from "../services/control-api/dist/messaging-provisioning.js";
+import { verifyWebChatActivation } from "./messaging-provisioning-web-chat-postgres.mjs";
 import { pollFor } from "./support/poll-for.mjs";
 import { withFixtureTenant } from "./meta-routing-fixture.mjs";
 
@@ -263,6 +264,8 @@ export async function verifyMessagingProvisioning(adminUrl, appUrl) {
       tenantId: peer.tenantId,
       actorId: peer.userId,
     });
+
+    await verifyWebChatActivation({ db, owner, peer, other, stage, rows });
 
     for (const insert of [
       `INSERT INTO messaging_connection_revisions
