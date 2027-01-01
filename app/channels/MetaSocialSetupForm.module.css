@@ -40,7 +40,7 @@
 
 .setup input[dir="ltr"] {
   padding-inline: var(--wx-space-2);
-  font-family: var(--wx-font-mono);
+  font-family: var(--wx-font-sans);
   letter-spacing: -0.03em;
   font-variant-numeric: tabular-nums;
 }
