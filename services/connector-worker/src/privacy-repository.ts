@@ -1715,7 +1715,7 @@ export class PrivacyRepository {
 
   private async insertMediaTargets(client: PoolClient, job: PrivacyJob) {
     const tenantDeletion=job.jobType==="DELETE"&&job.scopeType==="TENANT";
-    if(tenantDeletion||job.jobType==="RETENTION_SWEEP")await client.query(
+    if(job.jobType==="RETENTION_SWEEP")await client.query(
       `INSERT INTO privacy_job_targets (tenant_id,job_id,target_type,target_id,target_sha256)
        SELECT $1::uuid,$2::uuid,'MEDIA_OBJECT',media.id::text,encode(digest(media.id::text,'sha256'),'hex')
          FROM media_objects media
@@ -1731,7 +1731,7 @@ export class PrivacyRepository {
        SELECT $1::uuid,$2::uuid,'MEDIA_OBJECT',media.id::text,encode(digest(media.id::text,'sha256'),'hex')
          FROM media_objects media
         WHERE media.tenant_id=$1 AND (media.scan_state='CLEAN' OR (
-            $4::text IS NOT NULL AND media.scan_state='STAGING' AND media.created_at<=$5::timestamptz
+            ($3::boolean OR $4::text IS NOT NULL) AND media.scan_state='STAGING'
             AND media.created_at<clock_timestamp()-interval '5 minutes'
           ))
           AND (
@@ -1812,7 +1812,7 @@ export class PrivacyRepository {
               )
           )
        ON CONFLICT (tenant_id,job_id,target_type,target_sha256) DO NOTHING`,
-      [job.tenantId, job.id,tenantDeletion,job.jobType==="DELETE" && job.scopeType==="PARTICIPANT" ? job.scopeValue : null,job.createdAt],
+      [job.tenantId, job.id,tenantDeletion,job.jobType==="DELETE" && job.scopeType==="PARTICIPANT" ? job.scopeValue : null],
     );
     if (job.jobType !== "RETENTION_SWEEP") {await this.fenceBotMediaTargets(client,job);return}
 
@@ -2115,8 +2115,14 @@ export class PrivacyRepository {
             AND source.received_at<=privacy.created_at)
         OR EXISTS (SELECT 1 FROM media_objects media
           WHERE media.tenant_id=privacy.tenant_id AND media.scan_state='STAGING'
-            AND media.created_at<=privacy.created_at
-            AND media.created_at>=clock_timestamp()-interval '5 minutes')
+            AND media.created_at>=clock_timestamp()-interval '5 minutes'
+            -- A DELETE transaction can start before the upload releases the privacy lock.
+            AND (media.created_at<=privacy.created_at OR (privacy.job_type='DELETE' AND (
+              privacy.scope_type='TENANT' OR (privacy.scope_type='PARTICIPANT' AND EXISTS (
+                SELECT FROM web_chat_uploads u WHERE u.tenant_id=media.tenant_id
+                  AND u.content_sha256=media.sha256 AND u.visitor_address=privacy.scope_value
+              ))
+            ))))
         OR EXISTS (SELECT 1 FROM bot_media_assets asset
           WHERE asset.tenant_id=privacy.tenant_id AND asset.state='UPLOADING'
             AND asset.created_at<=privacy.created_at)

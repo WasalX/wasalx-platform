@@ -43,15 +43,9 @@ async function connections(admin, tenantId) {
   return ids;
 }
 
-export async function verifyWebChatUploads({
-  asTenant,
-  admin,
-  app,
-  worker,
-  workerConfig,
-  tenantId,
-  otherTenantId,
-}) {
+export async function verifyWebChatUploads(fixture) {
+  const { admin, app, worker, asTenant, workerConfig } = fixture;
+  const { tenantId, otherTenantId } = fixture;
   const [connectionId, otherConnection] = await connections(admin, tenantId);
   const scope = {
     tenantId,
@@ -108,8 +102,8 @@ export async function verifyWebChatUploads({
   const query = (sql, values) =>
     withFixtureTenant(admin, tenantId, () => admin.query(sql, values));
   const operation = privacyOperation.bind(null, admin, privacy, tenantId);
-  const run = (type, visitor, external) =>
-    operation(type, visitor?.visitorAddress, "webChatUploads", external);
+  const run = (type, visitor, options) =>
+    operation(type, visitor?.visitorAddress, "webChatUploads", options);
   try {
     const pending = await reserve();
     const { id } = pending;
@@ -133,10 +127,8 @@ export async function verifyWebChatUploads({
     await store(shared.id);
     assert.equal(stored.size, 1);
     const rows = await resolve([sibling.id, id]);
-    assert.deepEqual(
-      rows.map((row) => row.id),
-      [sibling.id, id],
-    );
+    const ids = (items) => items.map((row) => row.id);
+    assert.deepEqual(ids(rows), [sibling.id, id]);
     for (const row of rows)
       assert.deepEqual(row, {
         ...scope,
@@ -165,34 +157,28 @@ export async function verifyWebChatUploads({
       "SELECT ARRAY[action,actor_id,request_id] AS event FROM audit_events WHERE tenant_id=$1 AND target_id=$2 ORDER BY action",
       [tenantId, id],
     );
-    assert.deepEqual(
-      audit.rows.map((row) => row.event),
-      [
-        ["web_chat.upload_reserved", "web-chat", upload.requestId],
-        ["web_chat.upload_scanned", "connector-worker", id],
-      ],
-    );
+    const events = audit.rows.map((row) => row.event);
+    assert.deepEqual(events, [
+      ["web_chat.upload_reserved", "web-chat", upload.requestId],
+      ["web_chat.upload_scanned", "connector-worker", id],
+    ]);
     for (const change of [
       "scan_state='STAGING'",
       "expires_at=now()-interval '1 second'",
       "byte_size=byte_size+1",
     ]) {
       await asTenant(admin, tenantId, async () => {
-        await admin.query(
-          `UPDATE media_objects SET ${change} WHERE tenant_id=$1`,
-          [tenantId],
-        );
+        const sql = `UPDATE media_objects SET ${change} WHERE tenant_id=$1`;
+        await admin.query(sql, [tenantId]);
+        const visitor = authorized(scope, admin);
         await assert.rejects(
-          resolveWebChatMedia(admin, authorized(scope, admin), [id]),
+          resolveWebChatMedia(admin, visitor, [id]),
           /media unavailable/,
         );
       });
     }
     const exported = await run("EXPORT", scope);
-    assert.deepEqual(
-      exported.map((row) => row.id).sort(),
-      [id, sibling.id].sort(),
-    );
+    assert.deepEqual(ids(exported).sort(), [id, sibling.id].sort());
     assert.doesNotMatch(
       JSON.stringify(exported),
       /operation_hash|content_sha256|media_object_id|object_key/,
@@ -215,10 +201,11 @@ export async function verifyWebChatUploads({
       `UPDATE media_objects m SET created_at=now()-interval '6 minutes'
        FROM web_chat_uploads u WHERE u.id=$1 AND u.media_object_id IS NULL
          AND m.tenant_id=u.tenant_id AND m.sha256=u.content_sha256 AND m.scan_state='STAGING'
-       RETURNING m.object_key`,
+       RETURNING m.object_key,m.created_at,m.created_at-interval '1 minute' AS cutoff`,
       [held.id],
     );
-    assert.deepEqual(stored.get(staged.rows[0].object_key), data);
+    const [object] = staged.rows;
+    assert.deepEqual(stored.get(object.object_key), data);
     const hold = randomUUID();
     const visitor = other.visitorAddress;
     const digest = createHash("sha256")
@@ -247,15 +234,28 @@ export async function verifyWebChatUploads({
     assert.equal(first.mediaObjects, 0);
     await assert.rejects(resolve([id]), /media unavailable/);
     assert.equal((await resolve([shared.id], other))[0].id, shared.id);
-    const removed = await run("DELETE", other, async (job, lease) => {
-      const targets = await privacy.targets(job);
-      assert.equal(targets.length, 2);
-      for (const target of targets) {
-        assert.equal(target.type, "MEDIA_OBJECT");
-        await privacy.beginTargetExternal(job, lease, target);
-        assert.equal(stored.delete(target.objectKey), true);
-        await privacy.markTargetExternal(job, lease, target);
-      }
+    const removed = await run("DELETE", other, {
+      createdAt: object.cutoff,
+      async beforeDiscover(job, lease) {
+        const setTime =
+          "UPDATE media_objects SET created_at=COALESCE($2,now()) WHERE object_key=$1";
+        await query(setTime, [object.object_key, null]);
+        await assert.rejects(privacy.discover(job, lease), {
+          code: "TENANT_WORK_IN_FLIGHT",
+          retryable: true,
+        });
+        await query(setTime, [object.object_key, object.created_at]);
+      },
+      async external(job, lease) {
+        const targets = await privacy.targets(job);
+        assert.equal(targets.length, 2);
+        for (const target of targets) {
+          assert.equal(target.type, "MEDIA_OBJECT");
+          await privacy.beginTargetExternal(job, lease, target);
+          assert.equal(stored.delete(target.objectKey), true);
+          await privacy.markTargetExternal(job, lease, target);
+        }
+      },
     });
     assert.equal(removed.mediaObjects, 2);
     assert.equal(removed.webChatUploads, 2);
