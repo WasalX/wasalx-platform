@@ -335,7 +335,8 @@ function dependencyGraph(present, cwd, deleted = new Set()) {
       if (
         !statSync(path).isFile() ||
         !within ||
-        (within === ".." || within.startsWith(".." + sep)) ||
+        within === ".." ||
+        within.startsWith(".." + sep) ||
         isAbsolute(within)
       )
         throw new Error(`non-file dependency (${file})`);
@@ -1181,7 +1182,17 @@ export function planSelection(event, base, cwd = process.cwd()) {
   if (event !== "pull_request") return full(`full suite for ${event}`);
   try {
     const { changes, tracked } = readPrDiff(cwd, base);
-    return createSelectionPlanner(tracked, cwd)(changes);
+    const plan = createSelectionPlanner(tracked, cwd)(changes);
+    const provisioning =
+      /^(?:services\/control-api\/src\/messaging-provisioning\.ts|packages\/core\/src\/messaging-providers\.ts|tests\/messaging-provisioning[.-]|services\/control-api\/migrations\/\d+_messaging_provisioning\.sql$)/u;
+    if (!changes.some(({ file }) => provisioning.test(file))) return plan;
+    const scenarios =
+      plan.postgresScenarios ?? postgresScenarioSelection(changes);
+    return {
+      ...plan,
+      integration: true,
+      postgresScenarios: [...scenarios, "messagingProvisioning"],
+    };
   } catch (error) {
     return full(`selection unavailable (${error.code ?? error.message})`);
   }
