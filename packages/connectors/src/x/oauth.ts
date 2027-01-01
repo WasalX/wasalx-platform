@@ -179,7 +179,11 @@ function configHash(app: App, redirectUri: string) {
   );
 }
 
-export { grant as xOAuthGrant, configHash as xOAuthConfigHash };
+export {
+  grant as xOAuthGrant,
+  configHash as xOAuthConfigHash,
+  sameScopes as sameXOAuthScopes,
+};
 
 export function validateXOAuthRedirect(redirectUri: string) {
   const url =
