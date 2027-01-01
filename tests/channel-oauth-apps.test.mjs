@@ -3,6 +3,11 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { createHash } from "node:crypto";
+import {
+  reserveMessagingProviderIdentity,
+  confirmMessagingProviderIdentity,
+} from "../services/control-api/dist/messaging-provider-identity.js";
 import { loadChannelOAuthApps } from "../services/connector-worker/dist/services/connector-worker/src/channel-oauth-apps.js";
 import { SidecarSecretResolver } from "../services/connector-worker/dist/services/connector-worker/src/secrets.js";
 
@@ -862,6 +867,70 @@ test("an existing client cannot issue or consume state after app rotation", asyn
     );
     await assert.rejects(complete(), /failed/u);
     assert.equal(f.attempt(), attempt);
+    assert.deepEqual(f.reads, []);
+    assert.deepEqual(f.requests, []);
+  }
+});
+
+test("installation reservation uses the pinned app and live approval on both sides of a grant", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const conflict = (e) => e.getStatus?.() === 409 && !e.cause;
+  const intent = { action: "BIND" };
+  for (const row of [x, tiktok]) {
+    const f = fixture(t, row);
+    const binding = {
+      tenantId: row.tenantId,
+      connectionId: row.connectionId,
+      connectionVersion: String(row.version),
+      revisionId: null,
+    };
+    const identity = {
+      registration: f.pinned,
+      apps: f.apps,
+      provider: row.provider,
+      ...(row === x
+        ? { accountId: "1234" }
+        : { businessId: "fixture-business" }),
+    };
+    const tuple =
+      row === x ? ["x", "1234"] : ["tiktok", row.appId, "fixture-business"];
+    const expected = createHash("sha256")
+      .update(JSON.stringify(tuple))
+      .digest("hex");
+    const claimId = uuid(10);
+    let calls = 0;
+    const client = {
+      async query(_sql, args) {
+        calls++;
+        assert.equal(args[5], expected);
+        return { rows: [{ claimId, status: "STARTED" }] };
+      },
+    };
+    const reserve = (evidence) =>
+      reserveMessagingProviderIdentity(client, binding, evidence, intent);
+    await assert.rejects(
+      reserve({
+        ...identity,
+        accountId: "01234",
+        businessId: "Fixture-business",
+      }),
+      conflict,
+    );
+    assert.deepEqual(await reserve(identity), { claimId, status: "STARTED" });
+    f.replace({ revoked: true });
+    await assert.rejects(
+      confirmMessagingProviderIdentity(
+        client,
+        binding,
+        identity,
+        intent,
+        claimId,
+      ),
+      conflict,
+    );
+    f.replace({}, { ...row, rotationId: uuid(11) });
+    await assert.rejects(reserve(identity), conflict);
+    assert.equal(calls, 1);
     assert.deepEqual(f.reads, []);
     assert.deepEqual(f.requests, []);
   }

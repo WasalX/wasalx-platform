@@ -530,16 +530,28 @@ test("storage retry is available only when ready and targets one closure version
       ...blocked, state: "REMOVING", attention: null, version: 6, storage_removal: true,
     } } });
   });
-  await openPlatformWorkspace(page, tenantName!);
+  const openClosure = async () => {
+    const read = page.waitForResponse((response) =>
+      new URL(response.url()).pathname === path && response.request().method() === "GET",
+    );
+    await openPlatformWorkspace(page, tenantName!);
+    expect((await read).status()).toBe(200);
+  };
+  // The closure GET can finish while React's lazy progress panel is still waiting on its Suspense timer.
+  await page.clock.resume();
+  await openClosure();
   const panel = page.getByRole("region", { name: t("operator.closing.title"), exact: true });
-  await expect(panel.getByRole("alert")).toContainText(t("operator.closing.attention.STORAGE_REMOVAL_BLOCKED"));
+  await expect(panel.getByRole("alert")).toHaveText(t("operator.closing.attention.STORAGE_REMOVAL_BLOCKED"));
   await expect(panel.getByRole("button")).toHaveCount(0);
   await expect(panel.locator('[data-progress="done"]')).toHaveCount(4);
   await expect(panel.locator('[data-progress="failed"]')).toContainText(t("operator.closing.step.REMOVING"));
 
-  ready = true;
   await openPlatformPlace(page, "tenants");
-  await openPlatformWorkspace(page, tenantName!);
+  await expect(panel).toHaveCount(0);
+  ready = true;
+  await openClosure();
+  await expect(panel.getByRole("alert")).toHaveText(t("operator.closing.storageReady"));
+  expect(writes).toEqual([]);
   const retry = panel.getByRole("button", { name: t("operator.closing.retryStorage"), exact: true });
   await retry.click();
   await expect(panel.locator('[data-progress="current"]')).toContainText(t("operator.closing.step.REMOVING"));
