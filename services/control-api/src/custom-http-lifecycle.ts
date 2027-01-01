@@ -75,11 +75,11 @@ export async function changeCustomHttpProvider(
   requestId: string,
   input: CustomHttpChange | (Draft & { action: "create" }),
 ) {
-  const tenantId = principal.tenantId.toLowerCase();
-  const actor = { ...principal, tenantId };
-  const { connectionId, expectedVersion, action } = input;
   if (!isTenantRole(principal.role) || !can(principal.role, "connection:write"))
     throw new ForbiddenException();
+  const actor = { ...principal, tenantId: principal.tenantId.toLowerCase() };
+  const { tenantId, userId } = actor;
+  const { connectionId, expectedVersion, action } = input;
   const shape = ReserveMessagingConnection.shape;
   const uuid = shape.connectionId;
   if (
@@ -143,6 +143,8 @@ export async function changeCustomHttpProvider(
     async function checkDestinations({ definition }: CustomHttpConfiguration) {
       const { auth, outbound } = definition;
       const refs = authFields.map((key) => auth[key]).filter(Boolean);
+      const pageSize = 64;
+      const destination = origin(definition);
       let after = "0";
       for (;;) {
         const history = await client.query<{
@@ -158,19 +160,19 @@ export async function changeCustomHttpProvider(
                 OR configuration#>>'{definition,auth,tokenUrl}' IS DISTINCT FROM $5)
               AND EXISTS (SELECT FROM jsonb_each_text(configuration#>'{definition,auth}')
                            WHERE value=ANY($6::text[]))
-            ORDER BY revision_no LIMIT 64`,
-          [...args, after, outbound.url, auth.tokenUrl ?? null, refs],
+            ORDER BY revision_no LIMIT $7`,
+          [...args, after, outbound.url, auth.tokenUrl ?? null, refs, pageSize],
         );
         for (const row of history.rows) {
           if (
             row.issuer !== (auth.tokenUrl ?? null) ||
             !URL.canParse(row.url) ||
-            new URL(row.url).origin !== origin(definition)
+            new URL(row.url).origin !== destination
           )
             conflict();
           after = row.revision_no;
         }
-        if (history.rows.length < 64) return;
+        if (history.rows.length < pageSize) return;
       }
     }
     async function append(config: CustomHttpConfiguration, published: boolean) {
@@ -182,14 +184,7 @@ export async function changeCustomHttpProvider(
           (tenant_id,connection_id,revision_no,configuration,capability_snapshot,created_by,published_at)
         SELECT $1,$2,$3::bigint+1,$4::jsonb,$5,$6,CASE WHEN $7 THEN now() END
         WHERE octet_length($4::jsonb::text)<=65536 RETURNING id`,
-        [
-          ...args,
-          last,
-          config,
-          snapshot(config.definition),
-          actor.userId,
-          published,
-        ],
+        [...args, last, config, snapshot(config.definition), userId, published],
       );
       if (!inserted.rowCount)
         throw new BadRequestException(

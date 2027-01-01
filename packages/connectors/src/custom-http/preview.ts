@@ -7,7 +7,7 @@ import {
   mapInbound,
   renderOutboundBody,
 } from "../../../core/src/custom-http-mapping.js";
-import { mappingDraftSchema } from "../../../core/src/custom-http.js";
+import { mappingDraftSchema } from "./schema.js";
 
 export const PREVIEW_MAX_BYTES = 65_536;
 export type MappingPreviewResult =

@@ -11,7 +11,7 @@ import {
   assertPublicProviderEndpoint,
   type ResolveDns,
 } from "../provider-endpoint-policy.js";
-import { secretReference } from "../../../core/src/custom-http.js";
+import { secretReference } from "../custom-http/schema.js";
 import { ProviderError } from "../types.js";
 
 const AUTHORIZE_URL = "https://slack.com/oauth/v2/authorize";

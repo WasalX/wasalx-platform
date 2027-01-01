@@ -23,9 +23,7 @@ export function primaryReference(config: CustomHttpConfiguration) {
 
 function invalid(): never {
   // Never forward parser issues, which can contain caller-supplied values.
-  throw new BadRequestException(
-    "Invalid custom provider or credential binding",
-  );
+  throw new BadRequestException("Invalid provider or credential binding");
 }
 
 const optionalTemplate = CanonicalBoundedJsonSchema.optional();

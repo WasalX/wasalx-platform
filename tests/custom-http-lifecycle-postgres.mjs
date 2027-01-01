@@ -233,21 +233,20 @@ export async function verifyCustomHttpLifecycle(adminUrl) {
     oauth.definition.auth.tokenUrl += "/changed";
     await reject(saveDraft(oauth), 409);
     // A previously imported published draft must pass the same checks on load.
-    const imported = await one(
-      `INSERT INTO messaging_connection_revisions(tenant_id,connection_id,revision_no,configuration,capability_snapshot,published_at)
-       VALUES($1,$2,7,$3,$4,now()) RETURNING id`,
-      [
-        tenant,
-        connection,
-        { schemaVersion: 1, ...retargeted },
-        active.capability_snapshot,
-      ],
-    );
-    await reject(command("activate", { revisionId: imported.id }), 409);
-    await reject(
-      command("rotate", { field: "token", reference: reference("token") }),
-      409,
-    );
+    const imported = { schemaVersion: 1, ...retargeted };
+    const inject = (n) =>
+      one(
+        `INSERT INTO messaging_connection_revisions(tenant_id,connection_id,revision_no,configuration,capability_snapshot,published_at)
+       VALUES($1,$2,$3,$4,$5,now()) RETURNING id`,
+        [tenant, connection, n, imported, active.capability_snapshot],
+      );
+    const { id } = await inject(7);
+    await reject(command("activate", { revisionId: id }), 409);
+    const old = { field: "token", reference: reference("token") };
+    await reject(command("rotate", old), 409);
+    imported.definition.auth.token = token;
+    await inject(8);
+    await reject(command("rollback", first), 409);
     assert.equal((await row()).active_revision_id, resumed.active_revision_id);
     const { rows: events } = await query(
       "SELECT action,previous_value,new_value FROM audit_events WHERE tenant_id=$1 AND request_id='custom-test' AND actor_id=$2",

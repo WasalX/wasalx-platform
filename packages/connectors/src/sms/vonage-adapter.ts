@@ -6,7 +6,7 @@ import {
 } from "../../../core/src/messaging-contract.js";
 import { createSmsOptOutClassifier } from "../../../core/src/sms.js";
 import { customHttpPresets } from "../custom-http/presets.js";
-import { secretReference } from "../../../core/src/custom-http.js";
+import { secretReference } from "../custom-http/schema.js";
 import type { ConnectorConnectionContext as Scope } from "../slack/index.js";
 import { ProviderError } from "../types.js";
 import {

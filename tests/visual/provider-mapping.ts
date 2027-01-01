@@ -3,7 +3,7 @@ import { formatNumber } from "../../lib/i18n/format.ts";
 import { interpolateMessage } from "../../lib/i18n/translate.ts";
 import { arabicMappingMessages as ar } from "../../lib/i18n/messages/ar/provider-mapping.ts";
 import { englishMappingMessages as en } from "../../lib/i18n/messages/en/provider-mapping.ts";
-import { CANONICAL_FIELDS } from "../../packages/core/src/custom-http.ts";
+import { CANONICAL_FIELDS } from "../../packages/connectors/src/custom-http/schema.ts";
 import { readStableLayout } from "../helpers/browser-readiness.mjs";
 
 for (const locale of ["en", "ar"] as const) {

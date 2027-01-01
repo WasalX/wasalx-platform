@@ -6,7 +6,7 @@ import {
 } from "../../../core/src/messaging-contract.js";
 import { normalizeSmsE164 } from "../../../core/src/sms.js";
 import { customHttpPresets } from "../custom-http/presets.js";
-import { secretReference } from "../../../core/src/custom-http.js";
+import { secretReference } from "../custom-http/schema.js";
 import { ProviderError } from "../types.js";
 import {
   dispatchSms,

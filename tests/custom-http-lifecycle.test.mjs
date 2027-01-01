@@ -16,22 +16,16 @@ const { tenant, connection, reference, provider, expectedCapabilities } =
 
 const parse = (input) =>
   parseConfig(tenant, connection, { schemaVersion: 1, ...input });
-const refuses = (input) =>
-  assert.throws(
-    () => parse(input),
-    (error) =>
-      error.getStatus?.() === 400 &&
-      !/secret:\/\/|sentinel/iu.test(JSON.stringify(error)),
-  );
+const status = (code) => (error) =>
+  error.getStatus?.() === code &&
+  !/secret:\/\/|sentinel/iu.test(JSON.stringify(error));
+const refuses = (input) => assert.throws(() => parse(input), status(400));
 
 test("draft input matches the adapter binding while persisted revisions require a version", () => {
   const input = provider();
   const binding = customHttpBindingSchema.parse(input);
   assert.deepEqual(Object.keys(binding).sort(), Object.keys(input).sort());
-  assert.throws(
-    () => parseConfig(tenant, connection, binding),
-    (error) => error.getStatus?.() === 400,
-  );
+  assert.throws(() => parseConfig(tenant, connection, binding), status(400));
   assert.equal(parse(binding).schemaVersion, 1);
 });
 
@@ -106,12 +100,8 @@ test("raw, misplaced, foreign, ambiguous and unversioned bindings fail without r
     input.definition.auth.token = token;
     refuses(input);
   }
-  for (const target of [
-    "/api_key",
-    "/X~1API~1Key",
-    "/nested/Password/value",
-    "/Cookie",
-  ]) {
+  const targets = ["/api_key", "/X~1API~1Key", "/Password/x", "/Cookie"];
+  for (const target of targets) {
     const input = provider();
     input.definition.mappings.outbound = [
       { source: "/text", target, default: "sentinel" },
@@ -160,18 +150,16 @@ test("reject unauthorized and malformed mutations before opening the tenant tran
       ...extra,
     });
   for (const role of ["agent", "supervisor", "auditor", "unknown"]) {
-    await assert.rejects(change(role), (error) => error.getStatus?.() === 403);
+    await assert.rejects(change(role), status(403));
   }
   for (const expectedVersion of [0, 1.5, "1", Number.MAX_SAFE_INTEGER]) {
     await assert.rejects(
       change("tenant_admin", { expectedVersion }),
-      (error) => error.getStatus?.() === 409,
+      status(409),
     );
   }
   await assert.rejects(
     change("tenant_owner", { connectionId: "sentinel" }),
-    (error) =>
-      error.getStatus?.() === 400 &&
-      !JSON.stringify(error).includes("sentinel"),
+    status(400),
   );
 });

@@ -14,7 +14,7 @@ import {
 } from "../../../core/src/http-pool.js";
 import { renderTemplate } from "../../../core/src/custom-http-mapping.js";
 import { customHttpPresets } from "../custom-http/presets.js";
-import { secretReference } from "../../../core/src/custom-http.js";
+import { secretReference } from "../custom-http/schema.js";
 import type { OutboundResult } from "../custom-http/ssrf.js";
 import type { ConnectorConnectionContext } from "../slack/index.js";
 import { takeSmsRecipient } from "./dispatch.js";

@@ -1,5 +1,4 @@
-export * from "../../../core/src/custom-http.js";
-export * from "../../../core/src/custom-http-pointer.js";
+export * from "./schema.js";
 export * from "../../../core/src/custom-http-mapping.js";
 export * from "./inbound.js";
 export * from "./ssrf.js";

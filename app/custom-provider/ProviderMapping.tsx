@@ -7,7 +7,7 @@ import { arabicMappingMessages as ar } from "../../lib/i18n/messages/ar/provider
 import { englishMappingMessages as en } from "../../lib/i18n/messages/en/provider-mapping";
 import { interpolateMessage } from "../../lib/i18n/translate";
 import type { MappingDirection } from "../../packages/core/src/custom-http-mapping";
-import { hasTargetCollision } from "../../packages/core/src/custom-http-pointer";
+import { hasTargetCollision } from "../../packages/connectors/src/custom-http/pointer";
 import {
   previewCustomHttpMapping,
   type MappingPreviewResult,
@@ -16,7 +16,7 @@ import {
   CANONICAL_FIELDS,
   mappingDraftSchema,
   type CustomProviderDefinition,
-} from "../../packages/core/src/custom-http";
+} from "../../packages/connectors/src/custom-http/schema";
 import { IconButton, Segmented } from "../design-system/kit";
 import { Button } from "../design-system/primitives";
 import { useI18n } from "../I18nProvider";

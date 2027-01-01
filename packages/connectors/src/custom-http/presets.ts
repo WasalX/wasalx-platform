@@ -2,7 +2,7 @@ import { SMS_PROVIDER_IDS } from "../../../core/src/sms.js";
 import {
   parseCustomProviderDefinition,
   type CustomProviderDefinition,
-} from "../../../core/src/custom-http.js";
+} from "./schema.js";
 
 const preset = (value: unknown): CustomProviderDefinition =>
   parseCustomProviderDefinition(value);

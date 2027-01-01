@@ -1,7 +1,10 @@
 import { renderOutboundBody } from "./custom-http-mapping.js";
-import * as providers from "./messaging-providers.js";
-import { z } from "zod";
 import { ChannelCapabilitiesSchema } from "./messaging-contract.js";
+import {
+  CustomChannelKind,
+  providerCapabilities,
+} from "./messaging-providers.js";
+import { z } from "zod";
 import {
   containsControlCharacters,
   decodePointer,
@@ -105,6 +108,19 @@ export const customHttpCredentialFields = {
   HMAC: ["secret"],
   OAUTH2_CLIENT_CREDENTIALS: ["clientSecret", "clientId"],
 } as const;
+
+// Keep the connector's validation errors in their original field order.
+const requiredAuthFields = {
+  BEARER: customHttpCredentialFields.BEARER,
+  API_KEY_HEADER: [...customHttpCredentialFields.API_KEY_HEADER, "header"],
+  BASIC: [...customHttpCredentialFields.BASIC].reverse(),
+  HMAC: [...customHttpCredentialFields.HMAC, "algorithm", "signatureHeader"],
+  OAUTH2_CLIENT_CREDENTIALS: [
+    ...customHttpCredentialFields.OAUTH2_CLIENT_CREDENTIALS,
+    "tokenUrl",
+  ].reverse(),
+};
+
 const mappingFields = z.object({
   mappings: z
     .object({
@@ -180,7 +196,7 @@ export const customProviderDefinitionSchema = z
           .default("1.0.0"),
       })
       .strict(),
-    channelKind: providers.CustomChannelKind,
+    channelKind: CustomChannelKind,
     capabilities: z
       .object({
         sendText: z.boolean().default(true),
@@ -224,17 +240,7 @@ export const customProviderDefinitionSchema = z
       })
       .strict()
       .superRefine((auth, ctx) => {
-        const required = {
-          BEARER: [],
-          API_KEY_HEADER: ["header"],
-          BASIC: [],
-          HMAC: ["algorithm", "signatureHeader"],
-          OAUTH2_CLIENT_CREDENTIALS: ["tokenUrl"],
-        };
-        for (const field of [
-          ...customHttpCredentialFields[auth.scheme],
-          ...required[auth.scheme],
-        ])
+        for (const field of requiredAuthFields[auth.scheme])
           if (!auth[field as keyof typeof auth])
             ctx.addIssue({
               code: "custom",
@@ -359,7 +365,7 @@ function carriesMedia(definition: CustomProviderDefinition) {
 export function customHttpCapabilities(definition: CustomProviderDefinition) {
   const { sendText, media, groups, receipts } = definition.capabilities;
   return ChannelCapabilitiesSchema.parse({
-    ...providers.providerCapabilities.custom_http,
+    ...providerCapabilities.custom_http,
     text: sendText,
     media: media && carriesMedia(definition),
     groups,

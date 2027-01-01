@@ -5,7 +5,7 @@ import {
   customProviderDefinitionSchema,
   secretReference,
   type CustomProviderDefinition,
-} from "../../../core/src/custom-http.js";
+} from "./schema.js";
 
 export type SecretResolver = (reference: string) => Promise<string> | string;
 export type QuarantineReason =

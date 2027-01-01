@@ -6,7 +6,7 @@ import {
 } from "../../../core/src/messaging-contract.js";
 import { normalizeSmsE164 } from "../../../core/src/sms.js";
 import type { ConnectorConnectionContext } from "../slack/index.js";
-import type { CustomProviderDefinition } from "../../../core/src/custom-http.js";
+import type { CustomProviderDefinition } from "../custom-http/schema.js";
 import type { OutboundResult } from "../custom-http/ssrf.js";
 import { ProviderError } from "../types.js";
 
