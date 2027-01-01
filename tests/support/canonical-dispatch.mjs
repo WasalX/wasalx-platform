@@ -1,7 +1,6 @@
 import { MessagingAdapterRegistry } from "../../services/connector-worker/dist/packages/connectors/src/messaging-adapter-registry.js";
-import { smsCapabilities } from "../../services/connector-worker/dist/packages/connectors/src/sms/dispatch.js";
-import { customHttpPresets } from "../../services/connector-worker/dist/packages/connectors/src/custom-http/presets.js";
-export const capabilities = smsCapabilities(customHttpPresets.twilioSms);
+import { nativeSmsCapabilities } from "../../services/connector-worker/dist/packages/connectors/src/sms/dispatch.js";
+export const capabilities = nativeSmsCapabilities();
 export function registry(sendCanonicalMessage, overrides) {
   const registry = new MessagingAdapterRegistry();
   registry.registerCanonicalAdapter({
