@@ -39,8 +39,10 @@ How to set up, run and test WasalX locally. Release checks run in [CI](../DELIVE
 Construct `createWebChatSessionStore(db, { tenantId, connectionId, revisionId, requestId, traceId })`
 from the server-resolved binding. Use the active `WEB_CHAT` / `web-chat` revision's
 `configuration` for `allowedOrigins`, `allowAnonymous` and optional `sessionTtlSeconds`.
-Pass the store's `createSession` and `findSession` to the connector. Verify visitor
-proofs in the connector before creating sessions. Use `revokeSession` with the same
+Pass that object as `configuration` alongside the `WebChatSessionStore` callbacks
+from `@wasalx/core/web-chat-session`. The connector verifies proofs before storage.
+Its `signingKeyFor(scope, reference)` callback must resolve only the connector's
+server-derived visitor key reference for that binding. Use `revokeSession` with the same
 scoped token digest and origin for logout. Session access ends on expiry, revocation
 or a connection version change. The PostgreSQL scenario is `webChatSessions`.
 

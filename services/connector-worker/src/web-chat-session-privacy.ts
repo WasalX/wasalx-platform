@@ -2,15 +2,23 @@ import type { PoolClient } from "pg";
 import type { ExportRows } from "./privacy-export-parts.js";
 import type { PrivacyJob } from "./privacy-repository.js";
 
-type Scope = Pick<PrivacyJob, "tenantId" | "scopeType" | "scopeValue" | "jobType">;
+type Scope = Pick<
+  PrivacyJob,
+  "tenantId" | "scopeType" | "scopeValue" | "jobType"
+>;
 
 function subject(job: Scope) {
   if (job.scopeType === "TENANT") return [job.tenantId, null];
-  if (job.scopeType === "PARTICIPANT" && job.scopeValue) return [job.tenantId, job.scopeValue];
+  if (job.scopeType === "PARTICIPANT" && job.scopeValue)
+    return [job.tenantId, job.scopeValue];
   return null;
 }
 
-export async function exportWebChatSessions(job: Scope, rows: ExportRows, tooLarge: () => Error) {
+export async function exportWebChatSessions(
+  job: Scope,
+  rows: ExportRows,
+  tooLarge: () => Error,
+) {
   const values = subject(job);
   if (!values || job.jobType !== "EXPORT") return [];
   return rows(

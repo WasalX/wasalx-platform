@@ -25,7 +25,9 @@ const denied = new Error("Web chat session denied");
 export function createWebChatSessionStore(
   db: Pick<DatabaseService, "withTenant">,
   { tenantId, connectionId, revisionId, requestId, traceId }: Binding,
-): WebChatSessionStore & { revokeSession(key: WebChatSessionKey): Promise<boolean> } {
+): WebChatSessionStore & {
+  revokeSession(key: WebChatSessionKey): Promise<boolean>;
+} {
   const binding = [tenantId, connectionId, revisionId];
 
   function matches(key: WebChatSessionKey) {
@@ -33,10 +35,17 @@ export function createWebChatSessionStore(
   }
 
   function parameters(key: WebChatSessionKey) {
-    return [...binding, createHash("sha256").update(key.origin).digest("hex"), key.tokenHash];
+    return [
+      ...binding,
+      createHash("sha256").update(key.origin).digest("hex"),
+      key.tokenHash,
+    ];
   }
 
-  async function transaction<T>(failure: T, operation: (client: PoolClient) => Promise<T>) {
+  async function transaction<T>(
+    failure: T,
+    operation: (client: PoolClient) => Promise<T>,
+  ) {
     try {
       return await db.withTenant(tenantId, operation);
     } catch (error) {
@@ -48,7 +57,10 @@ export function createWebChatSessionStore(
   }
 
   async function active(client: PoolClient, origin: string) {
-    const result = await client.query<{ version: string; configuration: unknown }>(
+    const result = await client.query<{
+      version: string;
+      configuration: unknown;
+    }>(
       `SELECT c.version,r.configuration
          FROM messaging_connections c
          JOIN messaging_connection_revisions r
@@ -67,7 +79,8 @@ export function createWebChatSessionStore(
     );
     const row = result.rows[0];
     const policy = webChatSessionPolicy.safeParse(row?.configuration);
-    if (!row || !policy.success || !policy.data.allowedOrigins.includes(origin)) throw denied;
+    if (!row || !policy.success || !policy.data.allowedOrigins.includes(origin))
+      throw denied;
     return { version: row.version, ...policy.data };
   }
 
@@ -88,22 +101,32 @@ export function createWebChatSessionStore(
     async createSession(input, proof) {
       const parsed = webChatSession.safeParse(input);
       const claim = webChatNonceClaim.optional().safeParse(proof);
-      if (!parsed.success || !claim.success || !matches(parsed.data)) return false;
+      if (!parsed.success || !claim.success || !matches(parsed.data))
+        return false;
       const session = parsed.data;
       const { issuedAt, expiresAt, visitorAddress } = session;
       const anonymous = visitorAddress.startsWith("anonymous:");
-      if (anonymous === Boolean(claim.data) || expiresAt <= issuedAt) return false;
-      if (claim.data && (claim.data.expiresAt <= issuedAt || claim.data.expiresAt > issuedAt + 300))
+      if (anonymous === Boolean(claim.data) || expiresAt <= issuedAt)
+        return false;
+      if (
+        claim.data &&
+        (claim.data.expiresAt <= issuedAt ||
+          claim.data.expiresAt > issuedAt + 300)
+      )
         return false;
       return transaction(false, async (client) => {
         const policy = await active(client, session.origin);
-        if ((anonymous && !policy.allowAnonymous) || expiresAt - issuedAt > policy.sessionTtlSeconds)
+        if (
+          (anonymous && !policy.allowAnonymous) ||
+          expiresAt - issuedAt > policy.sessionTtlSeconds
+        )
           throw denied;
 
         // The privacy worker takes the exclusive counterpart before erasing sessions.
-        await client.query("SELECT pg_advisory_xact_lock_shared(hashtextextended($1,0))", [
-          `privacy:${tenantId}`,
-        ]);
+        await client.query(
+          "SELECT pg_advisory_xact_lock_shared(hashtextextended($1,0))",
+          [`privacy:${tenantId}`],
+        );
         if (claim.data) {
           const inserted = await client.query(
             `INSERT INTO web_chat_nonce_claims(tenant_id,nonce_hash,expires_at)
@@ -121,14 +144,21 @@ export function createWebChatSessionStore(
            SELECT $1,$2,$3,$4,$5,$6,$7,to_timestamp($8),to_timestamp($9)
             WHERE to_timestamp($8)<=clock_timestamp() AND to_timestamp($9)>clock_timestamp()
            ON CONFLICT DO NOTHING RETURNING id`,
-          [...parameters(session), policy.version, visitorAddress, issuedAt, expiresAt],
+          [
+            ...parameters(session),
+            policy.version,
+            visitorAddress,
+            issuedAt,
+            expiresAt,
+          ],
         );
         if (!rows[0]) throw denied;
         await audit(client, "web_chat.session_created", rows[0].id);
         // Unique index and audit locks can outlast the signed proof.
-        const live = await client.query("SELECT 1 WHERE clock_timestamp()<to_timestamp($1)", [
-          Math.min(expiresAt, claim.data?.expiresAt ?? expiresAt),
-        ]);
+        const live = await client.query(
+          "SELECT 1 WHERE clock_timestamp()<to_timestamp($1)",
+          [Math.min(expiresAt, claim.data?.expiresAt ?? expiresAt)],
+        );
         if (live.rowCount !== 1) throw denied;
         return true;
       });
@@ -156,8 +186,10 @@ export function createWebChatSessionStore(
         const session = webChatSession.safeParse({ ...key, ...rows[0] });
         if (
           !session.success ||
-          session.data.expiresAt - session.data.issuedAt > policy.sessionTtlSeconds ||
-          (!policy.allowAnonymous && session.data.visitorAddress.startsWith("anonymous:"))
+          session.data.expiresAt - session.data.issuedAt >
+            policy.sessionTtlSeconds ||
+          (!policy.allowAnonymous &&
+            session.data.visitorAddress.startsWith("anonymous:"))
         )
           return null;
         return session.data;

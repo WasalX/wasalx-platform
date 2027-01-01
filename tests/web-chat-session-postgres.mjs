@@ -19,10 +19,10 @@ async function fixture(admin) {
     revisionId = randomUUID();
   const channel = randomUUID(),
     adapter = randomUUID();
-  await admin.query("INSERT INTO tenants(id,name,slug,state) VALUES ($1,'Synthetic chat',$2,'ACTIVE')", [
-    tenantId,
-    "chat-" + tenantId,
-  ]);
+  await admin.query(
+    "INSERT INTO tenants(id,name,slug,state) VALUES ($1,'Synthetic chat',$2,'ACTIVE')",
+    [tenantId, "chat-" + tenantId],
+  );
   await admin.query(
     "INSERT INTO messaging_channel_types(id,tenant_id,channel_key,display_name) VALUES ($1,$2,'WEB_CHAT','Chat')",
     [channel, tenantId],
@@ -41,13 +41,24 @@ async function fixture(admin) {
     `INSERT INTO messaging_connection_revisions
        (id,tenant_id,connection_id,revision_no,configuration,capability_snapshot,state,activated_at)
      VALUES ($1,$2,$3,1,$4,'{}','ACTIVE',now())`,
-    [revisionId, tenantId, connectionId, { allowedOrigins: [origin, secondOrigin], allowAnonymous: true }],
+    [
+      revisionId,
+      tenantId,
+      connectionId,
+      { allowedOrigins: [origin, secondOrigin], allowAnonymous: true },
+    ],
   );
   await admin.query(
     "UPDATE messaging_connections SET state='WORKING',active_revision_id=$2,version=version+1 WHERE id=$1",
     [connectionId, revisionId],
   );
-  return { tenantId, connectionId, revisionId, requestId: randomUUID(), traceId: randomUUID() };
+  return {
+    tenantId,
+    connectionId,
+    revisionId,
+    requestId: randomUUID(),
+    traceId: randomUUID(),
+  };
 }
 
 export async function verifyWebChatSessions(adminUrl, appUrl, workerConfig) {
@@ -67,8 +78,11 @@ export async function verifyWebChatSessions(adminUrl, appUrl, workerConfig) {
     const store = createWebChatSessionStore(db, binding);
     const second = createWebChatSessionStore(replica, binding);
     const key = { tenantId, connectionId, origin, tokenHash: hash("first") };
-    const issuedAt = (await admin.query("SELECT floor(extract(epoch FROM clock_timestamp()))::int AS epoch"))
-      .rows[0].epoch;
+    const issuedAt = (
+      await admin.query(
+        "SELECT floor(extract(epoch FROM clock_timestamp()))::int AS epoch",
+      )
+    ).rows[0].epoch;
     const session = {
       ...key,
       issuedAt,
@@ -85,46 +99,98 @@ export async function verifyWebChatSessions(adminUrl, appUrl, workerConfig) {
     assert.deepEqual([...outcomes].sort(), [false, true]);
     const winner = { ...key, tokenHash: tokens[outcomes.indexOf(true)] };
     const loser = { ...key, tokenHash: tokens[outcomes.indexOf(false)] };
-    assert.deepEqual(await second.findSession(winner), { ...session, ...winner });
+    assert.deepEqual(await second.findSession(winner), {
+      ...session,
+      ...winner,
+    });
     assert.equal(await store.findSession(loser), null);
-    assert.equal(await second.findSession({ ...winner, origin: secondOrigin }), null);
-    assert.equal(await second.revokeSession({ ...winner, origin: secondOrigin }), false);
     assert.equal(
-      await createWebChatSessionStore(db, { ...binding, revisionId: other.revisionId }).findSession(winner),
+      await second.findSession({ ...winner, origin: secondOrigin }),
       null,
     );
-    const cross = createWebChatSessionStore(db, { ...binding, tenantId: other.tenantId });
-    assert.equal(await cross.findSession({ ...winner, tenantId: other.tenantId }), null);
-    assert.equal(await cross.createSession({ ...session, tenantId: other.tenantId }, claim), false);
+    assert.equal(
+      await second.revokeSession({ ...winner, origin: secondOrigin }),
+      false,
+    );
+    assert.equal(
+      await createWebChatSessionStore(db, {
+        ...binding,
+        revisionId: other.revisionId,
+      }).findSession(winner),
+      null,
+    );
+    const cross = createWebChatSessionStore(db, {
+      ...binding,
+      tenantId: other.tenantId,
+    });
+    assert.equal(
+      await cross.findSession({ ...winner, tenantId: other.tenantId }),
+      null,
+    );
+    assert.equal(
+      await cross.createSession(
+        { ...session, tenantId: other.tenantId },
+        claim,
+      ),
+      false,
+    );
     assert.equal(
       await db.withTenant(
         other.tenantId,
         async (client) =>
-          (await client.query("SELECT id FROM web_chat_sessions WHERE tenant_id=$1", [tenantId])).rowCount,
+          (
+            await client.query(
+              "SELECT id FROM web_chat_sessions WHERE tenant_id=$1",
+              [tenantId],
+            )
+          ).rowCount,
       ),
       0,
     );
     const otherStore = createWebChatSessionStore(db, other);
-    const otherKey = { ...winner, tenantId: other.tenantId, connectionId: other.connectionId };
-    assert.equal(await otherStore.createSession({ ...session, ...otherKey }, claim), true);
+    const otherKey = {
+      ...winner,
+      tenantId: other.tenantId,
+      connectionId: other.connectionId,
+    };
+    assert.equal(
+      await otherStore.createSession({ ...session, ...otherKey }, claim),
+      true,
+    );
 
     // Token collision rolls back the new claim, so another token can use it.
     const fresh = { ...claim, nonceHash: hash("another proof") };
-    assert.equal(await store.createSession({ ...session, ...winner }, fresh), false);
-    assert.equal(await second.createSession({ ...session, ...loser }, fresh), true);
+    assert.equal(
+      await store.createSession({ ...session, ...winner }, fresh),
+      false,
+    );
+    assert.equal(
+      await second.createSession({ ...session, ...loser }, fresh),
+      true,
+    );
     assert.equal(await store.revokeSession(winner), true);
     assert.equal(await second.findSession(winner), null);
     await assert.rejects(
       db.withTenant(tenantId, (client) =>
-        client.query("UPDATE web_chat_sessions SET revoked_at=NULL WHERE token_hash=$1", [winner.tokenHash]),
+        client.query(
+          "UPDATE web_chat_sessions SET revoked_at=NULL WHERE token_hash=$1",
+          [winner.tokenHash],
+        ),
       ),
       { code: "42501" },
     );
     const next = { ...session, tokenHash: hash("third"), origin: secondOrigin };
     assert.equal(await second.createSession(next, claim), false);
-    const expired = { ...next, issuedAt: issuedAt - 600, expiresAt: issuedAt - 1 };
+    const expired = {
+      ...next,
+      issuedAt: issuedAt - 600,
+      expiresAt: issuedAt - 1,
+    };
     assert.equal(
-      await store.createSession(expired, { nonceHash: hash("old"), expiresAt: issuedAt - 500 }),
+      await store.createSession(expired, {
+        nonceHash: hash("old"),
+        expiresAt: issuedAt - 500,
+      }),
       false,
     );
     assert.equal(
@@ -142,7 +208,11 @@ export async function verifyWebChatSessions(adminUrl, appUrl, workerConfig) {
       false,
     );
     const anonKey = { ...key, tokenHash: hash("anonymous") };
-    const anon = { ...session, ...anonKey, visitorAddress: "anonymous:" + hash("anonymous") };
+    const anon = {
+      ...session,
+      ...anonKey,
+      visitorAddress: "anonymous:" + hash("anonymous"),
+    };
     assert.equal(await store.createSession(anon), true);
     const audit = (
       await admin.query(
@@ -151,12 +221,27 @@ export async function verifyWebChatSessions(adminUrl, appUrl, workerConfig) {
       )
     ).rows;
     assert.equal(audit.length, 4);
-    assert.equal(audit.filter((row) => row.action === "web_chat.session_revoked").length, 1);
-    for (const value of [...tokens, origin, hash(origin), claim.nonceHash, session.visitorAddress])
+    assert.equal(
+      audit.filter((row) => row.action === "web_chat.session_revoked").length,
+      1,
+    );
+    for (const value of [
+      ...tokens,
+      origin,
+      hash(origin),
+      claim.nonceHash,
+      session.visitorAddress,
+    ])
       assert.ok(!JSON.stringify(audit).includes(value));
 
-    await worker.query("SELECT set_config('app.tenant_id',$1,false)", [tenantId]);
-    const scope = { tenantId, scopeType: "PARTICIPANT", scopeValue: session.visitorAddress };
+    await worker.query("SELECT set_config('app.tenant_id',$1,false)", [
+      tenantId,
+    ]);
+    const scope = {
+      tenantId,
+      scopeType: "PARTICIPANT",
+      scopeValue: session.visitorAddress,
+    };
     const exported = await exportWebChatSessions(
       { ...scope, jobType: "EXPORT" },
       exportRows(worker, undefined, {}),
@@ -175,14 +260,25 @@ export async function verifyWebChatSessions(adminUrl, appUrl, workerConfig) {
         "visitor_address",
       ]);
     }
-    assert.equal(await finalizeWebChatSessions(worker, { ...scope, jobType: "DELETE" }), 2);
+    assert.equal(
+      await finalizeWebChatSessions(worker, { ...scope, jobType: "DELETE" }),
+      2,
+    );
     assert.equal(await store.findSession(loser), null);
     assert.equal(await store.createSession(next, claim), false);
     assert.deepEqual(await second.findSession(anonKey), anon);
-    assert.deepEqual(await otherStore.findSession(otherKey), { ...session, ...otherKey });
-    await assert.rejects(worker.query("DELETE FROM web_chat_nonce_claims WHERE tenant_id=$1", [tenantId]), {
-      code: "42501",
+    assert.deepEqual(await otherStore.findSession(otherKey), {
+      ...session,
+      ...otherKey,
     });
+    await assert.rejects(
+      worker.query("DELETE FROM web_chat_nonce_claims WHERE tenant_id=$1", [
+        tenantId,
+      ]),
+      {
+        code: "42501",
+      },
+    );
     await admin.query(
       `INSERT INTO web_chat_nonce_claims(tenant_id,nonce_hash,claimed_at,expires_at)
        VALUES ($1,$2,now()-interval '2 minutes',now()-interval '1 minute')`,
@@ -195,21 +291,32 @@ export async function verifyWebChatSessions(adminUrl, appUrl, workerConfig) {
       [tenantId],
     );
     assert.equal(await second.findSession(anonKey), null);
-    const sweep = { tenantId, scopeType: "TENANT", scopeValue: tenantId, jobType: "RETENTION_SWEEP" };
+    const sweep = {
+      tenantId,
+      scopeType: "TENANT",
+      scopeValue: tenantId,
+      jobType: "RETENTION_SWEEP",
+    };
     const actor = randomUUID(),
       hold = randomUUID();
     await admin.query(
       "INSERT INTO users(id,oidc_subject,email,display_name) VALUES ($1,$2,$3,'Synthetic operator')",
       [actor, actor, actor + "@example.invalid"],
     );
-    await admin.query("INSERT INTO tenant_memberships(tenant_id,user_id,role) VALUES ($1,$2,'agent')", [
-      tenantId,
-      actor,
-    ]);
+    await admin.query(
+      "INSERT INTO tenant_memberships(tenant_id,user_id,role) VALUES ($1,$2,'agent')",
+      [tenantId, actor],
+    );
     await admin.query(
       `INSERT INTO privacy_legal_holds(id,tenant_id,scope_type,scope_value,scope_sha256,reason,created_by)
        VALUES ($1,$2,'PARTICIPANT',$3,$4,'Synthetic chat hold',$5)`,
-      [hold, tenantId, anon.visitorAddress, hash("PARTICIPANT\0" + anon.visitorAddress), actor],
+      [
+        hold,
+        tenantId,
+        anon.visitorAddress,
+        hash("PARTICIPANT\0" + anon.visitorAddress),
+        actor,
+      ],
     );
     assert.equal(await finalizeWebChatSessions(worker, sweep), 0);
     assert.equal(await second.findSession(anonKey), null);
@@ -219,23 +326,41 @@ export async function verifyWebChatSessions(adminUrl, appUrl, workerConfig) {
     );
     assert.equal(await finalizeWebChatSessions(worker, sweep), 1);
     assert.equal(
-      (await worker.query("SELECT expires_at FROM web_chat_nonce_claims WHERE tenant_id=$1", [tenantId]))
-        .rowCount,
+      (
+        await worker.query(
+          "SELECT expires_at FROM web_chat_nonce_claims WHERE tenant_id=$1",
+          [tenantId],
+        )
+      ).rowCount,
       2,
     );
     assert.equal(await second.createSession(next, claim), false);
     assert.equal(await store.createSession(anon), true);
     for (const state of ["PAUSED", "WORKING", "REVOKED"]) {
-      await admin.query("UPDATE messaging_connections SET state=$2,version=version+1 WHERE id=$1", [
-        connectionId,
-        state,
-      ]);
+      await admin.query(
+        "UPDATE messaging_connections SET state=$2,version=version+1 WHERE id=$1",
+        [connectionId, state],
+      );
       assert.equal(await second.findSession(anonKey), null);
-      assert.equal(await store.createSession({ ...anon, tokenHash: hash(state) }), state === "WORKING");
+      assert.equal(
+        await store.createSession({ ...anon, tokenHash: hash(state) }),
+        state === "WORKING",
+      );
     }
-    assert.equal(await finalizeWebChatSessions(worker, { ...sweep, jobType: "DELETE" }), 2);
-    assert.deepEqual(await otherStore.findSession(otherKey), { ...session, ...otherKey });
+    assert.equal(
+      await finalizeWebChatSessions(worker, { ...sweep, jobType: "DELETE" }),
+      2,
+    );
+    assert.deepEqual(await otherStore.findSession(otherKey), {
+      ...session,
+      ...otherKey,
+    });
   } finally {
-    await Promise.all([db.onModuleDestroy(), replica.onModuleDestroy(), admin.end(), worker.end()]);
+    await Promise.all([
+      db.onModuleDestroy(),
+      replica.onModuleDestroy(),
+      admin.end(),
+      worker.end(),
+    ]);
   }
 }

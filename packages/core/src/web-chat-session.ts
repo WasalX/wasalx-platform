@@ -8,7 +8,9 @@ const origin = z
   .max(2048)
   .refine(
     (value) =>
-      /^https:\/\/[a-z0-9.[\]:-]+$/u.test(value) && URL.canParse(value) && new URL(value).origin === value,
+      /^https:\/\/[a-z0-9.[\]:-]+$/u.test(value) &&
+      URL.canParse(value) &&
+      new URL(value).origin === value,
   );
 
 export const webChatSessionPolicy = z.strictObject({
@@ -40,6 +42,9 @@ export type WebChatSessionKey = z.infer<typeof webChatSessionKey>;
 
 export interface WebChatSessionStore {
   /** Commit the proof claim and session together. Never revoke the claim with the bearer. */
-  createSession(session: WebChatSession, claim?: z.infer<typeof webChatNonceClaim>): Promise<boolean>;
+  createSession(
+    session: WebChatSession,
+    claim?: z.infer<typeof webChatNonceClaim>,
+  ): Promise<boolean>;
   findSession(key: WebChatSessionKey): Promise<WebChatSession | null>;
 }

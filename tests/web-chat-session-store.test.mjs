@@ -21,11 +21,17 @@ const verified = {
   issuedAt: 100,
   expiresAt: 200,
 };
-const anonymous = { ...verified, visitorAddress: "anonymous:" + "3".repeat(64) };
+const anonymous = {
+  ...verified,
+  visitorAddress: "anonymous:" + "3".repeat(64),
+};
 const claim = { nonceHash: "4".repeat(64), expiresAt: 120 };
 
 test("reject malformed, out-of-scope and inconsistent credentials before storage", async () => {
-  const store = createWebChatSessionStore({ withTenant: () => assert.fail() }, binding);
+  const store = createWebChatSessionStore(
+    { withTenant: () => assert.fail() },
+    binding,
+  );
   for (const patch of [
     { tenantId: binding.connectionId },
     { connectionId: binding.tenantId },
@@ -37,7 +43,10 @@ test("reject malformed, out-of-scope and inconsistent credentials before storage
   ]) {
     assert.equal(await store.findSession({ ...key, ...patch }), null);
     assert.equal(await store.revokeSession({ ...key, ...patch }), false);
-    assert.equal(await store.createSession({ ...verified, ...patch }, claim), false);
+    assert.equal(
+      await store.createSession({ ...verified, ...patch }, claim),
+      false,
+    );
   }
   for (const [session, proof] of [
     [verified],
@@ -52,7 +61,11 @@ test("reject malformed, out-of-scope and inconsistent credentials before storage
 });
 
 test("active revision policy fails closed on bad configuration, anonymous access and TTL", async () => {
-  const policy = { allowedOrigins: [key.origin], allowAnonymous: true, sessionTtlSeconds: 100 };
+  const policy = {
+    allowedOrigins: [key.origin],
+    allowAnonymous: true,
+    sessionTtlSeconds: 100,
+  };
   for (const configuration of [
     {},
     { ...policy, allowedOrigins: ["https://another.invalid"] },
@@ -94,6 +107,8 @@ test("an outage never returns success or exposes row values", async () => {
     store.findSession(key),
     store.revokeSession(key),
   ]) {
-    await assert.rejects(call, { message: "Web chat session store unavailable" });
+    await assert.rejects(call, {
+      message: "Web chat session store unavailable",
+    });
   }
 });
