@@ -200,7 +200,8 @@ const NON_TARGET_DELIVERY_REFERENCE_SQL = `(
   )
 )`;
 
-// Earlier parts wait for the last one; the closing then sets the real date.
+// Earlier parts wait for the last one. The database sets the grace deadline
+// or caps late writes under the tenant privacy lock taken by persistArtifact.
 const EXPORT_PART_TTL_HOURS = 90 * 24;
 const PRIVACY_TARGET_BATCH_SIZE = 100;
 
