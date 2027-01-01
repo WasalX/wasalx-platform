@@ -14,7 +14,7 @@ import type { DirectProviderMessage, MessagingProviderAdapter, ProviderGroup, Pr
 import { ProviderError } from "./types.js";
 import { parseWahaTestRecipientAllowlist, wahaMessageRecipient, wahaTestRecipientAllowed, type WahaTestRecipientAllowlist } from "../../core/src/waha-test-recipient-scope.js";
 
-type WahaConfig = { baseUrl: string; apiKey: string; sessionFor: (connectionId: string) => string; fetchImpl?: typeof fetch };
+type WahaConfig = { beforeMessageDispatch?: () => Promise<void>; baseUrl: string; apiKey: string; sessionFor: (connectionId: string) => string; fetchImpl?: typeof fetch };
 
 export type WahaSessionStatus =
   | "STOPPED"
@@ -699,6 +699,7 @@ export class WahaAdapter implements MessagingProviderAdapter {
       reply_to:input.replyToMessageId,
       ...(endpoint==="/api/sendVideo"?{convert:false}:endpoint==="/api/sendVoice"?{convert:true}:{}),
     }:{session,chatId:input.groupId,text:input.text,reply_to:input.replyToMessageId,linkPreview:false,...(mentions.length?{mentions}:{})};
+    if(this.config.beforeMessageDispatch)await this.config.beforeMessageDispatch();
     const result = await this.request<{ id?: string }>(endpoint, {
       method: "POST",
       body: JSON.stringify(body),

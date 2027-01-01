@@ -84,6 +84,22 @@ export function outboundSms(
   return { message, recipient, text: message.text };
 }
 
+// A raw or replayed send request is not authorization. Bind the exact
+// in-flight request to its approved destination until send consumes it.
+// The outbox still owns durable deduplication across dispatches.
+const authorized = new WeakMap<object, Scope & { recipient: string }>();
+
+export function takeSmsRecipient(request: Scope) {
+  const approval = authorized.get(request);
+  authorized.delete(request);
+  if (
+    approval &&
+    approval.tenantId === request.tenantId &&
+    approval.connectionId === request.connectionId
+  )
+    return approval.recipient;
+}
+
 export async function dispatchSms<Request>(
   scope: Scope,
   recipient: string,
@@ -112,15 +128,14 @@ export async function dispatchSms<Request>(
     );
 
   let result: OutboundResult;
+  const attempt = { ...request, ...scope, idempotencyKey, retries: 0 as const };
+  authorized.set(attempt, { ...scope, recipient });
   try {
-    result = await dependencies.send({
-      ...request,
-      ...scope,
-      idempotencyKey,
-      retries: 0,
-    });
+    result = await dependencies.send(attempt);
   } catch {
     return { state: "OUTCOME_UNKNOWN", attempts: 1 };
+  } finally {
+    authorized.delete(attempt);
   }
   if (
     !result ||

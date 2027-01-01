@@ -16,7 +16,7 @@ export {
   type ProviderPingResult,
 } from "../../../core/src/custom-http-transport.js";
 import type { CustomProviderDefinition } from "../../../core/src/custom-http.js";
-import { prepareOutbound } from "./mapping.js";
+import { prepareOutbound } from "../../../core/src/custom-http-mapping.js";
 
 export type OutboundState = "SENT" | "FAILED" | "OUTCOME_UNKNOWN";
 export type OutboundResult = {

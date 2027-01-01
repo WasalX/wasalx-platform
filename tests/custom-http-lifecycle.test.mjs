@@ -46,6 +46,22 @@ test("capabilities match the complete adapter projection including receipt polic
   }
 });
 
+test("media is advertised only when the rendered body carries the URL", () => {
+  const { definition } = parse(provider());
+  definition.capabilities.media = true;
+  const media = () => customHttpCapabilities(definition).media;
+  assert.equal(media(), false);
+  definition.mappings.outbound.push({
+    source: "/media/url",
+    target: "/photo.url",
+  });
+  assert.equal(media(), false);
+  definition.outbound.body.photo = "{{/payload/photo.url}}";
+  assert.equal(media(), true);
+  definition.capabilities.media = false;
+  assert.equal(media(), false);
+});
+
 test("configuration binds the required credential slots and independent webhook signer", () => {
   for (const [scheme, field, extra = {}] of [
     ["BEARER", "token"],

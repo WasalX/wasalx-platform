@@ -6,7 +6,7 @@ import { formatNumber } from "../../lib/i18n/format";
 import { arabicMappingMessages as ar } from "../../lib/i18n/messages/ar/provider-mapping";
 import { englishMappingMessages as en } from "../../lib/i18n/messages/en/provider-mapping";
 import { interpolateMessage } from "../../lib/i18n/translate";
-import type { MappingDirection } from "../../packages/connectors/src/custom-http/mapping";
+import type { MappingDirection } from "../../packages/core/src/custom-http-mapping";
 import { hasTargetCollision } from "../../packages/core/src/custom-http-pointer";
 import {
   previewCustomHttpMapping,

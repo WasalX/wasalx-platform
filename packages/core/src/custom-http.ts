@@ -1,3 +1,4 @@
+import { renderOutboundBody } from "./custom-http-mapping.js";
 import * as providers from "./messaging-providers.js";
 import { z } from "zod";
 import { ChannelCapabilitiesSchema } from "./messaging-contract.js";
@@ -341,12 +342,24 @@ export type CustomHttpConfiguration = z.infer<
   typeof customHttpConfigurationSchema
 >;
 
+// A template can discard mapped values. Probe only the attachment field so
+// unrelated required inputs do not mask what is actually sent.
+function carriesMedia(definition: CustomProviderDefinition) {
+  const outbound = definition.mappings.outbound.filter(
+    (rule) => rule.source === "/media/url",
+  );
+  const config = { ...definition, mappings: { inbound: [], outbound } };
+  const body = (url: string) =>
+    JSON.stringify(renderOutboundBody(config, { media: { url } }));
+  return body("a") !== body("b");
+}
+
 export function customHttpCapabilities(definition: CustomProviderDefinition) {
   const { sendText, media, groups, receipts } = definition.capabilities;
   return ChannelCapabilitiesSchema.parse({
     ...providers.providerCapabilities.custom_http,
     text: sendText,
-    media,
+    media: media && carriesMedia(definition),
     groups,
     direct: true,
     readReceipts: receipts,

@@ -9,7 +9,10 @@ import {
   createSmsOptOutClassifier,
   normalizeSmsE164,
 } from "../../../core/src/sms.js";
-import { mapInbound, mapOutbound } from "../custom-http/mapping.js";
+import {
+  mapInbound,
+  mapOutbound,
+} from "../../../core/src/custom-http-mapping.js";
 import { customHttpPresets } from "../custom-http/presets.js";
 import type { ConnectorConnectionContext } from "../slack/index.js";
 import { smsPresetIdentities } from "../sms-presets.js";
@@ -35,6 +38,7 @@ const provider = smsPresetIdentities.twilioSms!.id;
 const id = z.string().regex(/^[\w.-]{1,128}$/u);
 const phone = z.string().refine((value) => normalizeSmsE164(value) === value);
 const MAX_BODY = 1600;
+export { messageSid as twilioMessageSid };
 const messageSid = z.string().regex(/^SM[\da-fA-F]{32}$/u);
 const callback = z.string().max(2048).refine(publicCallback);
 const binding = z.strictObject({
@@ -47,6 +51,7 @@ const binding = z.strictObject({
   signing: signingSettings.optional(),
   additionalOptOutKeywords: z.array(z.string()).optional(),
 });
+export { binding as twilioSmsBinding };
 export type TwilioSmsConfig = z.input<typeof binding>;
 
 type Lookup = ConnectorConnectionContext & { externalMessageId: string };

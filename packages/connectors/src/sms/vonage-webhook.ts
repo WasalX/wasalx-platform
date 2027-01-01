@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
-import { mapInbound } from "../custom-http/mapping.js";
+import { mapInbound } from "../../../core/src/custom-http-mapping.js";
 import { customHttpPresets } from "../custom-http/presets.js";
 import {
   createSmsOptOutClassifier,

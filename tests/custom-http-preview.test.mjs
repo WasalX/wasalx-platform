@@ -3,7 +3,7 @@ import test from "node:test";
 import {
   mapInbound,
   prepareOutbound,
-} from "../services/connector-worker/dist/packages/connectors/src/custom-http/mapping.js";
+} from "../services/connector-worker/dist/packages/core/src/custom-http-mapping.js";
 import { customHttpPresets } from "../services/connector-worker/dist/packages/connectors/src/custom-http/presets.js";
 import {
   PREVIEW_MAX_BYTES,

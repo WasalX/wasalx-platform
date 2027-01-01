@@ -19,6 +19,8 @@ A successful grant alone cannot enable metered operations, media, or webhook sub
 
 ## Server integration contract
 
+See [staged app registrations](channel-oauth-apps.md) for the server-side BYO resolver and rotation contract.
+
 - Supply the callback URI from trusted deployment configuration. Authorize the current tenant, connection and staff user before start and callback. Preserve duplicate query parameters for validation. Exclude callback queries, authorization links, headers, request bodies and credentials from logs and traces.
 - Implement `XOAuthStore` behind tenant isolation. Resolve only the connection's owned `secret://` credentials, pin the X account after initial binding and change the revision whenever app configuration or credentials change.
 - Encrypt verifiers and tokens. Atomically consume an unexpired transaction by tenant, connection, staff user and state hash. Expire unused rows after ten minutes. Reject superseded attempts at commit.

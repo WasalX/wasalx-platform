@@ -472,6 +472,7 @@ export async function assertSignedSliceFiveJourneys(t, resources, origin) {
           "(SELECT to_jsonb(p) FROM retention_policies p WHERE tenant_id=$1) AS policy, " +
           "(SELECT jsonb_agg(to_jsonb(h) ORDER BY id) FROM privacy_legal_holds h WHERE tenant_id=$1) AS holds, " +
           "(SELECT count(*) FROM privacy_requests WHERE tenant_id=$1) AS requests, " +
+          "(SELECT count(*) FROM privacy_request_extensions WHERE tenant_id=$1) AS extensions, " +
           "(SELECT count(*) FROM privacy_jobs WHERE tenant_id=$1) AS jobs, " +
           "(SELECT count(*) FROM bot_flow_operations WHERE tenant_id=$1) AS receipts, " +
           "(SELECT count(*) FROM audit_events WHERE tenant_id=$1 AND (action LIKE 'privacy.%' OR action='audit.exported')) AS audit",
@@ -571,7 +572,14 @@ export async function assertSignedSliceFiveJourneys(t, resources, origin) {
               ],
               ...(role === "tenant_admin"
                 ? []
-                : [["POST", "/requests", { ...scope, requestType: "EXPORT" }]]),
+                : [
+                    ["POST", "/requests", { ...scope, requestType: "EXPORT" }],
+                    [
+                      "POST",
+                      "/requests/" + itemId + "/extend",
+                      { extensionDays: 7, reason: "Synthetic denied extension" },
+                    ],
+                  ]),
             ];
             for (const [method, path, data] of mutations) {
               const response = await tenantContext.request.fetch(
