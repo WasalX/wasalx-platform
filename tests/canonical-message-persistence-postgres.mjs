@@ -1,7 +1,7 @@
 import { equal, deepEqual, rejects } from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { admitVisitorMessage } from "../services/control-api/dist/messaging-intake.js";
-import { scopedId } from "../services/control-api/dist/adapters/connectors/src/web-chat/session.js";
+import { scopedId } from "../packages/core/src/web-chat-identity.ts";
 import { channelCapabilitiesForProvider } from "../services/connector-worker/dist/packages/core/src/messaging-contract.js";
 import { InboundRepository } from "../services/connector-worker/dist/services/connector-worker/src/inbound-repository.js";
 import { smsSendingAllowed } from "../services/connector-worker/dist/services/connector-worker/src/sms-suppression.js";
@@ -436,10 +436,40 @@ export async function verifyCanonicalMessagePersistence(client, fixture) {
         { ...input, ...change },
         async () => ({ ...route, revisionId: chat.revisionId }),
       );
+    const directBinding = {
+      ...chat,
+      webChatSession: {
+        tokenHash: firstSession.tokenHash,
+        originHash: hash(origin),
+        connectionVersion: route.connectionVersion,
+      },
+    };
+    const directWrite = (change, binding = directBinding) =>
+      scoped(tenantId, "wasalx_app", () =>
+        persistCanonicalMessage(client, binding, { ...input, ...change }),
+      );
+    // Use a live session and vary one field at a time before any replay exists.
+    await rejects(
+      directWrite({ conversationId: hash("unrelated") }),
+      /intake unavailable/u,
+    );
+    await rejects(
+      directWrite({
+        recipients: [{ type: "EXTERNAL_ID", value: randomUUID() }],
+      }),
+      /intake unavailable/u,
+    );
+    await rejects(directWrite({ type: "MEDIA" }), /intake unavailable/u);
+    await checkRows(
+      "SELECT id FROM messaging_conversations WHERE tenant_id=$1 AND connection_id=$2",
+      [tenantId, chat.connectionId],
+      [],
+    );
     const first = await submit();
     equal(first.inserted, true);
     const duplicate = { ...first, inserted: false };
     deepEqual(await submit(), duplicate);
+    deepEqual(await directWrite({}), duplicate);
     const later = { sentAt: "2027-01-01T00:03:00Z" };
     deepEqual(await submit(later), duplicate);
     await rejects(submit({ ...later, text: "conflict" }), /identity conflict/u);
@@ -466,21 +496,7 @@ export async function verifyCanonicalMessagePersistence(client, fixture) {
       /identity conflict/u,
     );
     await rejects(
-      scoped(tenantId, "wasalx_app", () =>
-        persistCanonicalMessage(
-          client,
-          {
-            ...chat,
-            validUntil: new Date(0),
-            webChatSession: {
-              tokenHash: firstSession.tokenHash,
-              originHash: hash(origin),
-              connectionVersion: route.connectionVersion,
-            },
-          },
-          input,
-        ),
-      ),
+      directWrite({}, { ...directBinding, validUntil: new Date(0) }),
       /binding unavailable/u,
     );
     const other = "verified:" + hash("other");

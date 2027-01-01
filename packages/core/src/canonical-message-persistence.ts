@@ -1,3 +1,4 @@
+import { scopedId } from "./web-chat-identity.ts";
 import type { TicketEventTransaction as Transaction } from "./ticket-event-runtime.js";
 import {
   CanonicalConversationSchema,
@@ -59,6 +60,28 @@ export function persistLegacyProjection(
   return persist(client, binding, message, undefined, legacy);
 }
 
+// Check before opening the intake transaction and again for direct callers.
+// Media must stay disabled until the write can verify clean session grants.
+export function isWebChatVisitorMessage(
+  scope: Pick<Binding, "tenantId" | "connectionId">,
+  message: CanonicalMessage,
+) {
+  return (
+    message.direction === "INBOUND" &&
+    message.provider === "web-chat" &&
+    message.sender.type === "EXTERNAL_ID" &&
+    message.recipients.length === 1 &&
+    message.recipients[0].type === "EXTERNAL_ID" &&
+    message.recipients[0].value === scope.connectionId &&
+    message.id === message.externalId &&
+    message.type === "TEXT" &&
+    Boolean(message.text?.trim()) &&
+    message.mediaAttachments === undefined &&
+    message.conversationId ===
+      scopedId(scope, "conversation", message.sender.value)
+  );
+}
+
 // The session UUID never comes from a message or a caller-supplied marker.
 // Lock the authenticated row through commit, then recheck expiry after waiting
 // for the conversation lock in resolveScope.
@@ -68,11 +91,7 @@ async function lockWebChatSession(
   message: CanonicalMessage,
 ) {
   const { tenantId, connectionId, revisionId, webChatSession } = binding;
-  if (
-    !webChatSession ||
-    binding.provider !== "web-chat" ||
-    message.sender.type !== "EXTERNAL_ID"
-  )
+  if (!webChatSession || !isWebChatVisitorMessage(binding, message))
     throw new Error("Canonical intake unavailable");
   const { rows } = await client.query<{ id: string; validUntil: Date }>(
     `SELECT s.id,s.expires_at AS "validUntil"
@@ -116,7 +135,7 @@ async function persist(
         conversation.channelType !== channelType))
   )
     throw new Error("Canonical message scope mismatch");
-  const chat = channelType === "WEB_CHAT" && message.direction === "INBOUND";
+  const chat = channelType === "WEB_CHAT";
   if (chat && (conversation || legacy))
     throw new Error("Canonical message scope mismatch");
   const session = chat

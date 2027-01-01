@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { persistCanonicalMessage as persistCanonical } from "../packages/core/src/canonical-message-persistence.ts";
+import {
+  isWebChatVisitorMessage,
+  persistCanonicalMessage as persistCanonical,
+} from "../packages/core/src/canonical-message-persistence.ts";
 import {
   persistMappedWhatsAppMessage as persistMapped,
   whatsAppMessage,
@@ -136,21 +139,75 @@ test("unmapped rows do no work, conflicts and malformed canonical input fail bef
   await rejects(generic({}, other), /scope mismatch/u);
 });
 
+const visitorBinding = {
+  tenantId: "tenant-a",
+  connectionId: "chat-a",
+  revisionId: "revision",
+  channelType: "WEB_CHAT",
+  provider: "web-chat",
+  webChatSession: {
+    connectionVersion: "2",
+    originHash: "a".repeat(64),
+    tokenHash: "b".repeat(64),
+  },
+};
+// Fixed v1 adapter output for visitor customer-1 and message m-1.
+const visitorId =
+  "verified:3e6dac367fbf9794e9ba4ffc2e2cfc67bcef86bf614e85deecfea6ced51181ce";
+const itemId =
+  "78d2f847677965141a8cd0368590fe0a34cc4dac908de18219125ccaf4599d9c";
+const recipient = { type: "EXTERNAL_ID", value: visitorBinding.connectionId };
+const visitorMessage = {
+  id: itemId,
+  externalId: itemId,
+  conversationId:
+    "64dce3bd3da18f9f59b7d73f40a1751eafac8a7aadf8850b4f53cf4867c5f931",
+  provider: visitorBinding.provider,
+  sender: { type: "EXTERNAL_ID", value: visitorId },
+  recipients: [recipient],
+  direction: "INBOUND",
+  type: "TEXT",
+  text: "Hello",
+  sentAt: source.timestamp,
+};
+const noQuery = { query: () => fail("unexpected query") };
+
+test("the original v1 conversation is valid at the shared boundary", () => {
+  equal(isWebChatVisitorMessage(visitorBinding, visitorMessage), true);
+});
+
 test("a caller-supplied session UUID cannot authorize web chat persistence", async () => {
-  const client = { query: () => fail("unexpected query") };
   const binding = {
-    ...mapping,
-    tenantId: "tenant",
-    channelType: "WEB_CHAT",
-    provider: "web-chat",
+    ...visitorBinding,
+    webChatSession: undefined,
     webChat: { sessionId: "82ac33d4-9cda-4771-a204-60846e644e07" },
   };
-  const message = {
-    ...whatsAppMessage(source, source.text, "row"),
-    provider: binding.provider,
-  };
   await rejects(
-    persistCanonical(client, binding, message),
+    persistCanonical(noQuery, binding, visitorMessage),
     /intake unavailable/u,
   );
 });
+
+for (const [name, change] of Object.entries({
+  conversation: { conversationId: "f".repeat(64) },
+  recipient: { recipients: [{ ...recipient, value: "chat-b" }] },
+  recipientType: { recipients: [{ ...recipient, type: "USERNAME" }] },
+  extraRecipient: { recipients: [recipient, recipient] },
+  media: { type: "MEDIA" },
+  attachment: {
+    mediaAttachments: [{ type: "FILE", providerMediaId: "unverified" }],
+  },
+  blank: { text: " " },
+  outbound: { direction: "OUTBOUND" },
+  externalId: { externalId: "other" },
+})) {
+  test(`direct web chat persistence rejects invalid ${name} before writing`, async () => {
+    await rejects(
+      persistCanonical(noQuery, visitorBinding, {
+        ...visitorMessage,
+        ...change,
+      }),
+      /intake unavailable/u,
+    );
+  });
+}

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import {
+  isWebChatVisitorMessage,
   persistCanonicalMessage,
   type Binding,
 } from "@wasalx/core/canonical-message-persistence";
@@ -8,7 +9,6 @@ import {
   type CanonicalMessage,
 } from "@wasalx/core/messaging-contract";
 import type { PoolClient } from "pg";
-import { scopedId } from "../dist/adapters/connectors/src/web-chat/session.js";
 
 type Database = {
   withTenant<T>(
@@ -77,20 +77,9 @@ export async function admitVisitorMessage(
     !route.routeVersion ||
     !route.connectionVersion ||
     !message ||
-    message.direction !== "INBOUND" ||
-    message.provider !== "web-chat" ||
-    message.sender.type !== "EXTERNAL_ID" ||
     message.sender.value !== visitorAddress ||
     message.conversationId !== conversationId ||
-    conversationId !==
-      scopedId({ tenantId, connectionId }, "conversation", visitorAddress) ||
-    message.recipients.length !== 1 ||
-    message.recipients[0].type !== "EXTERNAL_ID" ||
-    message.recipients[0].value !== connectionId ||
-    message.id !== message.externalId ||
-    message.type !== "TEXT" ||
-    !message.text?.trim() ||
-    message.mediaAttachments !== undefined
+    !isWebChatVisitorMessage({ tenantId, connectionId }, message)
   )
     denied();
 

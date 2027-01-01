@@ -1,7 +1,7 @@
 import { deepEqual, equal, fail, rejects } from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
-import { scopedId } from "../services/control-api/dist/adapters/connectors/src/web-chat/session.js";
+import { scopedId } from "../packages/core/src/web-chat-identity.ts";
 import {
   admitVisitorMessage,
   admitZammadMessage,
