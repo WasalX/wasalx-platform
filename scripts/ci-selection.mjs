@@ -43,6 +43,16 @@ const postgresCoreScenarios = [
   "nativeRouting",
   "nativeMembership",
 ];
+// A test helper can run inside a larger registered scenario. Select its
+// parent even when no migration or database source file changed.
+const postgresTestScenarios = [
+  ["tests/direct-keep-open-postgres.mjs", "sharedCore"],
+  ["tests/meta-number-release-postgres.mjs", "metaNumberRelease"],
+  ["tests/meta-primary-delivery-postgres.mjs", "metaNumberRelease"],
+  ["tests/platform-settings-postgres.mjs", "platformSettings"],
+  ["tests/platform-status-postgres.mjs", "platformStatus"],
+  ["tests/workspace-closure-postgres.mjs", "workspaceClosure"],
+];
 const postgresScenarioHints = [
   [/routing/iu, ["nativeRouting", "clientRouting"]],
   [/membership/iu, ["nativeMembership"]],
@@ -810,11 +820,11 @@ export function postgresScenarioSelection(changes = []) {
     typeof entry === "string" ? entry : entry?.file,
   );
   const relevant = files.filter((file) => typeof file === "string");
-  const scenarios = affectedDatabaseScenarios(relevant);
-  // Keep directly edited scenarios even when migrations select the core set.
-  if (relevant.includes("tests/workspace-closure-postgres.mjs"))
-    scenarios.push("workspaceClosure");
-  return scenarios;
+  const scenarios = new Set(affectedDatabaseScenarios(relevant));
+  const changed = new Set(relevant);
+  for (const [file, scenario] of postgresTestScenarios)
+    if (changed.has(file)) scenarios.add(scenario);
+  return [...scenarios];
 }
 
 function affectedDatabaseScenarios(relevant) {

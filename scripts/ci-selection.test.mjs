@@ -22,6 +22,7 @@ import {
   selectionRecord,
 } from "./ci-selection.mjs";
 import { planLocalChecks, runCheckChanged } from "./check-changed.mjs";
+import { parsePostgresShardArgs } from "./postgres-scenario-registry.mjs";
 import { discoverUnitTests } from "./unit-test-discovery.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -56,6 +57,44 @@ async function setMergeHead(cwd, base) {
 
 const postgresCore =
   "migrations,sharedCore,tenantIsolation,nativeRouting,nativeMembership";
+
+test("edited PostgreSQL tests select their registered parent scenarios", () => {
+  const plan = createSelectionPlanner(new Set(), process.cwd());
+  const changes = [];
+  for (const [file, scenario] of [
+    ["tests/direct-keep-open-postgres.mjs", "sharedCore"],
+    ["tests/meta-primary-delivery-postgres.mjs", "metaNumberRelease"],
+    ["tests/meta-number-release-postgres.mjs", "metaNumberRelease"],
+    ["tests/platform-settings-postgres.mjs", "platformSettings"],
+    ["tests/platform-status-postgres.mjs", "platformStatus"],
+  ]) {
+    const change = { status: "M", file };
+    changes.push(change);
+    const output = selectionOutputs(plan([change]));
+    assert.equal(output.integration, true, file);
+    assert.equal(output.postgresScenarios, scenario, file);
+  }
+  const output = selectionOutputs(
+    plan([
+      {
+        status: "A",
+        file: "services/control-api/migrations/20270101000000_records.sql",
+      },
+      { status: "M", file: "tests/workspace-closure-postgres.mjs" },
+      ...changes.reverse(),
+    ]),
+  );
+  assert.equal(output.full, true);
+  assert.equal(output.integration, true);
+  assert.equal(
+    output.postgresScenarios,
+    `${postgresCore},metaNumberRelease,platformSettings,platformStatus,workspaceClosure`,
+  );
+  assert.deepEqual(
+    parsePostgresShardArgs(["--scenarios", output.postgresScenarios]).scenarios,
+    output.postgresScenarios.split(","),
+  );
+});
 
 test("full PR outputs keep PostgreSQL coverage for new migrations and mixed changes", () => {
   const plan = createSelectionPlanner(new Set(), process.cwd());
