@@ -155,6 +155,16 @@
     "reason": "The canonical Graph origin distinguishes live routing from simulated routing."
   },
   {
+    "path": "packages/core/src/meta-social-setup.ts",
+    "literal": "https://www.instagram.com/oauth/authorize",
+    "reason": "Control and Portal pin the Instagram Login authorization endpoint when issuing and validating redirects."
+  },
+  {
+    "path": "packages/core/src/meta-social-setup.ts",
+    "literal": "https://www.facebook.com/",
+    "reason": "Control and Portal pin the Facebook login origin for the versioned Instagram and Messenger Page OAuth dialog."
+  },
+  {
     "path": "infra/docker/fetch-source-archive.sh",
     "literal": "https://codeload.github.com/",
     "reason": "Downloads GitHub source at a full commit and verifies the tar before extraction."
