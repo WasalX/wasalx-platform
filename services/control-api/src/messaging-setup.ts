@@ -29,25 +29,30 @@ export async function authorize(
   requestId: string,
 ) {
   const current = await client.query<{ role: string | null }>(
-    `SELECT app.lock_current_operator_principal($1,$2,$3,$4) AS role`,
+    "SELECT app.lock_current_operator_principal($1,$2,$3,$4) AS role",
     [actor.userId, actor.subject, actor.email, actor.role],
   );
-  const membership = current.rows[0];
-  if (membership?.role !== actor.role) throw new ForbiddenException();
+  if (current.rows[0]?.role !== actor.role) throw new ForbiddenException();
+
+  // The volatile lock function can see a replacement newer than its calling
+  // statement's snapshot. Read the ID in a fresh snapshot under its row lock.
+  const memberships = await client.query<{ id: string }>(
+    `SELECT id FROM tenant_memberships
+      WHERE tenant_id=$1 AND user_id=$2 AND role=$3 AND state='ACTIVE'`,
+    [actor.tenantId, actor.userId, actor.role],
+  );
+  const membership = memberships.rows[0];
+  if (!membership) throw new ForbiddenException();
   await requirePrivilegedAuthentication(
     client,
     actor,
     "setting up messaging connections",
   );
-  // Take a fresh snapshot after the operator lock. A replacement membership
-  // committed during lock acquisition must never inherit the old ID.
-  const locked = await client.query<{ id: string }>(
-    `SELECT id,set_config('app.actor_id',$1::uuid::text,true),set_config('app.request_id',$2,true)
-       FROM tenant_memberships WHERE tenant_id=$3 AND user_id=$1::uuid`,
-    [actor.userId, requestId, actor.tenantId],
+  await client.query(
+    "SELECT set_config('app.actor_id',$1,true),set_config('app.request_id',$2,true)",
+    [actor.userId, requestId],
   );
-  if (!locked.rows[0]) throw new ForbiddenException();
-  return locked.rows[0].id;
+  return membership.id;
 }
 
 export async function lockCatalog(
