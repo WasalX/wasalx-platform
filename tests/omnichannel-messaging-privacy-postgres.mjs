@@ -663,8 +663,9 @@ async function verifyMappedPrivacy({
     captured: true,
     sent: old,
   });
-  const closed = await project(waha, resolved, "direct-old", { sent: old });
-  await seedMappedTicket(q, waha, resolved, closed.ext, old);
+  const oldest = "2026-12-20T12:00:00Z";
+  const closed = await project(waha, resolved, "direct-old", { sent: oldest });
+  await seedMappedTicket(q, waha, resolved, closed.ext, oldest);
   await q("SELECT set_config('app.tenant_id',$1,false)", [foreign.t]);
   const otherTenant = await project(meta, peer, "inbound");
   const metaPeer = "15550101305";
@@ -701,6 +702,80 @@ async function verifyMappedPrivacy({
   const finalize = (j) => repo.finalize({ ...j, stage: "EXTERNAL" }, j.leaseId);
   const policy = (state) =>
     q("UPDATE retention_policies SET state=$2 WHERE tenant_id=$1", [t, state]);
+  // A later bot session reuses the same native ticket. Its live state must
+  // veto both the old manifest and a fresh sweep, even at canonical expiry.
+  const earlySweep = () =>
+    mkJob("RETENTION_SWEEP", "TENANT", t, t, "2027-01-03T12:00:00Z");
+  const admitted = await earlySweep();
+  eq((await discover(admitted)).ZAMMAD_TICKET, 1);
+  const [ticket] = await repo.targets(admitted);
+  eq(ticket.targetId, "3104");
+  const reopened = await project(waha, resolved, "reopened", { sent: old });
+  await q(
+    `INSERT INTO bot_conversations(tenant_id,assignment_id,connection_id,flow_version_id,external_chat_id,
+      state,current_node_id,zammad_ticket_id,zammad_ticket_number,normalized_reference,last_activity_at)
+    SELECT tenant_id,assignment_id,connection_id,flow_version_id,external_chat_id,'BOT',current_node_id,
+      zammad_ticket_id,zammad_ticket_number,normalized_reference,$2
+    FROM bot_conversations WHERE tenant_id=$1 AND zammad_ticket_id='3104'`,
+    [t, old],
+  );
+  const linkTicket = (row, id) =>
+    q(
+      `INSERT INTO message_links(tenant_id,connection_id,external_message_id,zammad_ticket_id,direction)
+       VALUES ($1,$2,$3,$4,'INBOUND')`,
+      [t, waha.legacy, row.ext, id],
+    );
+  await linkTicket(reopened, "3104");
+  const staleTicket = { code: "PRIVACY_RETENTION_STALE", retryable: false };
+  await assert.rejects(
+    discover({ ...admitted, stage: "EXTERNAL" }),
+    staleTicket,
+  );
+  await assert.rejects(
+    repo.beginTargetExternal(admitted, admitted.leaseId, ticket),
+    staleTicket,
+  );
+  eq((await repo.targets(admitted))[0].externalStartedAt, undefined);
+  await q(extSql, [admitted.id]);
+  await assert.rejects(finalize(admitted), staleTicket);
+  await q(
+    "UPDATE messaging_conversations SET retention_expires_at=$2,version=version+1 WHERE id=$1",
+    [closed.conv, old],
+  );
+  await q("UPDATE messaging_messages SET retention_expires_at=$2 WHERE id=$1", [
+    closed.msg,
+    old,
+  ]);
+  const mixed = await earlySweep();
+  assert.deepEqual(await discover(mixed), {});
+  await finalize(mixed);
+  const orphan = await earlySweep();
+  await q(
+    `INSERT INTO privacy_job_targets(tenant_id,job_id,target_type,target_id,target_sha256)
+     VALUES ($1,$2,'MESSAGING_MESSAGE',$3,$4)`,
+    [t, orphan.id, closed.msg, sha256(closed.msg)],
+  );
+  await q("UPDATE privacy_jobs SET stage='EXTERNAL' WHERE id=$1", [orphan.id]);
+  await assert.rejects(finalize(orphan), staleTicket);
+  // The open session is old enough at this cutoff, but open cases are excluded.
+  assert.deepEqual(await discover(await sweep()), {});
+  for (const row of [closed, reopened]) await preserved(row);
+  eq(await cnt("bot_conversations", "tenant_id", t), 2);
+  eq(await cnt("message_links", "tenant_id", t), 2);
+  await q(
+    "UPDATE bot_conversations SET state='RESOLVED',resolved_at=last_activity_at,resolution_kind='OPERATOR' WHERE tenant_id=$1 AND state='BOT'",
+    [t],
+  );
+  // A recently resolved sibling is still in its retention window.
+  assert.deepEqual(await discover(await earlySweep()), {});
+  await q(
+    "UPDATE messaging_conversations SET retention_expires_at=NULL,version=version+1 WHERE id=$1",
+    [closed.conv],
+  );
+  await q(
+    "UPDATE messaging_messages SET retention_expires_at=NULL WHERE id=$1",
+    [closed.msg],
+  );
   await q(
     "UPDATE group_workspace_settings SET retention_days=7,version=version+1 WHERE tenant_id=$1 AND whatsapp_group_id=$2",
     [t, groupId],
@@ -736,13 +811,15 @@ async function verifyMappedPrivacy({
   const direct = await sweep();
   const targets = await discover(direct);
   eq(targets.ZAMMAD_TICKET, 1);
-  eq(targets.NORMALIZED_MESSAGE, 1);
-  eq(targets.MESSAGING_MESSAGE, 1);
+  eq(targets.NORMALIZED_MESSAGE, 2);
+  eq(targets.MESSAGING_MESSAGE, 2);
   eq(targets.MESSAGING_CONVERSATION, undefined);
-  await q(extSql, [direct.id]);
+  const [eligible] = await repo.targets(direct);
+  eq(await repo.beginTargetExternal(direct, direct.leaseId, eligible), 1);
+  await repo.markTargetExternal(direct, direct.leaseId, eligible);
   const result = await finalize(direct);
-  eq(result.messagingMessagesRedacted, 1);
-  eq(result.botConversations, 1);
+  eq(result.messagingMessagesRedacted, 2);
+  eq(result.botConversations, 2);
   await preserved(expired);
   const redacted = async (row) => {
     assert.deepEqual(await read(row), {
@@ -754,6 +831,7 @@ async function verifyMappedPrivacy({
     eq(await cnt("normalized_messages", "id", row.norm), 0);
   };
   await redacted(closed);
+  await redacted(reopened);
   await q(
     "UPDATE privacy_legal_holds SET state='RELEASED',released_at=now(),released_by=$2 WHERE id=$1",
     [hold, u],
@@ -786,6 +864,91 @@ async function verifyMappedPrivacy({
     eq(targets.MESSAGING_CONVERSATION, 1);
     return finalize(j);
   };
+  // Removing the last inbound message must not strand a peer ID beside
+  // the local line. A different ticket still using a DM keeps both endpoints.
+  const singlePeer = "15550101306@c.us";
+  const single = await project(waha, singlePeer, "ticket-only");
+  const partial = await project(waha, other, "ticket-partial");
+  const groupTicket = await project(waha, peer, "ticket-group", {
+    captured: true,
+  });
+  for (const row of [single, partial, groupTicket, untouched])
+    await linkTicket(row, "3106");
+  await linkTicket(untouched, "3107");
+  const scoped = () => mkJob("DELETE", "ZAMMAD_TICKET", "3106", t);
+  const ticketHold = randomUUID();
+  await q(
+    `INSERT INTO privacy_legal_holds(id,tenant_id,scope_type,scope_value,scope_sha256,reason,created_by)
+    VALUES ($1,$2,'REFERENCE',$3,$4,'Protect direct chat',$5)`,
+    [ticketHold, t, singlePeer, holdKey("REFERENCE", singlePeer), u],
+  );
+  await assert.rejects(discover(await scoped()), PrivacyLegalHoldError);
+  await preserved(single);
+  await q(
+    "UPDATE privacy_legal_holds SET state='RELEASED',released_at=now(),released_by=$2 WHERE id=$1",
+    [ticketHold, u],
+  );
+  const ticketDelete = await scoped();
+  const deletion = await discover(ticketDelete);
+  eq(deletion.MESSAGING_CONVERSATION, 1);
+  eq(deletion.MESSAGING_PARTICIPANT_ADDRESS, 2);
+  await q(extSql, [ticketDelete.id]);
+  eq((await finalize(ticketDelete)).messagingConversations, 1);
+  for (const row of [single, partial, groupTicket]) await gone(row);
+  eq(await cnt("messaging_conversations", "id", single.conv), 0);
+  eq(
+    await cnt(
+      "messaging_participant_addresses",
+      "conversation_id",
+      single.conv,
+    ),
+    0,
+  );
+  const followup = await mkJob("DELETE", "PARTICIPANT", singlePeer, t);
+  eq((await discover(followup)).MESSAGING_CONVERSATION, undefined);
+  await finalize(followup);
+  eq(
+    await cnt(
+      "messaging_conversations",
+      "external_conversation_id",
+      singlePeer,
+    ),
+    0,
+  );
+  eq(
+    await cnt(
+      "messaging_participant_addresses",
+      "conversation_id",
+      partial.conv,
+    ),
+    2,
+  );
+  for (const row of [untouched, shared, sibling, otherTenant])
+    await preserved(row);
+  // An empty shell with the same shape is not proof of a direct chat.
+  const unknown = "15550101307@c.us";
+  const shell = randomUUID();
+  await q(CONV_SQL, [
+    shell,
+    t,
+    mapped.cn,
+    mapped.ch,
+    unknown,
+    "OPEN",
+    null,
+    null,
+  ]);
+  await q(
+    `INSERT INTO messaging_participant_addresses
+       (tenant_id,conversation_id,address_type,address_value,address_sha256)
+     VALUES ($1,$2,'EXTERNAL_ID',$3,$4)`,
+    [t, shell, waha.legacy, sha256(waha.legacy)],
+  );
+  const unproven = await mkJob("DELETE", "PARTICIPANT", unknown, t);
+  eq((await discover(unproven)).MESSAGING_CONVERSATION, undefined);
+  await finalize(unproven);
+  eq(await cnt("messaging_conversations", "id", shell), 1);
+  eq(await cnt("messaging_participant_addresses", "conversation_id", shell), 1);
   const removed = await erase(mapped, peer);
   eq(removed.messagingMessages, 3);
   eq(removed.messagingReceipts, 3);

@@ -3,6 +3,7 @@ import { exportRows, type ExportRows } from "./privacy-export-parts.js";
 import {
   PrivacyLegalHoldError,
   PrivacyRepositoryError,
+  RETAINED_TICKET_MESSAGES,
   type PrivacyJob,
 } from "./privacy-repository.js";
 
@@ -94,13 +95,15 @@ const TENANT_CANDIDATES_SQL = `WITH all_candidates(kind,id) AS (${tenantRows.joi
 // is insufficient: group threads and other channels share that namespace.
 // After retention detaches the normalized row, the immutable sender/recipient
 // pair on the redacted message still identifies the two endpoints.
-const mappedParticipantDm = `conversation.legacy_whatsapp_group_id IS NULL AND EXISTS (
+const mappedDm = (
+  matchPeer: boolean,
+) => `conversation.legacy_whatsapp_group_id IS NULL AND EXISTS (
   SELECT 1 FROM messaging_connections line
   JOIN messaging_channel_types channel ON channel.tenant_id=line.tenant_id
     AND channel.id=line.channel_type_id AND channel.channel_key='WHATSAPP'
   WHERE line.tenant_id=conversation.tenant_id AND line.id=conversation.connection_id
     AND line.channel_type_id=conversation.channel_type_id AND line.legacy_connection_id IS NOT NULL
-    AND app.meta_direct_participant_matches(line.legacy_connection_id,conversation.external_conversation_id,$3)
+    ${matchPeer ? "AND app.meta_direct_participant_matches(line.legacy_connection_id,conversation.external_conversation_id,$3)" : ""}
     AND NOT EXISTS (
       SELECT 1 FROM messaging_participant_addresses a
       WHERE a.tenant_id=conversation.tenant_id AND a.conversation_id=conversation.id
@@ -134,7 +137,7 @@ function deleteCandidatesQuery(job: PrivacyJob) {
     job.scopeType === "REFERENCE"
       ? "conversation.external_conversation_id=$3"
       : job.scopeType === "PARTICIPANT"
-        ? mappedParticipantDm
+        ? mappedDm(true)
         : "false";
   const addrPred =
     job.scopeType === "PARTICIPANT"
@@ -148,8 +151,24 @@ function deleteCandidatesQuery(job: PrivacyJob) {
       : job.scopeType === "REFERENCE"
         ? `(message.conversation_id IN (SELECT id FROM direct_conversations) OR ${legacyRefMsgSql("$3")} OR ${TARGETED_NORM})`
         : job.scopeType === "ZAMMAD_TICKET"
-          ? `(${legacyTicketMsgSql("ARRAY[$3::text]")} OR ${TARGETED_NORM})`
+          ? `(${legacyTicketMsgSql("ARRAY[$3::text]")} OR ${TARGETED_NORM})
+             AND NOT EXISTS (SELECT 1 FROM (${RETAINED_TICKET_MESSAGES}) retained
+               WHERE retained.id=message.legacy_normalized_message_id)`
           : `(${legacyUserMsgSql("$3")} OR ${legacyTicketMsgSql("ARRAY(SELECT target_id FROM privacy_job_targets WHERE tenant_id=$1 AND job_id=$2 AND target_type='ZAMMAD_TICKET')")} OR ${TARGETED_NORM})`;
+  // Ticket, reference and user deletion can also remove the last message.
+  // Prove both endpoints now, while normalized provenance is still available.
+  const wholeDm =
+    job.scopeType === "PARTICIPANT"
+      ? "false"
+      : `
+    address.conversation_id IN (
+      SELECT conversation.id FROM messaging_conversations conversation
+      WHERE conversation.tenant_id=$1 AND conversation.id IN (SELECT conversation_id FROM matched_messages)
+        AND NOT EXISTS (SELECT 1 FROM messaging_messages m
+          WHERE m.tenant_id=conversation.tenant_id AND m.conversation_id=conversation.id
+            AND m.id NOT IN (SELECT id FROM matched_messages))
+        AND ${mappedDm(false)}
+    )`;
   const addrGuard =
     job.scopeType === "PARTICIPANT"
       ? "address.address_value=$3"
@@ -161,7 +180,7 @@ function deleteCandidatesQuery(job: PrivacyJob) {
     cte: `WITH direct_conversations AS (SELECT conversation.id FROM messaging_conversations conversation WHERE conversation.tenant_id=$1 AND ${directConv}),
       matched_messages AS (SELECT message.id,message.conversation_id,message.sender_address_id FROM messaging_messages message WHERE message.tenant_id=$1 AND ${msgPred}),
       matched_receipts AS (SELECT receipt.id FROM messaging_receipts receipt WHERE receipt.tenant_id=$1 AND receipt.message_id IN (SELECT id FROM matched_messages)),
-      matched_addresses AS (SELECT DISTINCT address.id,address.conversation_id FROM messaging_participant_addresses address WHERE address.tenant_id=$1 AND (${addrPred} OR (address.id IN (SELECT sender_address_id FROM matched_messages WHERE sender_address_id IS NOT NULL) AND NOT EXISTS (SELECT 1 FROM messaging_messages om WHERE om.tenant_id=address.tenant_id AND om.sender_address_id=address.id AND om.id NOT IN (SELECT id FROM matched_messages)) AND ${addrGuard}))),
+      matched_addresses AS (SELECT DISTINCT address.id,address.conversation_id FROM messaging_participant_addresses address WHERE address.tenant_id=$1 AND (${addrPred} OR ${wholeDm} OR (address.id IN (SELECT sender_address_id FROM matched_messages WHERE sender_address_id IS NOT NULL) AND NOT EXISTS (SELECT 1 FROM messaging_messages om WHERE om.tenant_id=address.tenant_id AND om.sender_address_id=address.id AND om.id NOT IN (SELECT id FROM matched_messages)) AND ${addrGuard}))),
       matched_conversations AS (SELECT conversation.id FROM messaging_conversations conversation WHERE conversation.tenant_id=$1 AND (conversation.id IN (SELECT id FROM direct_conversations) OR conversation.id IN (SELECT conversation_id FROM matched_messages) OR conversation.id IN (SELECT conversation_id FROM matched_addresses)) AND NOT EXISTS (SELECT 1 FROM messaging_messages rm WHERE rm.tenant_id=conversation.tenant_id AND rm.conversation_id=conversation.id AND rm.id NOT IN (SELECT id FROM matched_messages)) AND NOT EXISTS (SELECT 1 FROM messaging_participant_addresses ra WHERE ra.tenant_id=conversation.tenant_id AND ra.conversation_id=conversation.id AND ra.id NOT IN (SELECT id FROM matched_addresses))),
       all_candidates(kind,id) AS (SELECT 'MESSAGING_RECEIPT',id FROM matched_receipts UNION ALL SELECT 'MESSAGING_MESSAGE',id FROM matched_messages UNION ALL SELECT 'MESSAGING_PARTICIPANT_ADDRESS',id FROM matched_addresses UNION ALL SELECT 'MESSAGING_CONVERSATION',id FROM matched_conversations)`,
   };
@@ -235,11 +254,16 @@ export async function discoverOmnichannelMessagingPrivacy(
     return;
   const convTarget = (col: string) =>
     `EXISTS (SELECT 1 FROM privacy_job_targets ct WHERE ct.tenant_id=$1 AND ct.job_id=$2 AND ct.target_type='MESSAGING_CONVERSATION' AND ct.target_id=${col}::text)`;
+  const retained = `SELECT m.id,m.conversation_id FROM messaging_messages m
+    WHERE m.tenant_id=$1 AND m.legacy_normalized_message_id IN (${RETAINED_TICKET_MESSAGES})`;
+  const canExpireChat = (id: string) =>
+    `NOT EXISTS (SELECT 1 FROM (${retained}) protected WHERE protected.conversation_id=${id})`;
+  const canExpireMessage = `NOT EXISTS (SELECT 1 FROM (${retained}) protected WHERE protected.id=m.id)`;
   const specs: readonly string[] = [
-    "MESSAGING_CONVERSATION|SELECT c.id AS row_id FROM messaging_conversations c JOIN retention_policies p ON p.tenant_id=c.tenant_id WHERE c.tenant_id=$1 AND p.state='ACTIVE' AND ((c.retention_expires_at IS NOT NULL AND c.retention_expires_at<=$3::timestamptz) OR (c.retention_expires_at IS NULL AND (c.state IN ('CLOSED','ARCHIVED') OR p.include_open_cases) AND COALESCE(c.closed_at,c.last_message_at,c.created_at)<=$3::timestamptz-make_interval(days=>p.resolved_case_days)))",
-    `MESSAGING_MESSAGE|SELECT m.id AS row_id FROM messaging_messages m WHERE m.tenant_id=$1 AND (${convTarget("m.conversation_id")} OR (m.redacted_at IS NULL AND (${targetedNormalized("m")} OR m.retention_expires_at<=$3::timestamptz)))`,
-    `MESSAGING_RECEIPT|SELECT r.id AS row_id FROM messaging_receipts r JOIN messaging_messages m ON m.tenant_id=r.tenant_id AND m.id=r.message_id WHERE r.tenant_id=$1 AND (${convTarget("m.conversation_id")} OR (r.retention_expires_at IS NOT NULL AND r.retention_expires_at<=$3::timestamptz))`,
-    `MESSAGING_PARTICIPANT_ADDRESS|SELECT a.id AS row_id FROM messaging_participant_addresses a WHERE a.tenant_id=$1 AND (${convTarget("a.conversation_id")} OR (a.retention_expires_at IS NOT NULL AND a.retention_expires_at<=$3::timestamptz AND NOT EXISTS (SELECT 1 FROM messaging_messages rm WHERE rm.tenant_id=a.tenant_id AND rm.sender_address_id=a.id AND NOT ${convTarget("rm.conversation_id")})))`,
+    `MESSAGING_CONVERSATION|SELECT c.id AS row_id FROM messaging_conversations c JOIN retention_policies p ON p.tenant_id=c.tenant_id WHERE c.tenant_id=$1 AND p.state='ACTIVE' AND ((c.retention_expires_at IS NOT NULL AND c.retention_expires_at<=$3::timestamptz) OR (c.retention_expires_at IS NULL AND (c.state IN ('CLOSED','ARCHIVED') OR p.include_open_cases) AND COALESCE(c.closed_at,c.last_message_at,c.created_at)<=$3::timestamptz-make_interval(days=>p.resolved_case_days))) AND ${canExpireChat("c.id")}`,
+    `MESSAGING_MESSAGE|SELECT m.id AS row_id FROM messaging_messages m WHERE m.tenant_id=$1 AND (${convTarget("m.conversation_id")} OR (m.redacted_at IS NULL AND (${targetedNormalized("m")} OR m.retention_expires_at<=$3::timestamptz))) AND ${canExpireMessage}`,
+    `MESSAGING_RECEIPT|SELECT r.id AS row_id FROM messaging_receipts r JOIN messaging_messages m ON m.tenant_id=r.tenant_id AND m.id=r.message_id WHERE r.tenant_id=$1 AND (${convTarget("m.conversation_id")} OR (r.retention_expires_at IS NOT NULL AND r.retention_expires_at<=$3::timestamptz)) AND ${canExpireMessage}`,
+    `MESSAGING_PARTICIPANT_ADDRESS|SELECT a.id AS row_id FROM messaging_participant_addresses a WHERE a.tenant_id=$1 AND (${convTarget("a.conversation_id")} OR (a.retention_expires_at IS NOT NULL AND a.retention_expires_at<=$3::timestamptz AND NOT EXISTS (SELECT 1 FROM messaging_messages rm WHERE rm.tenant_id=a.tenant_id AND rm.sender_address_id=a.id AND NOT ${convTarget("rm.conversation_id")}))) AND ${canExpireChat("a.conversation_id")}`,
   ];
   for (const spec of specs) {
     const [kind, body] = spec.split("|");
@@ -285,6 +309,28 @@ export async function finalizeOmnichannelMessagingPrivacy(
     const check = `SELECT 1 FROM privacy_job_targets t ${pendingTargets} AND ${held} LIMIT 1`;
     if ((await client.query(check, targetArgs)).rowCount)
       throw new PrivacyLegalHoldError();
+    if (job.scopeType !== "TENANT") {
+      // An old manifest may lack the proven DM parent, or a newly arrived
+      // message may no longer be covered by a scoped conversation target.
+      const parent = pending("MESSAGING_CONVERSATION", "conversation.id");
+      const child = pending("MESSAGING_MESSAGE", "m.id");
+      const incomplete = `SELECT 1 FROM messaging_conversations conversation
+        WHERE conversation.tenant_id=$1 AND (
+          (${parent} AND EXISTS (SELECT 1 FROM messaging_messages m
+            WHERE m.tenant_id=$1 AND m.conversation_id=conversation.id AND NOT ${child}))
+          OR (NOT ${parent} AND EXISTS (SELECT 1 FROM messaging_messages m
+            WHERE m.tenant_id=$1 AND m.conversation_id=conversation.id AND ${child})
+            AND NOT EXISTS (SELECT 1 FROM messaging_messages m
+              WHERE m.tenant_id=$1 AND m.conversation_id=conversation.id AND NOT ${child})
+            AND ${mappedDm(false)})
+        ) LIMIT 1`;
+      if ((await client.query(incomplete, baseArgs)).rowCount)
+        throw new PrivacyRepositoryError(
+          "PRIVACY_CONVERSATION_RETAINED",
+          "Conversation coverage changed. A new deletion request is required.",
+          false,
+        );
+    }
   } else {
     // A policy may be paused between discovery and the local transaction.
     const skip = `UPDATE privacy_job_targets t SET state='SKIPPED',completed_at=COALESCE(t.completed_at,now()),updated_at=now() ${pendingTargets} AND (NOT EXISTS (${ACTIVE_MESSAGING_POLICY} FOR SHARE) OR ${held})`;
