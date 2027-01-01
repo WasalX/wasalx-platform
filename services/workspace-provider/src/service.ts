@@ -12,9 +12,15 @@ export class WorkspaceProviderService {
     if (this.replayTimer) return;
     if (!Number.isInteger(intervalMs) || intervalMs < 1_000 || intervalMs > 60_000) throw new Error("Invalid rollback replay interval");
     if (!Number.isInteger(claimLimit) || claimLimit < 1 || claimLimit > 25) throw new Error("Invalid rollback replay claim limit");
-    this.replayTimer = setInterval(() => void this.replayRollbackOnce(claimLimit), intervalMs);
+    const tick = () => {
+      if (this.replaying) return;
+      void this.replayRollbackOnce(claimLimit).catch(error => {
+        recordStructuredLog("error", "workspace_provider.replay_failed", { error_code: safeErrorCode(error) });
+      });
+    };
+    this.replayTimer = setInterval(tick, intervalMs);
     this.replayTimer.unref?.();
-    void this.replayRollbackOnce(claimLimit);
+    tick();
   }
 
   stopRollbackReplay() {
@@ -43,7 +49,12 @@ export class WorkspaceProviderService {
         if (!rolledBack) continue;
       } catch (error) {
         const code = error instanceof ProviderError ? error.code : "ROLLBACK_UNAVAILABLE";
-        await this.store.failRollback(task.input, task.claimToken, code);
+        try {
+          await this.store.failRollback(task.input, task.claimToken, code);
+        } catch (failure) {
+          // A newer fence or an expired lease owns recovery now.
+          if (!(failure instanceof ProviderError && failure.code === "CLAIM_LOST")) throw failure;
+        }
       }
     }
     return tasks.length;
@@ -78,7 +89,7 @@ export class WorkspaceProviderService {
           else {
             await this.store.fail(input, claim.token, failure.code, true);
             try { await this.store.rollbackIfAuthoritative(input, claim.token, () => this.gateway.rollback(input)); }
-            catch { recordStructuredLog("error", "workspace_provider.rollback_failed", { error_code: safeErrorCode(failure) }); }
+            catch (error) { recordStructuredLog("error", "workspace_provider.rollback_failed", { error_code: safeErrorCode(error) }); }
           }
           throw failure;
         }
