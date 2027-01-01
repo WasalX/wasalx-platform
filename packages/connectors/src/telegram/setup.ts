@@ -23,6 +23,10 @@ const installation = z.strictObject({
   botId,
   secretReference: z.string().max(512),
 });
+export {
+  installation as TelegramInstallationSchema,
+  credential as TelegramCredentialSchema,
+};
 export type TelegramInstallation = z.infer<typeof installation>;
 const claimRequest = scopeSchema.extend(installation.shape).extend({
   operation: z.enum(["register", "health", "revoke"]),

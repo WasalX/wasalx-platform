@@ -32,6 +32,7 @@ const DEFAULT_TIMEOUT_MS = 15_000;
 const MAX_RESPONSE_BYTES = 2_000_000;
 const MAX_RETRIES = 2;
 const SLACK_SIGNATURE = /^v0=([0-9a-f]{64})$/u;
+export { DEFAULT_BASE_URL as SLACK_API_BASE };
 
 export const SLACK_CHANNEL_CAPABILITIES: ChannelCapabilities = Object.freeze(
   ChannelCapabilitiesSchema.parse({

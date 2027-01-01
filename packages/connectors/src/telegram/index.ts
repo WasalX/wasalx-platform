@@ -31,6 +31,7 @@ const DEFAULT_BASE_URL = "https://api.telegram.org";
 const DEFAULT_TIMEOUT_MS = 15_000;
 const MAX_RESPONSE_BYTES = 2_000_000;
 const MAX_TOKEN_LENGTH = 4_096;
+export { DEFAULT_BASE_URL as TELEGRAM_API_BASE };
 
 export const TELEGRAM_CHANNEL_CAPABILITIES: ChannelCapabilities = Object.freeze(
   ChannelCapabilitiesSchema.parse({
