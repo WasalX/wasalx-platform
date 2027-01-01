@@ -434,9 +434,10 @@ export class SlackAdapter
     const attempt = this.config.fileAttempt;
     validateSend(message, installation, !!attempt);
     if (attempt) {
+      // A later cancellation cannot make a consumed attempt's outcome known.
+      if (this.fileClaimed) throw unverifiedUpload();
       validateFileAttempt(attempt, installation, message);
       // Consume synchronously so concurrent calls cannot both reach the claim.
-      if (this.fileClaimed) throw unverifiedUpload();
       this.fileClaimed = true;
     }
     const binding = await this.resolveBinding(installation.connectionId);
@@ -759,7 +760,12 @@ export class SlackAdapter
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
       if (signal?.aborted) throw unverifiedUpload();
       const controller = new AbortController();
+      const requestSignal = signal
+        ? AbortSignal.any([signal, controller.signal])
+        : controller.signal;
       const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+      let status, ok, bytes;
+      let oversized: ProviderError | undefined;
       try {
         const response = await request(
           endpoint,
@@ -774,14 +780,14 @@ export class SlackAdapter
             },
             body: body instanceof URLSearchParams ? body : JSON.stringify(body),
             redirect: "error",
-            signal: signal
-              ? AbortSignal.any([signal, controller.signal])
-              : controller.signal,
+            signal: requestSignal,
           },
           getSharedOutboundHttpPool("slack-api"),
           this.config.fetchImpl,
         );
-        if (response.status === 429 && !mutation && attempt + 1 < maxAttempts) {
+        status = response.status;
+        ok = response.ok;
+        if (status === 429 && !mutation && attempt + 1 < maxAttempts) {
           const retryAfter = boundedRetryAfter(
             response.headers.get("retry-after"),
           );
@@ -789,25 +795,21 @@ export class SlackAdapter
           if (retryAfter) await delay(retryAfter);
           continue;
         }
-        const value = await readJson(response);
-        if (signal?.aborted) throw unverifiedUpload();
-        if (!response.ok || value?.ok === false)
-          throw new ProviderError(
-            "Slack API request was rejected",
-            !mutation && (response.status === 408 || response.status >= 500),
-            "SLACK_API_REJECTED",
-            response.status,
-            !mutation,
-          );
-        if (value?.ok !== true)
-          throw invalidResponse("Slack response has no acknowledgement");
-        return value as T;
+        bytes = await readBoundedBytes(
+          response,
+          MAX_RESPONSE_BYTES,
+          () => {
+            oversized = invalidResponse("Slack response was oversized");
+            return oversized;
+          },
+          requestSignal,
+        );
       } catch (error) {
-        if (error instanceof ProviderError) {
-          if (mutation && error.code === "SLACK_INVALID_RESPONSE")
-            throw unknownMutation();
-          throw error;
-        }
+        // Fetch, body streams and abort reasons can throw arbitrary ProviderErrors.
+        // Only the exact size error created for this read is ours.
+        if (signal?.aborted) throw unverifiedUpload();
+        if (oversized && error === oversized)
+          throw mutation ? unknownMutation() : oversized;
         throw new ProviderError(
           "Slack API request timed out or the network was unavailable",
           !mutation,
@@ -818,6 +820,21 @@ export class SlackAdapter
       } finally {
         clearTimeout(timer);
       }
+      if (signal?.aborted) throw unverifiedUpload();
+      const value = parseJson(bytes, mutation);
+      if (!ok || value?.ok === false)
+        throw new ProviderError(
+          "Slack API request was rejected",
+          !mutation && (status === 408 || status >= 500),
+          "SLACK_API_REJECTED",
+          status,
+          !mutation,
+        );
+      if (value?.ok !== true)
+        throw mutation
+          ? unknownMutation()
+          : invalidResponse("Slack response has no acknowledgement");
+      return value as T;
     }
     throw new ProviderError(
       "Slack API request was rate limited",
@@ -947,29 +964,15 @@ function slackMedia(value: unknown): ProviderMessage["media"] | undefined {
   };
 }
 
-async function readJson(
-  response: Response,
-): Promise<Record<string, unknown> | undefined> {
-  const bytes = await readBoundedBytes(
-    response,
-    MAX_RESPONSE_BYTES,
-    () =>
-      new ProviderError(
-        "Slack response was oversized",
-        false,
-        "SLACK_INVALID_RESPONSE",
-      ),
-  );
+function parseJson(bytes: Uint8Array, mutation: boolean) {
   if (!bytes.byteLength) return undefined;
   try {
     const value = JSON.parse(UTF8_FATAL_DECODER.decode(bytes)) as unknown;
     return record(value);
   } catch {
-    throw new ProviderError(
-      "Slack response was invalid",
-      false,
-      "SLACK_INVALID_RESPONSE",
-    );
+    throw mutation
+      ? unknownMutation()
+      : invalidResponse("Slack response was invalid");
   }
 }
 

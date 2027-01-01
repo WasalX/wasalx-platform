@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import test from "node:test";
 import { MessagingAdapterRegistry } from "../services/connector-worker/dist/packages/connectors/src/messaging-adapter-registry.js";
 import { createSlackAdapter } from "../services/connector-worker/dist/packages/connectors/src/slack/index.js";
+import { ProviderError } from "../services/connector-worker/dist/packages/connectors/src/types.js";
 
 const scope = { tenantId: "tenant-a", connectionId: "connection-a" };
 const installation = { ...scope, teamId: "T1", appId: "A1", botUserId: "U1" };
@@ -45,6 +46,7 @@ function fixture({
   attempt,
   stop,
   fail,
+  completeRequest,
   thread = target.threadExternalId,
   disabled,
   credentialsFor,
@@ -91,6 +93,8 @@ function fixture({
       if (method === reserve)
         return Response.json({ ok: true, file_id: id, upload_url: upload });
       if (method === "upload") return new Response("OK - 5");
+      if (method === complete && completeRequest)
+        return completeRequest(init.signal, controller);
       if (method === complete)
         return Response.json({ ok: true, files: [{ id }] });
       const shares = { private: { G1: [{ ts, thread_ts: thread }] } };
@@ -324,6 +328,40 @@ test("ambiguous claims, mutations, persistence or share reads never leak or repl
   await assert.rejects(send(), unknown);
   await assert.rejects(send(), unknown);
   assert.deepEqual(history(), steps);
+});
+
+test("completion never trusts a ProviderError from cancellation, fetch or the response stream", async () => {
+  const reason = new ProviderError(upload, true, "SLACK_API_REJECTED", 503);
+  for (const completeRequest of [
+    (signal, controller) => {
+      controller.abort(reason);
+      signal.throwIfAborted();
+    },
+    () => Promise.reject(reason),
+    () =>
+      new Response(
+        new ReadableStream({
+          start(stream) {
+            stream.error(reason);
+          },
+        }),
+      ),
+  ]) {
+    const { send, history } = fixture({ completeRequest });
+    await assert.rejects(send(), (error) => {
+      assert.doesNotMatch(
+        error.stack + JSON.stringify(error),
+        /private_ticket/u,
+      );
+      assert.equal(error.cause, undefined);
+      assert.equal(error.status, undefined);
+      assert.equal(error.retryable, false);
+      assert.equal(error.outcomeKnown, false);
+      return true;
+    });
+    await assert.rejects(send(), unknown);
+    assert.deepEqual(history(), steps.slice(0, 5));
+  }
 });
 
 test("operation cancellation reaches in-flight requests and prevents each subsequent step", async () => {

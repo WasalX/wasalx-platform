@@ -3,6 +3,7 @@ import { createHmac } from "node:crypto";
 import test, { mock } from "node:test";
 import { mockPoolDispatcher } from "./helpers/x-mock-dispatcher.mjs";
 import { MessagingAdapterRegistry } from "../services/connector-worker/dist/packages/connectors/src/messaging-adapter-registry.js";
+import { ProviderError } from "../services/connector-worker/dist/packages/connectors/src/types.js";
 import {
   createSlackAdapter,
   SlackInstallationSchema,
@@ -331,6 +332,56 @@ test("Slack still retries a rate-limited identity read", async () => {
   const identity = await adapter({ fetchImpl }).getIdentity(scope.connectionId);
   assert.equal(identity.phone, "U1");
   assert.equal(fetchImpl.mock.callCount(), 2);
+});
+
+test("Slack reads and posts distinguish transport failures from local response errors", async () => {
+  const reason = new ProviderError(botToken, true, "SLACK_API_REJECTED", 503);
+  const fetchImpl = mock.fn(async () => {
+    throw reason;
+  });
+  const slack = adapter({ fetchImpl });
+  for (const [operation, retryable] of [
+    [() => slack.getIdentity(scope.connectionId), true],
+    [() => slack.sendCanonicalMessage(outbound), false],
+  ]) {
+    await assert.rejects(operation(), {
+      code: "SLACK_NETWORK",
+      message: "Slack API request timed out or the network was unavailable",
+      status: undefined,
+      retryable,
+      outcomeKnown: retryable,
+    });
+  }
+  assert.equal(fetchImpl.mock.callCount(), 2);
+
+  for (const [response, expected] of [
+    [
+      Response.json({ ok: false }, { status: 503 }),
+      { code: "SLACK_API_REJECTED", status: 503, retryable: true },
+    ],
+    [
+      new Response(botToken),
+      {
+        code: "SLACK_INVALID_RESPONSE",
+        message: "Slack response was invalid",
+        retryable: false,
+      },
+    ],
+    [
+      new Response(null, { headers: { "content-length": "2000001" } }),
+      {
+        code: "SLACK_INVALID_RESPONSE",
+        message: "Slack response was oversized",
+        retryable: false,
+      },
+    ],
+  ]) {
+    const reader = adapter({ fetchImpl: async () => response });
+    await assert.rejects(reader.getIdentity(scope.connectionId), {
+      ...expected,
+      outcomeKnown: true,
+    });
+  }
 });
 
 test("failures are redacted and ambiguous mutations cannot retry", async () => {
