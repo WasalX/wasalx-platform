@@ -62,9 +62,10 @@ test("edited PostgreSQL tests select their registered parent scenarios", () => {
   const plan = createSelectionPlanner(new Set(), process.cwd());
   const changes = [];
   for (const [file, scenario] of [
-    ["tests/direct-keep-open-postgres.mjs", "sharedCore"],
+    ["tests/direct-keep-open-postgres.mjs", "migrations,sharedCore"],
     ["tests/meta-primary-delivery-postgres.mjs", "metaNumberRelease"],
     ["tests/meta-number-release-postgres.mjs", "metaNumberRelease"],
+    ["tests/meta-social-setup-postgres.mjs", "messagingProvisioning"],
     ["tests/platform-settings-postgres.mjs", "platformSettings"],
     ["tests/platform-status-postgres.mjs", "platformStatus"],
   ]) {
@@ -88,7 +89,7 @@ test("edited PostgreSQL tests select their registered parent scenarios", () => {
   assert.equal(output.integration, true);
   assert.equal(
     output.postgresScenarios,
-    `${postgresCore},metaNumberRelease,platformSettings,platformStatus,workspaceClosure`,
+    `${postgresCore},metaNumberRelease,messagingProvisioning,platformSettings,platformStatus,workspaceClosure`,
   );
   assert.deepEqual(
     parsePostgresShardArgs(["--scenarios", output.postgresScenarios]).scenarios,

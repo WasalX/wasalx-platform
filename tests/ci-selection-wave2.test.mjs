@@ -114,15 +114,38 @@ test("affected PostgreSQL selection uses a fail-closed migration core and determ
   );
 });
 
-test("TikTok reply reservations and their PostgreSQL fixture select tenant isolation", () => {
-  for (const file of [
+test("tenant isolation always includes its populated shared database, once and before the sweep", () => {
+  const inputs = [
     "services/connector-worker/src/tiktok-inbound.ts",
     "services/connector-worker/src/tiktok-reply.ts",
     "tests/tiktok-reply-postgres.mjs",
-  ])
-    assert.deepEqual(postgresScenarioSelection([change(file)]), [
-      "tenantIsolation",
-    ]);
+    "tests/tenant-isolation-postgres.mjs",
+  ];
+  const shared = ["migrations", "sharedCore"];
+  assert.deepEqual(
+    postgresScenarioSelection([change("tests/direct-keep-open-postgres.mjs")]),
+    shared,
+  );
+  const sweep = [...shared, "tenantIsolation"];
+  for (const file of inputs)
+    assert.deepEqual(postgresScenarioSelection([change(file)]), sweep, file);
+  assert.deepEqual(
+    postgresScenarioSelection([
+      ...inputs,
+      "tests/direct-keep-open-postgres.mjs",
+      "tests/platform-settings-postgres.mjs",
+      "tests/meta-social-setup-postgres.mjs",
+      "scripts/ci-selection.mjs",
+    ]),
+    [...sweep, "messagingProvisioning", "platformSettings"],
+  );
+  assert.deepEqual(
+    postgresScenarioSelection([
+      ...inputs,
+      "services/control-api/migrations/0042.sql",
+    ]),
+    [...sweep, "nativeRouting", "nativeMembership"],
+  );
 });
 
 test("generic integration lane cannot override affected PostgreSQL selection", () => {

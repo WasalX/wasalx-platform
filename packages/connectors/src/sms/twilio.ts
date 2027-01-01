@@ -16,7 +16,7 @@ import { smsPresetIdentities } from "../sms-presets.js";
 import { ProviderError } from "../types.js";
 import {
   dispatchSms,
-  smsCapabilities,
+  nativeSmsCapabilities,
   outboundSms,
   unknownOutcome,
   type SmsDispatch,
@@ -237,7 +237,7 @@ export function createTwilioSmsAdapter(
   return {
     provider,
     channelType: preset.channelKind,
-    capabilities: smsCapabilities(preset),
+    capabilities: nativeSmsCapabilities(),
     async verifyWebhook(payload, headers) {
       return (await events(payload, headers)) !== undefined;
     },
