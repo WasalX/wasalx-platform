@@ -296,6 +296,10 @@
       "types": "./dist/http-pool.d.ts",
       "default": "./dist/http-pool.js"
     },
+    "./custom-http": {
+      "types": "./dist/custom-http.d.ts",
+      "default": "./dist/custom-http.js"
+    },
     "./messaging-contract": {
       "types": "./dist/messaging-contract.d.ts",
       "default": "./dist/messaging-contract.js"
