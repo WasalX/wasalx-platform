@@ -94,6 +94,7 @@ import { verifyMetaPricingReceipts } from "../tests/meta-pricing-postgres.mjs";
 import { verifyGroupWorkspaceReceipts } from "../tests/group-workspace-receipts-postgres.mjs";
 import { verifyGroupDesignation } from "../tests/group-designation-postgres.mjs";
 import { verifyNativeMembership } from "../tests/native-membership-postgres.mjs";
+import { verifyMessagingRevisionPublication } from "../tests/messaging-revision-publication-postgres.mjs";
 import { verifyNativeRouting } from "../tests/native-routing-postgres.mjs";
 import {verifyWahaRenewal} from '../tests/waha-renewal-postgres.mjs';
 import {verifyNotionOAuthRecovery,verifyRoutingReconnect} from '../tests/routing-reconnect-postgres.mjs';
@@ -3445,6 +3446,22 @@ try{
       {extensionDays:5,reason:"Active tenant member extension proof"},
     );
     assert.equal(memberExtended.id,created.id);assert.equal(memberExtended.extension_days,5);
+    const extensionReplay=await privacyControl.extendRequest(request,created.id,"postgres-extension-member",
+      {extensionDays:5,reason:"Active tenant member extension proof"});
+    assert.equal(extensionReplay.duplicate,true);
+    const memberDetail=await privacyControl.requestDetail(request,created.id);
+    assert.equal(memberDetail.extensions.length,1);
+    assert.equal(memberDetail.extensions[0].reason,"Active tenant member extension proof");
+    assert.equal(new Date(memberDetail.extensions[0].extended_due_at).toISOString(),new Date(memberDetail.due_at).toISOString());
+    const auditorDetail=await privacyControl.requestDetail({...request,principal:{...request.principal,role:"auditor"}},created.id);
+    assert.deepEqual(auditorDetail.extensions,[{...memberDetail.extensions[0],reason:null}]);
+    const extensionAudit=await tenant(botPrincipal.tenantId,()=>app.query(
+      "SELECT previous_value,new_value FROM audit_events WHERE action='privacy.request_deadline_extended' AND target_id=$1",
+      [created.id],
+    ));
+    assert.equal(extensionAudit.rowCount,1);
+    assert.deepEqual(extensionAudit.rows[0].new_value,{due_at:new Date(memberDetail.due_at).toISOString(),extension_days:5});
+    assert.doesNotMatch(JSON.stringify(extensionAudit.rows),/Active tenant member extension proof/u);
     await tenant(botPrincipal.tenantId,()=>app.query(
       `INSERT INTO privacy_request_extensions
         (tenant_id,request_id,previous_due_at,extended_due_at,extension_days,reason,operation_key,extended_by,extended_by_operator)
@@ -6397,7 +6414,7 @@ if (shouldRun("platformOperatorAudit")) {
   console.log(JSON.stringify({ platformOperatorAudit: result }));
 }
 if (shouldRun("auditChains")) {
-  const result = await runRegisteredScenario("auditChains", () => verifyAuditChains(adminUrl, appUrl));
+  const result = await runRegisteredScenario("auditChains", () => verifyAuditChains(adminUrl, appUrl, connectorWorkerConfig));
   console.log(JSON.stringify({ auditChains: result }));
 }
 if (!workerMode) {
@@ -6521,6 +6538,7 @@ if (shouldRun("workspaceClosure")) {
     ["omnichannelMessagingPrivacy",()=>verifyOmnichannelMessagingPrivacy(adminUrl,appUrl)],
     ["productReleases",()=>verifyProductReleases(adminUrl,appUrl,platformOperationsUrl.toString())],
     ["qualificationFixtures", () => verifyQualificationFixtures(adminUrl, appUrl)],
+    ["messagingRevisionPublication",()=>verifyMessagingRevisionPublication(adminUrl)],
     ["accessRequests",()=>verifyAccessRequests(adminUrl,appUrl,platformOperationsUrl.toString())],
     ["metaDeletion",()=>verifyMetaDeletionPostgres(adminUrl,appUrl,connectorWorkerConfig,platformOperationsUrl.toString(),cleanupUrl.toString())],
     ["metaPricingObservations",()=>verifyMetaPricingReceipts(adminUrl,connectorWorkerConfig,appUrl)],

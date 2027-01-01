@@ -200,6 +200,10 @@
       "types": "./dist/delivery.d.ts",
       "default": "./dist/delivery.js"
     },
+    "./direct-rating": {
+      "types": "./dist/direct-rating.d.ts",
+      "default": "./dist/direct-rating.js"
+    },
     "./direct-delivery-guards": {
       "types": "./dist/direct-delivery-guards.d.ts",
       "default": "./dist/direct-delivery-guards.js"

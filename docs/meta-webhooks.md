@@ -84,3 +84,25 @@ attempt for the reservation. On the worker, pass `trustedExactReferences()`
 to the sidecar resolver and use `metaSocialWebhookResolver` only after verifying
 the active grant against the route. Reload both snapshots together when config
 changes. A changed app ID or Graph version requires a fresh OAuth binding.
+
+## Instagram and Messenger grant publication
+
+After OAuth verification, the account claim owner passes the reserved connection,
+verified binding and adapter settings to `createMetaSocialActivation(issueRoute)`
+on its existing tenant transaction. The callback issues the shared webhook
+route on that client and returns `true` on success. Propagate errors through
+the transaction and discard any one-time registration on rollback. Release
+the registration only after the claim owner commits adoption.
+
+The active revision owns the grant proof. It includes the app, account and
+optional Page IDs, provider and login mode, Graph version, credential rotation
+reference, catalog and connection versions, and issue and expiry times in UTC
+epoch seconds. Only Page OAuth allows an absent expiry. The proof follows the
+revision's retention, legal holds and deletion. The audit records the actor,
+request and internal identifiers without account IDs or credential references.
+
+`createMetaSocialGrantLoader(client)` reads the proof under the worker's tenant
+transaction. A changed connection version invalidates the grant even if the
+connection later returns to working state. The registry still needs a separate
+authorization check at dispatch. These helpers do not enable an endpoint or
+start traffic.

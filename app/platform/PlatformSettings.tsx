@@ -12,7 +12,7 @@ import { formatDateTime, formatNumber } from "../../lib/i18n/format.ts";
 import { platformRequest } from "../../lib/platform-client";
 import {
   type PlatformSettingKey,
-  type PlatformSettingValues,
+  type PlatformSetting,
 } from "@wasalx/core/platform-settings";
 import { IconTile, Tag } from "../design-system/kit";
 import { useI18n } from "../I18nProvider";
@@ -37,12 +37,6 @@ type Workspace = {
   name: string;
   override: boolean | null;
   version: number;
-};
-type RegistrySetting = {
-  key: PlatformSettingKey;
-  value: PlatformSettingValues[PlatformSettingKey];
-  version: number;
-  updatedAt: string;
 };
 type Change = {
   id: string;
@@ -122,12 +116,39 @@ const REGISTRY_FIELDS: Record<
 
 function PlatformRegistry({ operator }: { operator: Operator }) {
   const { t } = useI18n();
-  const { data, failed, reload } = useList<{ items: RegistrySetting[] }>(
+  const { data, failed, reload } = useList<{ items: PlatformSetting[] }>(
     operator,
     "settings/registry",
   );
+  const items = failed ? undefined : data?.items;
   const [open, setOpen] = useState<PlatformSettingKey>();
-  const [message, setMessage] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<"saved" | "changed" | "saveFailed">();
+  async function save(
+    setting: PlatformSetting,
+    value: Record<string, unknown>,
+  ) {
+    setBusy(true);
+    setMessage(undefined);
+    try {
+      await platformRequest(operator, `settings/registry/${setting.key}`, {
+        method: "PUT",
+        body: { value, expectedVersion: setting.version },
+      });
+      await reload();
+      setOpen(undefined);
+      setMessage("saved");
+    } catch (error) {
+      if (failure(error).code === "PLATFORM_SETTING_CHANGED") {
+        await reload();
+        setMessage("changed");
+      } else {
+        setMessage("saveFailed");
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
   return (
     <section className={styles.panel} aria-labelledby="platform-registry-title">
       <div className={styles.panelHeader}>
@@ -139,19 +160,23 @@ function PlatformRegistry({ operator }: { operator: Operator }) {
         </div>
       </div>
       <ListState loading={!data} failed={failed} retry={() => void reload()} />
-      {message ? (
+      {message === "saved" ? (
         <p className={tools.loading} role="status">
-          {message}
+          {t("platformSettings.saved")}
         </p>
       ) : null}
       <div className={`${tools.list} ${tools.inset}`}>
-        {data?.items.map((setting) => {
+        {items?.map((setting) => {
           const expanded = open === setting.key;
+          const name = t(`platformSettings.registry.${setting.key}.title`);
+          const action = t(
+            expanded ? "platformSettings.close" : "platformSettings.change",
+          );
           return (
             <div key={setting.key} className={settings.row}>
               <article>
                 <span className={tools.text}>
-                  <b>{t(`platformSettings.registry.${setting.key}.title`)}</b>
+                  <b>{name}</b>
                   <small>
                     {t(`platformSettings.registry.${setting.key}.help`)}
                   </small>
@@ -162,25 +187,27 @@ function PlatformRegistry({ operator }: { operator: Operator }) {
                     type="button"
                     className={styles.secondaryButton}
                     aria-expanded={expanded}
-                    onClick={() => setOpen(expanded ? undefined : setting.key)}
+                    aria-label={t("platformSettings.actionFor", {
+                      action,
+                      name,
+                    })}
+                    disabled={busy}
+                    onClick={() => {
+                      setMessage(undefined);
+                      setOpen(expanded ? undefined : setting.key);
+                    }}
                   >
-                    {t(
-                      expanded
-                        ? "platformSettings.close"
-                        : "platformSettings.change",
-                    )}
+                    {action}
                   </button>
                 </span>
               </article>
               {expanded ? (
                 <RegistryForm
-                  operator={operator}
+                  key={setting.version}
                   setting={setting}
-                  done={async () => {
-                    setMessage(t("platformSettings.saved"));
-                    setOpen(undefined);
-                    await reload();
-                  }}
+                  busy={busy}
+                  problem={message === "saved" ? undefined : message}
+                  save={(value) => save(setting, value)}
                 />
               ) : null}
             </div>
@@ -192,40 +219,27 @@ function PlatformRegistry({ operator }: { operator: Operator }) {
 }
 
 function RegistryForm({
-  operator,
   setting,
-  done,
+  busy,
+  problem,
+  save,
 }: {
-  operator: Operator;
-  setting: RegistrySetting;
-  done: () => Promise<void>;
+  setting: PlatformSetting;
+  busy: boolean;
+  problem?: "changed" | "saveFailed";
+  save: (value: Record<string, unknown>) => Promise<void>;
 }) {
   const { t } = useI18n();
   const [value, setValue] = useState<Record<string, unknown>>({
     ...setting.value,
   });
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState(false);
-  async function save(event: FormEvent) {
-    event.preventDefault();
-    setBusy(true);
-    setProblem(false);
-    try {
-      await platformRequest(operator, `settings/registry/${setting.key}`, {
-        method: "PUT",
-        body: { value, expectedVersion: setting.version },
-      });
-      await done();
-    } catch {
-      setProblem(true);
-    } finally {
-      setBusy(false);
-    }
-  }
   return (
     <form
       className={`${tools.detail} ${settings.detail}`}
-      onSubmit={(event) => void save(event)}
+      onSubmit={(event) => {
+        event.preventDefault();
+        void save(value);
+      }}
     >
       {REGISTRY_FIELDS[setting.key].map((field) => {
         const id = `platform-${setting.key}-${field.key}`;
@@ -290,7 +304,7 @@ function RegistryForm({
       </div>
       {problem ? (
         <p className={tools.problem} role="alert">
-          {t("platformSettings.saveFailed")}
+          {t(`platformSettings.${problem}`)}
         </p>
       ) : null}
     </form>

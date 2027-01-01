@@ -34,7 +34,7 @@ export const arabicChannelLabels = {
   "channels.type.MESSENGER": "ماسنجر",
   "channels.type.X": "إكس",
   "channels.type.TIKTOK": tiktok,
-  "channels.type.WEBCHAT": "المحادثة الفورية",
+  "channels.type.WEB_CHAT": "المحادثة الفورية",
   "channels.type.SMS": "الرسائل النصية",
   "channels.type.CUSTOM_HTTP": "اتصال HTTP مخصص",
   "channels.type.OTHER": "قناة أخرى",

@@ -113,6 +113,7 @@ export const arabicAccountMessages = {
   "auditLog.action.privacy.export_requested": "طلب تصدير بيانات",
   "auditLog.action.privacy.export_downloaded": "نزّل بيانات مصدّرة",
   "auditLog.action.privacy.deletion_requested": "طلب حذف بيانات",
+  "auditLog.action.privacy.request_deadline_extended": "مدّد مهلة طلب خصوصية",
   "auditLog.action.privacy.legal_hold_created": "أضاف حجزًا قانونيًا",
   "auditLog.action.privacy.legal_hold_released": "رفع حجزًا قانونيًا",
   "auditLog.action.privacy.legal_hold_expired": "أنهى حجزًا قانونيًا انتهت مدته",
