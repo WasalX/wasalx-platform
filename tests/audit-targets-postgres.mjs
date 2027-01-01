@@ -480,6 +480,7 @@ export async function verifyAuditTargetLookup(f, database) {
       "long target lookup remains tenant-scoped and exact",
     );
   }
+  await verifyTargetPages(f, audit);
   const indexedAudit = new AuditController({
     rows: (tenantId, sql, values) =>
       f.tx(f.app, tenantId, async (client) => {
@@ -497,7 +498,7 @@ export async function verifyAuditTargetLookup(f, database) {
         visit(root);
         const bounded = Buffer.byteLength(values[4], "utf8") <= 2_048;
         const indexName = bounded
-          ? "audit_events_tenant_target_key_time_idx"
+          ? "audit_target_events_key_time_idx"
           : "audit_events_tenant_target_time_idx";
         const index = nodes.find((node) => node["Index Name"] === indexName);
         assert.ok(
@@ -514,7 +515,9 @@ export async function verifyAuditTargetLookup(f, database) {
         assert.equal(
           nodes.some(
             (node) =>
-              node["Relation Name"] === "audit_events" &&
+              ["audit_events", "audit_target_events"].includes(
+                node["Relation Name"],
+              ) &&
               ["Seq Scan", "Bitmap Heap Scan", "Bitmap Index Scan"].includes(
                 node["Node Type"],
               ),
@@ -574,4 +577,52 @@ export async function verifyAuditTargetLookup(f, database) {
     ),
     [],
   );
+}
+
+async function verifyTargetPages(f, audit) {
+  const target = "a".repeat(2_048);
+  const expected = await f.tx(f.app, f.tenantId, async (client) => {
+    await client.query(
+      `INSERT INTO audit_events
+        (tenant_id,actor_type,actor_id,action,target_type,target_id,previous_value,new_value,request_id,created_at,outcome)
+       SELECT $1,'USER',$2,'fixture.changed','fixture',$3,jsonb_build_object('version',n-1),
+              jsonb_build_object('version',n),n::text,$4::timestamptz+(n/3)*interval '1 microsecond','DENIED'
+         FROM generate_series(1,103) n`,
+      [f.tenantId, f.actorId, target, revision],
+    );
+    const { rows } = await client.query(
+      `SELECT id,actor_type,actor_id,app.audit_actor_display_name(actor_id) AS actor_display_name,
+              action,target_type,target_id,previous_value,new_value,request_id,created_at,outcome
+         FROM audit_events WHERE tenant_id=$1 AND target_id=$2 ORDER BY created_at DESC,id DESC`,
+      [f.tenantId, target],
+    );
+    const {
+      rows: [access],
+    } = await client.query(
+      `SELECT has_table_privilege(current_user,'audit_target_events','INSERT,UPDATE,DELETE,TRUNCATE') AS writable,
+              app.verify_audit_chain($1) AS chain`,
+      [f.tenantId],
+    );
+    assert.equal(access.writable, false);
+    assert.equal(access.chain.valid, true);
+    return rows;
+  });
+  const first = await audit.list(
+    f.request,
+    undefined,
+    undefined,
+    "include",
+    target,
+  );
+  assert.equal(first.length, 100);
+  const last = first.at(-1);
+  const second = await audit.list(
+    f.request,
+    last.created_at.toISOString(),
+    last.id,
+    "include",
+    target,
+  );
+  assert.equal(second.length, 3);
+  assert.deepEqual([...first, ...second], expected);
 }
