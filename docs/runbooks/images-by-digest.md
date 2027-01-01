@@ -316,13 +316,12 @@ historical evidence contracts are unchanged.
 ### Non-production admission
 
 Admission reads the existing control API migration ledger in a read-only
-transaction. The ledger must identify an exact, nonempty prefix of the migrations
-in the admitted control API image. Admission checks only later migration files.
-The candidate's [reviewed migration ledger](../../scripts/release/migration-reviewed.json)
-records each filename, SHA-256, and destructive flag. Admission is held if the
-revision is missing or inconsistent, or if a pending file is unlisted, has a
-SHA-256 mismatch, or is marked destructive. Replacement rechecks the ledger
-before applying changes.
+transaction. The ledger must be nonempty. Each applied filename and SHA-256 must
+match the candidate image. Applied legacy migrations must form an exact prefix
+of the candidate's legacy sequence. Timestamped migrations may arrive out of order.
+Admission verifies the [manifest and review sidecars](../../DELIVERY.md#source-checks)
+against every candidate migration and blocks if any unapplied migration is
+marked destructive. Replacement rechecks the ledger before applying changes.
 Both targets refuse admission without PostgreSQL and its installed migration ledger.
 
 ### Pre-staged registry installs
