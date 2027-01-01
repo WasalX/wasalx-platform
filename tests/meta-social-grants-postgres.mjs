@@ -18,6 +18,73 @@ const appId = "11000000000000001";
 const issuedAt = 1_700_000_000;
 const expiry = 4_070_908_800;
 
+export async function socialSetup(client, tenantId) {
+  const query = (sql, args) => client.query(sql, args);
+  await query(
+    "INSERT INTO tenant_settings(tenant_id) VALUES ($1) ON CONFLICT DO NOTHING",
+    [tenantId],
+  );
+  const {
+    rows: [owner],
+  } = await query(
+    `SELECT u.id AS "userId",u.oidc_subject AS subject,u.email,m.role
+         FROM tenant_memberships m JOIN users u ON u.id=m.user_id
+        WHERE m.tenant_id=$1 AND m.role='tenant_owner' AND m.state='ACTIVE'`,
+    [tenantId],
+  );
+  const actor = {
+    ...owner,
+    tenantId,
+    authenticationMethods: ["mfa"],
+    authenticatedAt: Math.floor(Date.now() / 1000),
+  };
+  const db = {
+    async withTenant(id, work) {
+      assert.equal(id, tenantId);
+      return work(client);
+    },
+  };
+  await query("SET LOCAL ROLE wasalx_app");
+  return async (target) => {
+    const { provider, authMode, accountId, pageId } = target;
+    const requestId = randomUUID();
+    const staged = await stageMessagingConnection(db, actor, requestId, {
+      provider,
+      name: "Synthetic social",
+    });
+    const { connectionId } = staged;
+    const receipt = await reserveMessagingConnection(db, actor, requestId, {
+      provider,
+      connectionId,
+      expectedVersion: staged.version,
+    });
+    const secretReference = metaCredentialRotationReference(
+      tenantId,
+      connectionId,
+      randomUUID(),
+    );
+    const expiresAt = provider === "messenger" ? null : expiry;
+    const binding = {
+      ...target,
+      appId,
+      secretReference,
+      issuedAt,
+      expiresAt,
+      scopes: protocol(target).scopes.split(","),
+    };
+    const settings = {
+      tenantId,
+      connectionId,
+      accountId,
+      authMode,
+      graphVersion,
+      secretRef: secretReference,
+      ...(provider === "instagram" && pageId ? { pageId } : {}),
+    };
+    return { owner, requestId, receipt, binding, settings };
+  };
+}
+
 // Use the tenant-isolation fixtures and a rollback-only outer transaction.
 // Savepoints model the callback's withTenant boundary, including failed SQL.
 export async function verifyMetaSocialGrants(client, tenantId, other) {
@@ -43,29 +110,7 @@ export async function verifyMetaSocialGrants(client, tenantId, other) {
   await query("BEGIN");
   try {
     await scope(tenantId);
-    await query(
-      "INSERT INTO tenant_settings(tenant_id) VALUES ($1) ON CONFLICT DO NOTHING",
-      [tenantId],
-    );
-    const [owner] = await rows(
-      `SELECT u.id AS "userId",u.oidc_subject AS subject,u.email,m.role
-         FROM tenant_memberships m JOIN users u ON u.id=m.user_id
-        WHERE m.tenant_id=$1 AND m.role='tenant_owner' AND m.state='ACTIVE'`,
-      [tenantId],
-    );
-    const actor = {
-      ...owner,
-      tenantId,
-      authenticationMethods: ["mfa"],
-      authenticatedAt: Math.floor(Date.now() / 1000),
-    };
-    const db = {
-      async withTenant(id, work) {
-        assert.equal(id, tenantId);
-        return work(client);
-      },
-    };
-    await asApp();
+    const setup = await socialSetup(client, tenantId);
     for (const target of [
       {
         provider: "instagram",
@@ -85,41 +130,11 @@ export async function verifyMetaSocialGrants(client, tenantId, other) {
         pageId: "44000000000000004",
       },
     ]) {
-      const { provider, authMode, accountId, pageId } = target;
-      const requestId = randomUUID();
-      const staged = await stageMessagingConnection(db, actor, requestId, {
-        provider,
-        name: "Synthetic social",
-      });
-      const { connectionId, channelType } = staged;
-      const receipt = await reserveMessagingConnection(db, actor, requestId, {
-        provider,
-        connectionId,
-        expectedVersion: staged.version,
-      });
-      const secretReference = metaCredentialRotationReference(
-        tenantId,
-        connectionId,
-        randomUUID(),
-      );
-      const expiresAt = provider === "messenger" ? null : expiry;
-      const binding = {
-        ...target,
-        appId,
-        secretReference,
-        issuedAt,
-        expiresAt,
-        scopes: protocol(target).scopes.split(","),
-      };
-      const settings = {
-        tenantId,
-        connectionId,
-        accountId,
-        authMode,
-        graphVersion,
-        secretRef: secretReference,
-        ...(provider === "instagram" && pageId ? { pageId } : {}),
-      };
+      const { provider, authMode, accountId } = target;
+      const { owner, requestId, receipt, binding, settings } =
+        await setup(target);
+      const { connectionId, channelType } = receipt;
+      const { secretReference, expiresAt } = binding;
       let route;
       const publish = (
         issue,

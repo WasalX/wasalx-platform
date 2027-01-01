@@ -8,6 +8,7 @@ import { verifySmsSuppression } from "./sms-suppression-postgres.mjs";
 import { verifyCanonicalHandoff } from "./canonical-zammad-handoff-postgres.mjs";
 import { verifyTikTokReply } from "./tiktok-reply-postgres.mjs";
 import { verifyMetaSocialReceipts } from "./meta-social-receipts-postgres.mjs";
+import { verifyMetaSocialRuntime } from "./meta-social-runtime-postgres.mjs";
 import { verifyMetaSocialPolicy } from "./meta-social-policy-postgres.mjs";
 import { AuditController } from "../services/control-api/dist/audit.controller.js";
 import { verifyCanonicalDiscovery } from "./canonical-delivery-discovery-postgres.mjs";
@@ -195,6 +196,13 @@ export async function verifyTenantIsolation({
     await verifyCanonicalHandoff(admin, worker, workerConfig, second.tenantId);
     await verifyMessagingProviderIdentity(admin, app, appUrl, first, second);
     await verifyMetaSocialReceipts(admin, first.tenantId, second.tenantId);
+    await verifyMetaSocialRuntime(
+      admin,
+      worker,
+      workerConfig,
+      first.tenantId,
+      second.tenantId,
+    );
     await verifySmsDelivery(admin, workerConfig, second.tenantId);
     await verifySmsSuppression({
       admin,

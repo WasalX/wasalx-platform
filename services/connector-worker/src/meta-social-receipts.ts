@@ -17,7 +17,7 @@ import {
 
 const provider = z.enum(["instagram", "messenger"]);
 const version = z.string().regex(/^[1-9]\d{0,18}$/u);
-const route = z.object({
+export const MetaSocialWebhookScope = z.object({
   tenantId: z.uuid(),
   connectionId: z.uuid(),
   provider,
@@ -90,37 +90,19 @@ function evidence(binding: MetaSocialBinding, event: CanonicalMessagingEvent) {
   };
 }
 
-/**
- * Pass only receipt events from the signature-verifying adapter and the server
- * route used to construct it, in one tenant transaction. A missing outbound
- * projection is never permission to create a message or to send again.
- */
-export async function reconcileMetaSocialReceipts(
+/** Message-only batches need the same route and privacy locks as receipts. */
+export async function lockMetaSocialWebhookRoute(
   client: PoolClient,
-  context: z.input<typeof route>,
-  events: readonly CanonicalMessagingEvent[],
+  scope: z.infer<typeof MetaSocialWebhookScope>,
+  latest: string | null,
 ) {
-  const scope = route.safeParse(context).data;
-  const batch = CanonicalMessagingEventsSchema.safeParse(events).data;
-  if (
-    !scope ||
-    scope.channelType !== scope.provider.toUpperCase() ||
-    !batch?.length ||
-    client.getTransactionStatus() !== "T"
-  )
-    denied();
   const { tenantId, connectionId, provider, accountId } = scope;
-  const binding = { tenantId, connectionId, provider, accountId };
-  const facts = batch.map((event) => evidence(binding, event));
-  const latest = facts.reduce(
-    (max, f) => (f.at > max ? f.at : max),
-    facts[0].at,
-  );
+  if (client.getTransactionStatus() !== "T") denied();
   const lock = await client.query<{ admitted: boolean }>(
     `SELECT pg_try_advisory_xact_lock_shared(hashtextextended('privacy:'||app.current_tenant_id()::text,0))
        AND app.lock_current_active_tenant_for_event_admission() AS admitted
      WHERE app.current_tenant_id()=$1 AND current_setting('transaction_isolation')='read committed'
-       AND $2::timestamptz<=statement_timestamp()`,
+       AND ($2::timestamptz IS NULL OR $2<=statement_timestamp())`,
     [tenantId, latest],
   );
   if (!lock.rows[0]?.admitted) denied();
@@ -160,6 +142,37 @@ export async function reconcileMetaSocialReceipts(
     ],
   );
   if (current.rows.length !== 1) denied();
+
+  return current.rows[0].channel_type_id;
+}
+
+/**
+ * Pass only receipt events from the signature-verifying adapter and the server
+ * route used to construct it, in one tenant transaction. A missing outbound
+ * projection is never permission to create a message or to send again.
+ */
+export async function reconcileMetaSocialReceipts(
+  client: PoolClient,
+  context: z.input<typeof MetaSocialWebhookScope>,
+  events: readonly CanonicalMessagingEvent[],
+) {
+  const scope = MetaSocialWebhookScope.safeParse(context).data;
+  const batch = CanonicalMessagingEventsSchema.safeParse(events).data;
+  if (
+    !scope ||
+    scope.channelType !== scope.provider.toUpperCase() ||
+    !batch?.length ||
+    client.getTransactionStatus() !== "T"
+  )
+    denied();
+  const { tenantId, connectionId, provider, accountId } = scope;
+  const binding = { tenantId, connectionId, provider, accountId };
+  const facts = batch.map((event) => evidence(binding, event));
+  const latest = facts.reduce(
+    (max, f) => (f.at > max ? f.at : max),
+    facts[0].at,
+  );
+  const channelId = await lockMetaSocialWebhookRoute(client, scope, latest);
 
   // Serialize competing deliveries and reads per peer, then use a fresh
   // READ COMMITTED snapshot for the append-only status check.
@@ -228,13 +241,7 @@ export async function reconcileMetaSocialReceipts(
      INSERT INTO messaging_receipts(tenant_id,message_id,external_message_id,status,received_at,retention_expires_at)
      SELECT $2,e.id,e.external_message_id,e.status,e.cutoff,e.expires FROM strongest e
      ON CONFLICT (tenant_id,message_id,status) DO NOTHING`,
-    [
-      JSON.stringify(facts),
-      tenantId,
-      connectionId,
-      current.rows[0].channel_type_id,
-      accountId,
-    ],
+    [JSON.stringify(facts), tenantId, connectionId, channelId, accountId],
   );
   return { inserted: inserted.rowCount };
 }

@@ -23,7 +23,7 @@ type TenantTransaction = <T>(
 // Projection of the locked canonical outbox route, never a message's metadata.
 // Only an admission decision for this exact manual, non-promotional support
 // reply may set humanAgentApproved. Missing approval is always a denial.
-const locked = z.object({
+export const MetaSocialOutboxSchema = z.object({
   tenantId: z.uuid(),
   connectionId: z.uuid(),
   connectionVersion: z.string().regex(/^[1-9]\d*$/u),
@@ -31,6 +31,7 @@ const locked = z.object({
   provider: z.enum(["instagram", "messenger"]),
   providerConnectionId: account,
   messageId: z.uuid(),
+  attempt: z.int().positive(),
   conversationId: z.string(),
   direction: z.literal("INBOUND"),
   sender: ParticipantAddressSchema,
@@ -42,7 +43,7 @@ const locked = z.object({
   replyIntent: z.enum(["PUBLIC_REPLY", "PRIVATE_REPLY", "DM"]).nullish(),
   humanAgentApproved: z.boolean().optional(),
 });
-export type MetaSocialOutboxContext = z.infer<typeof locked>;
+export type MetaSocialOutboxContext = z.infer<typeof MetaSocialOutboxSchema>;
 
 // Only the registry validates credentials. Recheck its active grant against
 // the independent outbox projection before reserving or sending.
@@ -105,6 +106,8 @@ function authorize(
     s.accountId !== accountId ||
     s.provider !== provider ||
     s.messageId !== r.messageId ||
+    (s.replyToExternalId !== undefined && s.replyToExternalId !== r.sourceId) ||
+    s.threadExternalId !== undefined ||
     s.conversationId !== r.conversationId ||
     conversation !== r.conversationId ||
     s.recipientId !== peer ||
@@ -168,7 +171,7 @@ export function createMetaSocialAuthorizeAndSend(
   context: Readonly<MetaSocialOutboxContext>,
   now = Date.now,
 ) {
-  const r = locked.safeParse(context).data;
+  const r = MetaSocialOutboxSchema.safeParse(context).data;
   return async (
     grant: ActiveGrant,
     scope: Readonly<MetaSocialSendScope>,
@@ -203,6 +206,7 @@ export function createMetaSocialAuthorizeAndSend(
            JOIN messaging_connection_revisions v ON v.tenant_id=c.tenant_id AND v.connection_id=c.id
              AND v.id=c.active_revision_id AND v.state='ACTIVE'
            WHERE d.tenant_id=$1 AND d.id=$2 AND d.connection_id IS NULL
+             AND d.attempts=$12
              AND d.messaging_conversation_id=$9 AND d.channel_type=$10
              AND (d.messaging_message_id=$11 OR EXISTS (
                SELECT 1 FROM messaging_messages m
@@ -224,6 +228,7 @@ export function createMetaSocialAuthorizeAndSend(
             r.conversationId,
             r.provider.toUpperCase(),
             r.sourceId,
+            r.attempt,
           ],
         );
         if (claimed.rowCount === 1) return { claimed: true } as const;
@@ -231,8 +236,10 @@ export function createMetaSocialAuthorizeAndSend(
       // A separate statement sees a competing winner after ON CONFLICT waits.
       const saved = await client.query<{ graph_id: string | null }>(
         `SELECT graph_id FROM meta_social_send_reservations
-           WHERE tenant_id=$1 AND delivery_id=$2 AND request_sha256=$3`,
-        [tenantId, messageId, fingerprint],
+           WHERE tenant_id=$1 AND delivery_id=$2 AND request_sha256=$3
+             AND EXISTS (SELECT FROM delivery_outbox d
+               WHERE d.tenant_id=$1 AND d.id=$2 AND d.attempts=$4)`,
+        [tenantId, messageId, fingerprint, r.attempt],
       );
       return { claimed: false, saved: saved.rows[0] } as const;
     });

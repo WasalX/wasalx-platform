@@ -28,6 +28,8 @@ export type MetaSocialSendScope = MetaSocialBinding & {
   recipientId: string;
   operation: "PUBLIC_REPLY" | "PRIVATE_REPLY" | "DM";
   commentId?: string;
+  replyToExternalId?: string;
+  threadExternalId?: string;
   humanAgentRequested: boolean;
   requestHash: string;
 };

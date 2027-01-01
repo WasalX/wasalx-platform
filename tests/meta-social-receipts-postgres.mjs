@@ -66,13 +66,18 @@ async function bind(db, tenantId, provider, accountId) {
   };
 }
 
-async function messages(db, scope, fixtures) {
+export async function messages(
+  db,
+  scope,
+  fixtures,
+  conversationId = randomUUID(),
+) {
   const { tenantId, connectionId, channelId, accountId } = scope;
   const thread = randomUUID();
   await db.query(
     `INSERT INTO messaging_conversations(id,tenant_id,connection_id,channel_type_id,external_conversation_id)
      VALUES ($1,$2,$3,$4,$5)`,
-    [thread, tenantId, connectionId, channelId, randomUUID()],
+    [thread, tenantId, connectionId, channelId, conversationId],
   );
   await db.query(
     `INSERT INTO messaging_participant_addresses(tenant_id,conversation_id,address_type,address_value,address_sha256)
