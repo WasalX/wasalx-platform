@@ -84,6 +84,79 @@ test("the status page does not claim that unchecked services work", async ({
   ).toHaveCount(0);
 });
 
+test("public status reflects a component outage, monitoring and recovery with healthy probes", async ({
+  page,
+}) => {
+  const headline = page.locator("#status-overall");
+  const checks = page.locator('section[aria-labelledby="status-overall"]');
+  const components = page.locator(
+    'section[aria-labelledby="status-components"]',
+  );
+  const incidents = page.locator('section[aria-labelledby="status-incidents"]');
+  try {
+    for (const [statusPhase, overall] of [
+      ["outage", "outage"],
+      ["monitoring", "degraded"],
+      ["recovered", "operational"],
+    ] as const) {
+      const reset = await page.request.post("/api/fixture/reset", {
+        data: { statusPhase },
+      });
+      expect(reset.ok()).toBe(true);
+      await page.goto("/status");
+      await expect(page.locator("html")).toHaveAttribute(
+        "dir",
+        arabic ? "rtl" : "ltr",
+      );
+      await expect(headline).toHaveText(
+        copy[`public.status.overall.${overall}`],
+      );
+      await expect(headline).toHaveAttribute("data-state", overall);
+      await expect(
+        checks.getByText(copy["public.status.state.operational"], {
+          exact: true,
+        }),
+      ).toHaveCount(3);
+      await expect(components).toContainText(
+        arabic ? "تسليم الملفات" : "File delivery",
+      );
+      await expect(
+        components.getByText(
+          copy[
+            statusPhase === "outage"
+              ? "public.status.component.OUTAGE"
+              : "public.status.component.OPERATIONAL"
+          ],
+          { exact: true },
+        ),
+      ).toBeVisible();
+      if (statusPhase === "recovered") await expect(incidents).toHaveCount(0);
+      else {
+        await expect(incidents).toContainText(
+          arabic ? "تأخر الملفات" : "Delayed files",
+        );
+        await expect(incidents).toContainText(
+          copy[
+            statusPhase === "outage"
+              ? "public.status.incident.IDENTIFIED"
+              : "public.status.incident.MONITORING"
+          ],
+        );
+      }
+      await expect(
+        page.locator('section[aria-labelledby="status-maintenance"]'),
+      ).toContainText(arabic ? "تحديث مجدول" : "Scheduled update");
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth - window.innerWidth,
+        ),
+      ).toBeLessThanOrEqual(0);
+    }
+  } finally {
+    expect((await page.request.post("/api/fixture/reset")).ok()).toBe(true);
+  }
+});
+
 test("the request form corrects fields, keeps text after a failure and confirms receipt", async ({
   page,
 }) => {

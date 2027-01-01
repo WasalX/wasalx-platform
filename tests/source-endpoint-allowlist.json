@@ -500,6 +500,51 @@
     "reason": "Canonical Notion OAuth or API URL required by the connector."
   },
   {
+    "path": "services/control-api/src/mailbox-oauth.ts",
+    "literal": "https://mail.google.com/",
+    "reason": "Google requires this exact scope identifier for Gmail IMAP and SMTP XOAUTH2."
+  },
+  {
+    "path": "services/control-api/src/mailbox-oauth.ts",
+    "literal": "https://outlook.office.com/IMAP.AccessAsUser.All",
+    "reason": "Exchange Online delegated IMAP scope required for native mailbox retrieval."
+  },
+  {
+    "path": "services/control-api/src/mailbox-oauth.ts",
+    "literal": "https://outlook.office.com/SMTP.Send",
+    "reason": "Exchange Online delegated SMTP AUTH scope required for native mailbox sending."
+  },
+  {
+    "path": "services/control-api/src/mailbox-oauth.ts",
+    "literal": "https://accounts.google.com",
+    "reason": "Pins the Google OpenID Connect issuer for signed Workspace ID tokens."
+  },
+  {
+    "path": "services/control-api/src/mailbox-oauth.ts",
+    "literal": "https://accounts.google.com/o/oauth2/v2/auth",
+    "reason": "Restricts Workspace consent redirects to Google's OAuth authorization endpoint."
+  },
+  {
+    "path": "services/control-api/src/mailbox-oauth.ts",
+    "literal": "https://oauth2.googleapis.com/token",
+    "reason": "Restricts Workspace code, PKCE verifier and client secret submission to Google's token endpoint."
+  },
+  {
+    "path": "services/control-api/src/mailbox-oauth.ts",
+    "literal": "https://www.googleapis.com/oauth2/v3/certs",
+    "reason": "Pins Google's published signing key set for Workspace ID token verification."
+  },
+  {
+    "path": "services/control-api/src/mailbox-oauth.ts",
+    "literal": "https://login.microsoftonline.com/",
+    "reason": "Pins the Microsoft Entra authority for tenant GUID specific v2 endpoints and the signing key issuer template."
+  },
+  {
+    "path": "services/control-api/src/mailbox-oauth.ts",
+    "literal": "https://www.googleapis.com/auth/userinfo.email",
+    "reason": "Google returns this canonical scope identifier for the requested OpenID Connect email permission."
+  },
+  {
     "path": "services/control-api/src/meta-groups.client.ts",
     "literal": "https://developers.facebook.com/documentation/business-messaging/whatsapp/groups/",
     "reason": "Canonical Graph API origin or provider documentation for this client."
@@ -615,6 +660,21 @@
     "reason": "Synthetic database reference returned by the fake workspace provider."
   },
   {
+    "path": "packages/connectors/src/x/oauth.ts",
+    "literal": "https://x.com/i/oauth2/authorize",
+    "reason": "X's fixed OAuth 2.0 authorization endpoint for user consent with PKCE."
+  },
+  {
+    "path": "packages/connectors/src/x/oauth.ts",
+    "literal": "https://api.x.com/2/oauth2/token",
+    "reason": "X's fixed token endpoint keeps authorization codes and refresh tokens on the provider's origin."
+  },
+  {
+    "path": "packages/connectors/src/x/oauth.ts",
+    "literal": "https://api.x.com/2/users/me",
+    "reason": "X's authenticated user endpoint verifies the account bound to the grant."
+  },
+  {
     "path": "packages/connectors/src/custom-http/presets.ts",
     "literal": "https://api.twilio.com/2010-04-01/Accounts/",
     "reason": "Twilio's documented SMS API endpoint used by the provider starter preset."
@@ -630,19 +690,34 @@
     "reason": "Unifonic's documented SMS API endpoint used by the provider starter preset."
   },
   {
+    "path": "packages/connectors/src/sms/unifonic.ts",
+    "literal": "https://el.cloud.unifonic.com/rest/SMS/messages",
+    "reason": "Unifonic's fixed HTTPS endpoint for native single SMS form submissions."
+  },
+  {
     "path": "packages/connectors/src/slack/index.ts",
     "literal": "https://slack.com/api",
     "reason": "Canonical Slack Web API default endpoint for the adapter."
   },
   {
-    "path": "packages/connectors/src/slack/index.ts",
+    "path": "packages/connectors/src/slack/oauth.ts",
     "literal": "https://slack.com/oauth/v2/authorize",
     "reason": "Canonical Slack OAuth v2 authorization endpoint for the adapter."
+  },
+  {
+    "path": "packages/connectors/src/x/index.ts",
+    "literal": "https://api.x.com/2/problems/rate-limit-exceeded",
+    "reason": "X rate-limit problem type matched exactly in provider responses. This URI is never fetched."
   },
   {
     "path": "packages/connectors/src/telegram/index.ts",
     "literal": "https://api.telegram.org",
     "reason": "Canonical Telegram Bot API default endpoint for the adapter."
+  },
+  {
+    "path": "packages/connectors/src/tiktok/transport.ts",
+    "literal": "https://business-api.tiktok.com/open_api/v1.3/business/message/",
+    "reason": "Pin TikTok Business Messaging requests to the documented v1.3 base so the delegated access token cannot be sent to a configurable host."
   },
   {
     "path": "services/control-api/src/zatca-xml.ts",

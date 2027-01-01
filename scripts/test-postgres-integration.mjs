@@ -32,8 +32,7 @@ import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client, Pool } from "pg";
-import { databaseUrlFor, postgresWorkerCount, quotePostgresIdentifier } from "./postgres-template-runner.mjs";
-import { isMigrationFilename } from "./release/migration-format.mjs";
+import { databaseUrlFor, postgresMigrationFiles, postgresWorkerCount, quotePostgresIdentifier } from "./postgres-template-runner.mjs";
 import { InboundProcessor } from "../services/connector-worker/dist/services/connector-worker/src/inbound-processor.js";
 import { InboundRepository } from "../services/connector-worker/dist/services/connector-worker/src/inbound-repository.js";
 import { OutboxRepository } from "../services/connector-worker/dist/services/connector-worker/src/repository.js";
@@ -99,6 +98,7 @@ import { verifyNativeRouting } from "../tests/native-routing-postgres.mjs";
 import {verifyWahaRenewal} from '../tests/waha-renewal-postgres.mjs';
 import {verifyNotionOAuthRecovery,verifyRoutingReconnect} from '../tests/routing-reconnect-postgres.mjs';
 import {seedNotionOAuthUpgrade,verifyNotionOAuthUpgrade} from "../tests/notion-oauth-upgrade-postgres.mjs";
+import { verifySupportOversight } from "../tests/support-oversight-postgres.mjs";
 import { verifyOperatorUuidReplays } from "../tests/operator-uuid-replay-postgres.mjs";
 import { verifyPlatformSettings } from "../tests/platform-settings-postgres.mjs";
 import { verifyPlatformStatus } from "../tests/platform-status-postgres.mjs";
@@ -109,6 +109,7 @@ import { verifyDeveloperAccess } from "../tests/developer-access-postgres.mjs";
 import { verifyWahaWorkerModeIdempotency } from "../tests/waha-worker-mode-postgres.mjs";
 import { verifyMetaWebhookBatches } from "../tests/meta-webhook-batch-postgres.mjs";
 import { verifyWorkspaceClosure } from "../tests/workspace-closure-postgres.mjs";
+import { verifyAccessRequestUpgrade } from "../tests/access-request-upgrade-postgres.mjs";
 import { rehearseCaseWorkspaceUpgrade, verifyCaseWorkspaceHealth } from "../tests/case-workspace-health-postgres.mjs";
 import { verifyTenantDiscovery } from "../tests/tenant-discovery-postgres.mjs";
 import { seedLegacyRetryWorkspace, verifyFailingWorkspaces } from "../tests/failing-workspaces-postgres.mjs";
@@ -187,9 +188,7 @@ const completedProvisioningReleaseEvidence={
 };
 const controlMigrationsUrl=new URL("../services/control-api/migrations/",import.meta.url);
 const controlMigrationsPath=fileURLToPath(controlMigrationsUrl);
-const migrationFiles=(await readdir(controlMigrationsUrl))
-  .filter(isMigrationFilename)
-  .sort();
+const migrationFiles=postgresMigrationFiles(await readdir(controlMigrationsUrl));
 assert.ok(migrationFiles.includes("0182_meta_customer_tariff_acceptance.sql"));
 assert.ok(migrationFiles.includes("0025_rule_governance.sql"));
 assert.ok(migrationFiles.includes("0033_waha_rollout_gate.sql"));
@@ -253,7 +252,6 @@ assert.ok(migrationFiles.includes("0095_client_routing_sync_noop.sql"));
 assert.ok(migrationFiles.includes("0099_client_routing_oauth_expiry.sql"));
 assert.ok(migrationFiles.includes("0100_force_webhook_routes_rls.sql"));
 assert.ok(migrationFiles.includes("0070_tenant_referential_integrity.sql"));
-assert.equal(new Set(migrationFiles.map(file=>file.split("_",1)[0])).size,migrationFiles.length);
 const tenantForeignKeys=[
   "case_correlations_group_binding_tenant_fk","case_corr_predecessor_tenant_fk","case_corr_replacement_tenant_fk",
   "case_detach_correlation_tenant_fk","delivery_attempts_delivery_tenant_fk","delivery_outbox_connection_tenant_fk",
@@ -428,7 +426,7 @@ try{
     await executeMigrationSql(admin,await readFile(new URL(`../services/control-api/migrations/${file}`,import.meta.url),"utf8"));
     await admin.query("INSERT INTO public.wasalx_schema_migrations(name,checksum_sha256) VALUES ($1,$2)",[file,migrationChecksums.get(file)]);
   }
-  for(const file of (await readdir(new URL("../services/workspace-provider/migrations/",import.meta.url))).filter(isMigrationFilename).sort()){
+  for(const file of postgresMigrationFiles(await readdir(new URL("../services/workspace-provider/migrations/",import.meta.url)))){
     await admin.query(await readFile(new URL(`../services/workspace-provider/migrations/${file}`,import.meta.url),"utf8"));
   }
   assert.deepEqual((await admin.query("SELECT name FROM wasalx_schema_migrations ORDER BY name DESC LIMIT 1")).rows,[
@@ -616,11 +614,19 @@ try{
     const verifyHealthUpgrade = await rehearseCaseWorkspaceUpgrade(admin,
       await Promise.all(healthMigrations.map(file => readFile(new URL(file, controlMigrationsUrl), "utf8"))));
     if (shouldRun("failingWorkspaces")) legacyRetryTenant = await seedLegacyRetryWorkspace(admin);
-    const capabilityMigration = "20270101024400_delivery_channel_capabilities.sql";
-    for (const file of migrationFiles.filter(file => file >= healthMigrations[0] && file < capabilityMigration)) {
+    const lifecycle = "0296_tenant_lifecycle_closure.sql";
+    for (const file of migrationFiles.filter(file => file >= healthMigrations[0] && file < lifecycle)) {
       await writeFile(resolve(protectedPrefix, file), await readFile(new URL(file, controlMigrationsUrl)));
     }
     await migrate(protectedPrefix);
+    const capabilityMigration = "20270101024400_delivery_channel_capabilities.sql";
+    // The later-dated access preparation must run atomically with 0296.
+    const preparation = "20270101030953_prepare_access_request_states.sql";
+    for (const file of migrationFiles.filter(file => (file >= lifecycle && file < capabilityMigration) || file === preparation)) {
+      await writeFile(resolve(protectedPrefix, file), await readFile(new URL(file, controlMigrationsUrl)));
+    }
+    await verifyAccessRequestUpgrade(admin, await readFile(new URL(lifecycle, controlMigrationsUrl), "utf8"),
+      () => migrate(protectedPrefix));
     await rehearseDeliveryCapabilityUpgrade(admin, await readFile(new URL(capabilityMigration, controlMigrationsUrl), "utf8"));
     await migrate(controlMigrationsPath);
     await verifyHealthUpgrade(appUrl);
@@ -1897,6 +1903,7 @@ try{
   const expiredSupportId="29300000-0000-4000-8000-000000000001";
   const boundaryAdmin=new Client({connectionString:adminUrl});await boundaryAdmin.connect();
   try{
+    await verifySupportOversight(boundaryAdmin,supportUrl,[app,provisioning,platformOperations]);
     await boundaryAdmin.query(`INSERT INTO platform_support_access_requests
       (id,tenant_id,operator_subject,operator_email,operator_display_name,reason,requested_duration_seconds,
        state,approved_by,approved_at,access_expires_at)
