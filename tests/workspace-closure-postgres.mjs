@@ -358,18 +358,32 @@ export async function verifyWorkspaceClosure({
         "resume",
       );
     await refused(resume(), "55000");
-    // By default nothing is removed. Undone here to go on with the removal.
+    // Check the already-enabled path, then exercise the default and later enablement.
     await platform.query("BEGIN");
-    assert.equal(
-      (await call(platform, "advance_workspace_closures")).advanced,
-      1,
-    );
-    const kept = await closureOf(tenantId);
-    assert.deepEqual([kept.state, kept.storage_removal], ["CLOSED", false]);
-    await platform.query("ROLLBACK");
-
     assert.equal(await advance(), 1);
     assert.equal((await closureOf(tenantId)).state, "REMOVING");
+    await platform.query("ROLLBACK");
+
+    assert.deepEqual(await call(platform, "advance_workspace_closures"), {
+      advanced: 1,
+      failed: 0,
+      error_code: null,
+    });
+    const blocked = await closureOf(tenantId);
+    assert.equal(blocked.deletion_state, "SUCCEEDED");
+    assert.equal(blocked.state, "STORAGE_REMOVAL_BLOCKED");
+    assert.equal(blocked.attention, "STORAGE_REMOVAL_BLOCKED");
+    assert.equal(blocked.storage_removal, false);
+    assert.equal(blocked.closed_at, null);
+    await refused(resume(), "55000");
+    assert.equal(await advance(false), 0);
+    assert.deepEqual(await closureOf(tenantId), blocked);
+
+    assert.equal(await advance(), 1);
+    const removing = await closureOf(tenantId);
+    assert.equal(removing.state, "REMOVING");
+    assert.equal(removing.storage_removal, true);
+    assert.equal(removing.closed_at, null);
     await refused(resume(), "55000");
     assert.equal(await advance(), 0, "Closed only once the storage is gone");
 
@@ -437,10 +451,18 @@ export async function verifyWorkspaceClosure({
       "22023",
     );
     assert.equal(await removed(evidence, failed.fencingToken), false);
+    assert.equal(
+      await advance(),
+      0,
+      "Rejected evidence cannot close the workspace",
+    );
     assert.equal(await removed(evidence), true);
+    assert.equal(await removed(evidence), false, "The lease was consumed");
     assert.equal(await advance(), 1);
     const closed = await closureOf(tenantId);
     assert.equal(closed.state, "CLOSED");
+    assert.equal(closed.storage_removal, true);
+    assert.equal(closed.deletion_state, "SUCCEEDED");
     assert.ok(closed.closed_at);
     assert.deepEqual(await presentation(tenantId), {
       contact_email: null,
@@ -497,8 +519,19 @@ export async function verifyWorkspaceClosure({
       "workspace.data_deleted",
       "workspace.deletion_started",
       "workspace.grace_period_started",
+      "workspace.storage_removal_blocked",
       "workspace.turned_off",
     ]);
+    for (const action of [
+      "workspace.storage_removal_blocked",
+      "workspace.closed",
+    ]) {
+      assert.equal(
+        actions.filter((value) => value === action).length,
+        1,
+        action,
+      );
+    }
 
     assert.equal(
       (

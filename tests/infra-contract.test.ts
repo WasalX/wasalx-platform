@@ -353,7 +353,7 @@ test("native promtool preserves its pinned version and the public alert fixture 
   assert(compose.includes(`prom/prometheus:v${version}@sha256:3c42b892cf723fa54d2f262c37a0e1f80aa8c8ddb1da7b9b0df9455a35a7f893`));
   const fixture = (await read("tests/fixtures/production-backup-alerts.yaml")).replaceAll("\r\n", "\n");
   const c1Fixture = fixture.replace(/^- (rules\.yaml|application-rules\.yaml)$/gm, "- /checks/$1");
-  assert.equal(createHash("sha256").update(c1Fixture).digest("hex"), "d7f407ff108b50fcf96992f083e868dd20b234092bf079fbb5eb279050c8aa03");
+  assert.equal(createHash("sha256").update(c1Fixture).digest("hex"), "185815fbd39a58cf75bdc577311f718a1d520483c9d058fd48e3a79891026cd4");
 });
 
 type ComposeEnvironment = Record<string, string | number | boolean | null>;
