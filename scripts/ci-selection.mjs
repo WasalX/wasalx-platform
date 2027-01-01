@@ -825,6 +825,11 @@ export function postgresScenarioSelection(changes = []) {
   const changed = new Set(relevant);
   for (const [file, scenario] of postgresTestScenarios)
     if (changed.has(file)) scenarios.add(scenario);
+  if (changed.has("services/control-api/src/audit.ts")) {
+    scenarios.add("platformOperatorAudit");
+    scenarios.add("auditChains");
+    scenarios.add("listPaging");
+  }
   const metaSetup =
     /^(?:services\/control-api\/(?:src\/(?:meta-social-[^/]+|secret-cleanup\.(?:repository|service))\.ts|migrations\/\d+_meta_social_setup\.sql)|tests\/meta-social-oauth-callback[.-])/u;
   if (relevant.some((file) => metaSetup.test(file)))
