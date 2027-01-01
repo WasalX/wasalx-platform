@@ -129,6 +129,8 @@ export const metricDefinitions = {
   wasalx_media_quarantine_total: { kind: "counter", description: "Media or message quarantine outcomes" },
   wasalx_database_pool_connections: { kind: "gauge", description: "Database pool connections by state" },
   wasalx_dependency_ready: { kind: "gauge", description: "Runtime dependency readiness (1 ready, 0 unavailable)" },
+  wasalx_rate_limit_store_unavailable_total: { kind: "counter", description: "Requests blocked or degraded because the rate limit store is unavailable" },
+  wasalx_rate_limit_degraded_total: { kind: "counter", description: "Lower-risk authenticated requests using local rate limits during a Redis outage" },
 } as const satisfies Record<string, MetricDefinition>;
 
 export const metricNames = Object.freeze(Object.keys(metricDefinitions)) as readonly MetricName[];

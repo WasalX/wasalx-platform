@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import {
   API_KEY_LIFETIME_DAYS,
   API_KEY_PREFIX,
+  MAX_ACTIVE_API_KEYS,
   isApiKeyScope,
   isWebhookEventType,
   parseWebhookUrl,
@@ -10,11 +11,12 @@ import {
   WEBHOOK_TEST_EVENT,
 } from "../packages/core/src/developer-api.ts";
 import type { ListPage } from "../packages/core/src/list-page.ts";
-import type {
-  ApiKeyRow,
-  DeveloperMethod,
-  WebhookDeliveryRow,
-  WebhookRow,
+import {
+  apiKeyState,
+  type ApiKeyRow,
+  type DeveloperMethod,
+  type WebhookDeliveryRow,
+  type WebhookRow,
 } from "./developer-contract.ts";
 import { fixtureListPage, type ListQuery } from "./list-page.ts";
 
@@ -73,6 +75,11 @@ function initialState() {
       last_used_at: ago(8),
       created_at: ago(30 * DAY),
       revoked_at: null,
+      overlap_expires_at: null,
+      rate_limit_per_minute: null,
+      request_count: 0,
+      error_count: 0,
+      quota_exceeded_count: 0,
       created_by_name: "Maya Al-Salem",
     },
     {
@@ -84,6 +91,11 @@ function initialState() {
       last_used_at: null,
       created_at: ago(90 * DAY),
       revoked_at: ago(31 * DAY),
+      overlap_expires_at: null,
+      rate_limit_per_minute: null,
+      request_count: 0,
+      error_count: 0,
+      quota_exceeded_count: 0,
       created_by_name: "Omar Haddad",
     },
   ];
@@ -143,16 +155,47 @@ export function fixtureDeveloperRequest(
       const key = state.keys.find((row) => row.id === id);
       if (!key) throw fail(404, "API key was not found");
       key.revoked_at ??= now;
+      key.overlap_expires_at = null;
       return { id: key.id, revoked: true };
     }
-    const { name, scopes, expiresInDays: days } = body;
+    const previous =
+      action === "rotate" ? state.keys.find((row) => row.id === id) : undefined;
+    if (action === "rotate" && !previous)
+      throw fail(404, "API key was not found");
+    const instant = Date.parse(now);
+    if (previous && apiKeyState(previous, instant) !== "active")
+      throw fail(
+        409,
+        "Only an active key can be rotated",
+        "API_KEY_NOT_ACTIVE",
+      );
+    const active = state.keys.filter((row) => {
+      const status = apiKeyState(row, instant);
+      return status === "active" || status === "overlap";
+    });
+    if (active.length >= MAX_ACTIVE_API_KEYS)
+      throw fail(409, "Revoke a key first", "API_KEY_LIMIT");
+    const { name, scopes } = previous ?? body;
+    const days = previous ? null : body.expiresInDays;
+    const rateLimitPerMinute =
+      body.rateLimitPerMinute === undefined
+        ? previous?.rate_limit_per_minute
+        : body.rateLimitPerMinute;
+    const validRateLimit =
+      rateLimitPerMinute === null ||
+      rateLimitPerMinute === undefined ||
+      (typeof rateLimitPerMinute === "number" &&
+        Number.isSafeInteger(rateLimitPerMinute) &&
+        rateLimitPerMinute >= 1 &&
+        rateLimitPerMinute <= 100_000);
     if (
       typeof name !== "string" ||
       !name.trim() ||
       !Array.isArray(scopes) ||
       !scopes.length ||
       !scopes.every(isApiKeyScope) ||
-      (days !== null && !API_KEY_LIFETIME_DAYS.some((item) => item === days))
+      (days !== null && !API_KEY_LIFETIME_DAYS.some((item) => item === days)) ||
+      !validRateLimit
     )
       throw fail(400, "The key is invalid");
     const key = API_KEY_PREFIX + randomBytes(32).toString("base64url");
@@ -161,14 +204,32 @@ export function fixtureDeveloperRequest(
       name: name.trim(),
       key_hint: `${key.slice(0, 8)}…${key.slice(-4)}`,
       scopes,
-      expires_at: days === null ? null : ago(-Number(days) * DAY),
+      expires_at: previous
+        ? previous.expires_at
+        : days === null
+          ? null
+          : ago(-Number(days) * DAY),
       last_used_at: null,
       created_at: now,
       revoked_at: null,
+      overlap_expires_at: null,
+      rate_limit_per_minute:
+        typeof rateLimitPerMinute === "number" ? rateLimitPerMinute : null,
+      request_count: 0,
+      error_count: 0,
+      quota_exceeded_count: 0,
       created_by_name: "Maya Al-Salem",
     };
+    if (previous) {
+      previous.revoked_at = now;
+      previous.overlap_expires_at = ago(-60);
+    }
     state.keys.unshift(row);
-    return { ...row, key };
+    return {
+      ...row,
+      key,
+      ...(previous ? { rotated_from: previous.id, overlap_seconds: 3600 } : {}),
+    };
   }
 
   if (!id && method === "GET") return fixtureListPage(state.webhooks, query);

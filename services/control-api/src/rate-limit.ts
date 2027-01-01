@@ -4,27 +4,29 @@ import {
   type ExecutionContext,
   HttpException,
   Injectable,
+  Optional,
   type OnModuleDestroy,
   type OnModuleInit,
   SetMetadata,
-  Optional,
 } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
 import type { NestFastifyApplication } from "@nestjs/platform-fastify";
 import { validatedRedisUrl } from "@wasalx/core/redis-security";
 import {
   recordAuthorizationAnomaly,
+  recordMetric,
   recordStructuredLog,
 } from "@wasalx/observability";
 import type { FastifyReply } from "fastify";
 import { Redis } from "ioredis";
 import type { ApiKeyRequest } from "./api-key.js";
-import type { AuthenticatedRequest } from "./types.js";
 import { DatabaseService } from "./database.service.js";
+import type { AuthenticatedRequest } from "./types.js";
 import { recordSecurityEventBestEffort } from "./audit.js";
 
 type Counter = { count: number; retryAfterSeconds: number };
 export type RateLimitRedis = Pick<Redis, "eval" | "disconnect">;
+export type RateLimitMode = "degraded" | "strict";
 
 const RATE_LIMIT = "wasalx:rate-limit";
 const MINUTE = 60;
@@ -89,11 +91,12 @@ export class RateLimitService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Adds one to the counter and rejects with 429 once the window's limit is passed. */
-  async spend(key: string, limit: number, windowSeconds: number) {
+  async spend(key: string, limit: number, windowSeconds: number, mode: RateLimitMode = "degraded") {
     const { count, retryAfterSeconds } = await this.counter(
       key,
       windowSeconds,
       true,
+      mode,
     );
     if (count > limit) throw new RateLimitedException(retryAfterSeconds);
   }
@@ -103,12 +106,13 @@ export class RateLimitService implements OnModuleInit, OnModuleDestroy {
       `public:${clientNetwork(address)}`,
       MINUTE,
       false,
+      "strict",
     );
     return count >= this.publicFailuresPerMinute ? retryAfterSeconds : 0;
   }
 
   async recordPublicFailure(address: string) {
-    await this.counter(`public:${clientNetwork(address)}`, MINUTE, true);
+    await this.counter(`public:${clientNetwork(address)}`, MINUTE, true, "strict");
   }
 
   onModuleDestroy() {
@@ -119,6 +123,7 @@ export class RateLimitService implements OnModuleInit, OnModuleDestroy {
     name: string,
     windowSeconds: number,
     increment: boolean,
+    mode: RateLimitMode,
   ): Promise<Counter> {
     const key = `wasalx:rate:${name}`;
     try {
@@ -135,8 +140,9 @@ export class RateLimitService implements OnModuleInit, OnModuleDestroy {
         retryAfterSeconds: Math.max(1, Number(ttl)),
       };
     } catch {
-      // A Redis outage must not stop the API, so each replica counts alone until it returns.
-      this.warnUnavailable();
+      this.warnUnavailable(mode === "strict" ? "rejected" : "degraded");
+      if (mode === "strict") throw new RateLimitUnavailableException();
+      recordMetric("wasalx_rate_limit_degraded_total", 1, { component: "control_api" });
       return this.localCounter(key, windowSeconds, increment);
     }
   }
@@ -169,12 +175,19 @@ export class RateLimitService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
-  private warnUnavailable() {
+  private warnUnavailable(outcome: "rejected" | "degraded" = "rejected") {
+    recordMetric("wasalx_rate_limit_store_unavailable_total", 1, {
+      component: "control_api",
+      dependency: "redis",
+      outcome,
+    });
     const now = Date.now();
     if (now - this.lastWarningAt < 60_000) return;
     this.lastWarningAt = now;
     recordStructuredLog("warn", "rate_limit.store_unavailable", {
       component: "control_api",
+      dependency: "redis",
+      outcome,
     });
   }
 }
@@ -198,8 +211,9 @@ export class RateLimitGuard implements CanActivate {
         apiKey
           ? `api-key:${tenantId}:${apiKey.id}`
           : `member:${tenantId}:${principal!.userId}`,
-        this.limits.memberPerMinute,
+        apiKey?.rateLimitPerMinute ?? this.limits.memberPerMinute,
         MINUTE,
+        apiKey ? "strict" : "degraded",
       );
       if (
         this.reflector.getAllAndOverride<string>(RATE_LIMIT, [
@@ -211,6 +225,7 @@ export class RateLimitGuard implements CanActivate {
           `invitation:${tenantId}`,
           this.limits.invitationsPerHour,
           HOUR,
+          "strict",
         );
     } catch (error) {
       if (error instanceof RateLimitedException) {
@@ -228,10 +243,32 @@ export class RateLimitGuard implements CanActivate {
           .switchToHttp()
           .getResponse<FastifyReply>()
           .header("retry-after", String(error.retryAfterSeconds));
+        if (apiKey && this.database)
+          void this.database.recordApiKeyUsage(apiKey.tenantId, apiKey.id, "quota").catch(() => undefined);
       }
+      // warnUnavailable records the Redis outage telemetry; http-observability counts API key errors.
+      // Never attribute a dependency outage to the customer's quota_exceeded_count.
+      if (error instanceof RateLimitUnavailableException)
+        context
+          .switchToHttp()
+          .getResponse<FastifyReply>()
+          .header("retry-after", String(error.retryAfterSeconds));
       throw error;
     }
     return true;
+  }
+}
+
+export class RateLimitUnavailableException extends HttpException {
+  readonly retryAfterSeconds = 5;
+  constructor() {
+    super({
+      statusCode: 503,
+      error: "Service Unavailable",
+      code: "RATE_LIMIT_UNAVAILABLE",
+      message: "Request throttling is temporarily unavailable. Try again shortly.",
+      retryAfterSeconds: 5,
+    }, 503);
   }
 }
 
@@ -246,7 +283,16 @@ export function registerPublicRateLimit(app: NestFastifyApplication) {
   const instance = app.getHttpAdapter().getInstance();
   instance.addHook("onRequest", async (request, reply) => {
     if (!isPublicAddress(request.ip)) return;
-    const retryAfter = await limits.publicClientBlocked(request.ip);
+    let retryAfter: number;
+    try {
+      retryAfter = await limits.publicClientBlocked(request.ip);
+    } catch (error) {
+      if (!(error instanceof RateLimitUnavailableException)) throw error;
+      return reply
+        .code(503)
+        .header("retry-after", String(error.retryAfterSeconds))
+        .send(error.getResponse());
+    }
     if (!retryAfter) return;
     await recordSecurityEventBestEffort(database, request, {
       actorType: "SYSTEM", actorId: "public-rate-limit", action: "rate_limit.public_denied",
@@ -260,7 +306,7 @@ export function registerPublicRateLimit(app: NestFastifyApplication) {
   });
   instance.addHook("onResponse", async (request, reply) => {
     if (CLIENT_FAILURES.has(reply.statusCode) && isPublicAddress(request.ip))
-      await limits.recordPublicFailure(request.ip);
+      await limits.recordPublicFailure(request.ip).catch(() => undefined);
   });
 }
 
