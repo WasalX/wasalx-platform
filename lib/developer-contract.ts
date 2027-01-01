@@ -21,6 +21,14 @@ export type ApiKeyRow = {
   created_by_name: string | null;
 };
 
+export function apiKeyState(key: ApiKeyRow, now: number) {
+  const expired = Boolean(key.expires_at && Date.parse(key.expires_at) <= now);
+  if (!key.revoked_at) return expired ? "expired" : "active";
+  if (key.overlap_expires_at && Date.parse(key.overlap_expires_at) > now)
+    return expired ? "expired" : "overlap";
+  return "revoked";
+}
+
 export type WebhookRow = {
   id: string;
   url: string;

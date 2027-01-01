@@ -54,6 +54,7 @@ export const englishDeveloperMessages = {
   "developer.keys.neverUsed": "Not used yet",
   "developer.keys.revokedOn": "Revoked {date}",
   "developer.keys.createdBy": "Created by {name}",
+  "developer.keys.state.overlap": "Grace period",
   "developer.keys.state.active": "Active",
   "developer.keys.state.expired": "Expired",
   "developer.keys.state.revoked": "Revoked",

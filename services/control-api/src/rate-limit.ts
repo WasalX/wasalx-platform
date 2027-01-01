@@ -140,7 +140,7 @@ export class RateLimitService implements OnModuleInit, OnModuleDestroy {
         retryAfterSeconds: Math.max(1, Number(ttl)),
       };
     } catch {
-      this.warnUnavailable();
+      this.warnUnavailable(mode === "strict" ? "rejected" : "degraded");
       if (mode === "strict") throw new RateLimitUnavailableException();
       recordMetric("wasalx_rate_limit_degraded_total", 1, { component: "control_api" });
       return this.localCounter(key, windowSeconds, increment);
@@ -175,13 +175,19 @@ export class RateLimitService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
-  private warnUnavailable() {
-    recordMetric("wasalx_rate_limit_store_unavailable_total", 1, { component: "control_api" });
+  private warnUnavailable(outcome: "rejected" | "degraded" = "rejected") {
+    recordMetric("wasalx_rate_limit_store_unavailable_total", 1, {
+      component: "control_api",
+      dependency: "redis",
+      outcome,
+    });
     const now = Date.now();
     if (now - this.lastWarningAt < 60_000) return;
     this.lastWarningAt = now;
     recordStructuredLog("warn", "rate_limit.store_unavailable", {
       component: "control_api",
+      dependency: "redis",
+      outcome,
     });
   }
 }
@@ -240,8 +246,8 @@ export class RateLimitGuard implements CanActivate {
         if (apiKey && this.database)
           void this.database.recordApiKeyUsage(apiKey.tenantId, apiKey.id, "quota").catch(() => undefined);
       }
-      if (error instanceof RateLimitUnavailableException && apiKey && this.database)
-        void this.database.recordApiKeyUsage(apiKey.tenantId, apiKey.id, "quota").catch(() => undefined);
+      // warnUnavailable records the Redis outage telemetry; http-observability counts API key errors.
+      // Never attribute a dependency outage to the customer's quota_exceeded_count.
       if (error instanceof RateLimitUnavailableException)
         context
           .switchToHttp()

@@ -11,6 +11,7 @@ import { FastifyAdapter } from "../services/control-api/node_modules/@nestjs/pla
 import {
   API_OPERATIONS,
   API_ROUTES,
+  MAX_ACTIVE_API_KEYS,
   WEBHOOK_ALERT_FAILURES,
   WEBHOOK_EVENT_TYPES,
   WEBHOOK_RETRY_SECONDS,
@@ -302,10 +303,19 @@ export async function verifyDeveloperAccess({
     assert.equal(stored.key_sha256, expected.rows[0].digest);
     assert.equal(stored.key_hint, `${key.slice(0, 8)}…${key.slice(-4)}`);
     assert.equal(stored.rate_limit_per_minute, 100_000);
-    assert.equal(stored.request_count, 0);
-    assert.equal(stored.error_count, 0);
-    assert.equal(stored.quota_exceeded_count, 0);
+    assert.equal(stored.request_count, "0");
+    assert.equal(stored.error_count, "0");
+    assert.equal(stored.quota_exceeded_count, "0");
     assert.ok(!JSON.stringify(stored).includes(key.slice(8, -4)));
+    // Exercise the SECURITY DEFINER lookup via the runtime app role, including misses.
+    const resolvedKey = await database.resolveApiKey(stored.key_sha256);
+    assert.equal(resolvedKey.api_key_id, keyId);
+    assert.equal(resolvedKey.rate_limit_per_minute, 100_000);
+    assert.equal(await database.resolveApiKey("0".repeat(64)), null);
+    await assert.rejects(
+      database.rows(one.tenant, "SELECT key_sha256 FROM api_keys"),
+      { code: "42501" },
+    );
 
     // Rotation commits the successor and overlap atomically, while preserving the old key during grace.
     const rotated = await asStaff("POST", `api-keys/${keyId}/rotate`, {});
@@ -539,10 +549,41 @@ export async function verifyDeveloperAccess({
     );
     assert.equal((await asStaff("DELETE", `api-keys/${keyId}`)).status, 200);
     assert.equal((await asKey(key, "/api/v1/connections")).status, 401);
+    assert.equal(await database.resolveApiKey(stored.key_sha256), null);
+    assert.equal(
+      (await asKey(rotated.body.key, "/api/v1/connections")).status,
+      200,
+    );
+    assert.equal((await asStaff("DELETE", `api-keys/${keyId}`)).status, 200);
+    assert.deepEqual(
+      (
+        await admin.query(
+          "SELECT successor_id,overlap_expires_at FROM api_keys WHERE id=$1",
+          [keyId],
+        )
+      ).rows,
+      [{ successor_id: rotated.body.id, overlap_expires_at: null }],
+    );
+    const counters = (
+      await admin.query(
+        "SELECT request_count,error_count,quota_exceeded_count FROM api_keys WHERE id=$1",
+        [keyId],
+      )
+    ).rows[0];
+    assert.ok(Number(counters.request_count) > 0);
+    assert.ok(Number(counters.error_count) > 0);
+    assert.equal(Number(counters.quota_exceeded_count), 0);
     await admin.query("UPDATE tenants SET state='SUSPENDED' WHERE id=$1", [
       one.tenant,
     ]);
     assert.equal((await asKey(full, "/api/v1/connections")).status, 401);
+    const fullDigest = (
+      await admin.query(
+        "SELECT key_sha256 FROM api_keys WHERE tenant_id=$1 AND id=$2",
+        [one.tenant, rotated.body.id],
+      )
+    ).rows[0].key_sha256;
+    assert.equal(await database.resolveApiKey(fullDigest), null);
     await admin.query("UPDATE tenants SET state='ACTIVE' WHERE id=$1", [
       one.tenant,
     ]);
@@ -551,6 +592,100 @@ export async function verifyDeveloperAccess({
       [one.tenant],
     );
     assert.equal((await asKey(full, "/api/v1/connections")).status, 401);
+    assert.equal(await database.resolveApiKey(fullDigest), null);
+
+    // Race two rotations for one predecessor. Only the winner may issue a secret.
+    const issue = (path = "api-keys", body = input) =>
+      asStaff("POST", path, body, "tenant_owner", two);
+    const rotate = (id) => issue(`api-keys/${id}/rotate`, {});
+    const original = await issue();
+    assert.equal(original.status, 201);
+    const attempts = await Promise.all([
+      rotate(original.body.id),
+      rotate(original.body.id),
+    ]);
+    const [winner, loser] = attempts.sort((a, b) => a.status - b.status);
+    assert.equal(winner.status, 201);
+    assert.equal(loser.status, 409);
+    assert.equal(loser.body.code, "API_KEY_NOT_ACTIVE");
+    assert.equal(
+      (await asKey(original.body.key, "/api/v1/connections")).status,
+      200,
+    );
+    const setGrace = (seconds) =>
+      withFixtureTenant(admin, two.tenant, () =>
+        admin.query(
+          "UPDATE tenant_settings SET api_key_rotation_grace_seconds=$2 WHERE tenant_id=$1",
+          [two.tenant, seconds],
+        ),
+      );
+    // Advance just the stored overlap deadline, leaving the key's own expiry in the future.
+    await withFixtureTenant(admin, two.tenant, () =>
+      admin.query(
+        "UPDATE api_keys SET overlap_expires_at=now() WHERE tenant_id=$1 AND id=$2",
+        [two.tenant, original.body.id],
+      ),
+    );
+    assert.equal(
+      (await asKey(original.body.key, "/api/v1/connections")).status,
+      401,
+    );
+    assert.equal(
+      (await asKey(winner.body.key, "/api/v1/connections")).status,
+      200,
+    );
+
+    // Every predecessor remains usable during grace, so each consumes a slot.
+    let current = winner.body;
+    for (let count = 1; count < MAX_ACTIVE_API_KEYS; count++) {
+      const next = await rotate(current.id);
+      assert.equal(next.status, 201);
+      current = next.body;
+    }
+    for (const denied of [await rotate(current.id), await issue()]) {
+      assert.equal(denied.status, 409);
+      assert.equal(denied.body.code, "API_KEY_LIMIT");
+    }
+    assert.equal((await asKey(current.key, "/api/v1/connections")).status, 200);
+    await setGrace(0);
+    const replacement = await rotate(current.id);
+    assert.equal(replacement.status, 201);
+    assert.equal(replacement.body.overlap_seconds, 0);
+    assert.equal((await asKey(current.key, "/api/v1/connections")).status, 401);
+    assert.equal(
+      (await asKey(replacement.body.key, "/api/v1/connections")).status,
+      200,
+    );
+    assert.equal(
+      (
+        await admin.query("SELECT overlap_expires_at FROM api_keys WHERE id=$1", [
+          current.id,
+        ])
+      ).rows[0].overlap_expires_at,
+      null,
+    );
+    assert.equal((await issue()).body.code, "API_KEY_LIMIT");
+    const credentials = (
+      await admin.query("SELECT key_sha256 FROM api_keys WHERE tenant_id=$1", [
+        two.tenant,
+      ])
+    ).rows;
+    assert.equal(credentials.length, MAX_ACTIVE_API_KEYS + 2);
+    const usable = await Promise.all(
+      credentials.map(({ key_sha256 }) => database.resolveApiKey(key_sha256)),
+    );
+    assert.equal(usable.filter(Boolean).length, MAX_ACTIVE_API_KEYS);
+    await withFixtureTenant(admin, two.tenant, () =>
+      admin.query(
+        "UPDATE api_keys SET expires_at=now() WHERE tenant_id=$1 AND id=$2",
+        [two.tenant, winner.body.id],
+      ),
+    );
+    assert.equal(
+      (await asKey(winner.body.key, "/api/v1/connections")).status,
+      401,
+    );
+    assert.equal((await issue()).status, 201);
 
     // Webhooks: only public https addresses, secret shown once, events only for the endpoint's workspace.
     const hook = {
@@ -878,7 +1013,7 @@ export async function verifyDeveloperAccess({
     );
     const audit = (
       await admin.query(
-        "SELECT action,previous_value,new_value FROM audit_events WHERE tenant_id=$1 AND action LIKE 'developer.%' ORDER BY created_at,id",
+        "SELECT action,target_id,previous_value,new_value FROM audit_events WHERE tenant_id=$1 AND action LIKE 'developer.%' ORDER BY created_at,id",
         [one.tenant],
       )
     ).rows;
@@ -886,6 +1021,7 @@ export async function verifyDeveloperAccess({
       audit.map((row) => row.action),
       [
         "developer.api_key_created",
+        "developer.api_key_rotated",
         "developer.api_key_created",
         "developer.api_key_revoked",
         "developer.webhook_created",
@@ -897,6 +1033,13 @@ export async function verifyDeveloperAccess({
         "developer.webhook_deleted",
       ],
     );
+    assert.equal(audit[1].target_id, keyId);
+    assert.deepEqual(audit[1].new_value, {
+      successorId: rotated.body.id,
+      overlapSeconds: 3600,
+      rateLimitPerMinute: input.rateLimitPerMinute,
+    });
+    assert.equal(audit[3].target_id, keyId);
     assert.doesNotMatch(JSON.stringify(audit), /wsx_|whsec_|t0ken/u);
     // Even an unexpected failure that names the key is logged without it.
     const { resolveApiKey } = database;

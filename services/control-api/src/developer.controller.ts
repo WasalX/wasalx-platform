@@ -141,18 +141,7 @@ export class DeveloperController {
           code: "API_KEY_NON_EXPIRING_DISABLED",
           message: "This workspace requires an expiry date for API keys.",
         });
-      const active = (
-        await client.query<{ count: number }>(
-          "SELECT count(*)::integer AS count FROM api_keys WHERE tenant_id=$1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>now())",
-          [principal.tenantId],
-        )
-      ).rows[0]!.count;
-      if (active >= MAX_ACTIVE_API_KEYS)
-        throw new ConflictException({
-          statusCode: 409,
-          code: "API_KEY_LIMIT",
-          message: `A workspace can have ${MAX_ACTIVE_API_KEYS} active keys. Revoke one first.`,
-        });
+      await requireKeyCapacity(client, principal.tenantId);
       const created = (
         await client.query<{ id: string }>(
           `INSERT INTO api_keys AS item (tenant_id,name,key_sha256,key_hint,scopes,expires_at,rate_limit_per_minute,created_by)
@@ -200,14 +189,16 @@ export class DeveloperController {
       await lockDeveloperSettings(client, principal);
       const previous = (await client.query<{
         id: string; name: string; scopes: string[]; expires_at: Date | null;
-        revoked_at: Date | null; rate_limit_per_minute: number | null;
+        revoked_at: Date | null; expired: boolean; rate_limit_per_minute: number | null;
       }>(
-        `SELECT id,name,scopes,expires_at,revoked_at,rate_limit_per_minute
+        `SELECT id,name,scopes,expires_at,revoked_at,
+                (expires_at IS NOT NULL AND expires_at<=now()) AS expired,
+                rate_limit_per_minute
            FROM api_keys WHERE tenant_id=$1 AND id=$2 FOR UPDATE`,
         [principal.tenantId, id],
       )).rows[0];
       if (!previous) throw new NotFoundException("API key was not found");
-      if (previous.revoked_at || (previous.expires_at && previous.expires_at <= new Date()))
+      if (previous.revoked_at || previous.expired)
         throw new ConflictException({
           statusCode: 409,
           code: "API_KEY_NOT_ACTIVE",
@@ -224,6 +215,8 @@ export class DeveloperController {
           message: "This workspace requires an expiry date for API keys.",
         });
       const graceSeconds = policy?.api_key_rotation_grace_seconds ?? 3600;
+      // Zero grace replaces one usable key in place, even at the ceiling.
+      if (graceSeconds > 0) await requireKeyCapacity(client, principal.tenantId);
       const rateLimitPerMinute = requestedRateLimit === undefined
         ? previous.rate_limit_per_minute
         : requestedRateLimit;
@@ -242,7 +235,10 @@ export class DeveloperController {
         ],
       )).rows[0]!;
       await client.query(
-        `UPDATE api_keys SET revoked_at=now(),overlap_expires_at=now()+make_interval(secs=>$3),successor_id=$4
+        `UPDATE api_keys
+            SET revoked_at=now(),
+                overlap_expires_at=CASE WHEN $3>0 THEN now()+make_interval(secs=>$3) ELSE NULL END,
+                successor_id=$4
           WHERE tenant_id=$1 AND id=$2`,
         [principal.tenantId, id, graceSeconds, created.id],
       );
@@ -267,6 +263,7 @@ export class DeveloperController {
     const { principal } = request;
     const id = uuid(rawId);
     return this.database.withTenant(principal.tenantId, async (client) => {
+      await lockDeveloperSettings(client, principal);
       const key = (
         await client.query<{ name: string; revoked_at: Date | null }>(
           "SELECT name,revoked_at FROM api_keys WHERE tenant_id=$1 AND id=$2",
@@ -275,7 +272,8 @@ export class DeveloperController {
       ).rows[0];
       if (!key) throw new NotFoundException("API key was not found");
       const revoked = await client.query(
-        "UPDATE api_keys SET revoked_at=now() WHERE tenant_id=$1 AND id=$2 AND revoked_at IS NULL",
+        `UPDATE api_keys SET revoked_at=COALESCE(revoked_at,now()),overlap_expires_at=NULL
+          WHERE tenant_id=$1 AND id=$2 AND (revoked_at IS NULL OR overlap_expires_at>now())`,
         [principal.tenantId, id],
       );
       if (revoked.rowCount)
@@ -649,6 +647,22 @@ export class DeveloperController {
       throw error;
     }
   }
+}
+
+/** Call under the tenant developer lock. Count the same credentials the resolver accepts. */
+async function requireKeyCapacity(client: PoolClient, tenantId: string) {
+  const { rows } = await client.query<{ count: number }>(
+    `SELECT count(*)::integer AS count FROM api_keys
+      WHERE tenant_id=$1 AND (expires_at IS NULL OR expires_at>now())
+        AND (revoked_at IS NULL OR (successor_id IS NOT NULL AND overlap_expires_at>now()))`,
+    [tenantId],
+  );
+  if (rows[0]!.count >= MAX_ACTIVE_API_KEYS)
+    throw new ConflictException({
+      statusCode: 409,
+      code: "API_KEY_LIMIT",
+      message: `A workspace can have ${MAX_ACTIVE_API_KEYS} active keys. Revoke one first.`,
+    });
 }
 
 function lockDeveloperSettings(client: PoolClient, principal: Principal) {

@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { registerHooks } from "node:module";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { isDeveloperRoute } from "../lib/developer-contract.ts";
+import { apiKeyState, isDeveloperRoute } from "../lib/developer-contract.ts";
 import {
   fixtureDeveloperRequest,
   resetFixtureDeveloper,
@@ -179,6 +179,47 @@ test("the preview shows a key and a signing secret once and keeps neither in its
       ),
     { status: 409, code: "VERSION_CONFLICT" },
   );
+  resetFixtureDeveloper();
+});
+
+test("rotated keys can be revoked until the earlier of expiry and grace", () => {
+  resetFixtureDeveloper();
+  const keys = () => fixtureDeveloperRequest("GET", "api-keys", {}, {}).items;
+  const [old] = keys();
+  const path = `api-keys/${old.id}`;
+  const next = fixtureDeveloperRequest("POST", `${path}/rotate`, {}, {});
+  const now = Date.parse(next.created_at);
+  assert.equal(next.rotated_from, old.id);
+  assert.equal(next.overlap_seconds, 3600);
+  assert.equal(apiKeyState(old, now), "overlap");
+  assert.equal(apiKeyState(old, Date.parse(old.overlap_expires_at)), "revoked");
+  assert.equal(
+    apiKeyState({ ...old, expires_at: next.created_at }, now),
+    "expired",
+  );
+  assert.equal(
+    apiKeyState(
+      { ...old, overlap_expires_at: null, expires_at: next.created_at },
+      now,
+    ),
+    "revoked",
+  );
+  assert.throws(
+    () => fixtureDeveloperRequest("POST", `${path}/rotate`, {}, {}),
+    {
+      code: "API_KEY_NOT_ACTIVE",
+    },
+  );
+  fixtureDeveloperRequest("DELETE", path, {}, {});
+  assert.equal(apiKeyState(old, now), "revoked");
+  assert.equal(
+    apiKeyState(
+      keys().find((key) => key.id === next.id),
+      now,
+    ),
+    "active",
+  );
+  assert.ok(!JSON.stringify(keys()).includes(next.key));
   resetFixtureDeveloper();
 });
 

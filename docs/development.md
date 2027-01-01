@@ -42,9 +42,9 @@ staff notifications. Set `INVITATION_MAILER_INVITATION_BATCH_SIZE` and
 needs different throughput. Both default to `INVITATION_MAILER_BATCH_SIZE` and
 remain capped at 100 jobs per drain.
 
-The control API counts requests in Redis under `wasalx:rate:*`, so its Redis ACL user needs access to that prefix. If Redis is unavailable, each replica counts on its own. A limited request gets `429` with the `RATE_LIMITED` code and a `Retry-After` header.
+The control API counts requests in Redis under `wasalx:rate:*`, so its Redis ACL user needs access to that prefix. When Redis is unavailable, replicas count member requests locally. API key, invitation email and public address checks fail closed with `503 RATE_LIMIT_UNAVAILABLE` and `Retry-After`. A quota denial returns `429 RATE_LIMITED` and `Retry-After`. Only quota denials increment the key’s quota counter.
 
-- **Members:** `RATE_LIMIT_MEMBER_PER_MINUTE` (1,200) requests for each member of a workspace, and for each of its API keys.
+- **Members:** `RATE_LIMIT_MEMBER_PER_MINUTE` (1,200) requests for each member of a workspace, and for each API key unless the key has its own limit. A rotated key counts toward the workspace limit while it remains usable. Revoking the old key ends that overlap immediately and leaves its successor active. Zero-grace rotation works at the limit.
 - **Invitation email:** `RATE_LIMIT_INVITATIONS_PER_HOUR` (200) invitations and resends for each workspace.
 - **Public callers:** an internet address with `RATE_LIMIT_PUBLIC_FAILURES_PER_MINUTE` (120) rejected requests is blocked for the rest of the minute. Accepted requests, such as signed webhooks, do not count. Private addresses are exempt.
 

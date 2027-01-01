@@ -1,7 +1,10 @@
 "use client";
 
 import { useRef, useState, type FormEvent } from "react";
-import type { ApiKeyRow } from "../../../lib/developer-contract.ts";
+import {
+  apiKeyState,
+  type ApiKeyRow,
+} from "../../../lib/developer-contract.ts";
 import { formatDateTime, formatList } from "../../../lib/i18n/format.ts";
 import { can, type TenantRole } from "../../../lib/tenant-permissions.ts";
 import {
@@ -67,12 +70,6 @@ export function ApiKeys({
   const { list } = paging;
   const date = (value: string) =>
     formatDateTime(value, locale, { dateStyle: "medium" });
-  const stateOf = (key: ApiKeyRow) =>
-    key.revoked_at
-      ? "revoked"
-      : key.expires_at && Date.parse(key.expires_at) <= now
-        ? "expired"
-        : "active";
   const create = (
     <Button onClick={() => setCreating(true)} variant="primary">
       <span className={setup.withIcon}>
@@ -93,7 +90,7 @@ export function ApiKeys({
           >
             {data.items.length ? (
               data.items.map((key) => {
-                const state = stateOf(key);
+                const state = apiKeyState(key, now);
                 return (
                   <Row
                     detail={
@@ -113,7 +110,7 @@ export function ApiKeys({
                           hue={
                             state === "active"
                               ? "teal"
-                              : state === "expired"
+                              : state === "expired" || state === "overlap"
                                 ? "amber"
                                 : "gray"
                           }
@@ -121,19 +118,20 @@ export function ApiKeys({
                           {t(`developer.keys.state.${state}`)}
                         </Tag>
                         {manage && state === "active" ? (
-                          <>
-                            <Button onClick={() => setRotating(key)}>
-                              {t("developer.keys.rotate")}
-                            </Button>
-                            <Button
-                              aria-label={t("developer.keys.revokeNamed", {
-                                name: key.name,
-                              })}
-                              onClick={() => setRevoking(key)}
-                            >
-                              {t("developer.keys.revoke")}
-                            </Button>
-                          </>
+                          <Button onClick={() => setRotating(key)}>
+                            {t("developer.keys.rotate")}
+                          </Button>
+                        ) : null}
+                        {manage &&
+                        (state === "active" || state === "overlap") ? (
+                          <Button
+                            aria-label={t("developer.keys.revokeNamed", {
+                              name: `${key.name} (${key.key_hint})`,
+                            })}
+                            onClick={() => setRevoking(key)}
+                          >
+                            {t("developer.keys.revoke")}
+                          </Button>
                         ) : null}
                       </>
                     }
@@ -153,15 +151,27 @@ export function ApiKeys({
                               date: formatDateTime(key.last_used_at, locale),
                             })
                           : t("developer.keys.neverUsed"),
-                        key.revoked_at
-                          ? t("developer.keys.revokedOn", {
-                              date: date(key.revoked_at),
+                        state === "overlap" && key.overlap_expires_at
+                          ? t("developer.keys.expires", {
+                              date: formatDateTime(
+                                Math.min(
+                                  Date.parse(key.overlap_expires_at),
+                                  key.expires_at
+                                    ? Date.parse(key.expires_at)
+                                    : Infinity,
+                                ),
+                                locale,
+                              ),
                             })
-                          : key.expires_at
-                            ? t("developer.keys.expires", {
-                                date: date(key.expires_at),
+                          : key.revoked_at
+                            ? t("developer.keys.revokedOn", {
+                                date: date(key.revoked_at),
                               })
-                            : t("developer.keys.neverExpires"),
+                            : key.expires_at
+                              ? t("developer.keys.expires", {
+                                  date: date(key.expires_at),
+                                })
+                              : t("developer.keys.neverExpires"),
                         ...(key.created_by_name
                           ? [
                               t("developer.keys.createdBy", {
@@ -407,7 +417,9 @@ function RevokeKey({
       <div className={`modal ${setup.editor}`}>
         <header className={setup.editorHead}>
           <h2 id="revoke-key-title">
-            {t("developer.keys.revokeTitle", { name: keyRow.name })}
+            {t("developer.keys.revokeTitle", {
+              name: `${keyRow.name} (${keyRow.key_hint})`,
+            })}
           </h2>
         </header>
         <div className={setup.editorBody}>

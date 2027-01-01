@@ -119,7 +119,77 @@ test("an API key override wins over the workspace member limit", async () => {
   });
   assert.equal(await guard.canActivate(call.context), true);
   assert.equal(await guard.canActivate(call.context), true);
-  await assert.rejects(() => guard.canActivate(call.context), (error) => error.getStatus() === 429);
+  await assert.rejects(
+    () => guard.canActivate(call.context),
+    (error) => error.getStatus() === 429,
+  );
+});
+
+test("only quota denials count against the key and Redis outages emit dependency failure telemetry", async () => {
+  const redis = memoryRedis();
+  const usage = [];
+  const denials = [];
+  const logs = [];
+  const originalWrite = process.stderr.write.bind(process.stderr);
+  process.stderr.write = (chunk, ...rest) => {
+    logs.push(String(chunk));
+    return originalWrite(chunk, ...rest);
+  };
+  try {
+    const guard = new RateLimitGuard(service({}, redis), new Reflector(), {
+      async recordApiKeyUsage(...args) {
+        usage.push(args);
+      },
+      async recordPlatformSecurityAudit(event) {
+        denials.push(event.action);
+      },
+    });
+    const call = request(undefined, undefined, {
+      tenantId: "tenant-a",
+      id: "key-a",
+      rateLimitPerMinute: 1,
+    });
+    assert.equal(await guard.canActivate(call.context), true);
+    await assert.rejects(
+      guard.canActivate(call.context),
+      (error) =>
+        error.getStatus() === 429 && error.getResponse().code === "RATE_LIMITED",
+    );
+    assert.equal(call.headers["retry-after"], "42");
+    assert.deepEqual(usage, [["tenant-a", "key-a", "quota"]]);
+    assert.deepEqual(denials, ["rate_limit.denied"]);
+
+    redis.eval = async () => {
+      throw new Error("offline");
+    };
+    await assert.rejects(
+      guard.canActivate(call.context),
+      (error) =>
+        error instanceof RateLimitUnavailableException &&
+        error.getStatus() === 503 &&
+        error.getResponse().code === "RATE_LIMIT_UNAVAILABLE",
+    );
+    assert.equal(call.headers["retry-after"], "5");
+    assert.deepEqual(usage, [["tenant-a", "key-a", "quota"]]);
+    assert.deepEqual(denials, ["rate_limit.denied"]);
+    const unavailableLog = logs
+      .join("")
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => {
+        try {
+          return JSON.parse(line);
+        } catch {
+          return null;
+        }
+      })
+      .find((entry) => entry?.event === "rate_limit.store_unavailable");
+    assert.ok(unavailableLog, "Redis outage must emit rate_limit.store_unavailable log");
+    assert.equal(unavailableLog.dependency, "redis");
+    assert.equal(unavailableLog.outcome, "rejected");
+  } finally {
+    process.stderr.write = originalWrite;
+  }
 });
 
 test("invitation email is limited for the whole workspace", async () => {

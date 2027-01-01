@@ -25,6 +25,9 @@ GRANT SELECT (rate_limit_per_minute,successor_id,overlap_expires_at,request_coun
 GRANT UPDATE (successor_id,overlap_expires_at,rate_limit_per_minute,request_count,error_count,quota_exceeded_count)
   ON api_keys TO wasalx_app;
 
+GRANT SELECT (rate_limit_per_minute,successor_id,overlap_expires_at)
+  ON api_keys TO wasalx_developer_executor;
+
 DROP FUNCTION app.resolve_api_key(text);
 CREATE FUNCTION app.resolve_api_key(key_digest text)
 RETURNS TABLE(tenant_id uuid,api_key_id uuid,scopes text[],touch_due boolean,rate_limit_per_minute integer)
@@ -40,6 +43,8 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_te
      AND (api_key.expires_at IS NULL OR api_key.expires_at>now())
      AND tenant.state='ACTIVE'
 $$;
+GRANT CREATE ON SCHEMA app TO wasalx_developer_executor;
 ALTER FUNCTION app.resolve_api_key(text) OWNER TO wasalx_developer_executor;
+REVOKE CREATE ON SCHEMA app FROM wasalx_developer_executor;
 REVOKE ALL ON FUNCTION app.resolve_api_key(text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION app.resolve_api_key(text) TO wasalx_app;

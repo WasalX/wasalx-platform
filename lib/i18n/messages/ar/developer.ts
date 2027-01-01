@@ -53,6 +53,7 @@ export const arabicDeveloperMessages = {
   "developer.keys.neverUsed": "لم يُستخدم بعد",
   "developer.keys.revokedOn": "أُلغي {date}",
   "developer.keys.createdBy": "أنشأه {name}",
+  "developer.keys.state.overlap": "فترة سماح",
   "developer.keys.state.active": "نشط",
   "developer.keys.state.expired": "منتهٍ",
   "developer.keys.state.revoked": "ملغى",
