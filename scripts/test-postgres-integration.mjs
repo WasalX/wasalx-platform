@@ -6542,7 +6542,7 @@ if (shouldRun("workspaceClosure")) {
     })],
     ["platformStatus",()=>verifyPlatformStatus(adminUrl,appUrl)],
     ["webChatSessions",()=>verifyWebChatSessions(adminUrl,appUrl,connectorWorkerConfig)],
-    ["messagingProvisioning",()=>verifyMessagingProvisioning(adminUrl,appUrl)],
+    ["messagingProvisioning",()=>verifyMessagingProvisioning(adminUrl,appUrl,cleanupUrl.toString())],
     ["omnichannelMessagingPrivacy",()=>verifyOmnichannelMessagingPrivacy(adminUrl,appUrl)],
     ["customHttpLifecycle",()=>verifyCustomHttpLifecycle(adminUrl)],
     ["productReleases",()=>verifyProductReleases(adminUrl,appUrl,platformOperationsUrl.toString())],
