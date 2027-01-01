@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomBytes, randomUUID, X509Certificate } from "node:crypto";
 import { expect } from "@playwright/test";
 import { companySignInAlias } from "../../packages/core/src/company-sign-in.ts";
 import { IdentityProvidersService } from "../../services/control-api/dist/identity-providers.service.js";
@@ -15,6 +15,8 @@ import {
 } from "./signed-platform-fixture.mjs";
 
 const domain = "acme.example.test";
+const pendingDomain = "pending.example.test";
+const samlEntityId = "https://identity.acme.example.test/saml";
 const alias = companySignInAlias(tenantId);
 const settingsView = "/app?view=settings&tab=security";
 const execution = (authenticator, priority, change = {}) => ({
@@ -86,14 +88,19 @@ export function addCompanySignIn(realm) {
 /** A second realm that stands in for a customer's own identity provider. */
 export function companyRealm(keycloak, issuer) {
   const secret = randomBytes(24).toString("hex");
-  const people = ["en", "ar"].map((locale) => ({
-    locale,
-    email: `person-${locale}@${domain}`,
-    password: randomBytes(16).toString("hex"),
-  }));
+  const endpoint = `${issuer}/broker/${alias}/endpoint`;
+  const people = ["oidc", "saml"].flatMap((protocol) =>
+    ["en", "ar"].map((locale) => ({
+      protocol,
+      locale,
+      email: `${protocol}-${locale}-${randomBytes(6).toString("hex")}@${domain}`,
+      password: randomBytes(16).toString("hex"),
+    })),
+  );
   return {
     people,
     secret,
+    endpoint,
     issuer: `${keycloak}/realms/acme`,
     realm: {
       realm: "acme",
@@ -104,7 +111,31 @@ export function companyRealm(keycloak, issuer) {
           enabled: true,
           publicClient: false,
           secret,
-          redirectUris: [`${issuer}/broker/${alias}/endpoint`],
+          redirectUris: [endpoint],
+        },
+        {
+          clientId: samlEntityId,
+          protocol: "saml",
+          enabled: true,
+          redirectUris: [endpoint],
+          attributes: {
+            "saml.client.signature": "false",
+            "saml.server.signature": "true",
+            "saml.assertion.signature": "true",
+            "saml.force.post.binding": "true",
+          },
+          protocolMappers: [
+            {
+              name: "email",
+              protocol: "saml",
+              protocolMapper: "saml-user-property-mapper",
+              config: {
+                "user.attribute": "email",
+                "attribute.name": "email",
+                "attribute.nameformat": "Basic",
+              },
+            },
+          ],
         },
       ],
       users: people.map(({ email, password }) => ({
@@ -121,17 +152,29 @@ export function companyRealm(keycloak, issuer) {
 }
 
 /** People join and return through their company, and the owner requires it from settings. */
-export async function assertCompanySignInJourneys(
+export async function assertCompanySignInJourneys(t, resources, native) {
+  const { admin } = resources;
+  await saveOidcProvider({ admin, ...native });
+  await assertProviderJourneys(t, resources, native, "oidc");
+  await switchToSaml({ admin, ...native });
+  await assertProviderJourneys(t, resources, native, "saml");
+}
+
+async function assertProviderJourneys(
   t,
   { admin, browser, redis },
-  { issuer, origin, company, provisionerSecret },
+  { origin, company },
+  protocol,
 ) {
-  await saveProvider({ admin, issuer, company, provisionerSecret });
-  for (const [index, person] of company.people.entries()) {
+  const people = company.people.filter(
+    (person) => person.protocol === protocol,
+  );
+  assert.equal(people.length, 2);
+  for (const [index, person] of people.entries()) {
     const { locale } = person;
     const width = locale === "en" ? 1440 : 390;
     await t.test(
-      `${locale} ${width}px: a colleague joins and returns through company sign-in`,
+      `${protocol} ${locale} ${width}px: a colleague joins and returns through company sign-in`,
       async () => {
         const copy = getMessages(locale);
         const token = randomBytes(32).toString("base64url");
@@ -150,11 +193,49 @@ export async function assertCompanySignInJourneys(
           ]);
           return { context, page: await context.newPage() };
         };
-        const companyPassword = async (page) => {
-          await page.waitForURL((url) => url.href.startsWith(company.issuer));
+        const companyPassword = async (page, start) => {
+          // Observe the request before Keycloak can redirect to a login action.
+          const [request] = await Promise.all([
+            protocol === "saml"
+              ? page.waitForRequest((request) => {
+                  const url = new URL(request.url());
+                  return (
+                    request.isNavigationRequest() &&
+                    url.origin + url.pathname ===
+                      `${company.issuer}/protocol/saml` &&
+                    url.searchParams.has("SAMLRequest")
+                  );
+                })
+              : undefined,
+            start(),
+          ]);
+          await page.waitForURL((url) =>
+            url.href.startsWith(company.issuer + "/"),
+          );
           await page.locator("#username").fill(person.email);
           await page.locator("#password").fill(person.password);
-          await page.locator("#kc-login").click();
+          const login = page.locator("#kc-login");
+          if (protocol === "oidc") return login.click();
+          const [response] = await Promise.all([
+            page.waitForResponse(
+              (response) =>
+                response.url() === company.endpoint &&
+                response.request().method() === "POST",
+            ),
+            login.click(),
+          ]);
+          const form = new URLSearchParams(response.request().postData());
+          const query = new URL(request.url()).searchParams;
+          assert.ok(query.get("SAMLRequest"));
+          assert.ok(form.get("SAMLResponse"));
+          assert.ok(
+            query.get("RelayState") &&
+              query.get("RelayState") === form.get("RelayState"),
+          );
+          assert.ok(
+            response.status() < 400,
+            `SAML broker returned HTTP ${response.status()}`,
+          );
         };
         const session = (context) =>
           storedSession(
@@ -187,12 +268,22 @@ export async function assertCompanySignInJourneys(
         };
 
         let authenticator;
+        let userId;
         const first = await open();
         try {
           const { context, page } = first;
           // The invitation goes to the company, which vouches for the address, and then to a second step.
-          await page.goto(`${origin}/invitations/accept#token=${token}`);
-          await companyPassword(page);
+          await companyPassword(page, () =>
+            page.goto(`${origin}/invitations/accept#token=${token}`),
+          );
+          if (protocol === "saml") {
+            // The SAML mapper supplies the email. Keycloak collects missing profile names.
+            const profile = page.locator("#kc-idp-review-profile-form");
+            await expect(profile.locator("#email")).toHaveValue(person.email);
+            await profile.locator("#firstName").fill("Synthetic");
+            await profile.locator("#lastName").fill("Colleague");
+            await profile.locator('[type="submit"]').click();
+          }
           await page
             .locator("#mode-manual")
             .click()
@@ -211,6 +302,11 @@ export async function assertCompanySignInJourneys(
           const { value } = await session(context);
           assert.equal(value.identityProvider, alias);
           assert.equal(value.role, "tenant_owner");
+          assert.equal(value.email, person.email);
+          assert.equal(value.tenantId, tenantId);
+          assert.equal(value.authenticationContext, "urn:wasalx:loa:2");
+          assert.ok(value.userId);
+          userId = value.userId;
 
           await page.goto(origin + settingsView);
           const card = page.getByRole("region", {
@@ -220,6 +316,7 @@ export async function assertCompanySignInJourneys(
             card.getByText(copy["companySignIn.works"]),
           ).toBeVisible();
           await expect(card.getByText(domain, { exact: true })).toBeVisible();
+          await expect(card.getByRole("combobox")).toHaveValue(protocol);
           await assertAccessible(page);
           assert.ok(
             await card.evaluate(
@@ -262,21 +359,30 @@ export async function assertCompanySignInJourneys(
           const submit = page.getByRole("button", {
             name: copy["auth.company.submit"],
           });
-          await email.fill("someone@elsewhere.example.test");
+          const rejectedDomain =
+            protocol === "saml" ? pendingDomain : "elsewhere.example.test";
+          await email.fill(`someone@${rejectedDomain}`);
           await submit.click();
           await expect(email).toHaveAccessibleDescription(
             copy["auth.company.notFound"],
           );
           await email.fill(person.email);
-          await submit.click();
-          await companyPassword(page);
+          await companyPassword(page, () => submit.click());
           // Owners need a second step here, and the company's word does not count as one.
+          await expect(page.locator("#otp")).toBeVisible();
+          assert.ok(
+            !(await context.cookies(origin)).some(
+              ({ name }) => name === "wasalx_session",
+            ),
+          );
           await page.locator("#otp").fill(totp(authenticator, 1));
           await page.locator("#kc-login").click();
           await page.waitForURL(`${origin}/app`);
           const { value } = await session(context);
           assert.equal(value.identityProvider, alias);
           assert.equal(value.tenantId, tenantId);
+          assert.equal(value.userId, userId);
+          assert.equal(value.authenticationContext, "urn:wasalx:loa:2");
           // The company keeps the password, so there is none to change here.
           await page.goto(`${origin}/app?account=1`);
           await expect(
@@ -295,7 +401,7 @@ export async function assertCompanySignInJourneys(
 
 // Settings reads a provider's configuration over public HTTPS and proves a domain in DNS.
 // Neither exists for a local realm, so the journey starts from a saved, verified provider.
-async function saveProvider({ admin, issuer, company, provisionerSecret }) {
+async function saveOidcProvider({ admin, issuer, company, provisionerSecret }) {
   await withIdentityAccounts(
     { issuer, provisionerSecret },
     async (accounts) => {
@@ -330,8 +436,85 @@ async function saveProvider({ admin, issuer, company, provisionerSecret }) {
       [tenantId, owner.user_id],
     );
     await client.query(
-      "INSERT INTO tenant_sign_in_domains (tenant_id,domain,verification_code,verified_at,created_by) VALUES ($1,$2,repeat('a',32),now(),$3)",
-      [tenantId, domain, owner.user_id],
+      "INSERT INTO tenant_sign_in_domains (tenant_id,domain,verification_code,verified_at,created_by) VALUES ($1,$2,$3,now(),$4)",
+      [tenantId, domain, randomBytes(16).toString("hex"), owner.user_id],
+    );
+  });
+}
+
+// Replacing the provider must discard the OIDC account links and mappers, as in
+// CompanySignInController.save. Keep the workspace's existing verified domain.
+async function switchToSaml({ admin, issuer, company, provisionerSecret }) {
+  const response = await fetch(
+    `${company.issuer}/protocol/openid-connect/certs`,
+    {
+      redirect: "error",
+      signal: AbortSignal.timeout(5_000),
+    },
+  );
+  assert.equal(response.status, 200);
+  const { keys } = await response.json();
+  const signingKey = keys.find(
+    (key) => key.use === "sig" && key.alg === "RS256",
+  );
+  assert.ok(
+    signingKey?.x5c?.[0],
+    "Missing disposable realm signing certificate",
+  );
+  const certificate = new X509Certificate(
+    Buffer.from(signingKey.x5c[0], "base64"),
+  );
+  const metadata = await withIdentityAccounts(
+    { issuer, provisionerSecret },
+    async (accounts) => {
+      const providers = new IdentityProvidersService(accounts);
+      const saml = providers.discoverSaml(
+        samlEntityId,
+        `${samlEntityId}/sso`,
+        certificate.toString(),
+      );
+      assert.ok(saml);
+      await providers.remove(alias);
+      await providers.save({
+        alias,
+        name: "Acme SAML",
+        protocol: "saml",
+        clientId: saml.entityId,
+        domains: [domain],
+        // Only the browser destination changes for the loopback-only realm.
+        metadata: {
+          ...saml,
+          singleSignOnServiceUrl: `${company.issuer}/protocol/saml`,
+        },
+      });
+      return saml;
+    },
+  );
+  await withTenantTransaction(admin, async (client) => {
+    const { rows } = await client.query(
+      `UPDATE tenant_sign_in_providers
+          SET protocol='saml',name='Acme SAML',issuer=$2,client_id=$2,
+              saml_entity_id=$2,saml_sso_url=$3,saml_certificate=$4,
+              required=false,version=version+1,updated_at=now()
+        WHERE tenant_id=$1 AND protocol='oidc'
+        RETURNING updated_by`,
+      [
+        tenantId,
+        metadata.entityId,
+        metadata.singleSignOnServiceUrl,
+        metadata.signingCertificate,
+      ],
+    );
+    assert.equal(rows.length, 1);
+    await client.query(
+      `INSERT INTO tenant_sign_in_domains (tenant_id,domain,verification_code,created_by)
+       VALUES ($1,$2,$3,$4)`,
+      [
+        tenantId,
+        pendingDomain,
+        randomBytes(16).toString("hex"),
+        rows[0].updated_by,
+      ],
     );
   });
 }
