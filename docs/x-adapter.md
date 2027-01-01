@@ -2,6 +2,10 @@
 
 Use [createXInboundRuntime](../packages/connectors/src/x/runtime.ts) for each inbound request. It creates a fresh `MessagingAdapterRegistry` for one tenant and connection. The registry keys by provider, so sharing one across accounts would misroute messages. The lower-level [adapter](../packages/connectors/src/x/index.ts) supports isolated fixtures and separately authorized dispatch.
 
+## Revision capabilities
+
+Setup advertises OAuth without messaging permissions. For publication and refresh, first match the current server approval, account, scopes and subscription to the pinned tenant, connection and revision. Then use [`xApprovedCapabilities({ scopes, subscription, meteredApproved, subscriptionVerified })`](../packages/core/src/messaging-providers.ts) for the capability snapshot. Supply `{ model: "XAA", events }` or an explicitly verified legacy `{ model: "AAA" }`. A missing subscription fails closed. The approved adapter returns the same snapshot via `xChannelCapabilities(input)`. Never infer authorization from snapshot equality alone. Different accounts, event lists and write scopes can produce identical flags.
+
 ## Access and availability
 
 [X Activity (XAA)](https://docs.x.com/x-api/activity/introduction.md) requires user consent for all three supported subscriptions, including notifications about public Posts. Check app entitlement, [metering](https://docs.x.com/x-api/getting-started/pricing), account authorization and each active subscription independently. Each delivered Post event can incur a charge. [Synthetic registry tests](../tests/x-activity.test.mjs) establish no live access, billing approval or webhook registration.
