@@ -84,6 +84,11 @@ BEGIN
      OR (action_value='UNBIND')<>(owner_value IS NOT NULL)
      OR app.lock_current_active_tenant_for_event_admission() IS NOT TRUE THEN RETURN; END IF;
 
+  -- A legal hold takes the exclusive tenant lock. Fence both unbind checks
+  -- through commit, before row locks and before the write trigger runs.
+  IF action_value='UNBIND' AND NOT pg_try_advisory_xact_lock_shared(
+       hashtextextended('privacy:'||tenant_value::text,0)) THEN RETURN; END IF;
+
   SELECT c.version,c.state INTO current_version,connection_state
     FROM public.messaging_connections c
     JOIN public.messaging_provider_adapters a ON a.tenant_id=c.tenant_id AND a.id=c.provider_adapter_id

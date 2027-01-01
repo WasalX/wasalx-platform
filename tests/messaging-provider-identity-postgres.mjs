@@ -84,6 +84,21 @@ function authorized(client, actor, work) {
   });
 }
 
+function waitForBlock(admin, blocker, waiting, message) {
+  return pollFor(
+    async () =>
+      (
+        await admin.query("SELECT $1=ANY(pg_blocking_pids($2)) AS blocked", [
+          blocker.processID,
+          waiting.processID,
+        ])
+      ).rows[0].blocked,
+    message,
+    3000,
+    10,
+  );
+}
+
 export async function verifyMessagingProviderIdentity(
   admin,
   app,
@@ -127,17 +142,11 @@ export async function verifyMessagingProviderIdentity(
         (value) => ({ value }),
         (error) => ({ error }),
       );
-      await pollFor(
-        async () =>
-          (
-            await admin.query(
-              "SELECT $1=ANY(pg_blocking_pids($2)) AS blocked",
-              [app.processID, other.processID],
-            )
-          ).rows[0].blocked,
+      await waitForBlock(
+        admin,
+        app,
+        other,
         "Other tenant must wait for the uncommitted installation",
-        3000,
-        10,
       );
       return result;
     });
@@ -218,26 +227,48 @@ export async function verifyMessagingProviderIdentity(
       denied,
     );
     await assert.rejects(attempt(active, telegram, release), denied);
+    const scope = createHash("sha256")
+      .update("REFERENCE\0" + paused.connectionId)
+      .digest("hex");
+    const tryHold = (c) =>
+      c.query(
+        `INSERT INTO privacy_legal_holds
+           (tenant_id,scope_type,scope_value,scope_sha256,reason,created_by)
+         SELECT $1,'REFERENCE',$2,$3,'Synthetic installation hold',$4
+          WHERE pg_try_advisory_xact_lock(hashtextextended('privacy:'||$1::uuid::text,0))`,
+        [first.tenantId, paused.connectionId, scope, first.memberId],
+      );
     // Roll the synthetic hold back with each rejected transaction.
     const underHold = (operation) =>
       authorized(admin, first, async (c) => {
-        const scope = createHash("sha256")
-          .update("REFERENCE\0" + paused.connectionId)
-          .digest("hex");
-        await c.query(
-          `INSERT INTO privacy_legal_holds
-             (tenant_id,scope_type,scope_value,scope_sha256,reason,created_by)
-           VALUES ($1,'REFERENCE',$2,$3,'Synthetic installation hold',$4)`,
-          [first.tenantId, paused.connectionId, scope, first.memberId],
-        );
+        assert.equal((await tryHold(c)).rowCount, 1);
+        await assert.rejects(own(operation), denied);
         await c.query("SET LOCAL ROLE wasalx_app");
         return operation(c);
       });
+    // SHARE permits SELECT FOR UPDATE but stops the UPDATE before its
+    // statement trigger. A late lock lets the hold commit in this gap.
+    const raceHold = async (operation) => {
+      const locked = Promise.withResolvers();
+      const [inserted, receipt] = await Promise.all([
+        authorized(admin, first, async (c) => {
+          await c.query(
+            "LOCK TABLE messaging_provider_identities IN SHARE MODE",
+          );
+          locked.resolve();
+          await waitForBlock(admin, admin, app, "Unbind must reach its write");
+          return (await tryHold(c)).rowCount;
+        }),
+        locked.promise.then(operation),
+      ]);
+      assert.equal(inserted, 0, "A hold committed after the unbind hold check");
+      return receipt;
+    };
     await assert.rejects(
       underHold((c) => reserve(c, paused, telegram, release)),
       denied,
     );
-    const removing = await attempt(paused, telegram, release);
+    const removing = await raceHold(() => attempt(paused, telegram, release));
     assert.equal(removing.status, "STARTED");
     assert.deepEqual(await attempt(paused, telegram, release), {
       ...removing,
@@ -255,7 +286,7 @@ export async function verifyMessagingProviderIdentity(
       denied,
     );
     await assert.rejects(compete(), denied);
-    assert.equal((await finish(paused)).status, "CONFIRMED");
+    assert.equal((await raceHold(() => finish(paused))).status, "CONFIRMED");
     assert.equal((await finish(paused)).status, "CONFIRMED");
     const freed = await admin.query(
       "SELECT identity_digest FROM messaging_provider_identities WHERE id=$1",
