@@ -31,7 +31,14 @@ type Binding = Scope & {
   provider: string;
 };
 type Route = Binding & { routeId: string; routeVersion: string };
-type Transaction = <T>(run: (client: PoolClient) => Promise<T>) => Promise<T>;
+type Work<T> = (client: PoolClient) => Promise<T>;
+type Transaction = <T>(run: Work<T>) => Promise<T>;
+type AdmitMessage = (
+  client: PoolClient,
+  message: CanonicalMessage,
+) => Promise<unknown>;
+type PersistWebhook = VonageSmsDependencies["persistWebhook"];
+type ResolveDelivery = TwilioSmsDependencies["resolveDelivery"];
 type Part = {
   external_id: string;
   status: "SENT" | "DELIVERED" | "FAILED" | null;
@@ -82,11 +89,13 @@ const activeSource = `
 type Source = {
   id: string;
   source: string;
+  attempt: string;
   sender: string;
   recipient: string;
   state: string;
 };
-const addresses = `delivery.id,m.id AS source,delivery.state,${smsRecipient} AS recipient,
+const addresses = `delivery.id,m.id AS source,t.id AS attempt,
+  CASE WHEN delivery.attempts=t.attempt_number THEN delivery.state ELSE 'OUTCOME_UNKNOWN' END AS state,${smsRecipient} AS recipient,
   CASE WHEN m.direction='INBOUND' THEN m.recipient_addresses#>>'{0,value}' ELSE a.address_value END AS sender`;
 
 async function lockBinding(client: PoolClient, b: Binding, route?: Route) {
@@ -153,10 +162,10 @@ export function createSmsSubmissionWriter(
     const source = (
       await client.query<Source>(
         `SELECT ${addresses} FROM delivery_outbox delivery ${smsSource}
+       JOIN delivery_attempts t ON t.tenant_id=delivery.tenant_id AND t.delivery_id=delivery.id
        WHERE delivery.tenant_id=$1 AND delivery.messaging_connection_id=$2 AND delivery.id=$3 AND delivery.lease_id=$4
-         AND delivery.state='SENDING' AND delivery.attempts=$5 AND EXISTS (SELECT 1 FROM delivery_attempts t
-           WHERE t.tenant_id=$1 AND t.delivery_id=delivery.id AND t.attempt_number=$5
-             AND t.state='SENDING' AND t.finished_at IS NULL) ${activeSource}`,
+         AND delivery.state='SENDING' AND delivery.attempts=$5 AND t.attempt_number=$5
+         AND t.state='SENDING' AND t.finished_at IS NULL ${activeSource}`,
         [tenantId, connectionId, job.id, job.lease, job.attempts],
       )
     ).rows[0];
@@ -164,19 +173,19 @@ export function createSmsSubmissionWriter(
       invalid();
     const saved = await client.query(
       `WITH added AS (
-         INSERT INTO sms_submissions (tenant_id,id,connection_id,revision_id,source_id,provider,outcome,error_codes,recipient_binding)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,app.sms_recipient_binding($2,$10))
-         ON CONFLICT (tenant_id,id) DO NOTHING RETURNING id
+         INSERT INTO sms_submissions (tenant_id,id,connection_id,revision_id,source_id,provider,outcome,error_codes,recipient_binding,attempt_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,app.sms_recipient_binding($2,$10),$11)
+         ON CONFLICT (tenant_id,attempt_id) DO NOTHING RETURNING id
        ), parts AS (
-         INSERT INTO sms_delivery_parts (tenant_id,connection_id,delivery_id,external_id,position)
-         SELECT $1,$3,added.id,p.external_id,p.n FROM added
+         INSERT INTO sms_delivery_parts (tenant_id,connection_id,delivery_id,external_id,position,attempt_id)
+         SELECT $1,$3,added.id,p.external_id,p.n,$11 FROM added
            CROSS JOIN unnest($9::text[]) WITH ORDINALITY p(external_id,n)
        )
        SELECT id FROM added UNION ALL
        SELECT id FROM sms_submissions WHERE tenant_id=$1 AND id=$2 AND connection_id=$3 AND revision_id=$4
-         AND source_id=$5 AND provider=$6 AND outcome=$7 AND error_codes=$8
+         AND attempt_id=$11 AND source_id=$5 AND provider=$6 AND outcome=$7 AND error_codes=$8
          AND recipient_binding=app.sms_recipient_binding($2,$10)
-         AND ARRAY(SELECT external_id FROM sms_delivery_parts WHERE tenant_id=$1 AND delivery_id=$2 ORDER BY position)=$9`,
+         AND ARRAY(SELECT external_id FROM sms_delivery_parts WHERE tenant_id=$1 AND attempt_id=$11 ORDER BY position)=$9`,
       [
         tenantId,
         job.id,
@@ -188,6 +197,7 @@ export function createSmsSubmissionWriter(
         s.errorCodes,
         s.partIds,
         s.recipient,
+        source.attempt,
       ],
     );
     if (saved.rowCount !== 1) invalid();
@@ -211,8 +221,9 @@ async function lockSubmission(
   >(
     `SELECT ${addresses},delivery.external_message_id,s.outcome,s.error_codes
      FROM sms_delivery_parts p JOIN sms_submissions s
-       ON s.tenant_id=p.tenant_id AND s.connection_id=p.connection_id AND s.id=p.delivery_id
+       ON s.tenant_id=p.tenant_id AND s.connection_id=p.connection_id AND s.id=p.delivery_id AND s.attempt_id=p.attempt_id
      JOIN delivery_outbox delivery ON delivery.tenant_id=s.tenant_id AND delivery.id=s.id AND delivery.messaging_connection_id=s.connection_id
+     JOIN delivery_attempts t ON t.tenant_id=s.tenant_id AND t.id=s.attempt_id AND t.delivery_id=delivery.id
      ${smsSource}
      WHERE p.tenant_id=$1 AND p.connection_id=$2 AND p.external_id=$3
        AND s.revision_id=$4 AND s.provider=$5 AND s.source_id=m.id
@@ -224,8 +235,8 @@ async function lockSubmission(
   // Fresh snapshot after taking the delivery lock, including sibling updates
   // that committed while this transaction waited for the lock.
   const { rows: parts } = await client.query<Part>(
-    "SELECT external_id,status FROM sms_delivery_parts WHERE tenant_id=$1 AND delivery_id=$2 ORDER BY position",
-    [tenantId, stored.id],
+    "SELECT external_id,status FROM sms_delivery_parts WHERE tenant_id=$1 AND attempt_id=$2 ORDER BY position",
+    [tenantId, stored.attempt],
   );
   if (
     !parts.some((p) => p.external_id === externalId) ||
@@ -250,6 +261,7 @@ async function lockSubmission(
     tenantId,
     connectionId,
     messageId: stored.id,
+    attempt: stored.attempt,
     sender: stored.sender,
     submission,
     deliveredPartIds: parts
@@ -277,9 +289,9 @@ async function apply(
     return false;
   const changed = await client.query(
     `UPDATE sms_delivery_parts SET status=$4,received_at=$5
-      WHERE tenant_id=$1 AND delivery_id=$2 AND external_id=$3
+      WHERE tenant_id=$1 AND attempt_id=$2 AND external_id=$3
         AND (status IS NULL OR (status='SENT' AND $4<>'SENT') OR (status='DELIVERED' AND $4='FAILED'))`,
-    [tenantId, messageId, externalId, status, receivedAt],
+    [tenantId, stored.attempt, externalId, status, receivedAt],
   );
   if (
     !receipt ||
@@ -317,22 +329,16 @@ async function apply(
 export function createSmsWebhookStore(
   transaction: Transaction,
   route: Route,
-  admitMessage: (
-    client: PoolClient,
-    message: CanonicalMessage,
-  ) => Promise<unknown>,
+  admitMessage: AdmitMessage,
 ) {
   const { tenantId, connectionId, provider } = route;
-  const run = <T>(fn: (client: PoolClient) => Promise<T>) =>
+  const run = <T>(fn: Work<T>) =>
     transaction(async (client) => {
       if (!route.routeId || !route.routeVersion) invalid();
       await lockBinding(client, route, route);
       return fn(client);
     });
-  const persistWebhook: VonageSmsDependencies["persistWebhook"] = async (
-    input,
-    normalize,
-  ) => {
+  const persistWebhook: PersistWebhook = async (input, normalize) => {
     checkScope(route, input);
     if (provider !== vonageProvider) invalid();
     const { event } = input;
@@ -348,41 +354,31 @@ export function createSmsWebhookStore(
         if (events.length !== 1 || events[0].type !== "MESSAGE") invalid();
         await admitMessage(client, events[0].message);
       } else {
-        const stored = await lockSubmission(client, route, event.externalId);
+        const { externalId, timestamp } = event;
+        const stored = await lockSubmission(client, route, externalId);
         const events = normalize(stored);
         const [aggregate] = events;
         if (events.length > 1 || (aggregate && aggregate.type !== "RECEIPT"))
           invalid();
         const status = vonagePartStatus(event.status);
+        const receipt = aggregate?.receipt;
         if (status)
-          await apply(
-            client,
-            stored,
-            event.externalId,
-            status,
-            event.timestamp,
-            aggregate?.receipt,
-          );
+          await apply(client, stored, externalId, status, timestamp, receipt);
       }
       return true;
     });
   };
 
-  const resolveDelivery: TwilioSmsDependencies["resolveDelivery"] = async (
-    input,
-  ) => {
+  const resolveDelivery: ResolveDelivery = async (input) => {
     checkScope(route, input);
     if (provider !== twilioProvider) invalid();
     return run(async (client) => {
-      const stored = await lockSubmission(
-        client,
-        route,
-        input.externalMessageId,
-      );
+      const { externalMessageId } = input;
+      const stored = await lockSubmission(client, route, externalMessageId);
       return {
         tenantId,
         connectionId,
-        externalMessageId: input.externalMessageId,
+        externalMessageId,
         messageId: stored.messageId,
         recipient: stored.submission.recipient,
       };
@@ -394,9 +390,9 @@ export function createSmsWebhookStore(
     const unifonic = "receipt" in input;
     if (provider !== (unifonic ? unifonicProvider : twilioProvider)) invalid();
     return run(async (client) => {
-      const externalId = unifonic
-        ? input.receipt.externalMessageId
-        : input.externalMessageId;
+      const { externalMessageId: externalId } = unifonic
+        ? input.receipt
+        : input;
       const stored = await lockSubmission(client, route, externalId);
       if (unifonic && input.recipient !== stored.submission.recipient)
         invalid();
@@ -411,14 +407,8 @@ export function createSmsWebhookStore(
         (unifonic && receipt.status === "SENT")
       )
         invalid();
-      return apply(
-        client,
-        stored,
-        externalId,
-        receipt.status,
-        receipt.receivedAt,
-        receipt,
-      );
+      const { status, receivedAt } = receipt;
+      return apply(client, stored, externalId, status, receivedAt, receipt);
     });
   }
   return { persistWebhook, resolveDelivery, persistReceipt };

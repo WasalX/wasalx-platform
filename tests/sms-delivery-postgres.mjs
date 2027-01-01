@@ -12,18 +12,8 @@ import { normalizeVonageReceipt } from "../services/connector-worker/dist/packag
 
 const sender = "+12025550123",
   recipient = "+12025550124";
-const snapshot = {
-  text: true,
-  direct: true,
-  groups: false,
-  media: false,
-  templates: false,
-  choices: "NONE",
-  flows: false,
-  reactions: false,
-  location: false,
-  customerServiceWindowSeconds: null,
-};
+const snapshot = `{"text":true,"direct":true,"groups":false,"media":false,"templates":false,
+  "choices":"NONE","flows":false,"reactions":false,"location":false,"customerServiceWindowSeconds":null}`;
 
 async function seed(admin, tenantId, channel, provider) {
   return withFixtureTenant(admin, tenantId, async () => {
@@ -95,21 +85,37 @@ export async function verifySmsDelivery(admin, workerConfig, otherTenant) {
       client.release();
     }
   };
-  const submit = async (route, partIds, outcome = "ACCEPTED", beforeCommit) => {
-    const job = { id: randomUUID(), lease: randomUUID(), attempts: 1 };
+  const query = (sql, params) => transaction((c) => c.query(sql, params));
+  const submit = async (route, partIds, options = {}) => {
+    const { outcome = "ACCEPTED", beforeCommit, retry } = options;
+    const job = {
+      id: retry ?? randomUUID(),
+      lease: randomUUID(),
+      attempts: retry ? 2 : 1,
+    };
     const { connectionId, conversation } = route;
-    await transaction(async (client) => {
-      await client.query(
-        `WITH reserved AS (INSERT INTO delivery_outbox
-        (id,tenant_id,zammad_ticket_id,zammad_article_id,message_body,content_type,idempotency_key,state,
-         attempts,lease_id,lease_expires_at,channel_type,messaging_connection_id,messaging_conversation_record_id,
-         messaging_conversation_id,messaging_message_id)
-        VALUES ($1::uuid,$2,'17',$1::text,'Synthetic','text/plain',$1::text,'SENDING',1,$3,now()+interval '1 minute',
-         'SMS',$4,$5,'test-thread','original') RETURNING id)
-        INSERT INTO delivery_attempts(tenant_id,delivery_id,attempt_number,state) SELECT $2,id,1,'SENDING' FROM reserved`,
-        [job.id, tenantId, job.lease, connectionId, conversation],
+    // Only an explicit quarantine decision requeues an uncertain send.
+    if (retry)
+      await query(
+        "UPDATE delivery_outbox SET state='QUEUED' WHERE id=$1 AND state='OUTCOME_UNKNOWN'",
+        [retry],
       );
-    });
+    else
+      await query(
+        `INSERT INTO delivery_outbox
+        (id,tenant_id,zammad_ticket_id,zammad_article_id,message_body,content_type,idempotency_key,state,
+         channel_type,messaging_connection_id,messaging_conversation_record_id,messaging_conversation_id,messaging_message_id)
+        VALUES ($1::uuid,$2,'17',$1::text,'Synthetic','text/plain',$1::text,'QUEUED','SMS',$3,$4,'test-thread','original')`,
+        [job.id, tenantId, connectionId, conversation],
+      );
+    await query(
+      `WITH reserved AS (UPDATE delivery_outbox SET state='SENDING',attempts=attempts+1,
+        lease_id=$2,lease_expires_at=now()+interval '1 minute' WHERE id=$1 AND state='QUEUED'
+        RETURNING tenant_id,id,attempts)
+      INSERT INTO delivery_attempts(tenant_id,delivery_id,attempt_number,state)
+      SELECT tenant_id,id,attempts,'SENDING' FROM reserved`,
+      [job.id, job.lease],
+    );
     await transaction(async (client) => {
       const writer = createSmsSubmissionWriter(client, route, job);
       const data = {
@@ -125,11 +131,8 @@ export async function verifySmsDelivery(admin, workerConfig, otherTenant) {
           retryable: false,
         },
       };
-      await assert.rejects(
-        writer({ ...data, tenantId: otherTenant }),
-        /binding/,
-      );
-      await assert.rejects(writer({ ...data, sender: recipient }), /binding/);
+      for (const patch of [{ tenantId: otherTenant }, { sender: recipient }])
+        await assert.rejects(writer({ ...data, ...patch }), /binding/);
       await writer(data);
       await writer(data);
       if (beforeCommit) await beforeCommit();
@@ -140,24 +143,21 @@ export async function verifySmsDelivery(admin, workerConfig, otherTenant) {
         [job.id, state, state === "SENT" ? partIds[0] : null],
       );
       await client.query(
-        "UPDATE delivery_attempts SET state=$2,finished_at=now() WHERE delivery_id=$1",
-        [job.id, state],
+        "UPDATE delivery_attempts SET state=$2,finished_at=now() WHERE delivery_id=$1 AND attempt_number=$3",
+        [job.id, state, job.attempts],
       );
     });
     return job.id;
   };
-  const status = async (id) => {
-    const sql = "SELECT state FROM delivery_outbox WHERE id=$1";
-    return (await transaction((c) => c.query(sql, [id]))).rows[0].state;
-  };
-  const exportSms = (scope) =>
-    privacyOperation(
-      admin,
-      privacy,
-      tenantId,
-      "EXPORT",
-      scope,
-      "smsDeliveries",
+  const status = async (id) =>
+    (await query("SELECT state FROM delivery_outbox WHERE id=$1", [id])).rows[0]
+      .state;
+  const operate = privacyOperation.bind(null, admin, privacy, tenantId);
+  const exportSms = (scope) => operate("EXPORT", scope, "smsDeliveries");
+  const expire = ({ conversation }) =>
+    query(
+      "UPDATE messaging_messages SET retention_expires_at=now() WHERE conversation_id=$1",
+      [conversation],
     );
   const at = "2026-02-01T00:00:00.000Z";
   const replayUntilMs = Date.parse("2099-01-01T00:00:00Z");
@@ -169,9 +169,10 @@ export async function verifySmsDelivery(admin, workerConfig, otherTenant) {
       externalId,
       nonce,
       status = "delivered",
-      binding = route,
+      patch = {},
       to = recipient,
     ) => {
+      const binding = { ...route, ...patch };
       const event = {
         type: "PART_RECEIPT",
         externalId,
@@ -190,9 +191,9 @@ export async function verifySmsDelivery(admin, workerConfig, otherTenant) {
         return value ? [{ type: "RECEIPT", receipt: value }] : [];
       });
     };
-    const id = await submit(route, ["a", "b", "c"], "ACCEPTED", async () => {
-      await assert.rejects(receipt("a", "race"), /Missing SMS submission/);
-    });
+    const beforeCommit = () =>
+      assert.rejects(receipt("a", "race"), /Missing SMS submission/);
+    const id = await submit(route, ["a", "b", "c"], { beforeCommit });
     assert.deepEqual(
       (await Promise.all([receipt("a", "race"), receipt("a", "race")])).sort(),
       [false, true],
@@ -204,22 +205,17 @@ export async function verifySmsDelivery(admin, workerConfig, otherTenant) {
       { routeVersion: "2" },
       { tenantId: otherTenant },
     ]) {
-      await assert.rejects(
-        receipt("b", "next", "delivered", { ...route, ...patch }),
-        /binding/,
-      );
+      await assert.rejects(receipt("b", "next", "delivered", patch), /binding/);
     }
     await assert.rejects(
-      receipt("b", "next", "delivered", route, sender),
+      receipt("b", "next", "delivered", {}, sender),
       /Mismatch/,
     );
     await Promise.all([receipt("b", "next"), receipt("c", "last")]);
     assert.equal(await status(id), "DELIVERED");
-    const projected = await transaction((c) =>
-      c.query(
-        "SELECT delivery_state,external_message_id FROM zammad_status_outbox WHERE delivery_id=$1",
-        [id],
-      ),
+    const projected = await query(
+      "SELECT delivery_state,external_message_id FROM zammad_status_outbox WHERE delivery_id=$1",
+      [id],
     );
     assert.deepEqual(projected.rows, [
       { delivery_state: "DELIVERED", external_message_id: "a" },
@@ -230,20 +226,23 @@ export async function verifySmsDelivery(admin, workerConfig, otherTenant) {
     await receipt("x", "failure", "expired");
     await receipt("y", "after-failure");
     assert.equal(await status(failure), "FAILED_TERMINAL");
-    const partial = await submit(route, ["part"], "PARTIAL");
-    const unknown = await submit(route, ["uncertain"], "UNKNOWN");
-    const empty = await submit(route, [], "UNKNOWN");
+    const partial = await submit(route, ["part"], { outcome: "PARTIAL" });
+    const unknown = await submit(route, ["uncertain"], { outcome: "UNKNOWN" });
+    const empty = await submit(route, [], { outcome: "UNKNOWN" });
     await receipt("part", "partial");
-    await receipt("uncertain", "unknown");
+    await receipt("uncertain", "unknown", "buffered");
     for (const key of [partial, unknown, empty])
       assert.equal(await status(key), "OUTCOME_UNKNOWN");
+    await submit(route, ["retry"], { retry: unknown });
+    await receipt("uncertain", "old");
+    assert.equal(await status(unknown), "SENT");
+    await receipt("retry", "new");
+    assert.equal(await status(unknown), "DELIVERED");
     await assert.rejects(submit(route, ["a"]), { code: "23505" });
     const parts = (client) => client.query("SELECT * FROM sms_delivery_parts");
     assert.equal((await transaction(parts, otherTenant)).rowCount, 0);
-    const inbound = {
-      ...route,
-      event: { type: "MESSAGE", nonce: "stop", replayUntilMs },
-    };
+    const event = { type: "MESSAGE", nonce: "stop", replayUntilMs };
+    const inbound = { ...route, event };
     const normalize = () => [
       { type: "MESSAGE", message: { metadata: { smsOptOut: true } } },
     ];
@@ -256,7 +255,7 @@ export async function verifySmsDelivery(admin, workerConfig, otherTenant) {
     let admissions = 0;
     await assert.rejects(
       store().persistWebhook(
-        { ...route, event: { ...inbound.event, replayUntilMs: 0 } },
+        { ...route, event: { ...event, replayUntilMs: 0 } },
         normalize,
       ),
       { code: "23514" },
@@ -277,42 +276,35 @@ export async function verifySmsDelivery(admin, workerConfig, otherTenant) {
     });
     assert.equal(lookup.recipient, recipient);
     assert.equal(lookup.messageId, twilioId);
-    const sent = {
-      messageId: twilioId,
-      externalMessageId: sid,
-      provider: twilio.provider,
-      status: "SENT",
-      receivedAt: at,
-    };
-    assert.equal(await store(twilio).persistReceipt(sent), true);
-    assert.equal(await store(twilio).persistReceipt(sent), false);
-    assert.equal(
-      await store(twilio).persistReceipt({ ...sent, status: "FAILED" }),
-      true,
-    );
-    assert.equal(
-      await store(twilio).persistReceipt({ ...sent, status: "DELIVERED" }),
-      false,
-    );
+    const twilioReceipt = (status) =>
+      store(twilio).persistReceipt({
+        messageId: twilioId,
+        externalMessageId: sid,
+        provider: twilio.provider,
+        status,
+        receivedAt: at,
+      });
+    assert.equal(await twilioReceipt("SENT"), true);
+    assert.equal(await twilioReceipt("SENT"), false);
+    assert.equal(await twilioReceipt("FAILED"), true);
+    assert.equal(await twilioReceipt("DELIVERED"), false);
     assert.equal(await status(twilioId), "FAILED_TERMINAL");
     const unifonic = await seed(admin, tenantId, channel, "unifonic-sms");
     const externalMessageId = "923456789012345678";
     const unifonicId = await submit(unifonic, [externalMessageId]);
-    const dlr = {
-      recipient,
-      receipt: {
-        externalMessageId,
-        provider: unifonic.provider,
-        status: "DELIVERED",
-        receivedAt: at,
-      },
-    };
-    await assert.rejects(
-      store(unifonic).persistReceipt({ ...dlr, recipient: sender }),
-      /binding/,
-    );
-    assert.equal(await store(unifonic).persistReceipt(dlr), true);
-    assert.equal(await store(unifonic).persistReceipt(dlr), false);
+    const dlr = (recipient) =>
+      store(unifonic).persistReceipt({
+        recipient,
+        receipt: {
+          externalMessageId,
+          provider: unifonic.provider,
+          status: "DELIVERED",
+          receivedAt: at,
+        },
+      });
+    await assert.rejects(dlr(sender), /binding/);
+    assert.equal(await dlr(recipient), true);
+    assert.equal(await dlr(recipient), false);
     assert.equal(await status(unifonicId), "DELIVERED");
     // Changing the canonical address cannot redirect a receipt or participant export.
     await withFixtureTenant(admin, tenantId, () =>
@@ -323,25 +315,25 @@ export async function verifySmsDelivery(admin, workerConfig, otherTenant) {
       ),
     );
     await assert.rejects(
-      receipt("a", "redirected", "delivered", route, sender),
+      receipt("a", "redirected", "delivered", {}, sender),
       /Missing SMS submission/,
     );
     const records = await exportSms(recipient);
-    assert.equal(records.length, 10);
+    assert.equal(records.length, 11);
+    const evidence = (id) => records.filter((row) => row.delivery_id === id);
     assert.deepEqual(
-      records
-        .filter((row) => row.delivery_id === failure)
-        .map((row) => row.status),
+      evidence(unknown).map((r) => [r.attempt_number, r.external_id, r.status]),
+      [
+        [1, "uncertain", "DELIVERED"],
+        [2, "retry", "DELIVERED"],
+      ],
+    );
+    assert.deepEqual(
+      evidence(failure).map((row) => row.status),
       ["FAILED", "DELIVERED"],
     );
-    assert.equal(
-      records.find((row) => row.delivery_id === partial).status,
-      "DELIVERED",
-    );
-    assert.equal(
-      records.find((row) => row.delivery_id === empty).external_id,
-      null,
-    );
+    assert.equal(evidence(partial)[0].status, "DELIVERED");
+    assert.equal(evidence(empty)[0].external_id, null);
     assert.equal(await exportSms(sender), undefined);
     const audit = await admin.query(
       "SELECT * FROM audit_events WHERE tenant_id=$1 AND target_type='sms_delivery_parts'",
@@ -350,15 +342,20 @@ export async function verifySmsDelivery(admin, workerConfig, otherTenant) {
     assert.ok(audit.rowCount > 0);
     for (const secret of [sender, recipient, sid, externalMessageId])
       assert.ok(!JSON.stringify(audit.rows).includes(secret));
-    await withFixtureTenant(admin, tenantId, () =>
-      admin.query(
-        "UPDATE messaging_messages SET retention_expires_at=now() WHERE conversation_id=$1",
-        [twilio.conversation],
-      ),
+    await expire(twilio);
+    await operate("RETENTION_SWEEP");
+    assert.equal((await exportSms(recipient)).length, 10);
+    const blocked = { code: "DELIVERY_OUTCOME_UNRESOLVED" };
+    await assert.rejects(operate("DELETE", recipient), blocked);
+    await expire(route);
+    await assert.rejects(operate("RETENTION_SWEEP"), blocked);
+    assert.equal((await exportSms(recipient)).length, 10);
+    await query(
+      "UPDATE delivery_outbox SET state='SENT' WHERE state='OUTCOME_UNKNOWN'",
     );
-    await privacyOperation(admin, privacy, tenantId, "RETENTION_SWEEP");
-    assert.equal((await exportSms(recipient)).length, 9);
-    await privacyOperation(admin, privacy, tenantId, "DELETE", recipient);
+    await operate("RETENTION_SWEEP");
+    assert.equal((await exportSms(recipient)).length, 1);
+    await operate("DELETE", recipient);
     assert.equal(await exportSms(recipient), undefined);
     assert.equal((await transaction(parts)).rowCount, 0);
   } finally {

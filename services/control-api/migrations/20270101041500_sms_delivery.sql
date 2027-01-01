@@ -2,7 +2,8 @@
 -- supplies both addresses. Never copy contacts, message content or wire bodies.
 CREATE TABLE public.sms_submissions (
   tenant_id uuid NOT NULL,
-  id uuid NOT NULL,
+  id uuid NOT NULL, -- outbox delivery
+  attempt_id uuid NOT NULL,
   connection_id uuid NOT NULL,
   revision_id uuid NOT NULL,
   source_id uuid NOT NULL,
@@ -11,13 +12,15 @@ CREATE TABLE public.sms_submissions (
   outcome text NOT NULL CHECK (outcome IN ('ACCEPTED','PARTIAL','UNKNOWN','REJECTED')),
   error_codes text[] NOT NULL CHECK (array_to_string(error_codes,',') ~ '^([0-9]{1,5}(,[0-9]{1,5})*)?$'),
   created_at timestamptz NOT NULL DEFAULT now(),
-  PRIMARY KEY (tenant_id,id),
-  UNIQUE (tenant_id,connection_id,id),
+  PRIMARY KEY (tenant_id,attempt_id),
+  UNIQUE (tenant_id,connection_id,id,attempt_id),
+  FOREIGN KEY (tenant_id,attempt_id) REFERENCES public.delivery_attempts(tenant_id,id) ON DELETE CASCADE,
   FOREIGN KEY (tenant_id,id) REFERENCES public.delivery_outbox(tenant_id,id) ON DELETE CASCADE,
   FOREIGN KEY (tenant_id,connection_id) REFERENCES public.messaging_connections(tenant_id,id),
   FOREIGN KEY (tenant_id,revision_id) REFERENCES public.messaging_connection_revisions(tenant_id,id),
   FOREIGN KEY (tenant_id,source_id) REFERENCES public.messaging_messages(tenant_id,id) ON DELETE CASCADE
 );
+CREATE INDEX sms_submission_delivery ON public.sms_submissions (tenant_id,id);
 CREATE INDEX sms_submission_source ON public.sms_submissions (tenant_id,source_id);
 
 -- Match only within one random delivery ID, including on participant export
@@ -33,6 +36,7 @@ CREATE TABLE public.sms_delivery_parts (
   tenant_id uuid NOT NULL,
   connection_id uuid NOT NULL,
   delivery_id uuid NOT NULL,
+  attempt_id uuid NOT NULL,
   id uuid NOT NULL DEFAULT gen_random_uuid(),
   position integer NOT NULL CHECK (position>0),
   external_id text NOT NULL CHECK (external_id COLLATE "C" ~ '^[A-Za-z0-9-]{1,128}$'),
@@ -40,9 +44,9 @@ CREATE TABLE public.sms_delivery_parts (
   received_at timestamptz CHECK (isfinite(received_at)),
   CHECK ((status IS NULL)=(received_at IS NULL)),
   PRIMARY KEY (tenant_id,connection_id,external_id),
-  UNIQUE (tenant_id,delivery_id,position),
-  FOREIGN KEY (tenant_id,connection_id,delivery_id)
-    REFERENCES public.sms_submissions(tenant_id,connection_id,id) ON DELETE CASCADE
+  UNIQUE (tenant_id,attempt_id,position),
+  FOREIGN KEY (tenant_id,connection_id,delivery_id,attempt_id)
+    REFERENCES public.sms_submissions(tenant_id,connection_id,id,attempt_id) ON DELETE CASCADE
 );
 
 -- Independent of revision changes and of any personal data being erased.

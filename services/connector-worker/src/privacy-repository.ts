@@ -159,8 +159,24 @@ const TARGETED_DELIVERY_SQL = `EXISTS (
      AND target.target_id=delivery.id::text
 )`;
 
+// A participant or expired source can match without a ticket target. Use
+// the same scope at discovery, before finalization, and for erasure.
+const SMS_SCOPE_SQL = `EXISTS (
+  SELECT 1 FROM privacy_jobs j JOIN messaging_messages m ON m.tenant_id=j.tenant_id
+    JOIN messaging_conversations v ON v.tenant_id=m.tenant_id AND v.id=m.conversation_id
+    LEFT JOIN messaging_participant_addresses a ON a.tenant_id=m.tenant_id AND a.id=m.sender_address_id
+  WHERE j.tenant_id=s.tenant_id AND j.id=$2 AND m.id=s.source_id
+    AND ((j.job_type='DELETE' AND (j.scope_type='TENANT' OR (j.scope_type='PARTICIPANT'
+      AND s.recipient_binding=app.sms_recipient_binding(s.id,j.scope_value))))
+      OR (j.job_type='RETENTION_SWEEP' AND least(m.retention_expires_at,v.retention_expires_at,
+        a.retention_expires_at)<=j.created_at))
+)`;
+
 // Shared deliveries remain retained, but their unresolved outcomes still fence ticket deletion.
 const RELATED_DELIVERY_SQL = `(${TARGETED_DELIVERY_SQL} OR EXISTS (
+  SELECT 1 FROM sms_submissions s WHERE s.tenant_id=delivery.tenant_id AND s.id=delivery.id
+    AND ${SMS_SCOPE_SQL} AND NOT ${APPLICABLE_DELIVERY_HOLD_SQL}
+) OR EXISTS (
   SELECT 1 FROM privacy_job_targets target
    WHERE target.tenant_id=delivery.tenant_id AND target.job_id=$2
      AND target.target_type='ZAMMAD_TICKET'
@@ -572,15 +588,16 @@ export class PrivacyRepository {
               ORDER BY created_at,id`,
             identityParameters, tooLarge("many participant identities"))
         : [];
-      const smsDeliveries = await rows("smsDeliveries", ["delivery_id","position"],
-        `SELECT s.id AS delivery_id,s.provider,s.created_at,s.outcome,s.error_codes,
+      const smsDeliveries = await rows("smsDeliveries", ["delivery_id","attempt_number","position"],
+        `SELECT s.id AS delivery_id,t.attempt_number,s.provider,s.created_at,s.outcome,s.error_codes,
            p.position,p.external_id,p.status,p.received_at
          FROM sms_submissions s JOIN delivery_outbox delivery ON delivery.tenant_id=s.tenant_id AND delivery.id=s.id
-         LEFT JOIN sms_delivery_parts p ON p.tenant_id=s.tenant_id AND p.delivery_id=s.id
+         JOIN delivery_attempts t ON t.tenant_id=s.tenant_id AND t.id=s.attempt_id AND t.delivery_id=s.id
+         LEFT JOIN sms_delivery_parts p ON p.tenant_id=s.tenant_id AND p.attempt_id=s.attempt_id
          WHERE s.tenant_id=$1 AND delivery.content_redacted_at IS NULL
            AND ($2='TENANT' OR ($2='PARTICIPANT' AND s.recipient_binding=app.sms_recipient_binding(s.id,$3))
              OR ($2 NOT IN ('TENANT','PARTICIPANT') AND delivery.zammad_ticket_id=ANY($4::text[])))
-         ORDER BY s.id,p.position`, [job.tenantId,job.scopeType,job.scopeValue,ticketIds],
+         ORDER BY s.id,t.attempt_number,p.position`, [job.tenantId,job.scopeType,job.scopeValue,ticketIds],
         tooLarge("many SMS delivery parts"));
       const smsSuppressions = job.scopeType === "TENANT" || job.scopeType === "PARTICIPANT"
         ? await rows("smsSuppressions", ["id"],
@@ -841,17 +858,11 @@ export class PrivacyRepository {
       // Remove parts before the canonical route is detached. Shared ticket content
       // can outlive one participant's delivery evidence. Never broaden its scope.
       if (job.jobType === "DELETE" || job.jobType === "RETENTION_SWEEP") {
-        await client.query(`DELETE FROM sms_submissions s USING delivery_outbox delivery, messaging_messages m
-          JOIN messaging_conversations v ON v.tenant_id=m.tenant_id AND v.id=m.conversation_id
-          LEFT JOIN messaging_participant_addresses a ON a.tenant_id=m.tenant_id AND a.id=m.sender_address_id
+        await client.query(`DELETE FROM sms_submissions s USING delivery_outbox delivery
           WHERE s.tenant_id=$1 AND s.tenant_id=delivery.tenant_id AND s.id=delivery.id
-            AND m.tenant_id=s.tenant_id AND s.source_id=m.id
             AND NOT ${APPLICABLE_DELIVERY_HOLD_SQL}
-            AND ((${TARGETED_DELIVERY_SQL} AND NOT ${NON_TARGET_DELIVERY_REFERENCE_SQL})
-              OR ($3='DELETE' AND ($4='TENANT' OR ($4='PARTICIPANT' AND s.recipient_binding=app.sms_recipient_binding(s.id,$5))))
-              OR ($3='RETENTION_SWEEP' AND least(m.retention_expires_at,v.retention_expires_at,
-                  a.retention_expires_at)<=$6::timestamptz))`,
-          [job.tenantId,job.id,job.jobType,job.scopeType,job.scopeValue,job.createdAt]);
+            AND ((${TARGETED_DELIVERY_SQL} AND NOT ${NON_TARGET_DELIVERY_REFERENCE_SQL}) OR ${SMS_SCOPE_SQL})`,
+          [job.tenantId,job.id]);
       }
       const metaSignupAttempts = targetCounts.META_SIGNUP_METADATA
         ? Number(await this.signupPrivacy(client,job,leaseId,"redact")) : 0;
