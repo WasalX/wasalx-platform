@@ -8,6 +8,7 @@ import { NativeMembershipService } from "../services/control-api/dist/native-mem
 import { ServiceAuthService } from "../services/control-api/dist/service-auth.service.js";
 import { SignJWT } from "jose";
 import { verifyInvitationTeams } from "./invitation-teams-postgres.mjs";
+import { verifyMailboxOAuthGrants } from "./mailbox-oauth-grants-postgres.mjs";
 import { verifyMailboxOAuthAttempts } from "./mailbox-oauth-attempts-postgres.mjs";
 import { verifyNativeMembershipPaging } from "./native-membership-paging-postgres.mjs";
 
@@ -104,7 +105,9 @@ export async function verifyNativeMembership(adminUrl) {
 
     await admin.query("UPDATE tenant_memberships SET state='SUSPENDED' WHERE tenant_id=$1 AND user_id=$2",[f.tenantId,f.memberId]);
     assert.equal((await row(f)).revision,3);
-    await verifyMailboxOAuthAttempts({admin,owner,racer,begin,f,foreign,instanceId});
+    const mailbox={admin,owner,racer,begin,f,foreign,instanceId};
+    const currentMailbox=await verifyMailboxOAuthAttempts(mailbox);
+    await verifyMailboxOAuthGrants({...mailbox,...currentMailbox});
     await admin.query("DELETE FROM tenant_memberships WHERE tenant_id=$1 AND user_id=$2",[f.tenantId,f.memberId]);
     assert.equal((await row(f)).member_state,"REMOVED");
     await admin.query("INSERT INTO tenant_memberships(tenant_id,user_id,role) VALUES($1,$2,'agent')",[f.tenantId,f.memberId]);
@@ -152,7 +155,7 @@ export async function verifyNativeMembership(adminUrl) {
     const serviceAuthSecurity = await verifyServiceAuthSecurity(adminUrl);
     const paging = await verifyNativeMembershipPaging(admin, owner);
     await verifyInvitationTeams(adminUrl);
-    return {mailbox_oauth_attempts:"passed",invitation_teams:"passed",membership_lifecycle:"passed",enable_concurrency:"passed",immutable_binding:"passed",tenant_isolation:"passed",projection_privileges:"passed",instance_app_admission:"passed",service_auth_security:serviceAuthSecurity,paging};
+    return {mailbox_oauth_grants:"passed",mailbox_oauth_attempts:"passed",invitation_teams:"passed",membership_lifecycle:"passed",enable_concurrency:"passed",immutable_binding:"passed",tenant_isolation:"passed",projection_privileges:"passed",instance_app_admission:"passed",service_auth_security:serviceAuthSecurity,paging};
   } finally {
     await Promise.all(clients.map(async client=>{await client.query("ROLLBACK").catch(()=>{});await client.end();}));
   }
