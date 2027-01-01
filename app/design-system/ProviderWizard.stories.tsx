@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useLayoutEffect, useState } from "react";
-import type { Locale } from "../../lib/i18n/locales";
+import { textDirection, type Locale } from "../../lib/i18n/locales";
 import { getMessages } from "../../lib/i18n/messages";
 import { arabicReview } from "../../lib/i18n/messages/ar/provider-review";
 import { englishReview } from "../../lib/i18n/messages/en/provider-review";
@@ -81,7 +81,13 @@ function Example({ locale }: { locale: Locale }) {
 
   return (
     <I18nProvider locale={locale} messages={getMessages(locale)} renderedAt={0}>
-      <main data-calls={calls} data-valid={valid} data-draft={draft}>
+      <main
+        lang={locale}
+        dir={textDirection(locale)}
+        data-calls={calls}
+        data-valid={valid}
+        data-draft={draft}
+      >
         <ProviderWizard
           tenantId="example"
           sessionKey="example-session"
