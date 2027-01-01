@@ -43,6 +43,8 @@ const postgresCoreScenarios = [
   "nativeRouting",
   "nativeMembership",
 ];
+const messagingPrivacyPath =
+  /^(?:services|packages|tests)\/.*(?:privacy|retention|deletion|omnichannel)/iu;
 const postgresScenarioHints = [
   [/routing/iu, ["nativeRouting", "clientRouting"]],
   [/membership/iu, ["nativeMembership"]],
@@ -51,6 +53,7 @@ const postgresScenarioHints = [
   [/developer/iu, ["developerAccess"]],
   [/product.?release/iu, ["productReleases"]],
   [/privacy|retention|deletion/iu, ["privacyTargetLookup", "metaDeletion"]],
+  [messagingPrivacyPath, ["omnichannelMessagingPrivacy"]],
 ];
 const moduleExtensions = [
   "",
@@ -755,10 +758,11 @@ function reach(seeds, { dependencies, directories, owned, tests }, built) {
   return reached;
 }
 
-const full = (reason) => ({
+const full = (reason, postgresScenarios = []) => ({
   full: true,
   checks: true,
   lanes: {},
+  ...(postgresScenarios.length > 0 && { integration: true, postgresScenarios }),
   reason,
 });
 
@@ -810,7 +814,9 @@ export function postgresScenarioSelection(changes = []) {
     typeof entry === "string" ? entry : entry?.file,
   );
   const relevant = files.filter((file) => typeof file === "string");
+  const messaging = relevant.some((file) => messagingPrivacyPath.test(file));
   if (
+    !messaging &&
     !relevant.some(
       (file) =>
         postgresMigrationPath.test(file) ||
@@ -821,8 +827,9 @@ export function postgresScenarioSelection(changes = []) {
     return [];
   // Migration files and shared database/RLS primitives can affect every
   // tenant boundary. Run a small, deterministic core set in that case.
-  if (relevant.some((file) => postgresMigrationPath.test(file)))
-    return [...postgresCoreScenarios];
+  const core = [...postgresCoreScenarios];
+  if (messaging) core.push("omnichannelMessagingPrivacy");
+  if (relevant.some((file) => postgresMigrationPath.test(file))) return core;
   const selected = new Set();
   for (const file of relevant) {
     let matched = false;
@@ -833,9 +840,9 @@ export function postgresScenarioSelection(changes = []) {
     }
     // An unrecognised control-api database edit is unsafe to narrow. The core
     // set remains the fail-closed fallback for new repository/RLS surfaces.
-    if (!matched) return [...postgresCoreScenarios];
+    if (!matched) return core;
   }
-  return selected.size ? [...selected].sort() : [...postgresCoreScenarios];
+  return selected.size ? [...selected].sort() : core;
 }
 
 export function shouldRunDevInstall(changes = [], full = false) {
@@ -1111,6 +1118,8 @@ export function createSelectionPlanner(tracked, cwd) {
     return inputs.get(key);
   };
   const plan = (changes) => {
+    const postgresScenarios = postgresScenarioSelection(changes);
+    const fallback = (reason) => full(reason, postgresScenarios);
     for (const { status, file } of changes) {
       const graphed =
         status === "M" ||
@@ -1121,14 +1130,20 @@ export function createSelectionPlanner(tracked, cwd) {
           postgresMigrationPath.test(file) ||
           controlApiDatabasePath.test(file));
       if (fullInput.test(file) || (!graphed && !dedicatedLane)) {
-        return full(`shared or structural input changed (${file})`);
+        return fallback(`shared or structural input changed (${file})`);
       }
     }
     const deleted = changes
       .filter(({ status }) => status === "D")
       .map(({ file }) => file)
       .sort();
-    const { jobInputs, checkInputs } = load(deleted);
+    let inputs;
+    try {
+      inputs = load(deleted);
+    } catch (error) {
+      return fallback(`selection unavailable (${error.code ?? error.message})`);
+    }
+    const { jobInputs, checkInputs } = inputs;
     const files = changes.map(({ file }) => file);
     const selects = (inputs) => files.some((file) => inputs.has(file));
     const unmapped = files.find(
@@ -1140,8 +1155,7 @@ export function createSelectionPlanner(tracked, cwd) {
         !checkInputs.has(file) &&
         !jobInputs.some(([, inputs]) => inputs.has(file)),
     );
-    if (unmapped) return full(`unmapped input (${unmapped})`);
-    const postgresScenarios = postgresScenarioSelection(changes);
+    if (unmapped) return fallback(`unmapped input (${unmapped})`);
     return {
       full: false,
       // The checks matrix guards path names, so every added or deleted path runs it.

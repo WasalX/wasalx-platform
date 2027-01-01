@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  createSelectionPlanner,
   postgresScenarioSelection,
   selectionOutputs,
   shouldRunDevInstall,
@@ -106,6 +107,36 @@ test("affected PostgreSQL selection uses a fail-closed migration core and determ
       "nativeMembership",
     ],
   );
+  const privacy = "services/connector-worker/src/privacy-repository.ts";
+  const omni = "services/control-api/src/omnichannel-messaging.service.ts";
+  const scenario = "omnichannelMessagingPrivacy";
+  assert.deepEqual(postgresScenarioSelection([privacy]), [
+    "metaDeletion",
+    scenario,
+    "privacyTargetLookup",
+  ]);
+  assert.deepEqual(postgresScenarioSelection([omni]), [scenario]);
+  const migration =
+    "20270101003000_omnichannel_messaging_privacy_worker_grants.sql";
+  const add = (file) => ({ status: "A", file });
+  const plan = createSelectionPlanner(new Set(), process.cwd());
+  const selector = change("scripts/ci-selection.mjs");
+  const mixed = [
+    add(`scripts/release/migration-reviews/${migration}.json`),
+    add(`services/control-api/migrations/${migration}`),
+    add("services/connector-worker/src/omnichannel-messaging-privacy.ts"),
+    change("tests/omnichannel-messaging-privacy-postgres.mjs"),
+  ];
+  const unmapped = [change("lib/unmapped.ts"), change(privacy)];
+  for (const inputs of [[selector, ...mixed], mixed, unmapped]) {
+    const output = selectionOutputs(plan(inputs));
+    assert.equal(output.full, true);
+    assert.equal(output.integration, true);
+    assert.equal(
+      output.postgresScenarios,
+      "migrations,sharedCore,tenantIsolation,nativeRouting,nativeMembership,omnichannelMessagingPrivacy",
+    );
+  }
   assert.deepEqual(
     postgresScenarioSelection([
       change("services/connector-worker/src/worker.ts"),
