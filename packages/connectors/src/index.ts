@@ -23,3 +23,11 @@ export {
   type CustomHttpScope,
   type CustomHttpAdapterConfig,
 } from "./custom-http/adapter.js";
+export * from "./instagram/index.js";
+export * from "./messenger/index.js";
+export type {
+  MetaSocialConfig,
+  MetaSocialPolicy,
+  MetaSocialSendScope,
+  MetaSocialBinding,
+} from "./meta-social/index.js";

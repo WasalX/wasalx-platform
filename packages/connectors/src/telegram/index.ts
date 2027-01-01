@@ -265,33 +265,6 @@ export class TelegramAdapter implements MessagingProviderAdapter {
     return { externalMessageId: messageId, state: "SENT" };
   }
 
-  async setWebhook(
-    connectionId: string,
-    webhookUrl: string,
-  ): Promise<{ accepted: true }> {
-    const binding = await this.resolveBinding(connectionId);
-    const url = safeHttpsUrl(webhookUrl, "Telegram webhook URL");
-    await this.assertEndpoint();
-    const secret = await this.resolveSecret(
-      binding.webhookSecretToken,
-      "webhook secret",
-      binding,
-    );
-    if (secret.length < 1 || secret.length > 256)
-      throw new ProviderError(
-        "Telegram webhook secret is invalid",
-        false,
-        "TELEGRAM_SECRET_INVALID",
-      );
-    await this.api(
-      "setWebhook",
-      { url: url.toString(), secret_token: secret },
-      true,
-      binding,
-    );
-    return { accepted: true };
-  }
-
   private normalizeMessage(
     connectionId: string,
     update: Record<string, unknown>,
@@ -377,7 +350,7 @@ export class TelegramAdapter implements MessagingProviderAdapter {
     };
   }
 
-  private async api<T extends Record<string, unknown>>(
+  protected async api<T extends Record<string, unknown> | true>(
     method: string,
     body: Record<string, unknown>,
     mutation = false,
@@ -417,6 +390,18 @@ export class TelegramAdapter implements MessagingProviderAdapter {
           response.status,
           !mutation,
         );
+      // Telegram returns a literal True for webhook mutations, never an object.
+      if (method === "setWebhook" || method === "deleteWebhook") {
+        if (value.result !== true)
+          throw new ProviderError(
+            "Telegram did not confirm the webhook change",
+            false,
+            "TELEGRAM_INVALID_RESPONSE",
+            undefined,
+            false,
+          );
+        return true as T;
+      }
       const result = record(value.result);
       if (!result) throw invalidResponse("Telegram response was invalid");
       return result as T;
@@ -655,23 +640,6 @@ function boundedTimeout(value: number): number {
   if (!Number.isInteger(value) || value < 1_000 || value > 60_000)
     throw new Error("Telegram request timeout is invalid");
   return value;
-}
-function safeHttpsUrl(value: string, label: string): URL {
-  let url: URL;
-  try {
-    url = new URL(value);
-  } catch {
-    throw new Error(`${label} is invalid`);
-  }
-  if (
-    url.protocol !== "https:" ||
-    url.username ||
-    url.password ||
-    url.search ||
-    url.hash
-  )
-    throw new Error(`${label} is invalid`);
-  return url;
 }
 function apiBaseUrl(value: string): URL {
   return canonicalProviderBaseUrl(
