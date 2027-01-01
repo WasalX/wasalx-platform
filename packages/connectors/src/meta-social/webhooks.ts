@@ -4,13 +4,11 @@ import { account, fail, hash, mediaUrl, mid } from "./protocol.js";
 
 const peer = z.object({ id: account });
 const text = z.string().min(1);
-const time = z.union([
-  z.int().positive(),
-  z
-    .string()
-    .regex(/^\d{10,13}$/u)
-    .transform(Number),
-]);
+const digits = z
+  .string()
+  .regex(/^\d{10,13}$/u)
+  .transform(Number);
+const time = z.int().positive().or(digits);
 function instant(value: unknown) {
   const n = time.parse(value);
   return new Date(n < 1e12 ? n * 1000 : n).toISOString();
@@ -26,11 +24,10 @@ const entry = z.object({
 });
 const envelope = z.object({ object: text, entry: z.array(entry).min(1) });
 const actor = (value: string) => ({ type: "EXTERNAL_ID", value });
+const fallback = z.strictObject({ type: z.literal("fallback") });
+const payload = z.object({ url: mediaUrl });
 const attachment = z
-  .object({
-    type: text,
-    payload: z.object({ url: mediaUrl }),
-  })
+  .object({ type: text, payload })
   .transform(({ type, payload }) => ({
     type: ["image", "video", "audio", "file"].includes(type)
       ? type.toUpperCase()
@@ -38,16 +35,19 @@ const attachment = z
     url: payload.url,
     metadata: { type },
   }));
-const message = z.object({
+const reference = z.object({ mid: mid.optional(), story: peer.optional() });
+const message = z.looseObject({
   mid,
-  text: text.optional(),
+  is_deleted: z.boolean().optional(),
+  is_unsupported: z.boolean().optional(),
   is_echo: z.boolean().optional(),
   is_self: z.boolean().optional(),
+});
+const content = z.object({
+  text: text.optional(),
   quick_reply: z.object({ payload: text }).optional(),
-  reply_to: z
-    .object({ mid: mid.optional(), story: peer.optional() })
-    .optional(),
-  attachments: z.array(attachment).min(1).max(16).optional(),
+  reply_to: reference.optional(),
+  attachments: z.array(attachment.or(fallback)).min(1).max(16).optional(),
 });
 const messaging = z.object({
   sender: peer,
@@ -87,24 +87,29 @@ export function normalize(binding: MetaSocialBinding, raw: unknown) {
   if (Array.isArray(raw) && !raw.length) fail("EMPTY");
   const events: unknown[] = [];
   const key = (...parts: unknown[]) => hash(binding, ...parts);
+  function notice(eventType: string, peerId: string, mid: string) {
+    const metadata = { provider, accountId, peerId, mid };
+    const eventId = key(eventType, peerId, mid);
+    events.push({ type: "EVENT", eventType, eventId, metadata });
+  }
   function emit(
-    senderId: string,
-    sentAt: string,
-    externalId: string,
+    peer: string,
+    at: string,
+    id: string,
     type: string,
     fields: object,
   ) {
     events.push({
       type: "MESSAGE",
       message: {
-        id: key(type, externalId),
-        conversationId: key("direct", senderId),
+        id: key(type, id),
+        conversationId: key("direct", peer),
         provider,
-        externalId,
+        externalId: id,
         direction: "INBOUND",
-        sender: actor(senderId),
+        sender: actor(peer),
         recipients: [actor(accountId)],
-        sentAt,
+        sentAt: at,
         type,
         ...fields,
       },
@@ -133,11 +138,12 @@ export function normalize(binding: MetaSocialBinding, raw: unknown) {
       }
       for (const row of e.messaging ?? []) {
         const event = messaging.parse(row);
-        const { sender, recipient, timestamp, message: m } = event;
+        const { sender, recipient, timestamp, message } = event;
         const { reaction, postback, delivery, read } = event;
         const peerId = sender.id;
-        if (m?.is_echo || m?.is_self || peerId === accountId) continue;
+        if (peerId === accountId) continue;
         if (recipient.id !== accountId) fail("ACCOUNT");
+        if (message?.is_echo || message?.is_self) continue;
         const watermark = delivery?.watermark ?? read?.watermark;
         const at = instant(timestamp ?? watermark ?? e.time);
         if (read || delivery) {
@@ -177,25 +183,32 @@ export function normalize(binding: MetaSocialBinding, raw: unknown) {
             text: title,
             interactive: { type: "POSTBACK", payload },
           });
-        } else if (m) {
-          const story = m.reply_to?.story;
+        } else if (message) {
+          const { mid, is_deleted, is_unsupported } = message;
+          if (is_deleted || is_unsupported) {
+            const kind = is_deleted ? "MESSAGE_DELETED" : "MESSAGE_UNSUPPORTED";
+            notice(kind, peerId, mid);
+            continue;
+          }
+          const m = content.parse(message);
+          const files = m.attachments?.filter((file) => "url" in file);
+          const missing = files?.length !== m.attachments?.length;
           const quick = m.quick_reply;
-          if (!m.text?.trim() && !m.attachments && !quick) fail("EMPTY");
-          const type = story
-            ? "STORY_REPLY"
-            : quick
-              ? "CHOICE"
-              : m.attachments
-                ? "MEDIA"
-                : "TEXT";
-          emit(peerId, at, m.mid, type, {
+          const empty = !m.text?.trim() && !files?.length && !quick;
+          if (ig && missing) fail("MEDIA");
+          if (missing && empty) {
+            notice("MESSAGE_UNSUPPORTED", peerId, mid);
+            continue;
+          }
+          const story = m.reply_to?.story;
+          if (empty) fail("EMPTY");
+          const base = files?.length ? "MEDIA" : "TEXT";
+          const type = story ? "STORY_REPLY" : quick ? "CHOICE" : base;
+          emit(peerId, at, mid, type, {
             text: m.text,
-            mediaAttachments: m.attachments,
+            mediaAttachments: files?.length ? files : undefined,
             replyToExternalId: story?.id ?? m.reply_to?.mid,
-            interactive: quick && {
-              type: "QUICK_REPLY",
-              payload: quick.payload,
-            },
+            interactive: quick && { type: "QUICK_REPLY", ...quick },
           });
         }
       }

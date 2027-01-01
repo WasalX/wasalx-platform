@@ -71,14 +71,9 @@ export function socialProvider<T extends Settings>(
   const ig = provider === "instagram";
   function validate(input: unknown) {
     const { data } = schema.safeParse(input);
-    if (
-      !data ||
-      !isOwnedSecretReference(data.secretRef, {
-        ...data,
-        kind: "meta-connection",
-      })
-    )
-      return fail("CONFIG");
+    if (!data) return fail("CONFIG");
+    const owner = { ...data, kind: "meta-connection" as const };
+    if (!isOwnedSecretReference(data.secretRef, owner)) fail("CONFIG");
     return data;
   }
   const capabilities = Object.freeze(
@@ -108,26 +103,17 @@ export function socialProvider<T extends Settings>(
   function create(options: T & Runtime) {
     const { resolveSecret, authorizeAndSend, now, fetchImpl, ...input } =
       options;
-    if (
-      typeof resolveSecret !== "function" ||
-      typeof authorizeAndSend !== "function"
-    )
-      fail("CONFIG");
+    if (typeof resolveSecret !== "function") fail("CONFIG");
+    if (typeof authorizeAndSend !== "function") fail("CONFIG");
     const runtime = { resolveSecret, authorizeAndSend, now, fetchImpl };
     const config = { ...validate(input), provider, ...runtime };
     const { tenantId, connectionId, accountId, secretRef } = config;
-    const binding = Object.freeze({
-      tenantId,
-      connectionId,
-      provider,
-      accountId,
-    });
+    const scope = { tenantId, connectionId, provider, accountId };
+    const binding = Object.freeze(scope);
     async function secret(field: "accessToken" | "appSecret" | "verifyToken") {
       try {
-        return z
-          .string()
-          .regex(/^\S+$/u)
-          .parse((await resolveSecret(secretRef, binding))[field]);
+        const value = (await resolveSecret(secretRef, binding))[field];
+        return z.string().regex(/^\S+$/u).parse(value);
       } catch {
         return fail("CREDENTIAL");
       }
@@ -156,22 +142,16 @@ export function socialProvider<T extends Settings>(
       channelType: ig ? "INSTAGRAM" : "MESSENGER",
       capabilities,
       async verifyChallenge(query: URLSearchParams) {
-        const get = (key: string) => query.getAll("hub." + key);
-        const mode = get("mode"),
-          token = get("verify_token"),
-          challenge = get("challenge");
-        if (
-          mode.length !== 1 ||
-          mode[0] !== "subscribe" ||
-          token.length !== 1 ||
-          challenge.length !== 1 ||
-          !/^\d{1,128}$/u.test(challenge[0])
-        )
-          return null;
+        function unique(key: string) {
+          const values = query.getAll("hub." + key);
+          return values.length === 1 ? values[0] : "";
+        }
+        const token = unique("verify_token"),
+          challenge = unique("challenge");
+        if (unique("mode") !== "subscribe" || !token) return null;
+        if (!/^\d{1,128}$/u.test(challenge)) return null;
         const expected = digest(await secret("verifyToken"));
-        return timingSafeEqual(digest(token[0]), expected)
-          ? challenge[0]
-          : null;
+        return timingSafeEqual(digest(token), expected) ? challenge : null;
       },
       async verifyWebhook(payload, headers) {
         return (await verified(payload, headers)) !== null;
@@ -180,9 +160,8 @@ export function socialProvider<T extends Settings>(
         const raw = await verified(payload, headers);
         if (!raw) return fail("SIGNATURE");
         try {
-          return CanonicalMessagingEventsSchema.parse(
-            normalize(binding, JSON.parse(raw)),
-          );
+          const events = normalize(binding, JSON.parse(raw));
+          return CanonicalMessagingEventsSchema.parse(events);
         } catch {
           return fail("PAYLOAD");
         }
