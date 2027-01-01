@@ -1,3 +1,4 @@
+import { verifyMetaSocialSetup } from "./meta-social-setup-postgres.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Client } from "pg";
@@ -50,6 +51,7 @@ const status = (code) => (error) => error.getStatus?.() === code;
 export async function verifyMessagingProvisioning(
   adminUrl,
   appUrl,
+  cleanupUrl,
   workerConfig,
 ) {
   const admin = new Client({ connectionString: adminUrl });
@@ -148,25 +150,76 @@ export async function verifyMessagingProvisioning(
       ),
       (error) => error.code === "23514",
     );
-    const stored = await rows(
-      `SELECT state,version,secret_reference,active_revision_id,legacy_connection_id,
+    await assert.rejects(stage(unverified, "x"), status(403));
+    const x = await stage(owner, "x");
+    assert.deepEqual(x, {
+      connectionId: x.connectionId,
+      provider: "x",
+      channelType: "X",
+      version: 1,
+      state: "PROVISIONING",
+    });
+    await stage(other, "x");
+    assert.deepEqual(
+      await rows(
+        "SELECT capability_snapshot FROM messaging_provider_adapters WHERE provider_key='x'",
+      ),
+      [{ capability_snapshot: providerCapabilities.x }],
+    );
+    await assert.rejects(claim(unverified, x), status(403));
+    await assert.rejects(claim(other, x), status(409));
+    await assert.rejects(claim(peer, x), status(409));
+    await assert.rejects(claim(owner, x, { expectedVersion: 2 }), status(409));
+    await assert.rejects(claim(owner, x, { provider: "slack" }), status(409));
+    assert.deepEqual(await claim(owner, x), {
+      ...x,
+      version: 2,
+      tenantId: owner.tenantId,
+      actorId: owner.userId,
+    });
+    await assert.rejects(claim(owner, x), status(409));
+    await assert.rejects(claim(owner, x, { expectedVersion: 2 }), status(409));
+
+    for (const { connectionId } of [one, x]) {
+      const stored = await rows(
+        `SELECT state,version,secret_reference,active_revision_id,legacy_connection_id,provider_connection_id,
         (SELECT count(*) FROM messaging_connection_revisions WHERE connection_id=$1) AS revisions,
         (SELECT count(*) FROM messaging_webhook_routes WHERE connection_id=$1) AS routes
        FROM messaging_connections WHERE id=$1`,
-      [one.connectionId],
-    );
-    assert.deepEqual(stored, [
-      {
-        state: "PROVISIONING",
-        version: "2",
-        secret_reference: null,
-        active_revision_id: null,
-        legacy_connection_id: null,
-        revisions: "0",
-        routes: "0",
-      },
-    ]);
+        [connectionId],
+      );
+      assert.deepEqual(stored, [
+        {
+          state: "PROVISIONING",
+          version: "2",
+          secret_reference: null,
+          active_revision_id: null,
+          legacy_connection_id: null,
+          provider_connection_id: null,
+          revisions: "0",
+          routes: "0",
+        },
+      ]);
+    }
 
+    const pendingX = await stage(owner, "x");
+    await rows(
+      `UPDATE messaging_provider_adapters
+          SET capability_snapshot=capability_snapshot||'{"text":true,"direct":true}'
+        WHERE provider_key='x'`,
+    );
+    await assert.rejects(claim(owner, pendingX), status(409));
+    await assert.rejects(stage(owner, "x"), status(409));
+
+    await verifyMetaSocialSetup({
+      db,
+      owner,
+      other,
+      stage,
+      claim,
+      admin,
+      cleanupUrl,
+    });
     const audit = await rows(
       `SELECT actor_id,new_value FROM audit_events
       WHERE target_id=$1 AND request_id=$2 AND action='messaging.connection.reserved'`,
