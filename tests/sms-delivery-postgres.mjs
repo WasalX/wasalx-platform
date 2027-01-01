@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { withFixtureTenant } from "./meta-routing-fixture.mjs";
-import { seedEffectInstance } from "./canonical-attempt-effect-postgres.mjs";
+import {
+  redactEffect,
+  seedEffectInstance,
+} from "./canonical-attempt-effect-postgres.mjs";
 import { privacyOperation } from "./sms-suppression-postgres.mjs";
 import { PrivacyRepository } from "../services/connector-worker/dist/services/connector-worker/src/privacy-repository.js";
 import {
@@ -404,6 +407,31 @@ export async function verifySmsDelivery(admin, workerConfig, otherTenant) {
     assert.equal(resolved.rowCount, 2);
     await operate("RETENTION_SWEEP");
     assert.equal((await exportSms(recipient)).length, 1);
+    // SMS retention removes submission parts. Target the underlying outbox
+    // separately, including cancellation without an accepted provider send.
+    await query(
+      "UPDATE delivery_outbox SET state='PRIVACY_CANCELLED' WHERE id=$1",
+      [empty],
+    );
+    for (const [delivery, state] of [
+      [partial, "FAILED_TERMINAL"],
+      [empty, "PRIVACY_CANCELLED"],
+    ]) {
+      await transaction((client) => redactEffect(client, tenantId, delivery));
+      assert.equal(await status(delivery), state);
+      for (const success of ["SENT", "DELIVERED", "READ"]) {
+        await assert.rejects(
+          query("UPDATE delivery_outbox SET state=$2 WHERE id=$1", [
+            delivery,
+            success,
+          ]),
+          {
+            code: "23514",
+            message: "Canonical success requires provider evidence",
+          },
+        );
+      }
+    }
     await operate("DELETE", recipient);
     assert.equal(await exportSms(recipient), undefined);
     assert.equal((await transaction(parts)).rowCount, 0);

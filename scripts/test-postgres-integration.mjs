@@ -83,6 +83,7 @@ import { verifyNotifications } from "../tests/notifications-postgres.mjs";
 import { verifyBilling } from "../tests/billing-postgres.mjs";
 import { verifyDunningUpgrade } from "../tests/billing-dunning-postgres.mjs";
 import { verifyBillingZatca } from "../tests/billing-zatca-postgres.mjs";
+import { rehearseCanonicalRetry } from "../tests/canonical-delivery-discovery-postgres.mjs";
 import { verifyTenantIsolation } from "../tests/tenant-isolation-postgres.mjs";
 import { verifyDatabaseScale } from "../tests/database-scale-postgres.mjs";
 import { verifyListPaging } from "../tests/list-paging-postgres.mjs";
@@ -636,6 +637,9 @@ try{
     await verifyAccessRequestUpgrade(admin, await readFile(new URL(lifecycle, controlMigrationsUrl), "utf8"),
       () => migrate(protectedPrefix));
     await rehearseDeliveryCapabilityUpgrade(admin, await readFile(new URL(capabilityMigration, controlMigrationsUrl), "utf8"));
+    await rehearseCanonicalRetry(admin,
+      await readFile(new URL("20270101045029_canonical_attempt_effect.sql", controlMigrationsUrl), "utf8"),
+      await readFile(new URL("20270101045800_canonical_delivery_discovery.sql", controlMigrationsUrl), "utf8"));
     await migrate(controlMigrationsPath);
     await verifyHealthUpgrade(appUrl);
     assert.deepEqual(

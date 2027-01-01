@@ -38,24 +38,19 @@ async function seedRoute(admin, tenant, connection, conversation) {
   );
   const instance = await seedEffectInstance(admin, tenant);
   await admin.query(
-    `INSERT INTO messaging_channel_types(id,tenant_id,channel_key,display_name)
-    VALUES ($1,$2,'SMS','SMS')`,
-    [channel, tenant],
-  );
-  await admin.query(
-    `INSERT INTO messaging_provider_adapters(id,tenant_id,channel_type_id,provider_key,display_name,capability_snapshot)
-    VALUES ($1,$2,$3,'custom','Synthetic gateway',$4)`,
-    [adapter, tenant, channel, snapshot],
-  );
-  await admin.query(
-    `INSERT INTO messaging_connections(id,tenant_id,channel_type_id,provider_adapter_id,name,secret_reference,state)
-    VALUES ($1,$2,$3,$4,'Synthetic route','secret://synthetic/effects','WORKING')`,
-    [connection, tenant, channel, adapter],
-  );
-  await admin.query(
-    `INSERT INTO messaging_connection_revisions(id,tenant_id,connection_id,revision_no,state,activated_at,capability_snapshot)
-    VALUES ($1,$2,$3,1,'ACTIVE',now(),$4)`,
-    [revision, tenant, connection, snapshot],
+    `WITH channel AS (
+       INSERT INTO messaging_channel_types(id,tenant_id,channel_key,display_name)
+       VALUES ($1,$2,'SMS','SMS') RETURNING id
+     ), adapter AS (
+       INSERT INTO messaging_provider_adapters(id,tenant_id,channel_type_id,provider_key,display_name,capability_snapshot)
+       SELECT $3,$2,id,'custom','Synthetic gateway',$4 FROM channel RETURNING id,channel_type_id
+     ), gateway AS (
+       INSERT INTO messaging_connections(id,tenant_id,channel_type_id,provider_adapter_id,name,secret_reference,state)
+       SELECT $5,$2,channel_type_id,id,'Synthetic route','secret://synthetic/effects','WORKING' FROM adapter RETURNING id
+     )
+     INSERT INTO messaging_connection_revisions(id,tenant_id,connection_id,revision_no,state,activated_at,capability_snapshot)
+     SELECT $6,$2,id,1,'ACTIVE',now(),$4 FROM gateway`,
+    [channel, tenant, adapter, snapshot, connection, revision],
   );
   await admin.query(
     "UPDATE messaging_connections SET active_revision_id=$1,version=version+1 WHERE id=$2",
@@ -162,25 +157,34 @@ export async function verifyCanonicalAttemptEffect(
     );
     return claim(worker, tenant, delivery, lease);
   });
+  const denied = (work, error, reason) =>
+    assert.rejects(asWorker(work), error, reason);
+  const changeAttempt = (set) =>
+    worker.query(`UPDATE delivery_attempts SET ${set} WHERE id=$1`, [attempt]);
+  const changeDelivery = (set) =>
+    worker.query(`UPDATE delivery_outbox SET ${set} WHERE id=$1`, [delivery]);
   const complete = (...args) =>
     finish(worker, tenant, delivery, lease, ...args);
+  const flush = () =>
+    worker.query("SET CONSTRAINTS delivery_canonical_effect_pair IMMEDIATE");
   // Reach 0170's original 23514 before any assertions on the new helper.
   await asWorker(async () => {
     await worker.query("SAVEPOINT valid_effect");
     assert.deepEqual((await complete()).rows, [{ id: attempt }]);
+    await flush();
+    await assert.rejects(changeDelivery("messaging_message_id='missing'"), {
+      code: "23514",
+      message: "Canonical acceptance cannot be changed before commit",
+    });
     await worker.query("ROLLBACK TO SAVEPOINT valid_effect");
   });
   await withFixtureTenant(worker, otherTenant, async () => {
     assert.equal((await complete()).rowCount, 0);
-    assert.equal(
-      (
-        await worker.query(
-          "SELECT app.canonical_attempt_route_matches($1) AS allowed",
-          [delivery],
-        )
-      ).rows[0].allowed,
-      false,
+    const route = await worker.query(
+      "SELECT app.canonical_attempt_route_matches($1) AS allowed",
+      [delivery],
     );
+    assert.deepEqual(route.rows, [{ allowed: false }]);
   });
   await assert.rejects(
     withFixtureTenant(app, tenant, () =>
@@ -194,12 +198,13 @@ export async function verifyCanonicalAttemptEffect(
       message: "Only the connector worker may record provider effect evidence",
     },
   );
+  const invalidSuccess = {
+    code: "23514",
+    message: "Canonical provider evidence requires a worker success",
+  };
   await assert.rejects(
     withFixtureTenant(app, tenant, () => finish(app, tenant, delivery, lease)),
-    {
-      code: "23514",
-      message: "Canonical provider evidence requires a worker success",
-    },
+    invalidSuccess,
   );
   await assert.rejects(
     withFixtureTenant(app, tenant, () =>
@@ -227,11 +232,8 @@ export async function verifyCanonicalAttemptEffect(
   };
   // withFixtureTenant commits after the callback. Even a valid route
   // cannot leave the provider ID only on the outbox.
-  await assert.rejects(asWorker(outboxOnly), unpaired);
-  await assert.rejects(
-    asWorker(() => complete("accepted", null)),
-    unpaired,
-  );
+  await denied(outboxOnly, unpaired);
+  await denied(() => complete("accepted", null), unpaired);
   const detach = async () => {
     const changed = await worker.query(
       "UPDATE messaging_ticket_handoffs SET state='DETACHED' WHERE tenant_id=$1",
@@ -239,49 +241,37 @@ export async function verifyCanonicalAttemptEffect(
     );
     assert.equal(changed.rowCount, 1);
   };
-  for (const fence of [
-    detach,
-    () => targetDelivery(worker, tenant, delivery),
-  ]) {
-    await assert.rejects(
-      asWorker(async () => {
-        await fence();
-        await outboxOnly();
-      }),
-      unpaired,
-    );
-    await assert.rejects(
-      asWorker(async () => {
+  const target = () => targetDelivery(worker, tenant, delivery);
+  for (const fence of [detach, target]) {
+    await denied(async () => {
+      await fence();
+      await outboxOnly();
+    }, unpaired);
+    await denied(async () => {
+      assert.deepEqual((await complete()).rows, [{ id: attempt }]);
+      await fence();
+    }, unpaired);
+    // Drain the deferred event, then change the route. Also cover a
+    // transaction that switched to immediate checks before the worker CTE.
+    for (const immediateFirst of [false, true]) {
+      await asWorker(async () => {
+        await worker.query("SAVEPOINT before_send");
+        if (immediateFirst) await flush();
         assert.deepEqual((await complete()).rows, [{ id: attempt }]);
-        await fence();
-      }),
-      unpaired,
-    );
+        if (!immediateFirst) await flush();
+        await assert.rejects(fence(), unpaired);
+        await worker.query("ROLLBACK TO before_send");
+      });
+    }
   }
-  await assert.rejects(
-    asWorker(() =>
-      worker.query("UPDATE delivery_outbox SET state='SENT' WHERE id=$1", [
-        delivery,
-      ]),
-    ),
-    { code: "23514", message: "Canonical success requires provider evidence" },
-  );
-  await assert.rejects(
-    asWorker(() => complete("accepted", "different")),
-    immutable,
-  );
-  await assert.rejects(
-    asWorker(() => complete("accepted", "accepted", "DELIVERED")),
-    immutable,
-  );
+  await denied(() => changeDelivery("state='SENT'"), {
+    code: "23514",
+    message: "Canonical success requires provider evidence",
+  });
+  await denied(() => complete("accepted", "different"), immutable);
+  await denied(() => complete("accepted", "accepted", "DELIVERED"), immutable);
   for (const invalid of ["", delivery, "bad\nvalue", "x".repeat(513)]) {
-    await assert.rejects(
-      asWorker(() => complete(invalid)),
-      {
-        code: "23514",
-        message: "Canonical provider evidence requires a worker success",
-      },
-    );
+    await denied(() => complete(invalid), invalidSuccess);
   }
   const setAdapter = (provider, capabilities) =>
     withFixtureTenant(app, tenant, () =>
@@ -296,17 +286,14 @@ export async function verifyCanonicalAttemptEffect(
     ["custom", { ...snapshot, text: false }],
   ]) {
     assert.equal((await setAdapter(key, caps)).rowCount, 1);
-    await assert.rejects(
-      asWorker(() => complete()),
-      immutable,
-    );
+    await denied(complete, immutable);
   }
   await setAdapter("custom", snapshot);
-  await assert.rejects(
-    asWorker(async () => {
-      await targetDelivery(worker, tenant, delivery);
+  await denied(
+    async () => {
+      await target();
       return complete();
-    }),
+    },
     immutable,
     "An active retention target fences success",
   );
@@ -318,57 +305,48 @@ export async function verifyCanonicalAttemptEffect(
     "UPDATE delivery_outbox SET messaging_message_id='missing'",
     "UPDATE delivery_outbox SET channel_type='EMAIL'",
   ]) {
-    await assert.rejects(
-      asWorker(async () => {
-        assert.equal(
-          (await worker.query(update + " WHERE tenant_id=$1", [tenant]))
-            .rowCount,
-          1,
-        );
+    await denied(
+      async () => {
+        const changed = await worker.query(update + " WHERE tenant_id=$1", [
+          tenant,
+        ]);
+        assert.equal(changed.rowCount, 1);
         return complete();
-      }),
+      },
       immutable,
       update,
     );
   }
   await asWorker(async () => {
     assert.deepEqual((await complete()).rows, [{ id: attempt }]);
-    assert.equal(
-      (
-        await worker.query(
-          "SELECT app.project_delivery_status($1,'SENT','accepted',NULL) AS projected",
-          [delivery],
-        )
-      ).rows[0].projected,
-      1,
+    const projection = await worker.query(
+      "SELECT app.project_delivery_status($1,'SENT','accepted',NULL) AS projected",
+      [delivery],
     );
+    assert.deepEqual(projection.rows, [{ projected: 1 }]);
   });
   // Read after COMMIT (including deferred Meta cost triggers).
   await withFixtureTenant(admin, tenant, async () => {
-    assert.deepEqual(
-      (
-        await admin.query(
-          `SELECT a.state,a.external_message_id,
+    const accepted = await admin.query(
+      `SELECT a.state,a.external_message_id,
       d.external_message_id_sha256=app.delivery_external_message_sha256(d.tenant_id,d.messaging_connection_id,a.external_message_id) AS bound,
       a.meta_billing_admission, d.meta_billing_snapshot,
       EXISTS (SELECT 1 FROM meta_cost_assessments WHERE tenant_id=d.tenant_id AND delivery_id=d.id) AS charged
       FROM delivery_attempts a JOIN delivery_outbox d ON d.tenant_id=a.tenant_id AND d.id=a.delivery_id
       AND d.state=a.state AND d.external_message_id=a.external_message_id AND d.attempts=a.attempt_number
       WHERE a.id=$1 AND a.finished_at IS NOT NULL`,
-          [attempt],
-        )
-      ).rows,
-      [
-        {
-          state: "SENT",
-          external_message_id: "accepted",
-          bound: true,
-          meta_billing_admission: null,
-          meta_billing_snapshot: null,
-          charged: false,
-        },
-      ],
+      [attempt],
     );
+    assert.deepEqual(accepted.rows, [
+      {
+        state: "SENT",
+        external_message_id: "accepted",
+        bound: true,
+        meta_billing_admission: null,
+        meta_billing_snapshot: null,
+        charged: false,
+      },
+    ]);
   });
   for (const change of [
     "external_message_id='changed'",
@@ -378,33 +356,8 @@ export async function verifyCanonicalAttemptEffect(
     "state='SENDING',finished_at=NULL",
     "finished_at=finished_at+interval '1 second'",
   ]) {
-    await assert.rejects(
-      asWorker(() =>
-        worker.query(`UPDATE delivery_attempts SET ${change} WHERE id=$1`, [
-          attempt,
-        ]),
-      ),
-      { code: "23514" },
-    );
+    await denied(() => changeAttempt(change), { code: "23514" });
   }
-  await assert.rejects(
-    asWorker(() =>
-      worker.query(
-        "UPDATE delivery_outbox SET external_message_id='changed' WHERE id=$1",
-        [delivery],
-      ),
-    ),
-    { code: "23514" },
-  );
-  await assert.rejects(
-    asWorker(() =>
-      worker.query(
-        "UPDATE delivery_outbox SET external_message_id=NULL WHERE id=$1",
-        [delivery],
-      ),
-    ),
-    { code: "23514" },
-  );
   await asWorker(() =>
     worker.query(
       `INSERT INTO delivery_attempts(tenant_id,delivery_id,attempt_number,state)
@@ -418,28 +371,25 @@ export async function verifyCanonicalAttemptEffect(
     WHERE delivery_id=$1 AND attempt_number=2`,
       [delivery],
     );
-  await assert.rejects(
-    asWorker(async () => {
-      const moved = await worker.query(
-        "UPDATE delivery_outbox SET attempts=2,updated_at=now() WHERE id=$1",
-        [delivery],
-      );
+  await denied(
+    async () => {
+      const moved = await changeDelivery("attempts=2,updated_at=now()");
       assert.equal(moved.rowCount, 1);
       await secondAcceptance();
-    }),
+    },
     {
       code: "23514",
       message: "Canonical effect cannot be reassigned or reopened",
     },
   );
-  await assert.rejects(asWorker(secondAcceptance), immutable);
+  await denied(secondAcceptance, immutable);
   const retained = {
     code: "55000",
     message: "Canonical attempted request evidence must be retained",
   };
   const deleteAccepted = () =>
     worker.query("DELETE FROM delivery_attempts WHERE id=$1", [attempt]);
-  await assert.rejects(asWorker(deleteAccepted), retained);
+  await denied(deleteAccepted, retained);
   // The ordinary cleanup path can still remove an unaccepted attempt.
   await asWorker(async () => {
     const removed = await worker.query(
@@ -449,63 +399,26 @@ export async function verifyCanonicalAttemptEffect(
     assert.equal(removed.rowCount, 1);
   });
   for (const change of [
+    "external_message_id='changed'",
+    "external_message_id=NULL",
     "canonical_effect_attempt_id=NULL",
+    "canonical_effect_xid=NULL",
     "external_message_id_sha256=repeat('0',64)",
     "state='QUEUED'",
   ]) {
-    await assert.rejects(
-      asWorker(() =>
-        worker.query(`UPDATE delivery_outbox SET ${change} WHERE id=$1`, [
-          delivery,
-        ]),
-      ),
-      { code: "23514" },
-    );
+    await denied(() => changeDelivery(change), { code: "23514" });
   }
 
-  await asWorker(async () => {
-    const job = await targetDelivery(worker, tenant, delivery);
-    await worker.query("UPDATE privacy_jobs SET stage='LOCAL' WHERE id=$1", [
-      job,
-    ]);
-    const removed = await worker.query(
-      "UPDATE delivery_attempts SET external_message_id=NULL WHERE id=$1 RETURNING external_message_id",
-      [attempt],
-    );
-    assert.deepEqual(removed.rows, [{ external_message_id: null }]);
-    const redacted = await worker.query(
-      `UPDATE delivery_outbox SET content_redacted_at=now(),message_body='',
-        zammad_ticket_id=NULL,zammad_article_id=NULL,messaging_conversation_record_id=NULL,channel_type=NULL,
-        messaging_conversation_id=NULL,messaging_message_id=NULL,external_message_id=NULL
-      WHERE id=$1 RETURNING external_message_id,external_message_id_sha256=
-        app.delivery_external_message_sha256(tenant_id,messaging_connection_id,'accepted') AS retained`,
-      [delivery],
-    );
-    assert.deepEqual(redacted.rows, [
-      { external_message_id: null, retained: true },
-    ]);
-    await worker.query(
-      "UPDATE privacy_job_targets SET state='COMPLETE',completed_at=now() WHERE job_id=$1",
-      [job],
-    );
-    await worker.query(
-      "UPDATE privacy_jobs SET state='SUCCEEDED',stage='DONE',completed_at=now(),lease_id=NULL,lease_expires_at=NULL WHERE id=$1",
-      [job],
-    );
-  });
-  await assert.rejects(asWorker(deleteAccepted), retained);
+  await asWorker(() => redactEffect(worker, tenant, delivery, attempt));
+  await denied(deleteAccepted, retained);
   for (const change of [
     "attempt_number=2",
     "state='SENDING',finished_at=NULL",
   ]) {
-    await assert.rejects(
-      asWorker(() =>
-        worker.query(`UPDATE delivery_attempts SET ${change} WHERE id=$1`, [
-          attempt,
-        ]),
-      ),
-      { code: "23514", message: "Canonical accepted attempt is immutable" },
-    );
+    await denied(() => changeAttempt(change), {
+      code: "23514",
+      message: "Canonical accepted attempt is immutable",
+    });
   }
   await asWorker(async () => {
     const evidence = await worker.query(
@@ -561,6 +474,39 @@ export async function verifyCanonicalAttemptEffect(
       await assert.rejects(sent, immutable, "Missing Meta admission");
     else assert.deepEqual((await sent).rows, [{ id: legacyAttempt }]);
   }
+}
+
+export async function redactEffect(worker, tenant, delivery, attempt) {
+  const job = await targetDelivery(worker, tenant, delivery);
+  await worker.query("UPDATE privacy_jobs SET stage='LOCAL' WHERE id=$1", [
+    job,
+  ]);
+  if (attempt) {
+    const removed = await worker.query(
+      "UPDATE delivery_attempts SET external_message_id=NULL WHERE id=$1 RETURNING external_message_id",
+      [attempt],
+    );
+    assert.deepEqual(removed.rows, [{ external_message_id: null }]);
+  }
+  const redacted = await worker.query(
+    `UPDATE delivery_outbox SET content_redacted_at=now(),message_body='',
+        zammad_ticket_id=NULL,zammad_article_id=NULL,messaging_conversation_record_id=NULL,channel_type=NULL,
+        messaging_conversation_id=NULL,messaging_message_id=NULL,external_message_id=NULL
+      WHERE id=$1 RETURNING external_message_id,external_message_id_sha256=
+        app.delivery_external_message_sha256(tenant_id,messaging_connection_id,'accepted') AS retained`,
+    [delivery],
+  );
+  assert.deepEqual(redacted.rows, [
+    { external_message_id: null, retained: attempt ? true : null },
+  ]);
+  await worker.query(
+    "UPDATE privacy_job_targets SET state='COMPLETE',completed_at=now() WHERE job_id=$1",
+    [job],
+  );
+  await worker.query(
+    "UPDATE privacy_jobs SET state='SUCCEEDED',stage='DONE',completed_at=now(),lease_id=NULL,lease_expires_at=NULL WHERE id=$1",
+    [job],
+  );
 }
 
 async function targetDelivery(worker, tenant, delivery) {

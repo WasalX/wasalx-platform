@@ -2,10 +2,13 @@
 -- The existing (tenant_id,id) key on attempts is unique since 0175.
 ALTER TABLE public.delivery_outbox
   ADD COLUMN canonical_effect_attempt_id uuid,
+  ADD COLUMN canonical_effect_xid xid8,
   ADD CONSTRAINT delivery_canonical_effect_attempt_fk
     FOREIGN KEY (tenant_id,canonical_effect_attempt_id) REFERENCES public.delivery_attempts(tenant_id,id);
 CREATE INDEX delivery_canonical_effect_attempt_idx ON public.delivery_outbox (tenant_id,canonical_effect_attempt_id)
   WHERE canonical_effect_attempt_id IS NOT NULL;
+CREATE INDEX delivery_canonical_effect_xid_idx ON public.delivery_outbox (canonical_effect_xid,tenant_id)
+  WHERE canonical_effect_xid IS NOT NULL;
 
 -- 0137's digest function is STRICT. A native delivery has no legacy connection,
 -- so bind its evidence to the messaging connection instead. Never switch a
@@ -15,7 +18,7 @@ RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,public,app,pg_temp A
 DECLARE expected_digest text;
 BEGIN
   IF TG_OP='INSERT' THEN
-    IF NEW.canonical_effect_attempt_id IS NOT NULL OR (NEW.connection_id IS NULL AND
+    IF NEW.canonical_effect_attempt_id IS NOT NULL OR NEW.canonical_effect_xid IS NOT NULL OR (NEW.connection_id IS NULL AND
        (NEW.external_message_id IS NOT NULL OR NEW.external_message_id_sha256 IS NOT NULL
         OR NEW.state IN ('SENT','DELIVERED','READ'))) THEN
       RAISE EXCEPTION 'Caller cannot insert canonical provider evidence' USING ERRCODE='23514';
@@ -30,8 +33,12 @@ BEGIN
   IF (OLD.connection_id IS NULL) <> (NEW.connection_id IS NULL) THEN
     RAISE EXCEPTION 'Delivery connection authority is immutable' USING ERRCODE='23514';
   END IF;
-  IF NEW.canonical_effect_attempt_id IS DISTINCT FROM OLD.canonical_effect_attempt_id THEN
+  IF (NEW.canonical_effect_attempt_id,NEW.canonical_effect_xid)
+     IS DISTINCT FROM (OLD.canonical_effect_attempt_id,OLD.canonical_effect_xid) THEN
     RAISE EXCEPTION 'Canonical effect attempt is immutable' USING ERRCODE='23514';
+  END IF;
+  IF OLD.canonical_effect_xid=pg_current_xact_id_if_assigned() THEN
+    RAISE EXCEPTION 'Canonical acceptance cannot be changed before commit' USING ERRCODE='23514';
   END IF;
   -- A receipt may advance delivery status or report terminal failure. It
   -- cannot reopen an accepted send or change which attempt was accepted.
@@ -40,10 +47,6 @@ BEGIN
          (OLD.state='SENT' AND NEW.state IN ('DELIVERED','READ','FAILED_TERMINAL'))
          OR (OLD.state='DELIVERED' AND NEW.state='READ')))) THEN
     RAISE EXCEPTION 'Canonical effect cannot be reassigned or reopened' USING ERRCODE='23514';
-  END IF;
-  IF NEW.connection_id IS NULL AND NEW.content_redacted_at IS NULL
-     AND NEW.state IN ('SENT','DELIVERED','READ') AND NEW.external_message_id IS NULL THEN
-    RAISE EXCEPTION 'Canonical success requires provider evidence' USING ERRCODE='23514';
   END IF;
   IF NEW.connection_id IS NULL AND NEW.messaging_connection_id IS DISTINCT FROM OLD.messaging_connection_id THEN
     RAISE EXCEPTION 'Delivery messaging connection is immutable' USING ERRCODE='23514';
@@ -71,7 +74,12 @@ BEGIN
       IF NOT FOUND THEN
         RAISE EXCEPTION 'Canonical provider evidence requires a sending attempt' USING ERRCODE='23514';
       END IF;
+      NEW.canonical_effect_xid:=pg_current_xact_id();
     END IF;
+  END IF;
+  IF NEW.connection_id IS NULL AND NEW.state IN ('SENT','DELIVERED','READ')
+     AND (NEW.canonical_effect_attempt_id IS NULL OR (NEW.external_message_id IS NULL AND NEW.content_redacted_at IS NULL)) THEN
+    RAISE EXCEPTION 'Canonical success requires provider evidence' USING ERRCODE='23514';
   END IF;
   IF OLD.external_message_id_sha256 IS NOT NULL
      AND NEW.external_message_id_sha256 IS DISTINCT FROM OLD.external_message_id_sha256 THEN
@@ -96,9 +104,10 @@ $$;
 -- 0137 already covers every external ID change. Also guard updates that
 -- leave it untouched, including counter-only writes after redaction.
 CREATE TRIGGER delivery_canonical_effect_immutable
-BEFORE UPDATE OF messaging_connection_id,canonical_effect_attempt_id,attempts,state ON public.delivery_outbox
+BEFORE UPDATE ON public.delivery_outbox
 FOR EACH ROW WHEN (OLD.external_message_id IS NOT DISTINCT FROM NEW.external_message_id
-  AND (OLD.connection_id IS NULL OR NEW.canonical_effect_attempt_id IS DISTINCT FROM OLD.canonical_effect_attempt_id))
+  AND (OLD.connection_id IS NULL OR NEW.canonical_effect_attempt_id IS DISTINCT FROM OLD.canonical_effect_attempt_id
+    OR NEW.canonical_effect_xid IS DISTINCT FROM OLD.canonical_effect_xid))
 EXECUTE FUNCTION app.preserve_delivery_external_message_digest();
 
 -- Workers have no general channel or adapter catalog access. Read only the
@@ -192,6 +201,35 @@ CREATE CONSTRAINT TRIGGER delivery_canonical_effect_pair AFTER UPDATE ON public.
   DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
   WHEN (OLD.canonical_effect_attempt_id IS NULL AND NEW.canonical_effect_attempt_id IS NOT NULL)
   EXECUTE FUNCTION app.check_canonical_effect_pair();
+
+-- SET CONSTRAINTS can drain the deferred event before COMMIT. Recheck the
+-- route after any later write to its inputs, once per statement. The full
+-- transaction ID survives savepoints and excludes subsequent privacy jobs.
+CREATE FUNCTION app.recheck_canonical_effect_routes() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_temp SET row_security=on AS $$
+BEGIN
+  IF EXISTS (
+    SELECT FROM public.delivery_outbox d
+    WHERE d.canonical_effect_xid=pg_current_xact_id_if_assigned()
+      AND (d.tenant_id IS DISTINCT FROM NULLIF(current_setting('app.tenant_id',true),'')::uuid
+        OR NOT app.canonical_attempt_route_matches(d.id))
+  ) THEN
+    RAISE EXCEPTION 'Canonical success requires a matching accepted attempt' USING ERRCODE='23514';
+  END IF;
+  RETURN NULL;
+END $$;
+REVOKE ALL ON FUNCTION app.recheck_canonical_effect_routes() FROM PUBLIC;
+DO $$ DECLARE relation_name text;
+BEGIN
+  FOREACH relation_name IN ARRAY ARRAY[
+    'messaging_ticket_handoffs','zammad_instances','delivery_ticket_links','privacy_jobs','privacy_job_targets',
+    'messaging_connections','messaging_connection_revisions','messaging_channel_types','messaging_provider_adapters',
+    'messaging_conversations','messaging_messages','messaging_participant_addresses'
+  ] LOOP
+    EXECUTE format('CREATE TRIGGER canonical_effect_route_guard AFTER INSERT OR UPDATE OR DELETE ON public.%I
+      FOR EACH STATEMENT EXECUTE FUNCTION app.recheck_canonical_effect_routes()',relation_name);
+  END LOOP;
+END $$;
 
 -- Keep 0170's invoker rights, worker check, identity, billing and redaction
 -- guards. Only the native route may finish without a legacy connection.

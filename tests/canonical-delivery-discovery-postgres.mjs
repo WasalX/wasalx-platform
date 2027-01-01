@@ -89,7 +89,7 @@ export async function verifyCanonicalDiscovery(db, tenant, other) {
     assert.equal(
       (
         await db.query(
-          "UPDATE delivery_outbox SET state='SENT' WHERE tenant_id=$1 AND id=ANY($2::uuid[])",
+          "UPDATE delivery_outbox SET state='FAILED_TERMINAL' WHERE tenant_id=$1 AND id=ANY($2::uuid[])",
           [tenant, ids.slice(0, 5)],
         )
       ).rowCount,
@@ -118,9 +118,17 @@ export async function verifyCanonicalDiscovery(db, tenant, other) {
       "lease_id=gen_random_uuid(),lease_expires_at=now()-interval '1 minute'",
     );
     assert.deepEqual(await scan(), []);
-    await change(
-      "lease_id=NULL,lease_expires_at=NULL,external_message_id='accepted'",
+    await db.query("SAVEPOINT invalid_retry");
+    await assert.rejects(
+      change(
+        "lease_id=NULL,lease_expires_at=NULL,external_message_id='accepted'",
+      ),
+      {
+        code: "23514",
+        message: "Canonical provider evidence requires a worker success",
+      },
     );
+    await db.query("ROLLBACK TO invalid_retry");
     assert.deepEqual(await scan(), []);
     // A batch successor waiting on its first part has never been attempted.
     await db.query("ROLLBACK TO before_retry");
@@ -227,6 +235,43 @@ export async function verifyCanonicalDiscovery(db, tenant, other) {
       await assert.rejects(scan(invalid), { code: "22023" });
       await db.query("ROLLBACK TO invalid_limit");
     }
+  } finally {
+    await db.query("ROLLBACK");
+  }
+}
+
+// A retry with pre-upgrade provider evidence must stay out of discovery.
+// Current writes cannot manufacture this historical state.
+export async function rehearseCanonicalRetry(db, effects, discovery) {
+  const tenant = randomUUID();
+  await db.query("BEGIN");
+  try {
+    await db.query(
+      "INSERT INTO tenants(id,name,slug,state) VALUES ($1,'Retry',$2,'ACTIVE')",
+      [tenant, "retry-" + tenant],
+    );
+    const [retry, queued] = await seedQueue(db, tenant, 7, 2);
+    const historical = await db.query(
+      `UPDATE delivery_outbox SET state=CASE WHEN id=$1 THEN 'FAILED_RETRYABLE' ELSE 'SENT' END,
+        external_message_id=CASE WHEN id=$1 THEN 'accepted' END WHERE tenant_id=$2 AND id<>$3`,
+      [retry, tenant, queued],
+    );
+    assert.equal(historical.rowCount, 6);
+    await db.query("SET CONSTRAINTS ALL IMMEDIATE");
+    await db.query(effects);
+    await db.query(discovery);
+    await db.query("SET LOCAL ROLE wasalx_connector_worker");
+    const scan = () =>
+      db.query(
+        "SELECT tenant_id FROM app.list_due_canonical_delivery_tenants(1000) WHERE tenant_id=$1",
+        [tenant],
+      );
+    assert.deepEqual((await scan()).rows, [{ tenant_id: tenant }]);
+    await db.query(
+      "UPDATE delivery_outbox SET state='FAILED_TERMINAL' WHERE id=$1",
+      [queued],
+    );
+    assert.deepEqual((await scan()).rows, []);
   } finally {
     await db.query("ROLLBACK");
   }
