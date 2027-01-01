@@ -384,6 +384,16 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
     const detail = await platformRequest<PlatformSupportAccessRequest>(operator, `support-access/${summary.id}`, { signal });
     if (signal?.aborted) return;
     const request = { ...detail, tenant_name: summary.tenant_name };
+    // A conflict or expiry can advance the inspected request independently
+    // of the paginated queue. Keep its loaded pages and queue-only fields.
+    setSupportQueue((queue) => queue && ({
+      ...queue,
+      items: queue.items.map((item) =>
+        item.id === detail.id && Number(detail.version) > Number(item.version)
+          ? { ...item, ...detail, tenant_name: item.tenant_name }
+          : item,
+      ),
+    }));
     if (open || request.state !== "APPROVED") setSupportInspection({ request, ending });
     if (request.state !== "APPROVED") return;
     try {
