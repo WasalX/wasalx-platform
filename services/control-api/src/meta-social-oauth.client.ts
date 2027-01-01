@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { isUUID } from "class-validator";
 import {
   cancelResponseBody,
+  fetchOnceWithPool,
   fetchWithPool,
   getSharedOutboundHttpPool,
   readBoundedBytes,
@@ -442,7 +443,12 @@ async function request(
       redirect: "error",
       cache: "no-store",
     };
-    const response = await fetchWithPool(url, init, pool);
+    // Meta also uses GET for single-use codes, token exchanges and refreshes.
+    const send =
+      body || "code" in query || "grant_type" in query
+        ? fetchOnceWithPool
+        : fetchWithPool;
+    const response = await send(url, init, pool);
     if (!response.ok) cancelResponseBody(response);
     check(response.ok, "PROVIDER");
     const invalid = () => new MetaSocialOAuthError("PROVIDER");
