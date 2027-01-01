@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
   cancelResponseBody,
@@ -200,10 +200,10 @@ export class SlackOAuthV2 {
       (parsed.data.previous && parsed.data.previous.appId !== this.#app.appId)
     )
       throw failure("STATE");
-    // Bind every server-derived property, including the previous installation
-    // and exact registered redirect. A configuration change invalidates old flows.
-    const stateHash = createHash("sha256")
-      .update(JSON.stringify(["slack-oauth-v2", parsed.data, this.#app, state]))
+    // Key the full context and registration (including the exact redirect)
+    // with the one-time state. Only the tag is stored, never the state.
+    const stateHash = createHmac("sha256", state)
+      .update(JSON.stringify(["slack-oauth-v2", parsed.data, this.#app]))
       .digest("hex");
     return { ...parsed.data, stateHash };
   }
