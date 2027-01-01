@@ -2,6 +2,8 @@ import { isDeepStrictEqual } from "node:util";
 import { isUUID } from "class-validator";
 import {
   isMailboxOAuthAddress,
+  isMailboxOAuthClientId,
+  mailboxOAuthProviders,
   mailboxOAuthConfiguration,
   mailboxOAuthOpaque,
   type MailboxOAuthScope,
@@ -35,13 +37,17 @@ const nativeVersion = (value: unknown): value is string =>
 const record = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
 
-function callback(provider: MailboxOAuthScope["provider"]) {
+export function mailboxOAuthCallback(provider: MailboxOAuthScope["provider"]) {
   const base = process.env.PUBLIC_PORTAL_BASE_URL;
   if (!base) return null;
   const { origin, protocol } = new URL(base);
   if (protocol !== "https:" || (base !== origin && base !== origin + "/"))
     return null;
   return `${origin}/api/mailbox-oauth/${provider}/callback`;
+}
+
+export function isNativeMailboxAddress(value: unknown): value is string {
+  return isMailboxOAuthAddress(value) && !/[<>]/u.test(value);
 }
 
 /** Only an explicit package-owned OAuth transport may trigger the team read. */
@@ -63,9 +69,8 @@ export function isNativeOAuthMailbox(
   const provider = mailbox.oauth_provider;
   const { email: mailboxAddress, team_id: teamId } = mailbox.config;
   return (
-    (provider === "google_workspace" || provider === "microsoft_365") &&
-    isMailboxOAuthAddress(mailboxAddress) &&
-    !/[<>]/u.test(mailboxAddress) &&
+    mailboxOAuthProviders.some((value) => value === provider) &&
+    isNativeMailboxAddress(mailboxAddress) &&
     isNativeMailboxLookupId(teamId)
   );
 }
@@ -110,7 +115,7 @@ async function authorizedTarget(
   if (!isUUID(instanceId)) return null;
 
   try {
-    const redirectUri = callback(provider);
+    const redirectUri = mailboxOAuthCallback(provider);
     if (!redirectUri) return null;
     const approval: unknown = JSON.parse(
       await secrets.resolveMailboxOAuthValue({
@@ -126,7 +131,7 @@ async function authorizedTarget(
     if (
       typeof revision !== "string" ||
       !isUUID(revision) ||
-      typeof clientId !== "string" ||
+      !isMailboxOAuthClientId(provider, clientId) ||
       typeof accountId !== "string" ||
       typeof directoryId !== "string" ||
       !isDeepStrictEqual(approval, {
@@ -144,11 +149,6 @@ async function authorizedTarget(
         directoryId,
         redirectUri,
       })
-    )
-      return null;
-    if (
-      provider === "google_workspace" &&
-      !/^[a-zA-Z0-9-]+\.apps\.googleusercontent\.com$/u.test(clientId)
     )
       return null;
     const { scope } = mailboxOAuthConfiguration({
