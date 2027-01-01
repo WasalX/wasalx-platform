@@ -111,15 +111,18 @@ export async function appendSecurityAudit(client:PoolClient,input:{tenantId:stri
   ]);
 }
 
-/** Records a tenant-bound security event when a tenant is known, otherwise uses the platform audit sink. */
+/** Pass the resolved roles by reference, outside the serializable audit event. */
 export async function recordPlatformSecurityEventBestEffort(
-  sink: { recordPlatformSecurityAudit(input: PlatformSecurityAuditInput): Promise<void> },
-  request: AuditRequest | undefined,
+  sink: { recordPlatformSecurityAudit(input: PlatformSecurityAuditInput, roles?: string[]): Promise<void> },
+  request: (AuditRequest & { platformOperator?: { roles: string[] } }) | undefined,
   input: Omit<PlatformSecurityAuditInput, "metadata" | "requestId"> & { requestId?: string; metadata?: Partial<AuditMetadata> },
 ) {
   try {
     const metadata = { ...auditRequestMetadata(request), ...input.metadata } as AuditMetadata;
-    await sink.recordPlatformSecurityAudit({ ...input, requestId: input.requestId ?? metadata.traceId, metadata });
+    await sink.recordPlatformSecurityAudit(
+      { ...input, requestId: input.requestId ?? metadata.traceId, metadata },
+      request?.platformOperator?.roles,
+    );
   } catch (error) {
     recordStructuredLog("error", "audit.security_write_failed", {
       action: input.action,
