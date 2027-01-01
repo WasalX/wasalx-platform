@@ -183,12 +183,19 @@ export async function assertSignedOwnerPrivacy(
     options: "-c role=wasalx_connector_worker",
   });
   try {
-    for (const [locale, exportParticipant, deleteParticipant] of [
-      ["en", "12025550110@c.us", "12025550111@c.us"],
-      ["ar", "12025550112@c.us", "12025550113@c.us"],
+    const viewports = {
+      phone: { width: 390, height: 844 },
+      desktop: { width: 1440, height: 900 },
+    };
+    for (const [locale, device, exportParticipant, deleteParticipant] of [
+      ["en", "phone", "12025550110@c.us", "12025550111@c.us"],
+      ["ar", "phone", "12025550112@c.us", "12025550113@c.us"],
+      ["en", "desktop", "12025550114@c.us", "12025550115@c.us"],
+      ["ar", "desktop", "12025550116@c.us", "12025550117@c.us"],
     ]) {
-      const visibleBody = "Fixture export content " + locale;
-      const deleteBody = "Fixture deletion content " + locale;
+      const viewport = viewports[device];
+      const visibleBody = `Fixture export content ${locale} ${device}`;
+      const deleteBody = `Fixture deletion content ${locale} ${device}`;
       const { exportId, deleteId } = await withFixtureTenant(
         admin,
         tenantId,
@@ -234,9 +241,7 @@ export async function assertSignedOwnerPrivacy(
           ),
       );
 
-      const context = await browser.newContext({
-        viewport: { width: 390, height: 844 },
-      });
+      const context = await browser.newContext({ viewport });
       try {
         identity.profile = "inviter";
         await context.addCookies([
@@ -264,7 +269,7 @@ export async function assertSignedOwnerPrivacy(
             "dir",
             locale === "ar" ? "rtl" : "ltr",
           );
-          assert.equal(await page.evaluate(() => window.innerWidth), 390);
+          assert.equal(await page.evaluate(() => window.innerWidth), viewport.width);
           return page;
         };
         const requestState = async (id) =>
@@ -301,9 +306,7 @@ export async function assertSignedOwnerPrivacy(
         );
 
         await t.test(
-          "signed phone owner extends the deadline, retries, inspects and downloads the scoped export (" +
-            locale +
-            ")",
+          `signed ${device} owner extends the deadline, retries, reopens history and downloads the scoped export (${locale})`,
           async () => {
             const page = await newPrivacyPage();
             try {
@@ -498,9 +501,7 @@ export async function assertSignedOwnerPrivacy(
         );
 
         await t.test(
-          "signed phone owner deletion finishes and removes only the selected records (" +
-            locale +
-            ")",
+          `signed ${device} owner deletion finishes and removes only the selected records (${locale})`,
           async () => {
             const page = await newPrivacyPage();
             try {
