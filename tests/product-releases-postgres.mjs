@@ -1,6 +1,62 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import pg from "pg";
+import { withFixtureTenant } from "./meta-routing-fixture.mjs";
+
+async function verifyWorkspaceVersions(admin, one) {
+  const list = (cursor, limit = 1) =>
+    one("app.operator_list_workspace_versions($1,$2)", [cursor, limit]);
+  for (const limit of [null, 0, 101])
+    await assert.rejects(list(null, limit), { code: "22023" });
+
+  // Reserve the last two UUIDs so earlier fixtures cannot split these pages.
+  const start =
+    (await admin.query("SELECT id FROM tenants ORDER BY id DESC LIMIT 1"))
+      .rows[0]?.id ?? null;
+  const installed = {
+    tenantId: "ffffffff-ffff-ffff-ffff-fffffffffffe",
+    name: "Release workspace",
+    helpDesk: "7.0.1",
+    addOn: null,
+  };
+  const pending = {
+    tenantId: "ffffffff-ffff-ffff-ffff-ffffffffffff",
+    name: "Pending workspace",
+    helpDesk: null,
+    addOn: null,
+  };
+  // Tenant creation writes append-only audit events. The scenario database owns cleanup.
+  for (const { tenantId, name, helpDesk } of [pending, installed]) {
+    await withFixtureTenant(admin, tenantId, async () => {
+      await admin.query(
+        "INSERT INTO tenants(id,name,slug,state) VALUES($1::uuid,$2,'release-'||$1::uuid::text,'ACTIVE')",
+        [tenantId, name],
+      );
+      if (helpDesk)
+        await admin.query(
+          `INSERT INTO zammad_instances(tenant_id,base_url,version,state,database_reference,
+               search_namespace,storage_prefix,service_secret_reference,privacy_secret_reference)
+             VALUES($1::uuid,'https://release.example.invalid',$2,'WORKING','release','release','release/',
+               'secret://tenants/'||$1::uuid::text||'/zammad/service',
+               'secret://tenants/'||$1::uuid::text||'/zammad/privacy')`,
+          [tenantId, helpDesk],
+        );
+    });
+  }
+  const first = await list(start);
+  assert.deepEqual(first, {
+    items: [installed],
+    nextCursor: installed.tenantId,
+  });
+  assert.deepEqual(await list(first.nextCursor), {
+    items: [pending],
+    nextCursor: null,
+  });
+  assert.deepEqual(await list(pending.tenantId), {
+    items: [],
+    nextCursor: null,
+  });
+}
 
 /** Release notes: written by operators only, read by every workspace once published. */
 export async function verifyProductReleases(
@@ -16,7 +72,10 @@ export async function verifyProductReleases(
     `SELECT relrowsecurity,relforcerowsecurity FROM pg_class
       WHERE oid='public.platform_releases'::regclass`,
   );
-  assert.deepEqual(rls.rows[0], { relrowsecurity: true, relforcerowsecurity: true });
+  assert.deepEqual(rls.rows[0], {
+    relrowsecurity: true,
+    relforcerowsecurity: true,
+  });
   const ids = [randomUUID(), randomUUID(), randomUUID()];
   const notes = [{ kind: "NEW", en: "Synthetic note", ar: "ملاحظة تجريبية" }];
   const one = async (sql, values) =>
@@ -125,31 +184,14 @@ export async function verifyProductReleases(
       "SELECT app.operator_list_workspace_versions(NULL,1)",
     ])
       await assert.rejects(app.query(sql), { code: "42501" }, sql);
-    await assert.rejects(operator.query("SELECT id FROM platform_releases"), {
-      code: "42501",
-    });
+    for (const sql of [
+      "SELECT id FROM platform_releases",
+      "SELECT id FROM tenants",
+      "SELECT version FROM zammad_instances",
+    ])
+      await assert.rejects(operator.query(sql), { code: "42501" }, sql);
 
-    const tenants = (
-      await admin.query(
-        `SELECT t.id,t.name,z.version FROM tenants t LEFT JOIN zammad_instances z ON z.tenant_id=t.id ORDER BY t.id LIMIT 2`,
-      )
-    ).rows;
-    const versions = await one("app.operator_list_workspace_versions($1,$2)", [
-      null,
-      1,
-    ]);
-    assert.deepEqual(
-      [
-        versions.items[0].tenantId,
-        versions.items[0].name,
-        versions.items[0].helpDesk,
-      ],
-      [tenants[0].id, tenants[0].name, tenants[0].version],
-    );
-    assert.equal(
-      versions.nextCursor,
-      tenants.length > 1 ? tenants[0].id : null,
-    );
+    await verifyWorkspaceVersions(admin, one);
 
     const audit = (
       await admin.query(

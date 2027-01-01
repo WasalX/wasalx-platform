@@ -154,7 +154,7 @@ test("webhook inbox stays bounded, isolated, replay safe, and recoverable across
     await suspender.query("ROLLBACK").catch(()=>undefined);
     await Promise.allSettled([...workers].map(worker=>worker.close()));
     await Promise.allSettled([...apis].map(api=>api.onModuleDestroy()));
-    await admin.query("DELETE FROM tenants WHERE id=ANY($1::uuid[])",[tenants]).catch(()=>undefined);
+    // The disposable database owns these tenants and their append-only history.
     await suspender.end();
     await admin.end();
     if(previousDatabaseUrl===undefined)delete process.env.DATABASE_URL;else process.env.DATABASE_URL=previousDatabaseUrl;
@@ -241,10 +241,8 @@ test("inbound ingestion keeps its fences with one admission round trip and no re
     await t.test("another workspace's tenant context cannot admit an event for this connection",async()=>{
       const foreign=randomUUID();
       await admin.query("INSERT INTO tenants(id,name,slug,state) VALUES($1,'Foreign ingestion',$2,'ACTIVE')",[foreign,`foreign-${suffix}`]);
-      try{
-        await assert.rejects(api.acceptWebhookEvent({...route,tenant_id:foreign},input("foreign")),error=>error.getStatus?.()===404);
-        assert.equal(await stored("foreign"),0);
-      }finally{await admin.query("DELETE FROM tenants WHERE id=$1",[foreign])}
+      await assert.rejects(api.acceptWebhookEvent({...route,tenant_id:foreign},input("foreign")),error=>error.getStatus?.()===404);
+      assert.equal(await stored("foreign"),0);
     });
 
     await t.test("an unchanged participant is not rewritten and finishing an event finds its message by index",async()=>{
@@ -279,7 +277,6 @@ test("inbound ingestion keeps its fences with one admission round trip and no re
   }finally{
     await rival.query("ROLLBACK").catch(()=>undefined);
     await Promise.allSettled([api.onModuleDestroy(),worker.close()]);
-    await admin.query("DELETE FROM tenants WHERE id=$1",[tenantId]).catch(()=>undefined);
     await rival.end();await admin.end();
   }
 });

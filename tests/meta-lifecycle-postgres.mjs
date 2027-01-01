@@ -114,7 +114,7 @@ export async function verifyMetaLifecycleWorker(adminUrl,workerConfig){
    assert.equal((await state()).connection_state,'WORKING');
    assert.deepEqual((await admin.query('SELECT provider_state_data FROM provider_sessions WHERE id=$1',[successorId])).rows[0].provider_state_data,successorData,'Old callback never targets the successor generation');
    return{sameAssetRotation:true,jsonbSemanticHash:true,perReasonOrdering:true,coexistenceRemoval:true,coexistencePendingHold:true,malformedAddressHeld:true,explicitRecoveryOnly:true,expiredLeaseRollback:true,terminalNegativeHold:true,foreignTenantDenied:true,activeAssetDriftDenied:true,retainedRevocation:true,unresolvedPhoneHold:true,retiredSuccessorIsolation:true};
- }finally{await pool.end();await admin.query('DELETE FROM tenants WHERE id=$1',[tenantId]);await admin.end();}
+ }finally{await pool.end();await admin.end();}
 }
 
 // Append to the existing meta-lifecycle-postgres helper and call from the canonical gate.
@@ -394,7 +394,7 @@ export async function verifyMetaLifecycleIngress(adminUrl,appUrl,workerConfig){
     await workerPool.end();
     if(previousUrl===undefined)delete process.env.DATABASE_URL;else process.env.DATABASE_URL=previousUrl;
     if(previousPool===undefined)delete process.env.DATABASE_POOL_SIZE;else process.env.DATABASE_POOL_SIZE=previousPool;
-    await admin.query('DELETE FROM tenants WHERE id=$1',[tenantId]);await admin.end();
+    await admin.end();
   }
 }
 

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { auditIdentity, settingsAudit } from "./support/tenant-audit.mjs";
 import { readFile } from "node:fs/promises";
 import { Client } from "pg";
 import {
@@ -152,22 +153,51 @@ export async function verifyQualificationFixtures(adminUrl, appUrl) {
       const data = {};
       for (const table of tables) {
         data[table] = (
-          await client.query(`SELECT * FROM ${table} ORDER BY id`)
+          await client.query(
+            `SELECT * FROM ${table} ORDER BY ${table === "audit_events" ? "chain_seq" : "id"}`,
+          )
         ).rows;
       }
       return data;
     };
     const empty = Object.fromEntries(tables.map((table) => [table, []]));
     const visible = (tenantId) => scoped(app, tenantId, () => read(app));
-    assert.deepEqual(await visible(isolation), empty);
+    const isolated = await visible(isolation);
+    assert.deepEqual(isolated.audit_events.map(auditIdentity), [
+      settingsAudit(isolation),
+    ]);
+    assert.deepEqual(isolated, {
+      ...empty,
+      audit_events: isolated.audit_events,
+    });
+    const setup = await visible(qualification);
+    // Creating tenant settings and enabling native membership sync each save a policy version.
+    assert.deepEqual(setup.audit_events.map(auditIdentity), [
+      settingsAudit(qualification),
+      settingsAudit(qualification),
+    ]);
+    assert.deepEqual(setup, { ...empty, audit_events: setup.audit_events });
 
     const sql = fixtureSql(admission, groupId, receipt);
     await admin.query(sql);
     const first = await visible(qualification);
     assert.deepEqual(
       Object.values(first).map((rows) => rows.length),
-      [1, 0, 0, 2, 2, 2, 1, 1, 1, 2, 3, 1],
+      [1, 0, 0, 2, 2, 2, 1, 1, 1, 2, 3, 3],
     );
+    assert.deepEqual(first.audit_events.map(auditIdentity), [
+      ...setup.audit_events.map(auditIdentity),
+      {
+        tenant_id: qualification,
+        actor_type: "SYSTEM",
+        actor_id: "qualification-fixture",
+        action: "qualification.fixtures_seeded",
+        target_type: "tenant",
+        target_id: qualification,
+        request_id: "synthetic-dev-qualification-v1",
+        outcome: "SUCCESS",
+      },
+    ]);
     assert.match(first.connections[0].phone_e164, /^\+120255501\d\d$/u);
     assert.equal(first.connections[0].state, "REVOKED");
     assert(
@@ -203,7 +233,7 @@ export async function verifyQualificationFixtures(adminUrl, appUrl) {
     );
     assert.deepEqual(
       await visible(isolation),
-      empty,
+      isolated,
       "Fixture rows leaked through RLS",
     );
     assert.equal(
