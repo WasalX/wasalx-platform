@@ -3,6 +3,8 @@ import { createHash, createHmac } from "node:crypto";
 import test from "node:test";
 import {
   MessagingAdapterRegistry,
+  createWebChatAdapter,
+  webChatProvider,
   WebChatAdapter,
 } from "../services/connector-worker/dist/packages/connectors/src/index.js";
 
@@ -48,10 +50,15 @@ function fixture(overrides = {}) {
   const sessions = new Map();
   const claims = new Map();
   const published = [];
+  const {
+    allowedOrigins = [origin, alternate],
+    allowAnonymous = true,
+    sessionTtlSeconds,
+    ...runtime
+  } = overrides;
   const config = {
     ...scope,
-    allowedOrigins: [origin, alternate],
-    allowAnonymous: true,
+    configuration: { allowedOrigins, allowAnonymous, sessionTtlSeconds },
     now: () => now * 1000,
     signingKeyFor: async () => key,
     createSession: async (session, claim) => {
@@ -74,14 +81,40 @@ function fixture(overrides = {}) {
     publish: async (context, message) => {
       published.push({ context, message });
     },
-    ...overrides,
+    ...runtime,
   };
-  const adapter = new WebChatAdapter(config);
+  const adapter = createWebChatAdapter(config);
   const registry = new MessagingAdapterRegistry();
   registry.registerCanonicalAdapter(adapter);
   const registered = registry.require("web-chat", "WEB_CHAT");
   return { adapter, registered, config, sessions, claims, published };
 }
+
+test("the catalog isolates visitor proofs from service-issued session credentials", async () => {
+  const catalog = webChatProvider();
+  const reference =
+    "secret://tenant-a/connections/chat-a/web-chat/visitor-hmac";
+  assert.equal(catalog.visitorKeyReference(scope), reference);
+  const f = fixture({
+    signingKeyFor: async (context, ref) => {
+      assert.deepEqual(context, scope);
+      assert.equal(ref, reference);
+      return key;
+    },
+  });
+  assert.deepEqual(catalog.capabilities, f.registered.capabilities);
+  const settings = f.config.configuration;
+  assert.equal(catalog.parseConfiguration(settings).sessionTtlSeconds, 1800);
+  const injected = { ...settings, secretReference: "secret://foreign" };
+  assert.throws(() => catalog.parseConfiguration(injected));
+  assert.throws(() =>
+    createWebChatAdapter({ ...f.config, configuration: injected }),
+  );
+  const proof = sign();
+  await exchange(f, { proof });
+  for (const bearer of [key.toString("hex"), proof.signature])
+    assert.equal(await f.adapter.authenticateSession(headers(bearer)), null);
+});
 
 async function exchange(f, request = {}) {
   const { token } = await f.adapter.openSession(request, headers());
@@ -267,7 +300,10 @@ test("anonymous callers cannot set their identity, inherit verified access, or c
       /Invalid/,
     );
   }
-  const locked = new WebChatAdapter({ ...f.config, allowAnonymous: false });
+  const locked = new WebChatAdapter({
+    ...f.config,
+    configuration: { ...f.config.configuration, allowAnonymous: false },
+  });
   await assert.rejects(locked.openSession({}, headers()), /denied/);
   assert.equal(await locked.authenticateSession(a.auth), null);
 });

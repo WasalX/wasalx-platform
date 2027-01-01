@@ -1,6 +1,10 @@
 # Web chat connector
 
-Construct `WebChatAdapter` from the active connection and register it with
+Use `webChatProvider().parseConfiguration` for the active revision's
+`allowedOrigins`, `allowAnonymous` and optional `sessionTtlSeconds`. Pass the
+result as `configuration` alongside trusted bindings to `createWebChatAdapter`.
+Resolve only `secret://<tenantId>/connections/<connectionId>/web-chat/visitor-hmac`
+for website proofs. WasalX issues opaque sessions independently. Register with
 `registry.registerCanonicalAdapter(adapter)` in that connection's registry.
 Resolve tenant, connection, allowed HTTPS origins and keys server-side.
 Reject an absent or ambiguous Origin header before CORS or session handling.
@@ -13,18 +17,7 @@ The embedding page posts `{}` when anonymous access is enabled or
 The tenant backend derives the opaque visitor ID from its authenticated user
 and signs the following compact UTF-8 JSON array with HMAC-SHA256.
 
-```js
-JSON.stringify([
-  "web-chat:visitor:v1",
-  tenantId,
-  connectionId,
-  origin,
-  visitorId,
-  issuedAt,
-  expiresAt,
-  nonce,
-]);
-```
+`JSON.stringify(["web-chat:visitor:v1", tenantId, connectionId, origin, visitorId, issuedAt, expiresAt, nonce])`
 
 Use a random connection key of at least 32 bytes, a fresh base64url nonce
 (at least 16 random bytes), integer Unix seconds, a lifetime of at most five

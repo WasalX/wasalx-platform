@@ -9,7 +9,9 @@ import {
 } from "../../../core/src/messaging-contract.js";
 import type { ConnectorConnectionContext } from "../slack/index.js";
 import {
+  configurationSchema,
   createSessions,
+  visitorKeyReference,
   identifier,
   scopedId,
   visitorAddress,
@@ -87,22 +89,37 @@ function address(value: string) {
   return { type: "EXTERNAL_ID" as const, value };
 }
 
+export function webChatProvider() {
+  return {
+    provider: "web-chat",
+    channelType: "WEB_CHAT",
+    parseConfiguration: configurationSchema.parse,
+    visitorKeyReference,
+    capabilities: ChannelCapabilitiesSchema.parse({
+      text: true,
+      media: true,
+      location: false,
+      choices: "NONE",
+      templates: false,
+      flows: false,
+      reactions: false,
+      groups: false,
+      direct: true,
+      customerServiceWindowSeconds: null,
+      userInitiatedOnly: true,
+    }),
+  };
+}
+
+export function createWebChatAdapter(config: WebChatConfig) {
+  return new WebChatAdapter(config);
+}
+
 export class WebChatAdapter implements CanonicalMessagingAdapter {
-  readonly provider = "web-chat";
-  readonly channelType = "WEB_CHAT";
-  readonly capabilities = ChannelCapabilitiesSchema.parse({
-    text: true,
-    media: true,
-    location: false,
-    choices: "NONE",
-    templates: false,
-    flows: false,
-    reactions: false,
-    groups: false,
-    direct: true,
-    customerServiceWindowSeconds: null,
-    userInitiatedOnly: true,
-  });
+  readonly #descriptor = webChatProvider();
+  readonly provider = this.#descriptor.provider;
+  readonly channelType = this.#descriptor.channelType;
+  readonly capabilities = this.#descriptor.capabilities;
   readonly #sessions;
   readonly #resolveMedia;
   readonly #publish;

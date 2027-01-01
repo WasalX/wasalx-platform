@@ -27,6 +27,17 @@ const originSchema = z
       new URL(value).origin === value,
   );
 
+export const configurationSchema = z.strictObject({
+  allowedOrigins: z.array(originSchema).min(1).max(256),
+  allowAnonymous: z.boolean(),
+  sessionTtlSeconds: seconds.max(86400).default(1800),
+});
+
+export function visitorKeyReference(context: ConnectorConnectionContext) {
+  const { tenantId, connectionId } = scopeSchema.parse(context);
+  return `secret://${tenantId}/connections/${connectionId}/web-chat/visitor-hmac`;
+}
+
 const proofSchema = z.strictObject({
   visitorId: identifier,
   issuedAt: seconds,
@@ -49,11 +60,12 @@ type SessionKey = Pick<
   "tenantId" | "connectionId" | "tokenHash" | "origin"
 >;
 export type WebChatSessionConfig = ConnectorConnectionContext & {
-  allowedOrigins: readonly string[];
-  allowAnonymous: boolean;
-  sessionTtlSeconds?: number;
+  configuration: z.input<typeof configurationSchema>;
   now?: () => number; // Unix milliseconds
-  signingKeyFor(scope: ConnectorConnectionContext): Promise<Uint8Array | null>;
+  signingKeyFor(
+    scope: ConnectorConnectionContext,
+    reference: string,
+  ): Promise<Uint8Array | null>;
   /** In one transaction, reject expired or previously claimed nonces, retain
    * the claim through proof expiry and insert the session. Return true only
    * upon commit. Revoking a session must not release the nonce early. */
@@ -98,11 +110,12 @@ export function createSessions(config: WebChatSessionConfig) {
     now = Date.now,
   } = config;
   const scope = Object.freeze(scopeSchema.parse({ tenantId, connectionId }));
-  const origins = new Set(
-    z.array(originSchema).min(1).max(256).parse(config.allowedOrigins),
-  );
-  const allowAnonymous = z.boolean().parse(config.allowAnonymous);
-  const ttl = seconds.max(86400).default(1800).parse(config.sessionTtlSeconds);
+  const {
+    allowedOrigins,
+    allowAnonymous,
+    sessionTtlSeconds: ttl,
+  } = configurationSchema.parse(config.configuration);
+  const origins = new Set(allowedOrigins);
   const epoch = () => seconds.parse(Math.floor(now() / 1000));
 
   function allowedOrigin(headers: Headers) {
@@ -126,7 +139,7 @@ export function createSessions(config: WebChatSessionConfig) {
         expiresAt - issuedAt > 300
       )
         denied();
-      const key = await signingKeyFor(scope);
+      const key = await signingKeyFor(scope, visitorKeyReference(scope));
       if (!(key instanceof Uint8Array) || key.length < 32) denied();
       // UTF-8, compact JSON array, integer Unix seconds, lower-case hex MAC.
       const signed = JSON.stringify([
