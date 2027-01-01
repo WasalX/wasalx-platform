@@ -298,11 +298,15 @@ test("only a configured registry adds canonical wakes and they share each tenant
   const mixedJob = { tenantId: mixed, workType: "delivery", metaTransitionEventIds: [eventNumber(1)] };
   assert.deepEqual(await new DurableSchedulerRepository(database).dueWork(7), [legacyJob, mixedJob]);
   assert.deepEqual(limits, []);
-  const registryFactory: ConstructorParameters<typeof SchedulerSource>[1] = async (
-    _scope: { signal: AbortSignal },
-    _context: { client: object },
-  ) => assert.fail("discovery invoked a transport factory");
-  const scheduler = new DurableSchedulerRepository(database, registryFactory);
+  const registryFactory: (
+    scope: { signal: AbortSignal },
+    context: { client: object },
+  ) => Promise<never> = async () =>
+    assert.fail("discovery invoked a transport factory");
+  const scheduler = new DurableSchedulerRepository(
+    database,
+    registryFactory satisfies ConstructorParameters<typeof SchedulerSource>[1],
+  );
   assert.deepEqual(await scheduler.dueWork(7), [legacyJob, { tenantId: neutral, workType: "delivery" }, mixedJob]);
   assert.deepEqual(limits, [7]);
 });
