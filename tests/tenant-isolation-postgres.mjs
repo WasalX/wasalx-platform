@@ -1,3 +1,4 @@
+import { verifyMessagingProviderIdentity } from "./messaging-provider-identity-postgres.mjs";
 import { verifyWebChatUploads } from "./web-chat-upload-postgres.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -187,6 +188,7 @@ export async function verifyTenantIsolation({
       memberships.rows.map((row) => row.tenant_id).sort(),
       [first.tenantId, second.tenantId].sort(),
     );
+    await verifyMessagingProviderIdentity(admin, app, appUrl, first, second);
     await verifyMetaSocialReceipts(admin, first.tenantId, second.tenantId);
     await verifySmsDelivery(admin, workerConfig, second.tenantId);
     const fixture = {

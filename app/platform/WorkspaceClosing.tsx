@@ -1,8 +1,10 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { formatDateTime, formatNumber } from "../../lib/i18n/format.ts";
 import { useI18n } from "../I18nProvider";
+import { busyButton } from "../design-system/primitives";
+import { focusResult } from "../ModalDialog";
 import { MarketingIcon } from "../MarketingIcon";
 import { Dialog, DialogActions } from "./PlatformDialog";
 import styles from "./PlatformConsole.module.css";
@@ -28,9 +30,13 @@ export function ClosingProgress({
   const { locale, t } = useI18n();
   const [cancelling, setCancelling] = useState(false);
   const { closure, busy, feedback } = closing;
+  const result = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (feedback) focusResult(result.current);
+  }, [feedback]);
   const message =
     feedback && !cancelling ? (
-      <div className={styles.feedback} role="status">
+      <div ref={result} tabIndex={-1} className={styles.feedback} role="status">
         {feedback}
       </div>
     ) : null;
@@ -53,13 +59,18 @@ export function ClosingProgress({
   if (!closure) return message;
   const date = (value: string) =>
     formatDateTime(value, locale, { dateStyle: "medium", timeStyle: "short" });
+  const blocked = closure.state === "STORAGE_REMOVAL_BLOCKED";
+  // Older APIs advertised retry even with removal disabled.
+  const canRetry =
+    closure.can_retry && (!blocked || closure.storage_removal_ready === true);
+  const currentStep = blocked ? "REMOVING" : closure.state;
   const steps = STEPS.filter(
-    (step) => step !== "REMOVING" || closure.storage_removal,
+    (step) => step !== "REMOVING" || blocked || closure.storage_removal,
   );
   const reached =
     closure.state === "CLOSED"
       ? steps.length
-      : steps.findIndex((step) => step === closure.state);
+      : steps.findIndex((step) => step === currentStep);
   const detail = (index: number) => {
     if (steps[index] === "EXPORTING" && index < reached)
       return closure.export_downloaded_at
@@ -101,20 +112,27 @@ export function ClosingProgress({
                   : t(`operator.closing.explain.${closure.state}`)}
             </p>
           </div>
-          {mayClose && (closure.can_retry || closure.can_cancel) ? (
+          {mayClose && (canRetry || closure.can_cancel) ? (
             <span className={styles.supportActions}>
-              {closure.can_retry ? (
+              {canRetry ? (
                 <button
                   type="button"
                   className={styles.primaryButton}
-                  disabled={busy}
+                  {...busyButton(busy)}
                   onClick={() =>
                     void closing.send("/retry", {
                       expectedVersion: Number(closure.version),
                     })
                   }
                 >
-                  {t("operator.closing.retry")}
+                  {busy ? (
+                    <span aria-hidden="true" className="wx-spinner" />
+                  ) : null}
+                  {t(
+                    blocked
+                      ? "operator.closing.retryStorage"
+                      : "operator.closing.retry",
+                  )}
                 </button>
               ) : null}
               {closure.can_cancel ? (
@@ -136,7 +154,13 @@ export function ClosingProgress({
         {closure.attention ? (
           <p className={styles.closingAttention} role="alert">
             <MarketingIcon name="alert" />
-            {t(`operator.closing.attention.${closure.attention}`)}
+            {blocked && closure.storage_removal_ready
+              ? t(
+                  canRetry
+                    ? "operator.closing.storageReady"
+                    : "operator.closing.storageUnverified",
+                )
+              : t(`operator.closing.attention.${closure.attention}`)}
           </p>
         ) : null}
         <ol className={styles.steps}>
