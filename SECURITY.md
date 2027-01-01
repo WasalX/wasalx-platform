@@ -20,7 +20,7 @@ Provision a separate random 32-byte key per tenant as unpadded base64url in the 
 
 ## Mailbox OAuth grants
 
-[Mailbox OAuth](services/control-api/src/mailbox-oauth.ts) is a server-only authorization contract for native IMAP and SMTP XOAUTH2. Callers must authorize the current actor and load the tenant, mailbox, registered HTTPS redirect, client and trusted directory/account binding on both legs. Use a separate callback per provider. Never derive the binding from callback parameters, a login hint or an email address.
+[Mailbox OAuth](services/control-api/src/mailbox-oauth.ts) is a server-only authorization contract for native IMAP and SMTP XOAUTH2. It has no public route or persistent store. Callers must authorize the current actor and load the tenant, mailbox, registered HTTPS redirect, client and trusted directory/account binding on both legs. Use a separate callback per provider. Never derive the binding from callback parameters, a login hint or an email address.
 
 - [Google Workspace](https://developers.google.com/identity/openid-connect/openid-connect) requires the expected `hd`, immutable `sub` and verified mailbox address. [Gmail XOAUTH2](https://developers.google.com/workspace/gmail/imap/xoauth2-protocol) requires the full mail scope.
 - [Microsoft 365](https://learn.microsoft.com/en-us/entra/identity-platform/id-token-claims-reference) requires a tenant-specific v2 issuer, matching `tid` and immutable `oid`, plus the mailbox email claim. Missing email fails closed. [Exchange delegated access](https://learn.microsoft.com/en-us/exchange/client-developer/legacy-protocols/how-to-authenticate-an-imap-pop-smtp-application-by-using-oauth) requires IMAP and SMTP permissions and offline access.
@@ -33,7 +33,7 @@ For refresh, the broker must hold a cross-replica mailbox lock from grant lookup
 
 Persist only the state digest alongside its five-minute server record. Protect the PKCE verifier as a secret and atomically consume the scoped record once, including on denial. Recheck ownership and permissions when storing the grant. Keep tokens in scoped secret storage. Exclude callback query strings, provider responses, account details and state records from logs and browser responses. Only the provider redirect and a fixed outcome may leave this contract.
 
-### Portal authorization
+### Authenticated portal authorization
 
 `POST /api/mailbox-oauth/start` accepts only `mailboxId` and `provider` with the usual session, origin and CSRF checks. Navigate to the returned `url`. The control API requires a signed-in operator with settings write access and recent MFA on both legs. Configure `PORTAL_PUBLIC_ORIGIN` and `PUBLIC_PORTAL_BASE_URL` to the same HTTPS origin.
 
