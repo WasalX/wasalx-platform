@@ -37,6 +37,8 @@ node --experimental-strip-types services/control-api/web-chat/serve.mjs
 - Each `GET /web-chat/frames/:widgetId` requires the website's origin-only
   referrer, a working binding for that exact HTTPS origin, and an explicit
   `publicBrand` with `name` and optional `welcome` in the active revision.
+  Both fields are trimmed, nonempty plain text. The name is limited to 128
+  Unicode code points and the greeting to 512. Other brand fields are rejected.
   Missing branding disables framing. The internal workspace name is never
   used as a fallback. Omit `welcome` to use the localized greeting.
 - The referrer selects one allowed CSP ancestor. Authentication remains

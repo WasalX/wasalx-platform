@@ -7,6 +7,7 @@ import { pathToFileURL } from "node:url";
 import { build } from "vite";
 import config from "../build/web-chat.vite.ts";
 import { portalContentSecurityPolicy } from "../lib/portal-security.ts";
+import { webChatPublicBrand } from "../packages/core/src/web-chat-brand.ts";
 import { createWidgetHost } from "../services/control-api/web-chat/host.ts";
 
 const website = "https://shop.example.test:8443";
@@ -136,7 +137,11 @@ test("a fresh active binding selects only its public brand and exact parent on e
     return active
       ? {
           allowedOrigins,
-          publicBrand: { ...publicBrand, key: "private" },
+          publicBrand: {
+            name: "  الدعم  ",
+            welcome: " Welcome ",
+            key: "private",
+          },
           secretReference: "private",
           tenantId: "private",
         }
@@ -259,4 +264,25 @@ test("missing brand, unapproved port and unavailable binding never expose config
       /frame-ancestors 'none'/u,
     );
   }
+});
+
+test("public brand accepts only bounded, nonblank name and optional greeting", () => {
+  assert.deepEqual(webChatPublicBrand.parse({ name: "  الدعم " }), {
+    name: "الدعم",
+  });
+  const maximum = { name: "أ".repeat(128), welcome: "💬".repeat(512) };
+  assert.deepEqual(webChatPublicBrand.parse(maximum), maximum);
+  for (const brand of [
+    null,
+    {},
+    { name: " " },
+    { name: "a".repeat(129) },
+    { name: "a\u202eb" },
+    { name: "a", welcome: 42 },
+    { name: "a", welcome: "  " },
+    { name: "a", welcome: "x\ny" },
+    { ...maximum, welcome: maximum.welcome + "x" },
+    { ...publicBrand, secretReference: "private" },
+  ])
+    assert.equal(webChatPublicBrand.safeParse(brand).success, false);
 });

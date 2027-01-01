@@ -31,7 +31,9 @@ const server = await createWidgetHost({
       "strict",
     );
     const binding = await resolveWebChatBinding(database, widgetId, origin);
-    return binding?.configuration ?? null;
+    if (!binding) return null;
+    const { allowedOrigins, publicBrand } = binding.configuration;
+    return { allowedOrigins, publicBrand };
   },
   onFailure(requestId, error) {
     if (error instanceof RateLimitedException) return 429;
