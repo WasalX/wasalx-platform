@@ -1,37 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { MessagingAdapterRegistry } from "../services/connector-worker/dist/packages/connectors/src/messaging-adapter-registry.js";
+import { capabilities, registry } from "./support/canonical-dispatch.mjs";
 import { ProviderError } from "../services/connector-worker/dist/packages/connectors/src/types.js";
-import { ChannelCapabilitiesSchema } from "../services/connector-worker/dist/packages/core/src/messaging-contract.js";
 import { OutboxRepository } from "../services/connector-worker/dist/services/connector-worker/src/repository.js";
 
 const tenantId = "00000000-0000-4000-8000-000000000001";
 const connectionId = "00000000-0000-4000-8000-000000000002";
 const peer = { type: "PHONE", value: "+12025550120" };
 const self = { type: "PHONE", value: "+12025550121" };
-const capabilities = ChannelCapabilitiesSchema.parse({
-  text: true,
-  direct: true,
-  groups: false,
-  choices: "NONE",
-  location: false,
-  templates: false,
-  flows: false,
-  reactions: false,
-  media: false,
-  customerServiceWindowSeconds: null,
-  authModes: ["API_KEY"],
-});
 const when = "2026-02-01T12:00:00+00:00";
-function fixture({
-  route = {},
-  caps = {},
-  snapshot,
-  adapter = {},
-  send,
-  allowed = true,
-  stale = false,
-} = {}) {
+const accepted = (m) => ({ ...m, externalId: "accepted" });
+function fixture(options = {}) {
+  const { send = accepted, allowed = true } = options;
   const source = {
     tenantId,
     connectionId,
@@ -51,60 +31,55 @@ function fixture({
     threadExternalId: null,
     sourceId: "original",
     sourceTime: when,
-    ...route,
+    ...options.route,
   };
-  const current = { ...capabilities, ...caps };
+  const current = { ...capabilities, ...options.caps };
   const events = [],
     sent = [];
   let state = "QUEUED",
     attempts = 0;
+  const delivery = {
+    route: source,
+    snapshot: options.snapshot ?? current,
+    message_body: "<p>OK</p>",
+    content_type: "text/html",
+    reply_to_message_id: options.reply ?? null,
+    created_at: new Date(when),
+  };
   const client = {
     release() {},
     getTransactionStatus: () => "T",
     async query(sql, args) {
-      if (sql.startsWith("BEGIN") || sql === "COMMIT" || sql === "ROLLBACK") {
-        events.push(sql);
-        return;
-      }
+      if (sql === "BEGIN ISOLATION LEVEL READ COMMITTED")
+        return events.push("tx");
+      if (sql === "COMMIT" || sql === "ROLLBACK") return events.push(sql);
       if (sql.includes("set_config")) {
         assert.equal(args[0], tenantId);
         return;
       }
       if (sql.includes("INSERT INTO delivery_attempts")) {
         assert.equal(args[0], tenantId);
-        if (!["QUEUED", "FAILED_RETRYABLE"].includes(state)) return { rows: [] };
+        if (!["QUEUED", "FAILED_RETRYABLE"].includes(state))
+          return { rows: [] };
         state = "SENDING";
         return { rows: [{ id: "delivery", attempts: ++attempts }] };
       }
       if (sql.includes("lock_current_active_tenant")) return { rowCount: 1 };
       if (sql.includes("lock_canonical_delivery_route")) {
         assert.deepEqual(args, [tenantId, "delivery", 15]);
-        return {
-          rows: stale
-            ? []
-            : [
-                {
-                  route: source,
-                  snapshot: snapshot ?? current,
-                  message_body: "<p>OK</p>",
-                  content_type: "text/html",
-                  reply_to_message_id: null,
-                  created_at: new Date(when),
-                  now: new Date(when),
-                },
-              ],
-        };
+        return { rows: options.stale ? [] : [delivery] };
+      }
+      if (sql.includes("tstzrange")) {
+        events.push("window");
+        assert.deepEqual(args, [when, 60]);
+        return { rows: [{ valid: options.inWindow() }] };
       }
       if (sql.includes("sms_sending_allowed")) {
         events.push("guard");
         assert.deepEqual(args, [tenantId, peer.value]);
-        return {
-          rows: [
-            {
-              allowed: typeof allowed === "function" ? allowed(attempts) : allowed,
-            },
-          ],
-        };
+        const value =
+          typeof allowed === "function" ? allowed(attempts) : allowed;
+        return { rows: [{ allowed: value }] };
       }
       if (sql.includes("WITH finished")) {
         state = args[4];
@@ -122,24 +97,21 @@ function fixture({
     assert.equal(scope.connectionId, connectionId);
     assert.equal(scope.revisionId, source.revisionId);
     assert.equal(scope.tenantId, tenantId);
-    const registry = new MessagingAdapterRegistry();
-    registry.registerCanonicalAdapter({
-      provider: source.provider,
-      channelType: source.channelType,
+    const { provider, channelType } = source;
+    const adapter = {
+      provider,
+      channelType,
       capabilities: current,
-      verifyWebhook: async () => false,
-      normalizeWebhookEvents: async () => [],
-      ...adapter,
-      async sendCanonicalMessage(message) {
-        sent.push(message);
-        events.push("send");
-        if (send) return send(message, scope);
-        return { ...message, externalId: "accepted" };
-      },
-    });
-    return registry;
+      ...options.adapter,
+    };
+    return registry(async (message) => {
+      sent.push(message);
+      events.push("send");
+      return send(message, scope);
+    }, adapter);
   };
-  const repository = new OutboxRepository({ connect: async () => client }, factory);
+  const pool = { connect: async () => client };
+  const repository = new OutboxRepository(pool, factory);
   return {
     drain: () => repository.drainCanonical(tenantId),
     sent,
@@ -149,9 +121,12 @@ function fixture({
 }
 
 test("SMS checks the original peer in both directions, once per bounded send, before commit", async () => {
-  for (const provider of ["twilio-sms", "vonage-sms", "unifonic-sms", "custom"]) {
+  const providers = ["twilio-sms", "vonage-sms", "unifonic-sms", "custom"];
+  for (const provider of providers) {
     const direction =
-      provider === "custom" ? { direction: "OUTBOUND", sender: self, recipients: [peer] } : {};
+      provider === "custom"
+        ? { direction: "OUTBOUND", sender: self, recipients: [peer] }
+        : {};
     const f = fixture({
       route: { provider, ...direction },
       async send(message, scope) {
@@ -159,12 +134,14 @@ test("SMS checks the original peer in both directions, once per bounded send, be
         const request = { tenantId, connectionId, recipient: peer.value };
         assert.equal(await scope.authorizeSend(request), true);
         assert.equal(await scope.authorizeSend(request), false);
-        return { ...message, externalId: "accepted" };
+        return accepted(message);
       },
     });
     assert.equal(await f.drain(), 1);
-    const begin = "BEGIN ISOLATION LEVEL READ COMMITTED";
-    assert.deepEqual(f.events, [begin, "COMMIT", begin, "factory", "guard", "send", "SENT", "COMMIT"]);
+    assert.equal(
+      f.events.join(" "),
+      "tx COMMIT tx factory guard send SENT COMMIT",
+    );
     assert.deepEqual(f.sent[0].recipients, [peer]);
     assert.deepEqual(f.sent[0].sender, self);
     assert.equal(f.sent[0].text.trim(), "OK");
@@ -180,11 +157,7 @@ test("only explicit permission authorizes even custom gateways, and storage erro
     assert.equal(f.state(), "FAILED_TERMINAL");
     assert.equal(f.sent.length, 0);
   }
-  const f = fixture({
-    allowed() {
-      throw new Error("Unavailable");
-    },
-  });
+  const f = fixture({ allowed: () => assert.fail("Unavailable") });
   await assert.rejects(f.drain, /Unavailable/u);
   assert.equal(f.events.at(-1), "ROLLBACK");
   assert.equal(f.sent.length, 0);
@@ -211,6 +184,7 @@ test("a known retry uses the same message identity and rechecks STOP before send
 });
 
 test("uncertain attempts or unrelated acknowledgements are never retried", async () => {
+  const ack = (changes) => (m) => ({ ...accepted(m), ...changes });
   for (const send of [
     () => {
       throw new Error("sensitive");
@@ -219,7 +193,11 @@ test("uncertain attempts or unrelated acknowledgements are never retried", async
       throw new ProviderError("sensitive", true, "UNKNOWN", undefined, false);
     },
     (message) => message,
-    (message) => ({ ...message, externalId: "accepted", recipients: [self] }),
+    ...["", " padded ", "x".repeat(513)].map((externalId) =>
+      ack({ externalId }),
+    ),
+    ack({ replyToExternalId: "wrong" }),
+    ack({ recipients: [self] }),
   ]) {
     const f = fixture({ send });
     await f.drain();
@@ -237,22 +215,18 @@ test("stale, partial, cross-tenant, misdirected and non-canonical routes cannot 
     { snapshot: incomplete },
     { route: { tenantId: connectionId } },
     { route: { provider: "meta" } },
+    { route: { provider: "custom_http" } },
     { route: { provider: "waha" } },
     { route: { sender: { ...peer, type: "EXTERNAL_ID" } } },
     { route: { sender: { ...peer, value: "12025550120" } } },
     { route: { recipients: [self, peer] } },
     { adapter: { provider: "different" } },
     { adapter: { channelType: "OTHER" } },
-    {
-      adapter: {
-        capabilities: { ...capabilities, authModes: ["CUSTOM_HTTP"] },
-      },
-    },
-    {
-      adapter: {
-        capabilities: { ...capabilities, publicCommentReplies: true },
-      },
-    },
+    ...[{ authModes: ["CUSTOM_HTTP"] }, { publicCommentReplies: true }].map(
+      (change) => ({
+        adapter: { capabilities: { ...capabilities, ...change } },
+      }),
+    ),
   ]) {
     const f = fixture(input);
     await f.drain();
@@ -263,12 +237,15 @@ test("stale, partial, cross-tenant, misdirected and non-canonical routes cannot 
 
 test("a group reply stays in its thread and a public comment cannot degrade to a DM", async () => {
   const chat = { type: "EXTERNAL_ID", value: "chat" };
-  const author = { type: "EXTERNAL_ID", value: "author" };
+  const participants = {
+    sender: { type: "EXTERNAL_ID", value: "author" },
+    recipients: [chat],
+  };
   const group = fixture({
+    reply: "original",
     route: {
       channelType: "GROUP",
-      sender: author,
-      recipients: [chat],
+      ...participants,
       threadExternalId: "thread",
       providerConnectionId: "bot",
     },
@@ -277,30 +254,44 @@ test("a group reply stays in its thread and a public comment cannot degrade to a
   await group.drain();
   assert.deepEqual(group.sent[0].recipients, [chat]);
   assert.equal(group.sent[0].threadExternalId, "thread");
-  const route = {
-    channelType: "SOCIAL",
-    messageType: "COMMENT",
-    commentId: "comment",
-    sender: author,
-    recipients: [chat],
-  };
-  const comment = fixture({
-    route,
-    caps: { publicComments: true, publicCommentReplies: true },
-  });
-  await comment.drain();
-  assert.equal(comment.sent[0].type, "COMMENT");
-  assert.equal(comment.sent[0].commentId, "comment");
-  assert.equal(comment.events.includes("guard"), false);
-  const privateReply = fixture({
-    route: { ...route, messageType: "TEXT" },
-    caps: { publicComments: true, publicCommentReplies: true },
-  });
-  await privateReply.drain();
-  assert.equal(privateReply.sent.length, 0);
-  const blocked = fixture({ route });
-  await blocked.drain();
-  assert.equal(blocked.sent.length, 0);
+  assert.equal(group.sent[0].replyToExternalId, "original");
+  assert.equal(group.state(), "SENT");
+  for (const [messageType, commentId] of [
+    ["COMMENT", "comment"],
+    ["COMMENT", null],
+    ["TEXT", "comment"],
+  ]) {
+    const comment = fixture({
+      route: {
+        channelType: "SOCIAL",
+        messageType,
+        commentId,
+        ...participants,
+      },
+      caps: { publicComments: true, publicCommentReplies: true },
+    });
+    await comment.drain();
+    assert.equal(comment.sent.length, 0);
+    assert.equal(comment.events.includes("factory"), false);
+  }
+});
+
+test("the service window is checked after setup and suppression waits", async () => {
+  for (const expired of [true, false]) {
+    let open = true;
+    const f = fixture({
+      caps: { customerServiceWindowSeconds: 60 },
+      allowed() {
+        open = !expired;
+        return true;
+      },
+      inWindow: () => open,
+    });
+    await f.drain();
+    assert.deepEqual(f.events.slice(3, 6), ["factory", "guard", "window"]);
+    assert.equal(f.sent.length, expired ? 0 : 1);
+    assert.equal(f.state(), expired ? "FAILED_TERMINAL" : "SENT");
+  }
 });
 
 test("without the factory legacy workers do no canonical work", async () => {

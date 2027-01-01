@@ -1,138 +1,116 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
-import { ChannelCapabilitiesSchema } from "../services/connector-worker/dist/packages/core/src/messaging-contract.js";
-import { MessagingAdapterRegistry } from "../services/connector-worker/dist/packages/connectors/src/messaging-adapter-registry.js";
+import { capabilities, registry } from "./support/canonical-dispatch.mjs";
 import { OutboxRepository } from "../services/connector-worker/dist/services/connector-worker/src/repository.js";
 import { withFixtureTenant } from "./meta-routing-fixture.mjs";
 
-export async function verifyCanonicalDispatch(admin, workerConfig, otherTenant) {
-  const source = randomUUID(),
-    tenant = randomUUID(),
-    connection = randomUUID(),
-    revision = randomUUID();
-  const channel = randomUUID(),
-    adapter = randomUUID(),
-    conversation = randomUUID();
-  const instance = randomUUID(),
-    address = randomUUID(),
-    peer = "+12025550125";
-  const capabilities = ChannelCapabilitiesSchema.parse({
-    text: true,
-    direct: true,
-    groups: false,
-    media: false,
-    templates: false,
-    choices: "NONE",
-    flows: false,
-    reactions: false,
-    location: false,
-    customerServiceWindowSeconds: null,
-    authModes: ["API_KEY"],
-  });
-  // Always insert the full snapshot through the real admission trigger.
-  const queue = (original = source) =>
-    admin.query(
+export async function verifyCanonicalDispatch(
+  admin,
+  workerConfig,
+  otherTenant,
+) {
+  const [tenant, connection, conversation, source] = Array.from(
+    { length: 4 },
+    () => randomUUID(),
+  );
+  const peer = "+12025550125";
+  const inTenant = (fn) => withFixtureTenant(admin, tenant, fn);
+  async function queue(original = source, ticket = "23", expected = 32) {
+    const {
+      rows: [row],
+    } = await admin.query(
       `INSERT INTO delivery_outbox
-    (tenant_id,zammad_ticket_id,zammad_article_id,message_body,content_type,idempotency_key,request_sha256,state,
-     channel_type,messaging_connection_id,messaging_conversation_record_id,messaging_conversation_id,messaging_message_id)
-    VALUES ($1,'23','45','Reply','text/plain',$2,repeat('a',64),'QUEUED','SMS',$3,$4,'chat',$5)
-    RETURNING octet_length(canonical_route_digest) AS bytes,id`,
-      [tenant, randomUUID(), connection, conversation, original],
+        (tenant_id,zammad_ticket_id,zammad_article_id,message_body,content_type,idempotency_key,request_sha256,state,
+         channel_type,messaging_connection_id,messaging_conversation_record_id,messaging_conversation_id,messaging_message_id)
+       VALUES ($1,$5,'45','Reply','text/plain',gen_random_uuid()::text,repeat('a',64),'QUEUED','SMS',$2,$3,'chat',$4)
+       RETURNING octet_length(canonical_route_digest) AS bytes,id`,
+      [tenant, connection, conversation, original, ticket],
     );
-  await withFixtureTenant(admin, tenant, async () => {
-    await admin.query("INSERT INTO tenants(id,name,slug,state) VALUES($1,'Dispatch',$2,'ACTIVE')", [
-      tenant,
-      `dispatch-${tenant}`,
-    ]);
+    assert.equal(row.bytes, expected);
+    return row.id;
+  }
+  await inTenant(async () => {
     await admin.query(
-      `INSERT INTO zammad_instances(id,tenant_id,base_url,version,state,database_reference,
-      search_namespace,storage_prefix,service_secret_reference,privacy_secret_reference)
-      VALUES ($1,$2::uuid,'https://zammad.example.invalid','test','WORKING','fixture','search-'||$2,'storage-'||$2,
-      'secret://tenants/'||$2||'/zammad/service','secret://tenants/'||$2||'/zammad/privacy')`,
-      [instance, tenant],
+      "INSERT INTO tenants(id,name,slug,state) VALUES($1,'Dispatch',$2,'ACTIVE')",
+      [tenant, `dispatch-${tenant}`],
     );
     await admin.query(
-      "INSERT INTO messaging_channel_types(id,tenant_id,channel_key,display_name) VALUES($1,$2,'SMS','SMS')",
-      [channel, tenant],
+      `
+      WITH instance AS (
+        INSERT INTO zammad_instances(tenant_id,base_url,version,state,database_reference,
+          search_namespace,storage_prefix,service_secret_reference,privacy_secret_reference)
+        VALUES ($1::uuid,'https://zammad.example.invalid','test','WORKING','fixture','search-'||$1,'storage-'||$1,
+          'secret://tenants/'||$1||'/zammad/service','secret://tenants/'||$1||'/zammad/privacy') RETURNING id
+      ), channel AS (
+        INSERT INTO messaging_channel_types(tenant_id,channel_key,display_name) VALUES($1,'SMS','SMS') RETURNING id
+      ), adapter AS (
+        INSERT INTO messaging_provider_adapters(tenant_id,channel_type_id,provider_key,display_name,capability_snapshot)
+        SELECT $1,id,'custom','Fixture',$5::jsonb FROM channel RETURNING id,channel_type_id
+      ), connection AS (
+        INSERT INTO messaging_connections(id,tenant_id,channel_type_id,provider_adapter_id,name,secret_reference,state)
+        SELECT $2::uuid,$1,channel_type_id,id,'Fixture','secret://synthetic/only','WORKING' FROM adapter RETURNING id,channel_type_id
+      ), revision AS (
+        INSERT INTO messaging_connection_revisions(tenant_id,connection_id,revision_no,state,activated_at,capability_snapshot)
+        SELECT $1,id,1,'ACTIVE',now(),$5 FROM connection
+      ), conversation AS (
+        INSERT INTO messaging_conversations(id,tenant_id,connection_id,channel_type_id,external_conversation_id)
+        SELECT $3::uuid,$1,id,channel_type_id,'chat' FROM connection RETURNING id,channel_type_id
+      ), addresses AS (
+        INSERT INTO messaging_participant_addresses(tenant_id,conversation_id,address_type,address_value,address_sha256)
+        SELECT $1,id,'PHONE',phone,encode(digest(phone,'sha256'),'hex') FROM conversation,
+          unnest(ARRAY[$6::text,'+12025550121']) phone RETURNING id,address_value
+      ), source AS (
+        INSERT INTO messaging_messages(id,tenant_id,conversation_id,external_message_id,direction,sender_address_id,
+          recipient_addresses,message_type,sent_at)
+        SELECT $4::uuid,$1,$3,'original','INBOUND',id,'[{"type":"PHONE","value":"+12025550121"}]','TEXT',now()
+          FROM addresses WHERE address_value=$6 RETURNING id
+      ), tickets AS (
+        INSERT INTO messaging_ticket_handoffs(tenant_id,messaging_connection_id,messaging_conversation_id,
+          channel_type_id,zammad_instance_id,zammad_ticket_id)
+        SELECT $1,$2,c.id,c.channel_type_id,i.id,ticket FROM instance i,conversation c,unnest(ARRAY['23','24']) ticket
+        RETURNING id,zammad_ticket_id
+      )
+      INSERT INTO messaging_handoff_intents(tenant_id,id,conversation_id,route_digest,attempt_id,
+        customer_id,ticket_id,handoff_id,article_id,completed_at)
+      SELECT $1,s.id,$3,repeat('a',64),gen_random_uuid(),'1',t.zammad_ticket_id,t.id,'44',now()
+      FROM tickets t,source s WHERE t.zammad_ticket_id='23'`,
+      [tenant, connection, conversation, source, capabilities, peer],
     );
     await admin.query(
-      `INSERT INTO messaging_provider_adapters(id,tenant_id,channel_type_id,provider_key,display_name,capability_snapshot)
-      VALUES ($1,$2,$3,'custom','Fixture',$4)`,
-      [adapter, tenant, channel, capabilities],
+      `UPDATE messaging_connections c SET active_revision_id=r.id,version=c.version+1
+      FROM messaging_connection_revisions r WHERE c.id=$1 AND r.connection_id=c.id`,
+      [connection],
     );
-    await admin.query(
-      `INSERT INTO messaging_connections(id,tenant_id,channel_type_id,provider_adapter_id,name,secret_reference,state)
-      VALUES ($1,$2,$3,$4,'Fixture','secret://synthetic/only','WORKING')`,
-      [connection, tenant, channel, adapter],
-    );
-    await admin.query(
-      `INSERT INTO messaging_connection_revisions(id,tenant_id,connection_id,revision_no,state,activated_at,capability_snapshot)
-      VALUES ($1,$2,$3,1,'ACTIVE',now(),$4)`,
-      [revision, tenant, connection, capabilities],
-    );
-    await admin.query(
-      "UPDATE messaging_connections SET active_revision_id=$1,version=version+1 WHERE id=$2",
-      [revision, connection],
-    );
-    await admin.query(
-      `INSERT INTO messaging_conversations(id,tenant_id,connection_id,channel_type_id,external_conversation_id)
-      VALUES ($1,$2,$3,$4,'chat')`,
-      [conversation, tenant, connection, channel],
-    );
-    await admin.query(
-      `INSERT INTO messaging_participant_addresses(id,tenant_id,conversation_id,address_type,address_value,address_sha256)
-      VALUES ($1,$2,$3,'PHONE',$4,encode(digest($4::text,'sha256'),'hex')),
-             (gen_random_uuid(),$2,$3,'PHONE','+12025550121',encode(digest('+12025550121','sha256'),'hex'))`,
-      [address, tenant, conversation, peer],
-    );
-    await admin.query(
-      `INSERT INTO messaging_messages(id,tenant_id,conversation_id,external_message_id,direction,sender_address_id,
-        recipient_addresses,message_type,sent_at)
-      VALUES ($4,$1,$2,'original','INBOUND',$3,'[{"type":"PHONE","value":"+12025550121"}]','TEXT',now())`,
-      [tenant, conversation, address, source],
-    );
-    await admin.query(
-      `INSERT INTO messaging_ticket_handoffs(tenant_id,messaging_connection_id,messaging_conversation_id,
-      channel_type_id,zammad_instance_id,zammad_ticket_id) VALUES ($1,$2,$3,$4,$5,'23')`,
-      [tenant, connection, conversation, channel, instance],
-    );
-    assert.equal((await queue()).rows[0].bytes, 32);
+    await queue();
   });
   const pool = new Pool(workerConfig);
   const sends = [];
-  const repository = new OutboxRepository(pool, async (scope) => {
-    const registry = new MessagingAdapterRegistry();
-    registry.registerCanonicalAdapter({
-      provider: "custom",
-      channelType: "SMS",
-      capabilities,
-      verifyWebhook: async () => false,
-      normalizeWebhookEvents: async () => [],
-      async sendCanonicalMessage(m) {
-        sends.push([scope.tenantId, scope.connectionId, m.recipients[0].value]);
-        return { ...m, externalId: "accepted" };
-      },
-    });
-    return registry;
-  });
+  const repository = new OutboxRepository(pool, async (scope) =>
+    registry(async (m) => {
+      sends.push([scope.tenantId, scope.connectionId, m.recipients[0].value]);
+      return { ...m, externalId: "accepted" };
+    }),
+  );
+  const blocked = async () => {
+    assert.equal(await repository.drainCanonical(tenant), 1);
+    assert.equal(sends.length, 1);
+  };
   try {
     assert.equal(await repository.drainCanonical(otherTenant), 0);
     assert.equal(await repository.drainCanonical(tenant), 1);
     assert.equal(await repository.drainCanonical(tenant), 0);
     assert.deepEqual(sends, [[tenant, connection, peer]]);
-    const changed = await withFixtureTenant(admin, tenant, async () => {
-      const row = (await queue("original")).rows[0];
-      assert.equal(row.bytes, 32);
+    const changed = await inTenant(async () => {
+      const id = await queue("original");
       await admin.query(
         "UPDATE messaging_connections SET provider_connection_id='replacement',version=version+1 WHERE id=$1",
         [connection],
       );
-      return row.id;
+      return id;
     });
-    assert.equal(await repository.drainCanonical(tenant), 1);
-    assert.equal(sends.length, 1);
-    await withFixtureTenant(admin, tenant, async () => {
+    await blocked();
+    await inTenant(async () => {
       const result = await admin.query(
         `SELECT a.state FROM delivery_attempts a JOIN delivery_outbox d
         ON d.tenant_id=a.tenant_id AND d.id=a.delivery_id
@@ -143,16 +121,16 @@ export async function verifyCanonicalDispatch(admin, workerConfig, otherTenant) 
         result.rows.map((row) => row.state),
         ["SENT", "FAILED_TERMINAL"],
       );
-      const article = (await queue()).rows[0];
-      assert.equal(article.bytes, 32);
-      await admin.query("UPDATE delivery_outbox SET zammad_article_id='46' WHERE tenant_id=$1 AND id=$2", [
-        tenant,
-        article.id,
-      ]);
+      const article = await queue();
+      await admin.query(
+        "UPDATE delivery_outbox SET zammad_article_id='46' WHERE tenant_id=$1 AND id=$2",
+        [tenant, article],
+      );
     });
-    assert.equal(await repository.drainCanonical(tenant), 1);
-    assert.equal(sends.length, 1, "a changed article must not reach the adapter");
-    await withFixtureTenant(admin, tenant, async () => {
+    await blocked();
+    await inTenant(() => queue(source, "24", null)); // Same conversation, wrong ticket.
+    await blocked();
+    await inTenant(async () => {
       await admin.query(
         `INSERT INTO messaging_messages(tenant_id,conversation_id,external_message_id,direction,sender_address_id,
           recipient_addresses,message_type,sent_at)
@@ -160,10 +138,9 @@ export async function verifyCanonicalDispatch(admin, workerConfig, otherTenant) 
            FROM messaging_messages WHERE tenant_id=$1 AND id=$2`,
         [tenant, source],
       );
-      assert.equal((await queue()).rows[0].bytes, null, "ambiguous source cannot be pinned");
+      await queue(source, "23", null); // Ambiguous UUID / provider ID.
     });
-    assert.equal(await repository.drainCanonical(tenant), 1);
-    assert.equal(sends.length, 1);
+    await blocked();
   } finally {
     await pool.end();
   }
