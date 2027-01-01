@@ -9,12 +9,16 @@ export async function POST(request?: Request) {
   const body = request
     ? ((await request.json().catch(() => null)) as {
         extraGroups?: unknown;
+        statusPhase?: unknown;
       } | null)
     : null;
   const { resetFixtureData, seedExtraFixtureGroups } =
     await import("../../../../lib/fixture-data.ts");
   const { resetFixtureDeveloper } =
     await import("../../../../lib/fixture-developer.ts");
+  const { resetFixtureStatus } =
+    await import("../../../../lib/fixture-status.ts");
+  resetFixtureStatus(body?.statusPhase);
   resetFixtureData();
   resetFixtureDeveloper();
   if (

@@ -123,7 +123,7 @@ The tenant API 401 journey (every role but `tenant_owner`, English and Arabic, d
 
 Storybook runs the operators' console with mocked answers in English and Arabic, at desktop and 390 px: giving roles, stopping linked-phone sending, and closing a workspace when the first answer is lost. It also checks the plan and numbers columns of the workspace list, at 820 px too. PostgreSQL integration runs a whole closing, with the real privacy worker, and the role rules. The billing fixture checks that the list names only a live plan, counts only numbers that were connected and not removed, and is refused to other database roles. [Console journeys](../tests/visual/design-system.spec.ts) · [Closing fixture](../tests/workspace-closure-postgres.mjs)
 
-The public pages journey (run once, in the `agent` job, English and Arabic, desktop and 390 px) opens help, service status, request access, terms and privacy from the footer in both themes, and checks field errors, a failed send and the confirmation in the request form. The fixture backend has no services to check, so `/status` must show every service as unchecked, and the legal pages must show the default text with its date and no gap. [Public pages](../tests/e2e/public-pages.spec.ts)
+The public pages journey (run once, in the `agent` job, English and Arabic, desktop and 390 px) opens help, service status, request access, terms and privacy from the footer in both themes, and checks field errors, a failed send and the confirmation in the request form. By default the fixture backend has no services to check, so `/status` must show every service as unchecked, and the legal pages must show the default text with its date and no gap. [Public pages](../tests/e2e/public-pages.spec.ts)
 
 PostgreSQL integration verifies platform operator retries for provisioning, support access, metering and Meta routing reviews. See the [operator UUID replay fixture](../tests/operator-uuid-replay-postgres.mjs) for canonical and legacy receipts.
 
@@ -204,6 +204,17 @@ The [signed portal integration test](../tests/multitenant-e2e.test.mjs) uses a d
 Open `/status` in English and Arabic and confirm component states, active incidents,
 maintenance windows, and global notices use the selected language. Check the same page
 at a narrow viewport and with `dir="rtl"` to verify status badges and dates stay readable.
+The [public pages journey](../tests/e2e/public-pages.spec.ts) keeps all three probes
+healthy through a component outage, incident monitoring and recovery. The headline
+must move from outage to degraded to working. Upcoming maintenance remains visible
+throughout. A running window (start inclusive, end exclusive), component maintenance,
+a degraded component or any started, unresolved incident indicates degraded service.
+An explicit component or probe outage takes precedence, followed by degradation,
+unknown and working. The individual service badges report only their own checks.
+The portal shares probes for 30 seconds and rechecks published schedules on each read.
+Only active global notices appear, and notices never determine health. The public
+page reads `/public/v1/status`. The authenticated `/api/status` is for workspace notices.
+
 In an authenticated workspace, load Home as a member of a targeted tenant and confirm
 the compact platform notice appears only for that tenant, can be acknowledged once, and
 disappears after its scheduled auto-clear time. Load Home as an unrelated tenant to
