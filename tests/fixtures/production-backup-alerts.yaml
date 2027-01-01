@@ -199,21 +199,125 @@ tests:
       - alertname: WasalXDurableWorkQueueStalled
         eval_time: 11m
         exp_alerts: []
-  - name: burn-rate alerts require both short and long windows
+  - name: rejected-only webhooks burn until both short windows recover
     interval: 1m
     input_series:
-      - series: wasalx_webhook_accepted_total
-        values: 0+99x20
-      - series: wasalx_webhook_rejected_total
-        values: 0+1x20
+      - series: wasalx_webhook_rejected_total{provider="waha",reason="signature"}
+        values: 0+1x10 10+0x35
+      - series: wasalx_webhook_accepted_total{provider="waha",reason="none"}
+        values: _x10 0+1x35
+    promql_expr_test:
+      - expr: '{__name__=~"wasalx:webhook_acceptance:.*"}'
+        eval_time: 9m
+        exp_samples:
+          - { labels: "wasalx:webhook_acceptance:ratio5m{}", value: 0 }
+          - { labels: "wasalx:webhook_acceptance:error_ratio5m{}", value: 1 }
+          - { labels: "wasalx:webhook_acceptance:error_ratio1h{}", value: 1 }
+          - { labels: "wasalx:webhook_acceptance:error_ratio30m{}", value: 1 }
+          - { labels: "wasalx:webhook_acceptance:error_ratio6h{}", value: 1 }
+      - expr: wasalx:webhook_acceptance:ratio5m
+        eval_time: 16m
+        exp_samples:
+          - { labels: "wasalx:webhook_acceptance:ratio5m{}", value: 1 }
+      - expr: wasalx:webhook_acceptance:error_ratio30m
+        eval_time: 42m
+        exp_samples:
+          - { labels: "wasalx:webhook_acceptance:error_ratio30m{}", value: 0 }
     alert_rule_test:
       - alertname: WasalXWebhookSLOBurnRateHigh
-        eval_time: 12m
-        exp_alerts:
+        eval_time: 5m
+        exp_alerts: []
+      - alertname: WasalXWebhookSLOBurnRateHigh
+        eval_time: 9m
+        exp_alerts: &webhookBurn
           - exp_labels: { severity: critical, owner: platform }
             exp_annotations:
               summary: Webhook acceptance is burning the availability error budget across short and long windows.
               runbook_url: https://github.com/WasalX/wasalx-platform/blob/main/docs/runbooks/alert-response.md#webhook-slo-burn-rate
+      - alertname: WasalXWebhookSLOBurnRateHigh
+        eval_time: 16m
+        exp_alerts: *webhookBurn
+      - alertname: WasalXWebhookSLOBurnRateHigh
+        eval_time: 42m
+        exp_alerts: []
+  - name: accepted-only webhooks have no errors
+    interval: 1m
+    input_series:
+      - series: wasalx_webhook_accepted_total{provider="waha",reason="none"}
+        values: 0+1x12
+    promql_expr_test:
+      - expr: '{__name__=~"wasalx:webhook_acceptance:.*"}'
+        eval_time: 12m
+        exp_samples:
+          - { labels: "wasalx:webhook_acceptance:ratio5m{}", value: 1 }
+          - { labels: "wasalx:webhook_acceptance:error_ratio5m{}", value: 0 }
+          - { labels: "wasalx:webhook_acceptance:error_ratio1h{}", value: 0 }
+          - { labels: "wasalx:webhook_acceptance:error_ratio30m{}", value: 0 }
+          - { labels: "wasalx:webhook_acceptance:error_ratio6h{}", value: 0 }
+    alert_rule_test:
+      - alertname: WasalXWebhookSLOBurnRateHigh
+        eval_time: 12m
+        exp_alerts: []
+  - name: absent and flat webhook counters leave ratios undefined
+    interval: 1m
+    input_series:
+      - series: wasalx_webhook_accepted_total{provider="meta",reason="none"}
+        values: _x5 42+0x12
+      - series: wasalx_webhook_rejected_total{provider="waha",reason="4xx"}
+        values: _x5 7+0x12
+    promql_expr_test:
+      - expr: '{__name__=~"wasalx:webhook_acceptance:.*"}'
+        eval_time: 4m
+        exp_samples: []
+      - expr: '{__name__=~"wasalx:webhook_acceptance:.*"}'
+        eval_time: 15m
+        exp_samples: []
+    alert_rule_test:
+      - alertname: WasalXWebhookSLOBurnRateHigh
+        eval_time: 15m
+        exp_alerts: []
+  - name: mixed providers at one percent errors trigger only the slow burn
+    interval: 1m
+    input_series:
+      - series: wasalx_webhook_accepted_total{provider="meta",reason="none"}
+        values: 0+99x20
+      - series: wasalx_webhook_rejected_total{provider="waha",reason="5xx"}
+        values: 0+1x20
+    promql_expr_test:
+      - expr: '{__name__=~"wasalx:webhook_acceptance:.*"}'
+        eval_time: 15m
+        exp_samples:
+          - { labels: "wasalx:webhook_acceptance:ratio5m{}", value: 0.99 }
+          - { labels: "wasalx:webhook_acceptance:error_ratio5m{}", value: 0.01 }
+          - { labels: "wasalx:webhook_acceptance:error_ratio1h{}", value: 0.01 }
+          - {
+              labels: "wasalx:webhook_acceptance:error_ratio30m{}",
+              value: 0.01,
+            }
+          - { labels: "wasalx:webhook_acceptance:error_ratio6h{}", value: 0.01 }
+    alert_rule_test:
+      - alertname: WasalXWebhookSLOBurnRateHigh
+        eval_time: 12m
+        exp_alerts: *webhookBurn
+  - name: a recent spike triggers the fast burn below the six-hour threshold
+    interval: 1m
+    input_series:
+      - series: wasalx_webhook_accepted_total{provider="waha",reason="none"}
+        values: 0+5000x5 25100+100x54 30590+90x14
+      - series: wasalx_webhook_rejected_total{provider="waha",reason="route"}
+        values: 0+0x60 10+10x14
+    promql_expr_test:
+      - expr: wasalx:webhook_acceptance:error_ratio6h < bool 0.006
+        eval_time: 75m
+        exp_samples:
+          - { labels: "{}", value: 1 }
+    alert_rule_test:
+      - alertname: WasalXWebhookSLOBurnRateHigh
+        eval_time: 68m
+        exp_alerts: []
+      - alertname: WasalXWebhookSLOBurnRateHigh
+        eval_time: 75m
+        exp_alerts: *webhookBurn
   - name: dead man switch is continuously firing
     interval: 1m
     alert_rule_test:

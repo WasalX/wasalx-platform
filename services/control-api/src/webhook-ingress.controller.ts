@@ -14,6 +14,7 @@ import { TenantDrainService } from "./tenant-drain.service.js";
 import { isWellFormedHmacSignature, META_WEBHOOK_MAX_BYTES, sha256Hex, verifyProviderHmac, verifyWebhookTimestamp } from "./webhook-security.js";
 import { WebhookSecretService, type WebhookVerificationSecretOwner } from "./webhook-secret.service.js";
 import { recordWebhook } from "@wasalx/observability";
+import { recordWebhookRejection } from "./http-observability.js";
 import { RoutingConnectorsConfig } from "./routing-connectors.config.js";
 import { SecretProvisioningService } from "./secret-provisioning.service.js";
 import { parseWahaTestRecipientAllowlist, wahaTestRecipientAllowed, wahaTestWebhookAllowed } from "@wasalx/core/waha-test-recipient-scope";
@@ -60,6 +61,10 @@ export class WebhookIngressController implements OnModuleInit{
 
   @Post("waha/:token")@HttpCode(202)
   async waha(@Param("token")token:string,@Req()request:RawWebhookRequest,@Body()body:Record<string,unknown>){
+    function rejectWaha(reason:"route"|"algorithm"|"timestamp"|"stale"|"signature"|"ownership"|"event",error:Error):never {
+      recordWebhookRejection(request, "waha", reason);
+      throw error;
+    }
     if(!/^[A-Za-z0-9_-]{32,256}$/.test(token))rejectWaha("route",new NotFoundException("Webhook route was not found"));
     const routeKey=await sha256Hex(token);const route=await this.database.resolveWahaWebhookRoute(routeKey);
     if(!route||route.provider!=="WAHA")rejectWaha("route",new NotFoundException("Webhook route was not found"));
@@ -593,4 +598,3 @@ function isRecord(value:unknown):value is Record<string,unknown>{return Boolean(
 function constantTimeEqual(left:unknown,right:string){
   return typeof left==="string"&&left.length===right.length&&timingSafeEqual(Buffer.from(left,"utf16le"),Buffer.from(right,"utf16le"));
 }
-function rejectWaha(reason:"route"|"algorithm"|"timestamp"|"stale"|"signature"|"ownership"|"event",error:Error):never{recordWebhook("waha","rejected",reason);throw error}
