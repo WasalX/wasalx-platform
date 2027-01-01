@@ -1180,6 +1180,14 @@ export class InboundRepository{
       }else{
         inboundArticleId=await actions.append(conversation.zammad_ticket_id);
       }
+      // The Meta anchor guard requires the native ticket link before sealing.
+      await client.query(`INSERT INTO message_links
+        (tenant_id,connection_id,external_message_id,zammad_ticket_id,zammad_article_id,direction,quoted_external_message_id)
+        VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (connection_id,external_message_id,zammad_ticket_id)
+        DO UPDATE SET zammad_article_id=COALESCE(message_links.zammad_article_id,EXCLUDED.zammad_article_id)`,[
+        event.tenantId,event.connectionId,message.messageId,conversation.zammad_ticket_id,inboundArticleId??null,
+        message.fromMe?"MANUAL_DEVICE":"INBOUND",message.quotedMessageId??null,
+      ]);
       if(event.provider==='meta'&&!message.fromMe)await client.query('SELECT app.seal_meta_direct_native_anchor($1)',[event.id]);
       let queuedAfterHours=false;
       if(afterHoursReply&& !message.fromMe && assignment.state==='ACTIVE' && conversation.state==='BOT'){
@@ -1216,13 +1224,6 @@ export class InboundRepository{
           }
         }
       }
-      await client.query(`INSERT INTO message_links
-        (tenant_id,connection_id,external_message_id,zammad_ticket_id,zammad_article_id,direction,quoted_external_message_id)
-        VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (connection_id,external_message_id,zammad_ticket_id)
-        DO UPDATE SET zammad_article_id=COALESCE(message_links.zammad_article_id,EXCLUDED.zammad_article_id)`,[
-        event.tenantId,event.connectionId,message.messageId,conversation.zammad_ticket_id,inboundArticleId??null,
-        message.fromMe?"MANUAL_DEVICE":"INBOUND",message.quotedMessageId??null,
-      ]);
       const eventKind=message.input.type==="choice"?"CHOICE":message.input.type==="location"?"LOCATION":message.input.type==="flow_response"?"FLOW_RESPONSE":message.input.type==="reaction"?"REACTION":"MESSAGE";
       let neutralControlInput=false;
       if(inspected&&pinnedFlow){

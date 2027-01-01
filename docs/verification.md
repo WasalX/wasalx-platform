@@ -129,6 +129,8 @@ PostgreSQL integration verifies platform operator retries for provisioning, supp
 
 PostgreSQL integration also checks the audit filters, people list and paging for one tenant beside another, and that the operators' log lists each operator change once, leaves out member activity and is refused to the application role. Storybook runs the operators' log in English and Arabic at 1440 and 390 px: filters, older activity, export and accessibility. [Audit log fixture](../tests/audit-log-postgres.mjs) · [Operator log](../tests/visual/design-system.spec.ts "the operators' audit log filters, pages and exports in ${locale} at ${width}px")
 
+The [policy resolver scenario](../tests/policy-resolver-postgres.mjs) checks that direct reads expose only the current workspace’s policy heads and versions. The resolver merges active system and plan defaults for that workspace. The [foreign key check](../tests/support/tenant-foreign-keys.mjs) verifies that each tenant key matches its parent tenant or has the specific trigger guards required for global policies and notices.
+
 ## Canonical message persistence
 
 The [worker PostgreSQL fixture](../tests/canonical-message-persistence-postgres.mjs) runs in the shared direct-message transaction. It checks tenant isolation, the active revision and provider binding, the group capture start time, retention, legal holds and replay. Run `node --test tests/canonical-message-persistence.test.mjs` for the provider projections alone.

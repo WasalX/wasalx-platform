@@ -6,9 +6,6 @@ import { QuarantineController } from "../services/control-api/dist/quarantine.co
 
 // Enough rows that reading them all costs more than using the right index. Never committed.
 const PLAN_ROWS = [
-  `INSERT INTO audit_events (tenant_id,actor_type,actor_id,action,target_type,target_id,request_id,created_at)
-   SELECT $1,'SYSTEM','worker-'||n%5,(ARRAY['case.linked','bot.updated','unlisted.changed'])[1+n%3],'fixture',n::text,n::text,
-          now()-n*interval '1 minute' FROM generate_series(1,3000) n`,
   `INSERT INTO whatsapp_groups (tenant_id,connection_id,external_group_id,display_name)
    SELECT $1,$2,'read-plan-'||n,'Read plan '||n FROM generate_series(1,2000) n`,
   `INSERT INTO delivery_outbox (tenant_id,connection_id,group_workspace_group_id,message_body,content_type,idempotency_key,state,delivery_origin)
@@ -17,9 +14,6 @@ const PLAN_ROWS = [
    SELECT $1,$2,gen_random_uuid(),n,n,'Synthetic','text/plain','read-plan-binding-'||n,'QUEUED','TICKET' FROM generate_series(1,2000) n`,
   `INSERT INTO delivery_outbox (tenant_id,connection_id,bot_conversation_id,external_chat_id,direct_origin,zammad_ticket_id,message_body,content_type,idempotency_key,state,delivery_origin)
    SELECT $1,$2,gen_random_uuid(),'chat-'||n||'@example.test','BOT',n,'Synthetic','text/plain','read-plan-direct-'||n,'QUEUED','TICKET' FROM generate_series(1,2000) n`,
-  `INSERT INTO platform_operations_audit_events (operator_subject,action,target_type,target_id,safe_metadata,request_id,created_at)
-   SELECT 'read-plan-'||n%50,'platform.quota_changed','fixture','fixture',jsonb_build_object('tenant_id',gen_random_uuid()),
-          'read-plan-'||n,now()-n*interval '1 minute' FROM generate_series(1,3000) n`,
   `INSERT INTO meta_cost_assessments (tenant_id,delivery_id,connection_id,payment_mode,payer_state,purpose,evidence_mode,state,reason,
      delivered,reported_free,delivered_at,pricing_basis,receipt_set_sha256,input_sha256,created_by)
    SELECT $1,gen_random_uuid(),$2,'UNKNOWN','UNKNOWN','CUSTOMER_TARIFF','UNKNOWN','UNPRICED','NO_TARIFF',
@@ -71,16 +65,32 @@ export async function verifyReadPlans(f) {
         [f.tenantId],
       )
     ).rows[0].id;
-    // The parents of these rows do not matter to a plan.
+    // Both audit streams need their normal insert triggers to build the chain.
+    await client.query(
+      `INSERT INTO audit_events (tenant_id,actor_type,actor_id,action,target_type,target_id,request_id,created_at)
+       SELECT $1,'SYSTEM','worker-'||n%5,(ARRAY['case.linked','bot.updated','unlisted.changed'])[1+n%3],'fixture',n::text,n::text,
+              now()-n*interval '1 minute' FROM generate_series(1,3000) n`,
+      [f.tenantId],
+    );
+    await client.query(
+      `INSERT INTO platform_operations_audit_events (operator_subject,action,target_type,target_id,safe_metadata,request_id,created_at)
+       SELECT 'read-plan-'||n%50,'platform.quota_changed','fixture','fixture',jsonb_build_object('tenant_id',gen_random_uuid()),
+              'read-plan-'||n,now()-n*interval '1 minute' FROM generate_series(1,3000) n`,
+    );
+    const {
+      rows: [chains],
+    } = await client.query(
+      `SELECT app.verify_audit_chain($1) AS tenant, app.verify_platform_audit_chain() AS platform`,
+      [f.tenantId],
+    );
+    for (const chain of [chains.tenant, chains.platform]) {
+      assert.equal(chain.valid, true);
+      assert.ok(chain.entries >= 3000);
+    }
+    // The parents of the remaining synthetic rows do not matter to a plan.
     await client.query("SET LOCAL session_replication_role=replica");
     for (const insert of PLAN_ROWS)
-      await client.query(
-        insert,
-        [f.tenantId, connection].slice(
-          0,
-          Number(insert.includes("$1")) + Number(insert.includes("$2")),
-        ),
-      );
+      await client.query(insert, [f.tenantId, connection]);
     await client.query("SET LOCAL session_replication_role=origin");
     await client.query(`ANALYZE ${PLAN_TABLES.join(",")}`);
     for (const setting of ["seqscan", "bitmapscan"])

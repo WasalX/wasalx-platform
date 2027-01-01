@@ -20,10 +20,12 @@ import {
   conversationKey,
   conversationListInput,
   conversationListUnsupported,
+  filterConversationsByChannel,
   formatConversationFilters,
   openConversationRow,
   parseConversationFilters,
   reconcileConversations,
+  serverConversationFilters,
   waitFor,
   type ConversationFilters,
 } from "../../lib/conversation-list";
@@ -121,13 +123,19 @@ export function ConversationList({
   });
 
   const show = filters ?? DEFAULT_CONVERSATION_FILTERS;
-  const filterValue = filters ? formatConversationFilters(filters) : undefined;
+  const serverFilterValue = filters
+    ? formatConversationFilters(serverConversationFilters(filters))
+    : undefined;
   const text = query.trim();
   const context =
-    filterValue === undefined
+    serverFilterValue === undefined
       ? null
-      : JSON.stringify([scope, filterValue, text]);
+      : JSON.stringify([scope, serverFilterValue, text]);
   const rows = loaded?.context === context ? loaded : null;
+  const visibleItems = useMemo(
+    () => (rows ? filterConversationsByChannel(rows.items, show.channel) : []),
+    [rows, show.channel],
+  );
   useLayoutEffect(() => {
     latest.current = { loaded, basic };
   }, [loaded, basic]);
@@ -295,7 +303,10 @@ export function ConversationList({
         }
         joined.current = selected.ticket;
         const waiting = counts?.waiting ?? 0;
-        if (!before && (text || activeFilterCount(filters)))
+        if (
+          !before &&
+          (text || activeFilterCount(serverConversationFilters(filters)))
+        )
           setAnnouncement(
             items.length
               ? t("inboxList.found", {
@@ -374,7 +385,11 @@ export function ConversationList({
     if (from === null || loadingMore) return;
     moreFrom.current = null;
     const frame = window.requestAnimationFrame(() => {
-      if (document.activeElement === document.body) list.current?.focus(from);
+      if (
+        document.activeElement === document.body &&
+        !list.current?.focus(from)
+      )
+        heading.current?.focus();
     });
     return () => window.cancelAnimationFrame(frame);
   }, [loadingMore]);
@@ -385,10 +400,9 @@ export function ConversationList({
     const { group, ticket } = lastSelected.current;
     lastSelected.current = selected;
     if (selected.group || selected.ticket || (!group && !ticket)) return;
-    const from =
-      latest.current.loaded?.items.findIndex((item) =>
-        group ? item.id === group : item.ticket_number === ticket,
-      ) ?? -1;
+    const from = visibleItems.findIndex((item) =>
+      group ? item.id === group : item.ticket_number === ticket,
+    );
     const frame = window.requestAnimationFrame(() => {
       const focused = document.activeElement as HTMLElement | null;
       if (
@@ -400,7 +414,7 @@ export function ConversationList({
       if (!list.current?.focus(from)) heading.current?.focus();
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [selected]);
+  }, [selected, visibleItems]);
 
   // The rows keep one handler, so opening a conversation does not draw all of them again.
   const newestOpen = useRef(onOpen);
@@ -413,7 +427,7 @@ export function ConversationList({
   );
 
   const count = (value: number | undefined) =>
-    value === undefined || show.closed
+    value === undefined || show.closed || show.channel
       ? undefined
       : value >= COUNT_LIMIT
         ? `${formatNumber(COUNT_LIMIT - 1, locale)}+`
@@ -504,7 +518,13 @@ export function ConversationList({
       ) : null}
       {notice}
       <p className="sr-only" role="status">
-        {announcement}
+        {show.channel && rows
+          ? visibleItems.length
+            ? t("inboxList.found", {
+                count: `${formatNumber(visibleItems.length, locale)}${rows.cursor ? "+" : ""}`,
+              })
+            : t(rows.cursor ? "inboxList.more" : "inboxList.noMatch")
+          : announcement}
       </p>
       <div className={styles.body}>
         {problem ? (
@@ -552,10 +572,10 @@ export function ConversationList({
               </span>
             ))}
           </div>
-        ) : rows.items.length ? (
+        ) : visibleItems.length || rows.cursor ? (
           <>
             <ConversationRows
-              items={rows.items}
+              items={visibleItems}
               now={rows.now}
               onOpen={openRow}
               ref={list}
@@ -567,7 +587,7 @@ export function ConversationList({
                 className={`wx-button wx-button-secondary ${styles.more}`}
                 onClick={() => {
                   if (loadingMore) return;
-                  moreFrom.current = rows.items.length;
+                  moreFrom.current = visibleItems.length;
                   void load("more");
                 }}
                 type="button"
