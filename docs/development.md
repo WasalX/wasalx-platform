@@ -34,6 +34,14 @@ How to set up, run and test WasalX locally. Release checks run in [CI](../DELIVE
 - The Zammad mobile Groups ticket-navigation diagnostic records trusted input delivery, Vue Router outcomes, and failed browser resource types and status codes. Find it in `native-mobile-public-failure.json` on failure and in the browser job log on success.
 - Run the mounted Zammad sidebar harness separately from the root suite. Use the Node.js version pinned in the [CI workflow](../.github/workflows/ci.yml). Run `pnpm run zammad:fetch` from the repository root. In `.zammad-addon/tests/zammad-sidebar-component`, run `pnpm install --frozen-lockfile` so Corepack reads the add-on's pin. Return to the repository root and run `node --test tests/zammad-sidebar-component-harness.test.mjs`.
 
+## Website chat setup
+
+Set `WEB_CHAT_WIDGET_ORIGIN` and `WEB_CHAT_API_ORIGIN` on the portal to the public HTTPS origins from the [embed deployment](../app/web-chat/embed/README.md). Use separate origins for the website, isolated widget, API and portal. Keep the widget host outside portal cookie scope. Never use the internal control API address.
+
+In Channels, owners and admins with recent MFA can enable anonymous website chat. Enter a private connection name, a public name and exact website origins. Leave the greeting blank for the widget’s localized default. Install the generated module on the website. Verified chat needs a separate server-side setup.
+
+The tab keeps only a pending marker or the public widget ID per workspace and operator. After a lost response, confirm the connection state with an administrator before starting another setup. Reopening setup in the same tab recovers the last confirmed install code.
+
 ## Web chat session storage
 
 Construct `createWebChatSessionStore(db, { tenantId, connectionId, revisionId, requestId, traceId })`

@@ -1,0 +1,77 @@
+.body,
+.field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--wx-space-1);
+}
+
+.body {
+  gap: var(--wx-space-4);
+  border-block: 1px solid var(--border);
+  padding: var(--wx-space-4);
+  font-size: var(--wx-font-size-3);
+  line-height: 1.5;
+}
+
+.label {
+  display: flex;
+  align-items: center;
+  gap: var(--wx-space-2);
+  font-weight: var(--wx-weight-medium);
+}
+
+.label span[aria-hidden],
+.body details {
+  color: var(--muted);
+  font-size: var(--wx-font-size-2);
+  font-weight: normal;
+}
+
+.body summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+
+.field input:not([type="checkbox"]),
+.field textarea {
+  min-inline-size: 0;
+}
+
+[dir="rtl"] .field :placeholder-shown {
+  text-align: right;
+}
+
+.field input[type="checkbox"] {
+  flex: none;
+  inline-size: var(--wx-space-4);
+  block-size: var(--wx-space-4);
+  min-block-size: 0;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.field textarea {
+  resize: vertical;
+  border: 1px solid var(--wx-color-border-field);
+  border-radius: var(--wx-radius-control);
+  background: var(--surface);
+  color: var(--text);
+  padding: var(--wx-space-2);
+  font: inherit;
+}
+
+.code {
+  margin: 0;
+  border-radius: var(--wx-radius-control);
+  background: var(--surface-2);
+  padding: var(--wx-space-3);
+  font-size: var(--wx-font-size-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (width <= 760px) {
+  .field textarea {
+    font-size: var(--wx-font-size-4);
+  }
+}

@@ -66,6 +66,7 @@ const stateOf = (row: RecordRow) =>
 type ConnectionPage = { rows: RecordRow[]; nextCursor: string | null };
 
 export function Connections({
+  recoveryScope,
   rows,
   query,
   setQuery,
@@ -81,6 +82,7 @@ export function Connections({
   nextCursor = null,
   loadPage,
 }: {
+  recoveryScope: string;
   rows: RecordRow[];
   query: string;
   setQuery: (q: string) => void;
@@ -292,7 +294,13 @@ export function Connections({
           </Card>
         )}
       </section>
-      <ChannelsCatalog rows={displayedRows} hasMore={Boolean(cursor)} />
+      <ChannelsCatalog
+        rows={displayedRows}
+        hasMore={Boolean(cursor)}
+        website={
+          canConfigure ? { scope: recoveryScope, mutationHeaders } : undefined
+        }
+      />
       <Suspense fallback={<SectionLoading />}>
         <ConnectedDataServices
           canWrite={canConfigure}

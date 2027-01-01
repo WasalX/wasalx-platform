@@ -1406,6 +1406,7 @@ function TenantWasalXApp({
             {viewLoaded && view === "connections" && (
               <WorkspaceView view={view}>
                 <Connections
+                  recoveryScope={inboxRecoveryScope}
                   rows={connections}
                   nextCursor={liveData.connectionsNextCursor}
                   loadPage={runtime === "CONTROL_PLANE" ? loadConnectionPage : undefined}

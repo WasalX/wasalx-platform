@@ -5,6 +5,7 @@ const tiktok = "تيك توك";
 
 export const arabicChannelLabels = {
   "inboxList.channel": "القناة",
+  "channels.catalog.setup": "إعداد",
   "channels.catalog.title": "القنوات والمزودون",
   "channels.catalog.filterLabel": "تصفية القنوات",
   "channels.catalog.filter.all": "الكل",
