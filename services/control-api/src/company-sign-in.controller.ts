@@ -549,7 +549,7 @@ export function providerInput(body: {
     const ssoUrl = httpsIssuer(text(body.samlSsoUrl, 500));
     // PEM deliberately contains line breaks. Normalize it before the generic
     // control-character rule so textarea and one-line API submissions share
-    // the same canonical certificate sent to Keycloak.
+    // the same canonical PEM in storage.
     const certificate = normalizePemCertificate(body.samlCertificate);
     if (!entityId || !ssoUrl || !certificate)
       throw new BadRequestException({

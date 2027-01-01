@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import { X509Certificate } from "node:crypto";
 import { publicAddress, publicJson } from "./public-https.js";
 import {
   boundedJson,
@@ -97,12 +98,14 @@ export class IdentityProvidersService {
     if (!existing && protocol === "oidc" && !provider.clientSecret) throw unavailable("provider_secret_missing");
     if (protocol === "saml") {
       const metadata = provider.metadata as SamlProviderMetadata;
+      const signingCertificate = brokerCertificate(metadata.signingCertificate);
+      if (!signingCertificate) throw unavailable("provider_certificate_invalid");
       await this.write(existing ? "PUT" : "POST", existing ? instancePath(provider.alias) : "/identity-provider/instances", {
         alias: provider.alias, displayName: provider.name, providerId: "saml", ...access(provider.domains),
         trustEmail: true, storeToken: false, hideOnLogin: true,
         firstBrokerLoginFlowAlias: "first broker login", postBrokerLoginFlowAlias: STEP_UP_FLOW,
         config: { entityId: metadata.entityId, singleSignOnServiceUrl: metadata.singleSignOnServiceUrl,
-          signingCertificate: metadata.signingCertificate, validateSignature: "true", wantAssertionsSigned: "true", principalType: "SUBJECT",
+          signingCertificate, validateSignature: "true", wantAssertionsSigned: "true", principalType: "SUBJECT",
           ...emailFilter(provider.domains) },
       }, "provider_save");
       await this.saveUsernameMapper(provider.alias, "saml");
@@ -131,13 +134,24 @@ export class IdentityProvidersService {
   async setDomains(alias: string, domains: string[]) {
     const existing = await this.read(alias);
     if (!existing) throw unavailable("provider_missing");
+    const config: Record<string, string> = {
+      ...existing.config,
+      ...emailFilter(domains),
+    };
+    // Older WasalX versions sent PEM. Repair it on the next domain write.
+    if (existing.providerId === "saml") {
+      const certificate = brokerCertificate(config.signingCertificate);
+      if (certificate) config.signingCertificate = certificate;
+      // A broken legacy value must never prevent disabling the provider.
+      else if (domains.length) throw unavailable("provider_certificate_invalid");
+    }
     await this.write(
       "PUT",
       instancePath(alias),
       {
         ...existing,
         ...access(domains),
-        config: { ...existing.config, ...emailFilter(domains) },
+        config,
       },
       "provider_domains",
     );
@@ -272,14 +286,30 @@ function instancePath(alias: string) {
 
 function safeHttps(value: string) { try { const url = new URL(value.trim()); return url.protocol === "https:" && !url.username && !url.password && !url.search && !url.hash ? url.toString().replace(/\/$/u, "") : null; } catch { return null; } }
 
-/** Keycloak expects the PEM armor to remain intact when it stores a SAML certificate. */
-export function normalizePemCertificate(value: unknown) {
+/** Accept exactly one certificate, including one-line PEM from API clients. */
+function pemBody(value: unknown) {
   if (typeof value !== "string") return null;
-  const normalized = value.trim().replace(/\r\n?/gu, "\n");
-  const match = normalized.match(/^-----BEGIN CERTIFICATE-----([\s\S]+)-----END CERTIFICATE-----$/u);
-  if (!match) return null;
-  const body = match[1].replace(/[\s\n]/gu, "");
-  if (!body || !/^[A-Za-z0-9+/=]+$/u.test(body) || body.length % 4 !== 0) return null;
-  const wrapped = body.match(/.{1,64}/gu)?.join("\n");
-  return wrapped ? `-----BEGIN CERTIFICATE-----\n${wrapped}\n-----END CERTIFICATE-----` : null;
+  const match = value.trim().match(/^-----BEGIN CERTIFICATE-----([\s\S]+)-----END CERTIFICATE-----$/u);
+  return match?.[1].replace(/\s/gu, "") ?? null;
+}
+
+function parseCertificate(body: string | null | undefined) {
+  if (!body || !/^[A-Za-z0-9+/]+={0,2}$/u.test(body)) return null;
+  try {
+    const certificate = new X509Certificate(Buffer.from(body, "base64"));
+    // Reject trailing data or a second certificate ignored by the decoder.
+    return certificate.raw.toString("base64") === body ? certificate : null;
+  } catch {
+    return null;
+  }
+}
+
+/** WasalX stores canonical PEM. */
+export function normalizePemCertificate(value: unknown) {
+  return parseCertificate(pemBody(value))?.toString().trim() ?? null;
+}
+
+/** Keycloak's SAML reader adds its own PEM armor around compact base64 DER. */
+function brokerCertificate(value: string | undefined) {
+  return parseCertificate(pemBody(value) ?? value)?.raw.toString("base64");
 }
