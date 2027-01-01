@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { MAX_LIST_PAGE_SIZE } from "../packages/core/dist/list-page.js";
 import { providerCapabilities } from "../packages/core/dist/messaging-providers.js";
 import { SMS_PROVIDER_IDS } from "../packages/core/dist/sms.js";
+import { metaCredentialSecretReference } from "../services/control-api/dist/connection-secret-reference.js";
 import { ConnectionsController } from "../services/control-api/dist/connections.controller.js";
 
 // The synthetic catalog is isolated from the shared worker fixtures and
@@ -26,9 +27,9 @@ export async function verifyConnectionCatalog(admin) {
     await admin.query(
       `INSERT INTO connections(id,tenant_id,name,provider,engine,state,secret_reference,created_at)
        VALUES ($1,$3,'Older number','WAHA','GOWS','WORKING','secret://synthetic/session',now()-interval '1 day'),
-              ($2,$3,'Official','META','CLOUD_API','PAUSED','secret://synthetic/meta',now()),
+              ($2,$3,'Official','META','CLOUD_API','PAUSED',$4,now()),
               (gen_random_uuid(),$3,'Disconnected','WAHA','GOWS','REVOKED','secret://synthetic/deleted',now())`,
-      [waha, meta, tenantId],
+      [waha, meta, tenantId, metaCredentialSecretReference(tenantId, meta)],
     );
     await admin.query(
       `INSERT INTO connections(tenant_id,name,provider,engine,state,secret_reference)
