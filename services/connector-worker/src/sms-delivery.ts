@@ -1,4 +1,4 @@
-import type { PoolClient } from "pg";
+import type { PoolClient, QueryResult, QueryResultRow } from "pg";
 import { z } from "zod";
 import { smsPresetIdentities } from "../../../packages/connectors/src/sms-presets.js";
 import {
@@ -64,12 +64,18 @@ function checkScope(scope: Scope, input: Scope) {
 }
 
 // Read the exact outbound addresses from the original canonical handoff.
-// Both an agent's reply to inbound SMS and an outbound thread are supported.
+// The handoff may carry the row UUID or the carrier ID. Reject a collision
+// before filtering redacted/expired rows, including during receipt lookup.
 const smsSource = `
   JOIN messaging_conversations v ON v.tenant_id=delivery.tenant_id AND v.id=delivery.messaging_conversation_record_id
     AND v.connection_id=delivery.messaging_connection_id AND v.external_conversation_id=delivery.messaging_conversation_id
   JOIN messaging_messages m ON m.tenant_id=v.tenant_id AND m.conversation_id=v.id
-    AND m.external_message_id=delivery.messaging_message_id
+    AND m.id=(SELECT min(src.id::text)::uuid FROM messaging_messages src
+      WHERE src.tenant_id=v.tenant_id AND src.conversation_id=v.id
+        AND (src.external_message_id=delivery.messaging_message_id OR
+          src.id=CASE WHEN delivery.messaging_message_id ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+                      THEN delivery.messaging_message_id::uuid END)
+      HAVING count(*)=1)
   JOIN messaging_participant_addresses a ON a.tenant_id=m.tenant_id AND a.conversation_id=v.id
     AND a.id=m.sender_address_id`;
 const smsRecipient = `CASE WHEN m.direction='INBOUND' THEN a.address_value
@@ -98,7 +104,20 @@ const addresses = `delivery.id,m.id AS source,t.id AS attempt,
   CASE WHEN delivery.attempts=t.attempt_number THEN delivery.state ELSE 'OUTCOME_UNKNOWN' END AS state,${smsRecipient} AS recipient,
   CASE WHEN m.direction='INBOUND' THEN m.recipient_addresses#>>'{0,value}' ELSE a.address_value END AS sender`;
 
-async function lockBinding(client: PoolClient, b: Binding, route?: Route) {
+// The dispatcher's send-only client exposes no connection lifecycle methods.
+type SubmissionClient = {
+  getTransactionStatus: PoolClient["getTransactionStatus"];
+  query<T extends QueryResultRow>(
+    sql: string,
+    args: unknown[],
+  ): Promise<QueryResult<T>>;
+};
+
+async function lockBinding(
+  client: SubmissionClient,
+  b: Binding,
+  route?: Route,
+) {
   if (client.getTransactionStatus() !== "T" || !partIds.has(b.provider))
     invalid();
   const result = await client.query(
@@ -148,7 +167,7 @@ function validateSubmission(provider: string, s: VonageSubmission) {
 /** Supply only inside the dispatcher transaction holding the SENDING lease.
  * Any failed write leaves the attempt uncertain. Never call transport here. */
 export function createSmsSubmissionWriter(
-  client: PoolClient,
+  client: SubmissionClient,
   binding: Binding,
   job: { id: string; attempts: number; lease: string },
 ): VonageSmsDependencies["recordSubmission"] {

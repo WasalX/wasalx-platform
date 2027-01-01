@@ -2,6 +2,8 @@
 import { readFileSync } from "node:fs";
 import { z } from "zod";
 import {
+  MetaSocialCallbackPath,
+  MetaSocialGraphVersion,
   MetaSocialId,
   MetaSocialMode,
   MetaSocialSetupAvailability,
@@ -11,14 +13,14 @@ import type { SecretOwner } from "./secret-reference.js";
 
 export const MetaSocialRegistration = z.object({
   appId: MetaSocialId,
-  graphVersion: z.string().regex(/^v[1-9]\d{0,2}\.\d{1,3}$/u),
+  graphVersion: MetaSocialGraphVersion,
   portalOrigin: z
     .string()
     .refine(
       (origin) =>
         origin.startsWith("https://") && URL.parse(origin)?.origin === origin,
     ),
-  callbackPath: z.string().regex(/^(?:\/[A-Za-z0-9_-]+)+\/?$/u),
+  callbackPath: MetaSocialCallbackPath,
 });
 export type MetaSocialRegistration = Readonly<
   z.infer<typeof MetaSocialRegistration>
