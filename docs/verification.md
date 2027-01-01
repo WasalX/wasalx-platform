@@ -22,6 +22,8 @@ For control API actions with canonical UUID fingerprints, keep the same idempote
 
 ## Operator journeys
 
+The [Slack and Telegram setup journey](../tests/visual/slack-telegram-setup.ts) exercises synthetic, session-bound callbacks in English and Arabic at 390 and 1440 px. Check access and webhook delivery independently. A submission alone never verifies either. The credential journey disables traces, screenshots and video. Live provider registration remains separate.
+
 The [tenant workspace](../app/app/page.tsx) and [platform console](../app/platform/page.tsx) have separate sessions. Access-only entries describe the permission or read-only state the test checks.
 
 Audit, Meta usage, and Meta statement CSV downloads begin with one UTF-8 byte-order mark so spreadsheet apps can recognize Arabic text as UTF-8. This includes Meta usage exports from the platform console.

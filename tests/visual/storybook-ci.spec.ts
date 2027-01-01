@@ -7,6 +7,7 @@ import { englishTenantMessages as en } from "../../lib/i18n/messages/en/tenant.t
 import { arabicTenantMessages as ar } from "../../lib/i18n/messages/ar/tenant.ts";
 import type { MetaSignupAttemptView } from "../../lib/meta-signup-contract.ts";
 import "./x-tiktok-setup";
+import "./slack-telegram-setup";
 import "./provider-mapping";
 import "./provider-review";
 import "./meta-social-setup";
