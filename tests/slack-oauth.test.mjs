@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 import test from "node:test";
 import {
   SlackOAuthV2,
@@ -113,6 +114,19 @@ test("initial Slack install uses only registered client credentials before auth.
   });
   const [attempt] = f.attempts.values();
   assert.match(attempt.stateHash, /^[a-f0-9]{64}$/u);
+  const registration = {
+    clientId: app.clientId,
+    redirectUri: app.redirectUri,
+    scopes: ["chat:write"],
+    appId: app.appId,
+    clientSecretReference: app.clientSecretReference,
+  };
+  assert.equal(
+    attempt.stateHash,
+    createHmac("sha256", state)
+      .update(JSON.stringify(["slack-oauth-v2", context, registration]))
+      .digest("hex"),
+  );
   assert.deepEqual(attempt, {
     ...context,
     stateHash: attempt.stateHash,
@@ -161,6 +175,26 @@ test("initial Slack install uses only registered client credentials before auth.
   }
 });
 
+test("an unexpired pre-HMAC Slack attempt requires restarting authorization", async () => {
+  const f = fixture();
+  const state = "A".repeat(43);
+  // Captured from the previous implementation for this synthetic app and context.
+  const stateHash =
+    "f99217c6c1dcc101175baa493394703aebc30f896661fa6b0faa02456cb5fda0";
+  await f.deps.issue({
+    ...context,
+    stateHash,
+    expiresAt: f.deps.now() + 600000,
+  });
+  await assert.rejects(
+    f.oauth.complete(context, new URLSearchParams({ code, state })),
+    { code: "SLACK_OAUTH_STATE" },
+  );
+  assert.equal(f.resolutions.length, 0);
+  assert.equal(f.requests.length, 0);
+  assert.equal(f.writes.length, 0);
+});
+
 test("Slack app registration and redirect reject untrusted inputs and non-messaging scopes", () => {
   for (const overrides of [
     { clientSecretReference: clientSecret },
@@ -205,6 +239,7 @@ test("only the initiating tenant, actor, connection, registered app and revision
     { appId: "A999" },
     { clientId: "123.999" },
     { redirectUri: "https://other.example/" },
+    { redirectUri: app.redirectUri + "/" },
     { clientSecretReference: "secret://other/app" },
     { scopes: ["chat:write", "im:history"] },
   ]) {

@@ -5,6 +5,10 @@ import { execFile, execFileSync } from "node:child_process";
 import test from "node:test";
 import { promisify } from "node:util";
 import { parse } from "yaml";
+import {
+  partitionSpecFiles,
+  shardWorkerArguments,
+} from "../scripts/application-e2e-pool.mjs";
 import { isTestFile } from "../scripts/hosted-ci.mjs";
 import { discoverUnitTests } from "../scripts/unit-test-discovery.mjs";
 import { isSelectionTest } from "../scripts/ci-selection.mjs";
@@ -33,6 +37,19 @@ import {
   words,
   zammadBrowserSpec,
 } from "./hosted-ci-support.mjs";
+
+test("fixture workers balance uneven spec sizes without splitting a spec", () => {
+  const counts = new Map([
+    ["small.spec.ts", 1],
+    ["large.spec.ts", 9],
+    ["medium.spec.ts", 5],
+    ["other.spec.ts", 3],
+  ]);
+  assert.deepEqual(
+    partitionSpecFiles([...counts.keys()], 2, (file) => counts.get(file)),
+    [["large.spec.ts"], ["medium.spec.ts", "other.spec.ts", "small.spec.ts"]],
+  );
+});
 
 const execFileAsync = promisify(execFile);
 const repositoryTextCache = new Map();
@@ -63,25 +80,56 @@ async function discoverBrowserCasesBatch(requests) {
     tasks,
     concurrency,
     async ({ context, env }) => {
-      const { stdout } = await execFileAsync(
-        process.execPath,
-        [
-          "node_modules/@playwright/test/cli.js",
-          "test",
-          "--config",
-          "playwright.application.config.ts",
-          "--list",
-          "--reporter=json",
-          ...browserShardArguments(env),
-        ],
-        {
-          env,
-          encoding: "utf8",
-          windowsHide: true,
-          maxBuffer: 16 * 1024 * 1024,
-        },
+      const list = async (selection, workerIndex) => {
+        const { stdout } = await execFileAsync(
+          process.execPath,
+          [
+            "node_modules/@playwright/test/cli.js",
+            "test",
+            "--config",
+            "playwright.application.config.ts",
+            "--list",
+            "--reporter=json",
+            ...selection,
+          ],
+          {
+            env: {
+              ...env,
+              WASALX_E2E_SUBWORKER_INDEX: workerIndex?.toString(),
+            },
+            encoding: "utf8",
+            windowsHide: true,
+            maxBuffer: 16 * 1024 * 1024,
+          },
+        );
+        return listedBrowserCases(JSON.parse(stdout), context, {
+          includeTitlePath: true,
+        });
+      };
+      const planned = await list(browserShardArguments(env));
+      if (!env.WASALX_E2E_SHARD || context.role !== "tenant_owner")
+        return planned;
+      const workers = shardWorkerArguments(planned, 2);
+      assert.equal(workers.length, 2);
+      const selections = [];
+      for (const [index, selection] of workers.entries()) {
+        selections.push(await list(selection, index));
+      }
+      const workerCases = selections
+        .flat()
+        .sort((a, b) => a.id.localeCompare(b.id, "en"));
+      assert.deepEqual(
+        workerCases,
+        planned,
+        `Fixture workers must preserve the ${context.locale} ${env.WASALX_E2E_SHARD} Playwright selection`,
       );
-      return listedBrowserCases(JSON.parse(stdout), context);
+      console.log(
+        "Owner worker cases",
+        context.locale,
+        env.WASALX_E2E_SHARD,
+        selections.map((cases) => cases.length),
+      );
+      return workerCases;
     },
   );
   return groups.map(({ start, end }) => results.slice(start, end).flat());

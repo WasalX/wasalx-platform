@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Client } from "pg";
 import { verifySmsSuppression } from "./sms-suppression-postgres.mjs";
+import { verifyMetaSocialReceipts } from "./meta-social-receipts-postgres.mjs";
 import { AuditController } from "../services/control-api/dist/audit.controller.js";
 
 // Operator replay ledgers: tenant_id is a target there, and only platform roles may read them.
@@ -184,6 +185,7 @@ export async function verifyTenantIsolation({
       [first.tenantId, second.tenantId].sort(),
     );
     await verifyMessagingProviderIdentity(admin, app, appUrl, first, second);
+    await verifyMetaSocialReceipts(admin, first.tenantId, second.tenantId);
     await verifySmsSuppression({
       admin,
       app,
