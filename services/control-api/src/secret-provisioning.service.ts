@@ -1,6 +1,7 @@
 import { Injectable, OnModuleDestroy } from "@nestjs/common";
 import { SMS_PROVIDER_IDS } from "@wasalx/core/sms";
 import { isUUID } from "class-validator";
+import { consumeRouteClaim, matchesRouteClaim } from "./messaging-route-preissuance.js";
 
 type ProvisionedWebhookSecret = {
   routeToken: string;
@@ -43,9 +44,12 @@ export class SecretProvisioningService implements OnModuleDestroy {
     await this.request("/v1/store", { reference, value }, false);
   }
 
-  async storeMessagingCredential(reference: string, payload: unknown, writeBefore: string) {
+  async storeMessagingCredential(reference: string, payload: unknown, writeBefore: string, claim?: object) {
     validateReference(reference);
-    const value = messagingCredentialPayload(payload, stagedProvider(reference));
+    const provider = stagedProvider(reference);
+    const value = messagingCredentialPayload(payload, provider, "primary", claim);
+    if (claim && (provider !== twilio || !consumeRouteClaim(claim, payload, reference, writeBefore)))
+      throw new Error("Invalid messaging credential");
     const deadline = typeof writeBefore === "string" ? Date.parse(writeBefore) : NaN;
     if (!(deadline > Date.now()) || new Date(deadline).toISOString() !== writeBefore)
       throw new Error("Messaging credential write window closed");
@@ -193,9 +197,10 @@ function stagedProvider(reference: string) {
 }
 
 // The worker resolves flat string records only. Native SMS uses one primary.
-// Twilio stays closed until a trusted issuer binds its digest to the reservation.
 function validFields(provider: string | undefined, field: string, keys: PropertyKey[]) {
-  if (provider === twilio) return false;
+  if (provider === twilio)
+    return field === "primary" && keys.includes("token") && keys.includes("routeToken")
+      && (keys.length === 2 || (keys.length === 3 && keys.includes("hmacKey")));
   if (provider === vonage || provider === unifonic) {
     return field === "primary" && keys.includes("token") && keys.includes("hmacKey")
       && (provider === vonage ? keys.length === 3 && keys.includes("apiKey") : keys.length === 2);
@@ -203,7 +208,7 @@ function validFields(provider: string | undefined, field: string, keys: Property
   return keys.length === 1 || (keys.length === 2 && keys.includes("accessToken") && keys.includes("hmacKey"));
 }
 
-export function messagingCredentialPayload(input: unknown, provider?: string, field = "primary") {
+export function messagingCredentialPayload(input: unknown, provider?: string, field = "primary", claim?: object) {
   if (!input || typeof input !== "object" || Object.getPrototypeOf(input) !== Object.prototype)
     throw new Error("Invalid messaging credential");
   const keys = Reflect.ownKeys(input);
@@ -212,7 +217,7 @@ export function messagingCredentialPayload(input: unknown, provider?: string, fi
   const result: Record<string, string> = {};
   for (const key of keys) {
     const value: unknown = Object.getOwnPropertyDescriptor(input, key)?.value;
-    if (typeof key !== "string" || !["accessToken", "hmacKey", "apiKey", "token", "value"].includes(key)
+    if (typeof key !== "string" || (!(provider === twilio && key === "routeToken") && !["accessToken", "hmacKey", "apiKey", "token", "value"].includes(key))
       || typeof value !== "string" || Buffer.byteLength(value) > 4096
       || /[\p{Cc}\p{Cf}\p{Cs}]|secret:\/\//iu.test(value) || !value.trim())
       throw new Error("Invalid messaging credential");
@@ -223,6 +228,13 @@ export function messagingCredentialPayload(input: unknown, provider?: string, fi
       validateToken(value, "messaging credential");
     }
     result[key] = value;
+  }
+  if (provider === twilio) {
+    const { token, hmacKey, routeToken } = result;
+    if (!matchesRouteClaim(claim, input, result) || !/^[!-~]+$/u.test(token) || token.includes("://")
+      || token === routeToken || (hmacKey !== undefined && (hmacKey === token || hmacKey === routeToken
+        || hmacKey.trim() !== hmacKey || hmacKey.includes("://"))))
+      throw new Error("Invalid messaging credential");
   }
   if (provider === vonage || provider === unifonic) {
     const { token, hmacKey } = result;
