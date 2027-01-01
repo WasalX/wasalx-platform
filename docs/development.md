@@ -53,7 +53,7 @@ The control API counts requests in Redis under `wasalx:rate:*`, so its Redis ACL
 
 ## Custom provider draft ping
 
-Workspace owners and admins with `connection:write` can POST `{"url":"<outbound HTTPS URL>"}` (up to 2,048 characters) to `/v1/custom-providers/test-ping` before saving a draft. Only the origin receives a single `HEAD /` over port 443. The five-second deadline includes DNS and TLS. All addresses must be public and the connection uses one validated address. The probe omits the configured path, query, headers and credentials and never follows redirects.
+Workspace owners and admins with `connection:write` can POST `{"url":"<outbound HTTPS URL>"}` (up to 2,048 characters) to `/v1/custom-providers/test-ping` before saving a draft. Only the origin receives a single `HEAD /` over port 443. The five-second deadline includes DNS and TLS. All addresses must be public. The connection targets the first validated IP directly and keeps the provider hostname for TLS certificate verification and the HTTP `Host` header. The probe omits the configured path, query, headers and credentials and never follows redirects.
 
 HTTP 200 returns only `{status, latencyMs, code}`. `REACHABLE` means the origin replied, including 4xx and 5xx responses. It provides no assurance about credentials or message delivery. A 3xx returns `REDIRECT_BLOCKED`. Other diagnostics have null status (`INVALID_URL`, `PRIVATE_ADDRESS`, `DNS_FAILED`, `TIMEOUT`, `CONNECTION_FAILED`). The tenant audit records the same diagnostics without the URL. Malformed bodies return 400.
 
@@ -63,7 +63,13 @@ After one-use state consumption, the server's `reserve(attempt)` calls `reserveM
 
 A committed claim serializes subscription changes across both providers for an app and Page. Instagram Login and Page-linked Instagram compete for the same app and Instagram account. Messenger can share a Page with one linked Instagram connection in the same workspace after adoption. Before a Page POST the setup commits `WRITING`. Only a confirmed success restores `CLAIMED`. Timeout, crash and expiry retain exclusive ownership until positive reconciliation. Never replay or release an uncertain write based on a timer or a single read. Abort never unsubscribes the Page.
 
-The injected `activate(client, receipt, binding, settings)` must perform only SQL under the held connection and claim locks. Publish the active revision and exact reference, increment the receipt version once and save the independently verified binding in that transaction. Return true only on success. The future active-grant loader must key that evidence by tenant, connection, published version and revision, verify active ownership and expiry, and use the binding's Page ID (Messenger uses its account ID). The setup digests and revision settings alone cannot authorize runtime access. Grant persistence, verified disconnect, state storage, routes and dispatch remain separate.
+Supply [createMetaSocialActivation(issueRoute)](../services/control-api/src/meta-social-activation.ts) as `activate(client, receipt, binding, settings)`. It publishes the active revision, exact reference and verified binding under the held connection and claim locks. The route issuer must use the same SQL client. The [active-grant loader](../services/connector-worker/src/meta-social-grants.ts) verifies ownership and expiry independently. State storage, verified disconnect and dispatch remain separate.
+
+## Instagram and Messenger worker bindings
+
+[The registry factory](../services/connector-worker/src/meta-social-registry.ts) takes a locked canonical route and resolves its active OAuth grant independently. Supply the grant projection with expiry in Unix seconds, the app verification secret resolver, the worker secret resolver and a transactional `authorizeAndSend`. The latter must check conversation and comment ownership, reserve each delivery ID and request hash, and reconcile uncertain sends before retry. For Messenger the grant's Page is the account itself. Only linked Instagram settings include a separate Page ID.
+
+Use `createMetaSocialVerifier` for challenge handling and signed events. It only needs the grant and app verification dependencies. After compiling the worker, run `node --test tests/meta-social-registry.test.mjs tests/meta-social-adapter.test.mjs` against simulated Graph responses.
 
 ## Background tenant sync
 
