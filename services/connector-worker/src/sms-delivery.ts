@@ -64,12 +64,18 @@ function checkScope(scope: Scope, input: Scope) {
 }
 
 // Read the exact outbound addresses from the original canonical handoff.
-// Both an agent's reply to inbound SMS and an outbound thread are supported.
+// The handoff may carry the row UUID or the carrier ID. Reject a collision
+// before filtering redacted/expired rows, including during receipt lookup.
 const smsSource = `
   JOIN messaging_conversations v ON v.tenant_id=delivery.tenant_id AND v.id=delivery.messaging_conversation_record_id
     AND v.connection_id=delivery.messaging_connection_id AND v.external_conversation_id=delivery.messaging_conversation_id
   JOIN messaging_messages m ON m.tenant_id=v.tenant_id AND m.conversation_id=v.id
-    AND m.external_message_id=delivery.messaging_message_id
+    AND m.id=(SELECT min(src.id::text)::uuid FROM messaging_messages src
+      WHERE src.tenant_id=v.tenant_id AND src.conversation_id=v.id
+        AND (src.external_message_id=delivery.messaging_message_id OR
+          src.id=CASE WHEN delivery.messaging_message_id ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+                      THEN delivery.messaging_message_id::uuid END)
+      HAVING count(*)=1)
   JOIN messaging_participant_addresses a ON a.tenant_id=m.tenant_id AND a.conversation_id=v.id
     AND a.id=m.sender_address_id`;
 const smsRecipient = `CASE WHEN m.direction='INBOUND' THEN a.address_value
