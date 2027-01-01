@@ -32,7 +32,8 @@ test("public status validation rejects a scalar response", () => {
   assert.deepEqual(value.notices, []);
 });
 
-import { readSnapshot, statusPath, statusWrite } from "../app/platform/status-editor.ts";
+import { allowedPlatformProxyRoute } from "../lib/platform-proxy-routes.ts";
+import { kinds, readSnapshot, statusPath, statusWrite } from "../app/platform/status-editor.ts";
 import { permissionsForPlatformRoles, platformRoles } from "../packages/core/src/platform-permissions.ts";
 
 const id = "11000000-0000-4000-8000-000000000001", tenant = "12000000-0000-4000-8000-000000000002";
@@ -55,11 +56,17 @@ test("operator snapshot locks audience, preserves UTC and never downgrades an up
     title_en: "Delivery", title_ar: "التوصيل", body_en: "In progress", body_ar: "قيد التنفيذ",
     starts_at: "2027-02-01T02:15:20+03:00", ends_at: null, auto_clear_at: "2027-02-03T00:00:00Z" };
   const read = overrides => readSnapshot({ ...empty, notices: [{ ...row, ...overrides }] }).notice[0];
-  for (const changes of [{ version: 0 }, { version: undefined }, { scope: "GLOBAL" }, { tenant_id: null }, { id: "../" }])
+  for (const changes of [{ version: 0 }, { version: undefined }, { scope: "GLOBAL" }, { tenant_id: null }, { id: "../" }, { id: id.replace("4000", "0000") }])
     assert.throws(() => read(changes));
   const draft = read({});
   assert.equal(statusPath("notice", draft), `status/notice/${id}?expectedVersion=5`);
+  for (const kind of kinds) for (const record of [fresh, draft]) {
+    const [path, query] = statusPath(kind, record).split("?");
+    assert.ok(allowedPlatformProxyRoute("POST", path));
+    assert.equal(query, record === fresh ? undefined : "expectedVersion=5");
+  }
   assert.equal(draft.ack, true);
+  assert.equal(draft.fields.recipient, "#00000002");
   assert.deepEqual(write("notice", { ...draft.fields, scope: "GLOBAL", tenantId: id, acknowledgementRequired: "on" }, draft),
     { errors: {}, body: { ...message, scope: "TENANT", tenantId: tenant, startsAt: "2027-01-31T23:15:20.000Z",
       endsAt: null, autoClearAt: "2027-02-03T00:00:00.000Z", acknowledgementRequired: true } });

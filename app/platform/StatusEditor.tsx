@@ -13,6 +13,7 @@ import {
 } from "../../lib/platform-client";
 import { formatNumber } from "../../lib/i18n/format.ts";
 import { useI18n } from "../I18nProvider";
+import { busyButton } from "../design-system/primitives";
 import { InlineConfirmation } from "../ModalDialog";
 import { NativeDateField } from "../tenant-ui";
 import { Dialog, DialogActions } from "./PlatformDialog";
@@ -57,7 +58,7 @@ export function StatusEditor({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [pending, setPending] =
     useState<ReturnType<typeof statusWrite>["body"]>();
-  const [recipient, setRecipient] = useState("");
+  const [recipient, setRecipient] = useState(f.recipient);
   const [failure, setFailure] = useState("");
   const [busy, setBusy] = useState(false);
   const form = useRef<HTMLFormElement>(null);
@@ -80,11 +81,8 @@ export function StatusEditor({
     if (pending || busy || failure === "conflict") return;
     const result = statusWrite(kind, draft, new FormData(event.currentTarget));
     const target = event.currentTarget.elements.namedItem("tenantId");
-    setRecipient(
-      target instanceof HTMLSelectElement
-        ? (target.selectedOptions[0]?.text ?? "")
-        : "",
-    );
+    if (target instanceof HTMLSelectElement)
+      setRecipient(target.selectedOptions[0]?.text);
     for (const input of event.currentTarget.querySelectorAll("input")) {
       if (input.validity.badInput) result.errors[input.name] = "date";
     }
@@ -198,14 +196,18 @@ export function StatusEditor({
   function audience(tenant: unknown) {
     return tenant ? (
       <>
-        {label("TENANT")} <bdi>{recipient}</bdi> <bdi>{String(tenant)}</bdi>
+        {label("TENANT")} <bdi>{recipient}</bdi>
       </>
     ) : (
       label(kind === "notice" ? "GLOBAL" : "public")
     );
   }
+  function dismiss() {
+    if (failure === "conflict") setBusy(true);
+    close(failure === "conflict" ? "reload" : undefined);
+  }
   return (
-    <Dialog title={title} busy={busy} close={() => close()}>
+    <Dialog title={title} busy={busy} close={dismiss}>
       {(requestClose) => (
         <form ref={form} noValidate onSubmit={review}>
           <div className={`${styles.formGrid} ${settings.editor}`}>
@@ -302,7 +304,8 @@ export function StatusEditor({
                 <button
                   type="button"
                   className={styles.secondaryButton}
-                  onClick={() => close("reload")}
+                  {...busyButton(busy)}
+                  onClick={dismiss}
                 >
                   {label("reload")}
                 </button>
@@ -346,14 +349,10 @@ export function StatusEditor({
                 <button
                   type="button"
                   className={styles.primaryButton}
-                  disabled={busy}
+                  {...busyButton(busy)}
                   onClick={() => void publish()}
                 >
-                  {t(
-                    busy
-                      ? "platform.actions.submitting"
-                      : "platformSettings.status.publish",
-                  )}
+                  {label("publish")}
                 </button>
               </div>
             </InlineConfirmation>

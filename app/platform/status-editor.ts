@@ -1,3 +1,4 @@
+import { supportReferenceFor } from "./support-reference.ts";
 import { wallClock } from "../../lib/i18n/format.ts";
 import { boundedTextProblem } from "../../packages/core/src/operator-field-rules.ts";
 import type {
@@ -40,8 +41,16 @@ export type RecordDraft = {
   ack: boolean;
 };
 type Snapshot = Record<Kind, RecordDraft[]>;
-const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/iu;
+const uuid =
+  /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/iu;
 const keyPattern = /^[a-z][a-z0-9_-]{1,63}$/u;
+const nullable = new Set([
+  "componentKey",
+  "resolvedAt",
+  "tenantId",
+  "endsAt",
+  "autoClearAt",
+]);
 const otherFields = {
   component: ["key", "position", "state"],
   incident: ["state", "componentKey", "startedAt", "resolvedAt"],
@@ -64,17 +73,7 @@ function readRow(kind: Kind, row: Row): RecordDraft {
   const fields: Record<string, string> = {};
   for (const name of [...Object.keys(textLimits(kind)), ...otherFields[kind]]) {
     const raw = row[name.replace(/[A-Z]/gu, (c) => "_" + c.toLowerCase())];
-    if (
-      raw === null &&
-      [
-        "componentKey",
-        "resolvedAt",
-        "tenantId",
-        "endsAt",
-        "autoClearAt",
-      ].includes(name)
-    )
-      fields[name] = "";
+    if (raw === null && nullable.has(name)) fields[name] = "";
     else if (name === "position" && Number.isInteger(raw))
       fields[name] = String(raw);
     else if (typeof raw === "string")
@@ -109,6 +108,14 @@ export function readSnapshot(raw: unknown): Snapshot {
     if (!Array.isArray(rows)) throw new Error("invalid status snapshot");
     result[kind] = rows.map((row) => readRow(kind, row));
   }
+  const recipients = new Set(
+    result.notice.map(({ fields }) => fields.tenantId!),
+  );
+  const reference = supportReferenceFor(
+    Array.from(recipients, (id) => ({ id })),
+  );
+  for (const { fields } of result.notice)
+    if (fields.tenantId) fields.recipient = `#${reference(fields.tenantId)}`;
   return result;
 }
 

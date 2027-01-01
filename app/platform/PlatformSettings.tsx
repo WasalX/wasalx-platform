@@ -17,6 +17,7 @@ import {
 import { IconTile, Tag } from "../design-system/kit";
 import { useI18n } from "../I18nProvider";
 import { StatusEditor } from "./StatusEditor";
+import { supportReferenceFor } from "./support-reference.ts";
 import { kinds, readSnapshot, type RecordDraft, type Kind } from "./status-editor";
 import { MarketingIcon } from "../MarketingIcon";
 import tools from "./OperatorTools.module.css";
@@ -816,7 +817,8 @@ function usePages<T>(
   query = "",
   version = 0,
 ) {
-  const [page, setPage] = useState<Page<T>>();
+  const [result, setPage] = useState<Page<T> & { query: string }>();
+  const page = result?.query === query ? result : undefined;
   const [failed, setFailed] = useState(false);
   const [loading, setLoading] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -838,6 +840,7 @@ function usePages<T>(
         );
         if (controller.signal.aborted) return;
         setPage({
+          query,
           items: [...(previous?.items ?? []), ...next.items],
           nextCursor: next.nextCursor ?? next.next_cursor ?? null,
         });
@@ -1172,15 +1175,17 @@ function StatusRecords({ operator }: { operator: Operator }) {
   const [saved, setSaved] = useState(false);
   if (!data || failed) return <ListState loading={!data} failed={failed} retry={() => void reload()} />;
   const rows = data[kind];
-  const title = t(`platformSettings.status.${kind}`);
+  const add = t(`platformSettings.status.add.${kind}`);
+  function edit(row: RecordDraft) {
+    setSaved(false);
+    setDraft(row);
+  }
   const action = t("platformSettings.change");
   return (
     <div className={`${tools.list} ${tools.inset}`}>
       <div className={tools.pages}>
         <div className={styles.toolbar}>
-          <select
-            aria-label={t("platformSettings.status.kind")}
-            value={kind}
+          <select aria-label={t("platformSettings.status.kind")} value={kind}
             onChange={(event) => {
               setKind(event.target.value as Kind);
               setLimit(20);
@@ -1194,15 +1199,9 @@ function StatusRecords({ operator }: { operator: Operator }) {
             ))}
           </select>
         </div>
-        <button
-          type="button"
-          className={styles.secondaryButton}
-          onClick={() => {
-            setSaved(false);
-            setDraft({ id: crypto.randomUUID(), fields: {}, ack: false });
-          }}
-        >
-          {t(`platformSettings.status.add.${kind}`)}
+        <button type="button" className={styles.secondaryButton}
+          onClick={() => edit({ id: crypto.randomUUID(), fields: {}, ack: false })}>
+          {add}
         </button>
         {saved && <span role="status">{t("platformSettings.saved")}</span>}
       </div>
@@ -1219,18 +1218,9 @@ function StatusRecords({ operator }: { operator: Operator }) {
               <b dir="auto">{name}</b>
               <small>
                 {f.key && <bdi>{f.key}</bdi>}
-                {f.scope && (
-                  <>
-                    {t(`platformSettings.status.${f.scope}`)} <bdi>{f.tenantId}</bdi> ·{" "}
-                  </>
-                )}
+                {f.scope && <>{t(`platformSettings.status.${f.scope}`)} <bdi>{f.recipient}</bdi> ·{" "}</>}
                 {start && formatDateTime(start + "Z", locale, { dateStyle: "medium", timeStyle: "short", timeZone: zone })}
-                {start && (
-                  <>
-                    {" "}
-                    <bdi>{zone}</bdi>
-                  </>
-                )}
+                {start && <> <bdi>{zone}</bdi></>}
               </small>
               {f.state && <Tag hue={hue}>{t(`platformSettings.status.${f.state}`)}</Tag>}
             </span>
@@ -1238,10 +1228,7 @@ function StatusRecords({ operator }: { operator: Operator }) {
               type="button"
               className={styles.secondaryButton}
               aria-label={t("platformSettings.actionFor", { action, name })}
-              onClick={() => {
-                setSaved(false);
-                setDraft(row);
-              }}
+              onClick={() => edit(row)}
             >
               {action}
             </button>
@@ -1257,15 +1244,13 @@ function StatusRecords({ operator }: { operator: Operator }) {
         <StatusEditor
           operator={operator}
           kind={kind}
-          title={draft.version ? title : t(`platformSettings.status.add.${kind}`)}
+          title={draft.version ? t(`platformSettings.status.${kind}`) : add}
           draft={draft}
           components={data.component}
-          close={(result) => {
+          close={async (result) => {
+            if (result) await reload();
+            setSaved(result === "saved");
             setDraft(undefined);
-            if (result) {
-              setSaved(result === "saved");
-              void reload();
-            }
           }}
           workspace={(error) => <StatusWorkspace operator={operator} error={error} />}
         />
@@ -1277,7 +1262,8 @@ function StatusRecords({ operator }: { operator: Operator }) {
 function StatusWorkspace({ operator, error }: { operator: Operator; error?: string }) {
   const { t } = useI18n();
   const [query, setQuery] = useState("");
-  const list = usePages<{ tenant_id: string; name: string; slug: string }>(operator, "operations/tenants", query.trim());
+  const list = usePages<{ tenant_id: string; name: string }>(operator, "operations/tenants", query.trim());
+  const reference = supportReferenceFor(list.items?.map(({ tenant_id: id }) => ({ id })) ?? []);
   return (
     <div className={styles.wide}>
       <label>
@@ -1299,17 +1285,11 @@ function StatusWorkspace({ operator, error }: { operator: Operator; error?: stri
         >
           <option value="">{t("platformSettings.status.choose")}</option>
           {list.items?.map((row) => (
-            <option key={row.tenant_id} value={row.tenant_id}>
-              {row.name} ({row.slug})
-            </option>
+            <option key={row.tenant_id} value={row.tenant_id}>{row.name} (#{reference(row.tenant_id)})</option>
           ))}
         </select>
       </label>
-      {error && (
-        <small className="field-error" id="status-tenant-error">
-          {error}
-        </small>
-      )}
+      {error && <small className="field-error" id="status-tenant-error">{error}</small>}
       {list.more && (
         <button type="button" className={styles.secondaryButton} disabled={list.loading} onClick={list.more}>
           {t("platformSettings.more")}

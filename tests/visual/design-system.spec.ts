@@ -917,7 +917,11 @@ for (const locale of ["en", "ar"] as const) for (const width of [1216, 390]) {
     await expect(dialog.getByRole("alert")).toContainText(t("platformSettings.status.conflict"));
     expect(writes[0]).toEqual({path:`status/incident/${id}?expectedVersion=7`,body:{state:"RESOLVED", componentKey:null,
       titleEn:"Queue",titleAr:"الطابور",bodyEn:"Clearing",bodyAr:"جارٍ التفريغ",startedAt:"2027-01-01T12:00:00.000Z",resolvedAt:"2027-01-01T12:30:00.000Z"}});
-    await button(t("platformSettings.status.reload")).click();
+    await runHeldAction(page, button(t("platformSettings.status.reload")), {
+      path: "/api/platform-console/status", method: "GET",
+      respond: route => route.fulfill({ json: { components: [], incidents: [{...incident, version: 8, state: "IDENTIFIED"}], maintenance: [], notices: [] } }),
+      settled: () => expect(panel.getByRole("article")).toContainText(t("platformSettings.status.IDENTIFIED")),
+    });
     await panel.getByRole("combobox").selectOption("notice");
     await button(t("platformSettings.status.add.notice")).click();
     await input("scope").selectOption("GLOBAL");
@@ -931,7 +935,8 @@ for (const locale of ["en", "ar"] as const) for (const width of [1216, 390]) {
     await input("acknowledgementRequired").check();
     expect(await dialog.locator("section").evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1);
     await review.click();
-    await expect(page.getByRole("alertdialog")).toContainText(tenant);
+    await expect(page.getByRole("alertdialog")).toContainText(`${t("platformSettings.status.TENANT")} Test (#00000003)`);
+    await expect(page.getByRole("alertdialog")).not.toContainText(tenant);
     await publish.click();
     await expect(panel.getByRole("status")).toHaveText(t("platformSettings.saved"));
     expect(writes[1]?.path).toMatch(/^status\/notice\/[0-9a-f-]{36}$/u);
