@@ -6,7 +6,10 @@ import {
   type CanonicalConversation,
   type CanonicalMessage,
 } from "../../../packages/core/src/messaging-contract.ts";
-import type { DirectProviderMessage, ProviderMessage } from "../../../packages/connectors/src/types.js";
+import type {
+  DirectProviderMessage,
+  ProviderMessage,
+} from "../../../packages/connectors/src/types.js";
 
 type Binding = {
   tenantId: string;
@@ -56,7 +59,10 @@ function mappedSchema(messageId: z.ZodString) {
     recipients: z.array(address).length(1),
   });
 }
-const mappedMessages = { waha: mappedSchema(opaqueId(1024)), meta: mappedSchema(chatId) };
+const mappedMessages = {
+  waha: mappedSchema(opaqueId(1024)),
+  meta: mappedSchema(chatId),
+};
 
 export function whatsAppMessage(
   source: ProviderMessage | DirectProviderMessage,
@@ -86,7 +92,9 @@ export function whatsAppMessage(
     provider: source.provider,
     direction: source.fromMe ? "OUTBOUND" : "INBOUND",
     sender: source.fromMe ? self : remote,
-    recipients: [direct && !source.fromMe ? self : { type: "EXTERNAL_ID", value: chat }],
+    recipients: [
+      direct && !source.fromMe ? self : { type: "EXTERNAL_ID", value: chat },
+    ],
     type: source.media
       ? "MEDIA"
       : direct
@@ -113,7 +121,11 @@ export async function persistMappedWhatsAppMessage(
   text: string,
 ) {
   if (!row.mapping) return;
-  if (event.connectionId !== source.connectionId || event.provider !== source.provider || source.fromApi)
+  if (
+    event.connectionId !== source.connectionId ||
+    event.provider !== source.provider ||
+    source.fromApi
+  )
     throw new Error("Canonical legacy message binding mismatch");
   return persist(
     client,
@@ -145,7 +157,8 @@ export async function persistCanonicalMessage(
 ) {
   const parsed = CanonicalMessageSchema.safeParse(message);
   const thread = CanonicalConversationSchema.optional().safeParse(conversation);
-  if (!parsed.success || !thread.success) throw new Error("Invalid canonical message or conversation");
+  if (!parsed.success || !thread.success)
+    throw new Error("Invalid canonical message or conversation");
   return persist(client, binding, parsed.data, thread.data);
 }
 
@@ -166,14 +179,22 @@ async function persist(
   )
     throw new Error("Canonical message scope mismatch");
   const external = conversation?.externalId ?? message.conversationId;
-  const scope = await resolveScope(client, binding, external, message.externalId, legacy);
+  const scope = await resolveScope(
+    client,
+    binding,
+    external,
+    message.externalId,
+    legacy,
+  );
 
   // Persist only allowlisted references. Never copy provider JSON, transport URLs or credentials.
   const content = {
     replyToExternalId: message.replyToExternalId,
     threadExternalId: message.threadExternalId,
     commentId: message.commentId,
-    mediaAttachments: message.mediaAttachments?.map(({ type, providerMediaId }) => ({ type, providerMediaId })),
+    mediaAttachments: message.mediaAttachments?.map(
+      ({ type, providerMediaId }) => ({ type, providerMediaId }),
+    ),
   };
   const recipients = JSON.stringify(message.recipients);
   const evidence = [
@@ -217,7 +238,8 @@ async function persist(
     )
   ).rows[0];
   if (existing) {
-    if (!existing.matches) throw new Error("Canonical message identity conflict");
+    if (!existing.matches)
+      throw new Error("Canonical message identity conflict");
     return {
       conversationId: existing.conversation_id,
       messageId: existing.id,
@@ -330,7 +352,8 @@ async function resolveScope(
     WHERE app.current_tenant_id()=$1::uuid`,
     [tenantId, JSON.stringify([tenantId, connectionId, external])],
   );
-  if (!lock.rows[0]?.admitted) throw new Error("Canonical tenant write unavailable");
+  if (!lock.rows[0]?.admitted)
+    throw new Error("Canonical tenant write unavailable");
 
   const scope = (
     await client.query<{
