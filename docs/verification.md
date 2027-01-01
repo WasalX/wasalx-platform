@@ -49,6 +49,8 @@ Tenant administrator shards measure and capture one workflow step and the open T
 
 The tablet routing journey runs at 820 px in English and Arabic. It verifies the draft and activation messages, checks that cancelling activation leaves the draft unchanged, and reads back the active and retired versions from the fixture API. [Tablet routing journey](../tests/e2e/slice-four-tablet.fixture.ts "tablet routing saves and activates an immutable client routing version")
 
+The [signed platform health journey](../tests/e2e/platform-operations.spec.ts) opens Health checks in English and Arabic on desktop and at 390 px. It reads all five queues through the signed portal and disposable database, then simulates a failed read. Confirm that Retry replaces the error with current service, connector and provisioning states. Operational is teal, degraded and action required are amber, and failures are coral. Unknown values show the translated fallback. A future retry shows zero waiting time.
+
 The saved Meta access journey holds the synthetic status and activation responses to verify that receiving stays disabled while checks are pending. It verifies the successful status after refresh and reload and counts writes to rule out replay after a lost response. [Saved access journey](../tests/e2e/meta-saved-activation.fixture.ts)
 
 The synthetic Inbox journey verifies that a recovered conversation receives heading focus when its detail appears and that a slow conversation load preserves focus the operator moved to another control. The journey runs in English and Arabic. [Inbox browser journey](../tests/inbox-browser.mjs)

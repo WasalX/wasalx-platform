@@ -7,11 +7,12 @@ import {
   type TestInfo,
 } from "@playwright/test";
 import type {
+  PlatformHealth,
   PlatformOverview,
   PlatformSupportQueue,
   TenantOperation,
 } from "../../app/platform/platform-types";
-import { formatNativeDateValue, formatNumber } from "../../lib/i18n/format";
+import { formatDuration, formatNativeDateValue, formatNumber } from "../../lib/i18n/format";
 import { getMessages } from "../../lib/i18n/messages/index";
 import { createTranslator } from "../../lib/i18n/translate";
 import { expectInterfaceFont, expectTableKeyCellsOnScreen } from "./design-evidence.fixture";
@@ -66,6 +67,70 @@ test.beforeEach(async ({ page }) => {
     locale === "ar" ? "rtl" : "ltr",
   );
   await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1_000);
+});
+
+test("health reads the signed queue matrix and recovers from an unavailable snapshot", async ({ page }) => {
+  const path = `${api}/operations/health`;
+  const health = page.locator("#health");
+  const table = health.getByRole("table");
+  const snapshot = page.waitForResponse((response) => new URL(response.url()).pathname === path);
+  await openPlatformPlace(page, "health");
+  const response = await snapshot;
+  expect(response.status()).toBe(200);
+  const result: PlatformHealth = await response.json();
+  expect(result.version).toBe("v1");
+  expect(result.services.map(({ service }) => service).sort()).toEqual([
+    "connection", "delivery", "inbound", "notification_email", "privacy",
+  ]);
+  await expect(table.getByRole("rowheader")).toHaveCount(5);
+  for (const key of ["connection", "delivery", "inbound", "notification_email", "privacy"] as const) {
+    await expect(table.getByRole("rowheader", { name: t(`operator.health.${key}`), exact: true })).toBeVisible();
+  }
+
+  await openPlatformPlace(page, "tenants");
+  await expect(health).toHaveCount(0);
+  const tenant_id = "73000000-0000-4000-8000-000000000001";
+  const queue = { queue_depth: 1, oldest_job_age_seconds: -30, lease_age_seconds: 0, dlq_count: 0, failure_rate: 0.125 };
+  const fixture: PlatformHealth = {
+    ...result,
+    services: [
+      { ...queue, service: "delivery", status: "operational" },
+      { ...queue, service: "inbound", status: "degraded", oldest_job_age_seconds: 901 },
+      { ...queue, service: "privacy", status: "NOT_ACTIVE" },
+    ],
+    degraded_connectors: ["DEGRADED", "ACTION_REQUIRED", "FAILED"].map((state, index) => ({
+      tenant_id, connection_id: `74000000-0000-4000-8000-00000000000${index}`, state,
+    })),
+    provisioning_failures: [{ tenant_id, status: "FAILED_RETRYABLE", updated_at: createdAt }],
+  };
+  let reads = 0;
+  await page.route(`**${path}`, (route) => ++reads === 1
+    ? route.fulfill({ status: 503, json: { code: "SERVICE_UNAVAILABLE" } })
+    : route.fulfill({ json: fixture }));
+  await openPlatformPlace(page, "health");
+  const error = health.getByRole("alert");
+  await expect(error).toContainText(t("operator.health.loadFailed"));
+  await expect(health.getByRole("status")).toHaveCount(0);
+  await expect(table).toHaveCount(0);
+  await error.getByRole("button", { name: t("platform.error.retry") }).click();
+  await expect(table).toBeVisible();
+  await expect(error).toHaveCount(0);
+  await expect(health.getByRole("region")).toBeFocused();
+  expect(reads).toBe(2);
+
+  const rows = table.locator("tbody tr");
+  await expect(rows.nth(0).locator("[data-hue=teal]")).toHaveText(t("platform.states.operational"));
+  await expect(rows.nth(0).locator("td").nth(2)).toHaveText(formatDuration(0, locale));
+  await expect(rows.nth(0).locator("td").nth(3)).toHaveText(formatNumber(0.125, locale, { style: "percent", maximumFractionDigits: 1 }));
+  await expect(rows.nth(1).locator("[data-hue=amber]")).toHaveText(t("platform.states.degraded"));
+  await expect(rows.nth(2).locator("[data-hue=amber]")).toHaveText(t("platform.states.unavailable"));
+  await expect(health).not.toContainText("NOT_ACTIVE");
+  await expect(health.locator("p [data-hue=amber]")).toHaveText([
+    t("platform.states.degraded"), t("platform.states.action_required"),
+  ]);
+  await expect(health.locator("p [data-hue=coral]")).toHaveText([
+    t("platform.states.failed"), t("platform.states.failed_retryable"),
+  ]);
 });
 
 test("tenant search retries a failed cursor and reaches workspace 201 without duplicates", async ({
