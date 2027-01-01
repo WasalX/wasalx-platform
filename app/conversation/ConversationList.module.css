@@ -75,6 +75,8 @@
 
 .filterPanel {
   display: flex;
+  max-block-size: 42%;
+  overflow-y: auto;
   flex: none;
   flex-direction: column;
   align-items: flex-start;
@@ -211,6 +213,23 @@
 .name {
   font-size: var(--wx-font-size-3);
   font-weight: var(--wx-weight-semibold);
+}
+
+.channelBadge {
+  display: inline-grid;
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+  flex: none;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: var(--wx-radius-tag);
+  background: var(--surface);
+  color: var(--hue-text, var(--muted));
+}
+
+.channelBadge svg {
+  inline-size: 0.75rem;
+  block-size: 0.75rem;
 }
 
 .preview {
@@ -370,6 +389,17 @@
   }
 
   .row[aria-current="true"] :is(.preview, .time) {
+    color: HighlightText;
+  }
+
+  .channelBadge {
+    border-color: CanvasText;
+    color: CanvasText;
+  }
+
+  .row[aria-current="true"] .channelBadge {
+    border-color: HighlightText;
+    background: Highlight;
     color: HighlightText;
   }
 }
