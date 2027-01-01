@@ -37,6 +37,7 @@ import {
 } from "./support/slice-six-mailbox.fixture.mjs";
 import { assertWorkspacePicker } from "./support/workspace-picker.fixture.mjs";
 import { withFixtureTenant } from "./meta-routing-fixture.mjs";
+import { channelBadgeFor, channelText } from "../lib/channels-catalog.ts";
 import { testTls } from "./helpers/meta-simulation-fixture.mjs";
 import { conversationFromTicket } from "../lib/conversation-list.ts";
 import { getMessages } from "../lib/i18n/messages/index.ts";
@@ -3572,6 +3573,7 @@ async function assertSignedOwnerPhone(
   { browser, context, identity, origin, read, write, defaults },
 ) {
   const instant = "2026-11-28T23:30:00.000Z";
+  const previews = ["X", "TIKTOK"];
   const openPhone = async (locale, run) => {
     const phone = await browser.newContext({
       locale: languageTag(locale),
@@ -3593,7 +3595,7 @@ async function assertSignedOwnerPhone(
   };
 
   for (const locale of ["en", "ar"]) {
-    await t.test(`${locale} 390px: owner reads the routed inbound email`, () =>
+    await t.test(`${locale} 390px: filter channels and read routed email`, () =>
       openPhone(locale, async (page, copy) => {
         // Mirrors the post-delivery native SHOW/ARTICLES contract from mailbox-admin-native.rb.
         const team = { id: "2", name: "Synthetic customer support" };
@@ -3611,6 +3613,26 @@ async function assertSignedOwnerPhone(
           state: "open",
           channel: "email",
         };
+        const email = conversationFromTicket(ticket);
+        const items = [
+          email,
+          {
+            ...email,
+            kind: "other",
+            id: "43",
+            ticket_number: "1043",
+            title: "Synthetic mention",
+            channel: "X",
+          },
+          {
+            ...email,
+            kind: "other",
+            id: "44",
+            ticket_number: "1044",
+            title: "Synthetic message",
+            provider: "tiktok",
+          },
+        ];
         const body = "A request received by the selected team.";
         const article = {
           id: "1",
@@ -3630,10 +3652,14 @@ async function assertSignedOwnerPhone(
               return { allowed: true };
             case "CONVERSATION_LIST":
               return {
-                items: [conversationFromTicket(ticket)],
+                items,
                 next_cursor: null,
-                counts: { all: 1, waiting: 0, mine: 0 },
+                counts: { all: items.length, waiting: 0, mine: 0 },
               };
+            case "WAITING_SUMMARY":
+              return { teams: [], longest: [] };
+            case "CONVERSATION_START_OPTIONS":
+              return { connections: [] };
             case "SAVED_REPLY_LIST":
             case "TAG_LIST":
               return { items: [], next_cursor: null, can_manage: false };
@@ -3685,7 +3711,40 @@ async function assertSignedOwnerPhone(
         try {
           await page.goto(origin + "/app?view=inbox");
           await expect(page.locator("html")).toHaveAttribute("lang", locale);
+          await expect(page.locator("html")).toHaveAttribute(
+            "dir",
+            textDirection(locale),
+          );
           const inbox = await waitForTenantView(page, "inbox");
+          const list = inbox.getByRole("complementary", {
+            name: copy["inboxList.list"],
+            exact: true,
+          });
+          const conversations = list.locator("[data-conversation]");
+          await expect(conversations).toHaveCount(items.length);
+          await list.locator('[aria-controls~="inbox-filters"]').click();
+          const filter = list.getByRole("combobox", {
+            name: channelText[locale]("inboxList.channel"),
+            exact: true,
+          });
+          for (const channel of previews) {
+            const label = channelText[locale](`channels.type.${channel}`);
+            await filter.selectOption({ label });
+            await expect(page).toHaveURL(
+              new RegExp(`[?&]filter=channel-${channel}(&|$)`, "u"),
+            );
+            await expect(conversations).toHaveCount(1);
+            await expect(
+              conversations.locator(`[data-channel="${channel}"]`),
+            ).toHaveAttribute("title", label);
+            await expect(conversations).toHaveAccessibleName(
+              new RegExp(label, "u"),
+            );
+          }
+          await list
+            .getByRole("button", { name: copy["inboxList.clearFilters"] })
+            .click();
+          await expect(filter).toHaveValue("");
           const row = inbox
             .getByRole("button")
             .filter({ hasText: ticket.title });
@@ -3723,7 +3782,7 @@ async function assertSignedOwnerPhone(
     ["ar", "لم يُفحص نظام الدعم مؤخرًا · قبل ٦ ساعات"],
   ]) {
     await t.test(
-      `${locale}: an old help desk check is neutral beside the title`,
+      `${locale}: channel previews and an old help desk check stay neutral`,
       () =>
         openPhone(locale, async (page, copy) => {
           const zammad = {
@@ -3746,7 +3805,20 @@ async function assertSignedOwnerPhone(
             );
           await page.goto(origin + "/app?view=connections");
           await expect(page.locator("html")).toHaveAttribute("lang", locale);
-          await waitForTenantView(page, "connections");
+          const workspace = await waitForTenantView(page, "connections");
+          for (const channel of previews) {
+            const { provider, nameKey } = channelBadgeFor(channel);
+            const preview = workspace.locator(
+              `[data-catalog-provider="${provider}"]`,
+            );
+            await expect(
+              preview.getByText(channelText[locale](nameKey), { exact: true }),
+            ).toBeVisible();
+            await expect(preview).toContainText(
+              channelText[locale]("channels.catalog.status.comingSoon"),
+            );
+            await expect(preview.getByRole("button")).toHaveCount(0);
+          }
           await refresh();
           const tag = page
             .getByRole("main")
