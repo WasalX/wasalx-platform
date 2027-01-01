@@ -185,20 +185,19 @@ const authTest = z.object({
 export { identity as SlackIdentitySchema, authTest as SlackAuthTestSchema };
 export const SlackBotTokenSchema = grantSchema.shape.access_token;
 
-export class SlackOAuthV2 {
-  readonly #app: z.output<typeof registration>;
-  readonly #deps: SlackOAuthDependencies;
+type AttemptBinding = SlackInstallContext &
+  Omit<z.output<typeof registration>, "clientSecretReference">;
 
-  constructor(app: SlackAppRegistration, dependencies: SlackOAuthDependencies) {
-    const parsed = registration.safeParse(app);
-    if (!parsed.success) throw failure("CONFIG");
-    this.#app = parsed.data;
-    this.#deps = dependencies;
-  }
-
-  #attempt(input: SlackInstallContext, state: string): Attempt {
-    const { appId, clientId, redirectUri, scopes, clientSecretReference } =
-      this.#app;
+// Bind only validated registration fields. The verifier has no access to the
+// installer, its secret resolver or the exchange credentials.
+function bindAttempts({
+  appId,
+  clientId,
+  redirectUri,
+  scopes,
+  clientSecretReference,
+}: z.output<typeof registration>) {
+  return (input: SlackInstallContext, state: string): Attempt => {
     const parsed = contextSchema.safeParse(input);
     if (
       !parsed.success ||
@@ -214,12 +213,35 @@ export class SlackOAuthV2 {
       "slack-oauth-v2",
       32,
     );
+    const { tenantId, actorId, connectionId, previous } = parsed.data;
+    const binding: AttemptBinding = {
+      tenantId,
+      actorId,
+      connectionId,
+      previous,
+      appId,
+      clientId,
+      redirectUri,
+      scopes,
+    };
     const stateHash = createHmac("sha256", Buffer.from(key))
-      .update(
-        JSON.stringify([parsed.data, appId, clientId, redirectUri, scopes]),
-      )
+      .update(JSON.stringify(binding))
       .digest("hex");
     return { ...parsed.data, stateHash };
+  };
+}
+
+export class SlackOAuthV2 {
+  readonly #app: z.output<typeof registration>;
+  readonly #attempt: ReturnType<typeof bindAttempts>;
+  readonly #deps: SlackOAuthDependencies;
+
+  constructor(app: SlackAppRegistration, dependencies: SlackOAuthDependencies) {
+    const parsed = registration.safeParse(app);
+    if (!parsed.success) throw failure("CONFIG");
+    this.#app = parsed.data;
+    this.#attempt = bindAttempts(parsed.data);
+    this.#deps = dependencies;
   }
 
   #now() {
