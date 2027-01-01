@@ -50,6 +50,7 @@ const postgresTestScenarios = [
   ["tests/direct-keep-open-postgres.mjs", "sharedCore"],
   ["tests/meta-number-release-postgres.mjs", "metaNumberRelease"],
   ["tests/meta-primary-delivery-postgres.mjs", "metaNumberRelease"],
+  ["tests/meta-social-setup-postgres.mjs", "messagingProvisioning"],
   ["tests/platform-settings-postgres.mjs", "platformSettings"],
   ["tests/platform-status-postgres.mjs", "platformStatus"],
   ["tests/tenant-isolation-postgres.mjs", "tenantIsolation"],
@@ -833,6 +834,10 @@ export function postgresScenarioSelection(changes = []) {
     if (name === "tenantIsolation") scenarios.add("sharedCore");
     scenarios.add(name);
   }
+  const metaSetup =
+    /^(?:services\/control-api\/(?:src\/(?:meta-social-[^/]+|secret-cleanup\.(?:repository|service))\.ts|migrations\/\d+_meta_social_setup\.sql)|tests\/meta-social-oauth-callback[.-])/u;
+  if (relevant.some((file) => metaSetup.test(file)))
+    scenarios.add("messagingProvisioning");
   return [...scenarios];
 }
 
@@ -1234,7 +1239,7 @@ export function planSelection(event, base, cwd = process.cwd()) {
     return {
       ...plan,
       integration: true,
-      postgresScenarios: [...scenarios, "messagingProvisioning"],
+      postgresScenarios: [...new Set([...scenarios, "messagingProvisioning"])],
     };
   } catch (error) {
     return full(`selection unavailable (${error.code ?? error.message})`);
