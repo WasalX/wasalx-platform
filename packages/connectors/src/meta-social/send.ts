@@ -175,7 +175,7 @@ export async function send(
             },
             body: JSON.stringify(body),
           };
-          const response = await http.fetchWithPool(
+          const response = await http.fetchOnceWithPool(
             url,
             init,
             pool,
@@ -183,6 +183,8 @@ export async function send(
           );
           const bytes = await http.readBoundedBytes(response, 65536, Error);
           init.signal.throwIfAborted();
+          // A transport can surface 421 directly instead of attempting a replay.
+          if (response.status === 421) fail("UNKNOWN_OUTCOME", false);
           if (!response.ok)
             fail("GRAPH", response.status >= 400 && response.status < 500);
           const result = JSON.parse(http.UTF8_FATAL_DECODER.decode(bytes));
