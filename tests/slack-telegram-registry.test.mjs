@@ -8,18 +8,28 @@ import { isOwnedSecretReference } from "../services/connector-worker/dist/packag
 const uuid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const now = 1710000000;
 const signingRef = "secret://apps/slack/signing";
+const app = {
+  signingSecretReference: signingRef,
+  clientSecretReference: "secret://apps/slack/client",
+};
 const signingKey = "synthetic-signing-key";
 const text = "أهلاً وسهلاً";
 const slack = {
   provider: "slack",
   channelType: "SLACK",
-  configuration: { teamId: "T1", appId: "A1", botUserId: "U1" },
+  configuration: {
+    installation: { teamId: "T1", appId: "A1", botUserId: "U1" },
+    zammadHandoff: { groupId: "8" },
+  },
   providerConnectionId: "U1",
 };
 const telegram = {
   provider: "telegram",
   channelType: "TELEGRAM",
-  configuration: { botId: "123" },
+  configuration: {
+    installation: { botId: "123" },
+    zammadHandoff: { groupId: "8" },
+  },
   providerConnectionId: "123",
 };
 function route(provider, n = 1, controller = new AbortController()) {
@@ -58,7 +68,7 @@ function fixture() {
       },
     },
     slackSigning: {
-      references: new Map([["A1", signingRef]]),
+      references: new Map([["A1", app]]),
       async resolve(ref, signal) {
         signingReads.push({ ref, signal });
         return signingKey;
@@ -178,6 +188,10 @@ for (const target of [slack, telegram]) {
     assert.equal(message.text, text);
     assert.equal(message.threadExternalId, reply.threadExternalId);
     assert.equal(message.conversationId, reply.conversationId);
+    assert.doesNotMatch(
+      JSON.stringify(message),
+      /installation|zammadHandoff|groupId|secret:\/\//u,
+    );
     const wrong = isSlack ? signed("T2") : update("other");
     assert.equal(await adapter.verifyWebhook(...wrong), false);
     await assert.rejects(adapter.normalizeWebhookEvents(...wrong));
@@ -243,6 +257,8 @@ for (const target of [slack, telegram]) {
   test(`${provider} rejects untrusted installation fields and mismatched locks before I/O`, async () => {
     const scope = route(target);
     const { factory, reads, signingReads, dns } = fixture();
+    const { installation, zammadHandoff } = target.configuration;
+    const changedBot = isSlack ? { botUserId: "U3" } : { botId: "456" };
     for (const change of [
       { channelType: isSlack ? "TELEGRAM" : "SLACK" },
       { provider: "waha" },
@@ -258,6 +274,28 @@ for (const target of [slack, telegram]) {
       { secretReference: slackToken },
       { secretReference: scope.secretReference + "/extra" },
       { configuration: {} },
+      { configuration: installation },
+      { configuration: { ...installation, zammadHandoff } },
+      { configuration: { zammadHandoff } },
+      {
+        configuration: {
+          installation: { ...installation, ...changedBot },
+          zammadHandoff,
+        },
+      },
+      {
+        configuration: {
+          installation: (isSlack ? telegram : slack).configuration.installation,
+          zammadHandoff,
+        },
+      },
+      ...[
+        { groupId: "0" },
+        { groupId: 8 },
+        { groupId: "8", secretReference: scope.secretReference },
+      ].map((handoff) => ({
+        configuration: { installation, zammadHandoff: handoff },
+      })),
       ...[
         "tenantId",
         "connectionId",
@@ -265,19 +303,29 @@ for (const target of [slack, telegram]) {
         "botToken",
         "signingSecret",
         "fetchImpl",
-      ].map((key) => ({
-        configuration: {
-          ...target.configuration,
-          [key]: scope[key] ?? slackToken,
-        },
-      })),
+      ].flatMap((key) => {
+        const extra = { [key]: scope[key] ?? slackToken };
+        return [
+          { configuration: { installation, zammadHandoff, ...extra } },
+          {
+            configuration: {
+              installation: { ...installation, ...extra },
+              zammadHandoff,
+            },
+          },
+        ];
+      }),
     ]) {
       await assert.rejects(
         factory({ ...scope, ...change }),
         /^Error: Messaging installation unavailable$/,
       );
     }
-    const adapter = (await factory(scope)).getCanonical(provider);
+    const withoutHandoff = await factory({
+      ...scope,
+      configuration: { installation },
+    });
+    const adapter = withoutHandoff.getCanonical(provider);
     await assert.rejects(
       adapter.sendCanonicalMessage({
         ...outbound(target),
@@ -310,6 +358,34 @@ for (const target of [slack, telegram]) {
     );
     assert.equal(dns.length, 1);
     assert.deepEqual(requests, []);
+  });
+
+  test(`${provider} releases the send while DNS is still pending`, async () => {
+    const { factory, deps, reads, signingReads, requests } = fixture();
+    const started = Promise.withResolvers();
+    const lookup = Promise.withResolvers();
+    const controller = new AbortController();
+    deps.resolveDns = () => {
+      started.resolve();
+      return lookup.promise;
+    };
+    const adapter = (await factory(route(target, 1, controller))).getCanonical(
+      provider,
+    );
+    const pending = adapter.sendCanonicalMessage(outbound(target));
+    await started.promise;
+    controller.abort(new Error(slackToken));
+    // Cancellation must settle before DNS, even if lookup never cooperates.
+    const rejected = assert.rejects(pending, redacted);
+    const settled = await Promise.race([
+      rejected.then(() => true),
+      new Promise((resolve) => setImmediate(() => resolve(false))),
+    ]);
+    lookup.resolve([{ address: "1.1.1.1", family: 4 }]);
+    await rejected;
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(settled, true);
+    assert.deepEqual([reads, signingReads, requests], [[], [], []]);
   });
 
   test(`${provider} propagates cancellation through the in-flight HTTP request`, async () => {
@@ -375,12 +451,16 @@ test("Slack requires a separately registered signing credential and aborts a lat
     undefined,
     slackToken,
     scope.secretReference,
+    app.clientSecretReference,
     "secret://apps/../bot",
   ]) {
-    deps.slackSigning.references.set("A1", ref);
+    deps.slackSigning.references.set("A1", {
+      ...app,
+      signingSecretReference: ref,
+    });
     await assert.rejects(factory(scope), redacted);
   }
-  deps.slackSigning.references.set("A1", signingRef);
+  deps.slackSigning.references.set("A1", app);
   const adapter = (await factory(scope)).getCanonical("slack");
   deps.slackSigning.resolve = async () => {
     throw new Error(signingKey);

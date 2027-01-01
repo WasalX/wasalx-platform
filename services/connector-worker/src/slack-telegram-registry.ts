@@ -40,18 +40,56 @@ export type SlackTelegramRegistryDependencies = Pick<
   secrets: SecretResolver;
   /** Trusted app registrations keyed by Slack app ID. Separate from bot grants. */
   slackSigning?: {
-    references: ReadonlyMap<string, string>;
+    references: ReadonlyMap<string, z.infer<typeof appReferences>>;
     resolve(reference: string, signal: AbortSignal): Promise<string>;
   };
 };
 
-const telegramIdentity = z.strictObject({
-  botId: TelegramProviderConfigSchema.shape.botId,
+const appReference = referenceSchema.refine(
+  (ref) => !ref.split("/").some((part) => part === "." || part === ".."),
+);
+const appReferences = z.strictObject({
+  signingSecretReference: appReference,
+  clientSecretReference: appReference,
+});
+
+// The locked revision includes shared routing settings. Only its verified
+// installation may contribute fields to the provider adapter.
+const revision = z.strictObject({
+  zammadHandoff: z
+    .strictObject({
+      groupId: z.string().regex(/^[1-9]\d{0,9}$/u),
+    })
+    .optional(),
+});
+const slackRevision = revision.extend({ installation: SlackIdentitySchema });
+const telegramRevision = revision.extend({
+  installation: z.strictObject({
+    botId: TelegramProviderConfigSchema.shape.botId,
+  }),
 });
 const version = z.string().regex(/^[1-9]\d{0,18}$/u);
 
 function unavailable(): never {
   throw new Error("Messaging installation unavailable");
+}
+
+// A read can outlive its caller (notably dns.lookup). Drop late results
+// without detaching an HTTP mutation from the dispatch lock.
+async function readWhileActive<T>(signal: AbortSignal, read: () => Promise<T>) {
+  if (signal.aborted) unavailable();
+  let abort!: () => void;
+  const cancelled = new Promise<null>((resolve) => {
+    abort = () => resolve(null);
+  });
+  signal.addEventListener("abort", abort, { once: true });
+  try {
+    const result = await Promise.race([cancelled, read()]);
+    if (signal.aborted || result === null) unavailable();
+    return result;
+  } finally {
+    signal.removeEventListener("abort", abort);
+  }
 }
 
 function transport(
@@ -66,10 +104,7 @@ function transport(
   return {
     timeoutMs,
     now,
-    async resolveDns(host: string) {
-      if (signal.aborted) unavailable();
-      return resolveDns(host);
-    },
+    resolveDns: (host) => readWhileActive(signal, () => resolveDns(host)),
     async fetchImpl(url, init) {
       // Keep the adapter's timeout, dispatcher and replay protection intact.
       const combined = init?.signal
@@ -104,12 +139,18 @@ function bind(route: Route, deps: SlackTelegramRegistryDependencies) {
 
   // Pass cancellation into the sidecar read as well as checking it on return.
   const resolve = bindMessagingSecretResolver(
-    { resolve: (ref, owner) => deps.secrets.resolve(ref, owner, { signal }) },
+    {
+      resolve: (ref, owner) =>
+        readWhileActive(signal, () =>
+          deps.secrets.resolve(ref, owner, { signal }),
+        ),
+    },
     route,
   );
   const runtime = transport(signal, deps);
   if (provider === "telegram" && channelType === "TELEGRAM") {
-    const identity = telegramIdentity.safeParse(configuration).data;
+    const identity =
+      telegramRevision.safeParse(configuration).data?.installation;
     if (!identity || identity.botId !== providerConnectionId) unavailable();
     return createTelegramAdapter(
       { tenantId, connectionId, ...identity, secretReference },
@@ -117,7 +158,7 @@ function bind(route: Route, deps: SlackTelegramRegistryDependencies) {
     );
   }
   if (provider !== "slack" || channelType !== "SLACK") unavailable();
-  const identity = SlackIdentitySchema.safeParse(configuration).data;
+  const identity = slackRevision.safeParse(configuration).data?.installation;
   const signing = deps.slackSigning;
   if (
     !identity ||
@@ -125,15 +166,16 @@ function bind(route: Route, deps: SlackTelegramRegistryDependencies) {
     typeof signing?.resolve !== "function"
   )
     unavailable();
-  const signingSecret = referenceSchema.safeParse(
+  const app = appReferences.safeParse(
     signing.references.get(identity.appId),
   ).data;
   if (
-    !signingSecret ||
-    signingSecret === secretReference ||
-    signingSecret.split("/").some((part) => part === "." || part === "..")
+    !app ||
+    app.signingSecretReference === secretReference ||
+    app.signingSecretReference === app.clientSecretReference
   )
     unavailable();
+  const signingSecret = app.signingSecretReference;
   return createSlackAdapter({
     ...runtime,
     installation: { tenantId, connectionId, ...identity },
@@ -144,11 +186,11 @@ function bind(route: Route, deps: SlackTelegramRegistryDependencies) {
       signingSecret,
     }),
     async resolveSecret(ref, purpose) {
-      if (signal.aborted) unavailable();
       if (purpose === "signing secret" && ref === signingSecret) {
-        const key = await signing.resolve(signingSecret, signal);
+        const key = await readWhileActive(signal, () =>
+          signing.resolve(signingSecret, signal),
+        );
         if (
-          signal.aborted ||
           typeof key !== "string" ||
           SlackBotTokenSchema.safeParse(key).success
         )
