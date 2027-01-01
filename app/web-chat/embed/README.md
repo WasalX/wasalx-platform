@@ -1,57 +1,79 @@
 # Website chat embed
 
-This standalone entry has no portal route, deployment or default transport.
-Expose it only with an active website connection and a working parent
-transport for that connection. Build with
-`pnpm exec vite build --config build/web-chat.vite.ts`. The launcher imports
-only the small shared module. React loads inside the frame on first open.
+Use three HTTPS origins for the trusted website, isolated widget and chat API.
+The website owns the live transport. React loads inside the frame on first
+open. No vendor registration or external script is required.
 
-## Widget host
+## Build and serve
 
-Serve the build under `/web-chat/` on a dedicated HTTPS origin outside the
-portal's cookie scope. Serve only trusted widget assets there, with no portal
-routes, cookies, redirects or user uploads. Retain the portal's global framing
-denial. The website must allow this one origin in its own `frame-src`.
+From the repository root with locked dependencies installed, build the control
+API and the standalone browser assets.
 
-For `GET /web-chat/frames/:widgetId`, resolve the public ID to the active
-tenant connection, validated origin list and public brand on the server.
-Pass these to `frameDocument({widgetId, allowedOrigins, brand, referrer:
-request.headers.get("referer")})` and return the response with its headers.
-Reject missing, inactive, invalid or unapproved requests. The origin-only
-referrer selects one configured ancestor without disclosing the rest. It is
-not authentication. The frame also verifies the actual top-level parent
-window, origin and widget ID, and returns a private port to that origin.
-The launcher checks its own child window, origin and one-use challenge.
+```sh
+pnpm run build:services
+pnpm exec vite build --config build/web-chat.vite.ts
+```
 
-## Website
+The normal portal and API commands expose no widget routes. To explicitly
+start the widget listener from this checkout, supply the control API's
+database and Redis settings, trusted proxy hop count, `PORTAL_PUBLIC_ORIGIN`
+and these widget settings. Use the compiled control API with the active
+web chat binding resolver and its shared rate limits.
 
-Serve the built launcher and its relative module imports from the embedding
-website. Pass a fresh, scoped `ChatTransport` for each widget and visitor.
+```sh
+WEB_CHAT_WIDGET_ORIGIN=https://widget.example.test \
+WEB_CHAT_WIDGET_PORT=3100 \
+node --experimental-strip-types services/control-api/web-chat/serve.mjs
+```
+
+- Use a dedicated hostname outside portal cookie scope. A local TLS proxy
+  forwards only that HTTPS host to the loopback port, preserves `Host`,
+  overwrites `X-Forwarded-Proto` with `https` and sets trusted client IP
+  headers. Never set cookies there, serve uploads, or route other paths
+  to the portal. Keep the portal's framing denial intact.
+- The listener loads only the frame and its dependencies from the Vite
+  manifest. Restart it after replacing the build. Do not publish the entire
+  directory or cache frame documents.
+- Each `GET /web-chat/frames/:widgetId` requires the website's origin-only
+  referrer, a working binding for that exact HTTPS origin, and an explicit
+  `publicBrand` with `name` and optional `welcome` in the active revision.
+  Missing branding disables framing. The internal workspace name is never
+  used as a fallback. Omit `welcome` to use the localized greeting.
+- The referrer selects one allowed CSP ancestor. Authentication remains
+  with the API. The frame verifies its top-level parent, origin and widget
+  ID before returning a private message port. The launcher checks the child
+  window, origin and one-use challenge.
+
+## First-party website
+
+Copy `website.js`, `assets/` and the emitted fonts from `dist/web-chat/` to the website's
+`/web-chat/` directory, preserving the relative imports. Allow the widget
+origin in the website's `frame-src` and the API origin in `connect-src`.
+Use this module on a trusted top-level site whose exact origin is allowed
+by the connection. Replace the example origins and public ID.
 
 ```js
-import { mountWebChat } from "/web-chat/launcher.js";
+import { mountWebsiteChat } from "/web-chat/website.js";
 
-const dispose = mountWebChat({
+const dispose = mountWebsiteChat({
   target: document.body,
   widgetOrigin: "https://widget.example.test",
+  apiOrigin: "https://chat-api.example.test",
   widgetId: "support",
-  locale: "ar",
-  transport,
+  locale: "ar", // or "en"
 });
 ```
 
-Call `dispose()` before removing the mount or changing visitor, connection
-or tenant. Close aborts the current session and removes the frame. Reopening
-starts fresh. The parent transport sees visitor inputs, messages and files.
-Use only on a trusted first-party website.
+This example requires anonymous chat enabled on the active revision. For
+verified visitors pass a fresh `proof(signal)` callback from the website's
+backend. Keep the signing key there. Name and optional email are unverified.
+See the [HTTP contract](../http.md) for CORS, session, message, stream and
+proof requirements. Leave attachments off until scoped scanned uploads
+are available. The website handles visitor inputs, messages and files.
+Tokens stay in memory and never enter frame data, URLs, logs or storage.
 
-- Start from the embedding page so the browser supplies its real Origin.
-  Keep the visitor name, optional email and request ID for scoped pre-chat
-  handling. The connector's session body accepts only `{}` or `{proof}`.
-  Never infer verified identity from pre-chat fields.
-- Keep the bearer in parent memory. Use bounded fetch with credentials omitted,
-  redirects rejected and Authorization headers, including for SSE. Never put
-  proofs or tokens in frame data, URLs, logs or storage.
-- Preserve request IDs across retries. Map sends to `{messageId, text?, mediaIds?}`
-  using the request ID and any accepted upload ID. Omit upload capability
-  until scoped attachments work. Stop all requests and streams on abort.
+Call `dispose()` before removing a mount or changing visitor, connection
+or tenant. Close aborts the current session and removes the frame. Reopening
+starts fresh. For a custom transport, import `mountWebChat` from
+`launcher.js` with its relative assets and pass a fresh `transport` instead
+of `apiOrigin` for each widget and visitor.

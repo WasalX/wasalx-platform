@@ -8,9 +8,11 @@ export default defineConfig({
   resolve: { alias: { "/fonts": resolve("public/fonts") } },
   build: {
     outDir: "dist/web-chat",
+    manifest: true,
     rolldownOptions: {
       input: {
         launcher: "app/web-chat/embed/launcher.ts",
+        website: "app/web-chat/embed/website.ts",
         frame: "app/web-chat/embed/frame.tsx",
       },
       preserveEntrySignatures: "strict",
