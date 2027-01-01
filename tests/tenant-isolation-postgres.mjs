@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Client } from "pg";
+import { verifyCanonicalAutomation } from "./canonical-automation-postgres.mjs";
 import { verifySmsSuppression } from "./sms-suppression-postgres.mjs";
 import { AuditController } from "../services/control-api/dist/audit.controller.js";
 
@@ -188,6 +189,12 @@ export async function verifyTenantIsolation({
       worker,
       workerConfig,
       tenantId: first.tenantId,
+      otherTenantId: second.tenantId,
+    });
+    await verifyCanonicalAutomation({
+      admin,
+      worker,
+      workerConfig,
       otherTenantId: second.tenantId,
     });
     return { tables: tables.length, populated };
