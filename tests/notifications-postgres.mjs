@@ -132,6 +132,56 @@ export async function verifyNotifications(
     assert.deepEqual(await emails(), [
       { state: "PENDING", user_id: owner.userId, kind: "connection.attention" },
     ]);
+    // The connector worker samples before any mailer runs, without access to jobs.
+    await denied(worker.query("SELECT state FROM notification_emails"));
+    const queueMetrics = async (client) =>
+      (
+        await client.query(
+          `SELECT * FROM app.observability_runtime_metrics()
+          WHERE dimension='notification_email' ORDER BY metric`,
+        )
+      ).rows;
+    const expectedQueue = (age, depth) => [
+      {
+        metric: "queue_age_seconds",
+        dimension: "notification_email",
+        value: age,
+      },
+      { metric: "queue_depth", dimension: "notification_email", value: depth },
+    ];
+    assert.deepEqual(await queueMetrics(worker), expectedQueue(0, 0));
+    // now() is fixed throughout the transaction. Roll back to the original delayed job.
+    await admin.query("BEGIN");
+    try {
+      await admin.query("SELECT set_config('app.tenant_id',$1,true)", [tenant]);
+      for (const [state, due, lease, age, depth] of [
+        ["PENDING", -301, null, 301, 1],
+        ["FAILED_RETRYABLE", 60, null, 0, 0],
+        ["FAILED_RETRYABLE", -420, null, 420, 1],
+        ["SENDING", -600, 30, 0, 0],
+        ["SENDING", -600, -330, 330, 1],
+        ["FAILED_TERMINAL", -600, null, 0, 0],
+        ["CANCELLED", -600, null, 0, 0],
+      ]) {
+        await admin.query(
+          `UPDATE notification_emails
+              SET state=$2,available_at=now()+make_interval(secs=>$3),
+                  lease_id=CASE WHEN $2='SENDING' THEN gen_random_uuid() END,
+                  lease_expires_at=now()+make_interval(secs=>$4)
+            WHERE tenant_id=$1`,
+          [tenant, state, due, lease],
+        );
+        await admin.query("SET LOCAL ROLE wasalx_connector_worker");
+        assert.deepEqual(
+          await queueMetrics(admin),
+          expectedQueue(age, depth),
+          state,
+        );
+        await admin.query("RESET ROLE");
+      }
+    } finally {
+      await admin.query("ROLLBACK");
+    }
     const sent = [];
     const mailer = new NotificationMailerProcessor(
       {
@@ -163,6 +213,7 @@ export async function verifyNotifications(
       /https:\/\/portal\.invalid\/app\?view=connections/u,
     );
     assert.equal((await emails())[0].state, "SENT");
+    assert.deepEqual(await queueMetrics(worker), expectedQueue(0, 0));
 
     // Recovery closes the alert. A second outage soon after waits out the hour.
     await setConnection("WORKING");

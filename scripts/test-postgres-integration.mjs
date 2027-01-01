@@ -1966,7 +1966,7 @@ try{
     can_select:true,can_insert:true,can_update:false,can_delete:false,
   }]);
   const operationalMetrics=await app.query("SELECT metric,dimension,value FROM app.observability_runtime_metrics()");
-  assert.equal(operationalMetrics.rowCount,23);
+  assert.equal(operationalMetrics.rowCount,25);
   assert.deepEqual([...new Set(operationalMetrics.rows.map(row=>row.metric))].sort(),["connection_state","queue_age_seconds","queue_depth"]);
   assert.ok(operationalMetrics.rows.every(row=>typeof row.dimension==="string"&&Number.isFinite(Number(row.value))));
   const resumePrivileges=await Promise.all([

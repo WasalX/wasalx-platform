@@ -96,7 +96,7 @@ groups:
           summary: Outbound WhatsApp deliveries have waited more than 60 seconds.
           runbook_url: https://github.com/WasalX/wasalx-platform/blob/main/docs/runbooks/alert-response.md#outbound-queue-stalled
       - alert: WasalXDurableWorkQueueStalled
-        expr: max(wasalx_work_queue_age_seconds) > 60
+        expr: max(wasalx_work_queue_age_seconds{queue!="notification_email"}) > 60
         for: 5m
         labels:
           severity: warning
@@ -454,9 +454,14 @@ groups:
           runbook_url: https://github.com/WasalX/wasalx-platform/blob/main/docs/runbooks/alert-response.md#backup-stale
         for: 15m
       - alert: WasalXNotificationDeliveryFailure
-        expr:
-          sum(increase(wasalx_notification_delivery_total{result!="succeeded"}[15m]))
-          > 0
+        # A new outcome/reason series starts at one. increase alone misses its first failure.
+        expr: |
+          sum(increase(wasalx_notification_email_total{component="notification_mailer",outcome=~"retrying|terminal",reason!="email_delivery_deferred"}[15m])) > 0
+          or
+          sum(
+            max_over_time(wasalx_notification_email_total{component="notification_mailer",outcome=~"retrying|terminal",reason!="email_delivery_deferred"}[15m])
+            unless present_over_time(wasalx_notification_email_total[15m] offset 15m)
+          ) > 0
         labels:
           severity: critical
           owner: operations
@@ -465,7 +470,7 @@ groups:
           runbook_url: https://github.com/WasalX/wasalx-platform/blob/main/docs/runbooks/alert-response.md#notification-delivery-failure
         for: 5m
       - alert: WasalXNotificationQueueStalled
-        expr: max(wasalx_notification_queue_age_seconds) > 300
+        expr: max(wasalx_work_queue_age_seconds{queue="notification_email"}) > 300
         labels:
           severity: warning
           owner: operations
