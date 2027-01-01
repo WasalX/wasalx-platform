@@ -1,20 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
-import {
-  enqueueCanonicalZammadHandoff,
-  handoffCanonicalMessage,
-} from "../services/connector-worker/dist/services/connector-worker/src/canonical-zammad-handoff.js";
-import { directText, syntheticZammad } from "./support/canonical-zammad.mjs";
+import * as handoff from "../services/connector-worker/dist/services/connector-worker/src/canonical-zammad-handoff.js";
+import * as mock from "./support/canonical-zammad.mjs";
 
 function fixture() {
-  const work = {
-    tenantId: randomUUID(),
-    connectionId: randomUUID(),
-    revisionId: randomUUID(),
-    conversationId: randomUUID(),
-    messageId: randomUUID(),
-  };
+  const work = mock.newWork();
   const row = {
     channel_type_id: randomUUID(),
     channel_key: "CHAT",
@@ -28,16 +19,17 @@ function fixture() {
     base_url: "https://zammad.example.invalid",
     service_secret_reference: `secret://tenants/${work.tenantId}/zammad/service`,
     destination: { groupId: "8" },
-    capability_snapshot: directText,
+    capability_snapshot: mock.directText,
     recipient_addresses: [{ type: "EXTERNAL_ID", value: "business" }],
   };
-  const server = syntheticZammad(work.tenantId);
+  const server = mock.syntheticZammad(work.tenantId);
   let intent, binding, digest;
   const client = {
     getTransactionStatus: () => "T",
     release() {},
     async query(sql, params) {
-      if (sql.startsWith("SELECT FROM privacy_job_targets")) return { rowCount: 0 };
+      if (sql.startsWith("SELECT FROM privacy_job_targets"))
+        return { rowCount: 0 };
       if (sql.includes(" AS acquired")) return { rows: [{ acquired: true }] };
       if (sql.includes("lock_handoff_catalog")) return { rows: [row] };
       if (sql.includes("INSERT INTO messaging_handoff_intents")) {
@@ -45,10 +37,14 @@ function fixture() {
         intent = {};
         return { rowCount: 1 };
       }
-      if (sql.includes("SELECT attempt_id")) return { rows: digest === params[3] ? [intent] : [] };
-      if (sql.includes("FROM messaging_ticket_handoffs")) return { rows: binding ? [binding] : [] };
-      if (sql.includes("SET attempt_id"))
-        Object.assign(intent, { attempt_id: params[2], customer_id: params[3], ticket_id: params[4] });
+      if (sql.includes("SELECT attempt_id"))
+        return { rows: digest === params[3] ? [intent] : [] };
+      if (sql.includes("FROM messaging_ticket_handoffs"))
+        return { rows: binding ? [binding] : [] };
+      if (sql.includes("SET attempt_id")) {
+        const [, , attempt_id, customer_id, ticket_id] = params;
+        Object.assign(intent, { attempt_id, customer_id, ticket_id });
+      }
       if (sql.includes("INSERT INTO messaging_ticket_handoffs")) {
         binding = {
           customer_id: intent.customer_id,
@@ -59,8 +55,10 @@ function fixture() {
         };
         return { rows: [binding] };
       }
-      if (sql.includes("SET handoff_id"))
-        Object.assign(intent, { handoff_id: params[2], article_id: params[3], ticket_id: params[4] });
+      if (sql.includes("SET handoff_id")) {
+        const [, , handoff_id, article_id, ticket_id] = params;
+        Object.assign(intent, { handoff_id, article_id, ticket_id });
+      }
       return { rowCount: 1 };
     },
   };
@@ -69,8 +67,8 @@ function fixture() {
     server,
     work,
     row,
-    enqueue: () => enqueueCanonicalZammadHandoff(client, work),
-    send: () => handoffCanonicalMessage({ ...server, pool }, work),
+    enqueue: () => handoff.enqueueCanonicalZammadHandoff(client, work),
+    send: () => handoff.handoffCanonicalMessage({ ...server, pool }, work),
   };
 }
 
@@ -97,16 +95,15 @@ test("a lost create response and stale search cannot repeat the POST or bind an 
   server.tickets.push({ ...ticket, id: 48 });
   await assert.rejects(send(), /ambiguous/);
   server.tickets.pop();
-  for (const key of [
-    "wasalx_connection_id",
-    "wasalx_conversation_id",
-    "wasalx_group_id",
-    "wasalx_channel",
-    "wasalx_message_id",
+  const fields = [
+    "connection_id",
+    "conversation_id",
     "group_id",
-    "customer_id",
-    "state",
-  ]) {
+    "channel",
+    "message_id",
+  ];
+  const metadata = fields.map((name) => "wasalx_" + name);
+  for (const key of [...metadata, "group_id", "customer_id", "state"]) {
     const original = ticket[key];
     ticket[key] = "wrong";
     await assert.rejects(send(), /unavailable/);
@@ -139,8 +136,11 @@ test("append recovery advances the reply anchor without posting the article agai
   server.hidden = false;
   assert.deepEqual(await send(), { ticketId: "47", articleId: "62" });
   assert.equal(server.tickets[0].wasalx_message_id, "msg-B");
-  assert.equal(server.articles[1].preferences.wasalx_external_message_id, "msg-B");
-  assert.deepEqual(server.writes, ["users", "tickets", "ticket_articles", "tickets/47"]);
+  assert.equal(
+    server.articles[1].preferences.wasalx_external_message_id,
+    "msg-B",
+  );
+  assert.deepEqual(server.writes, mock.expectedWrites);
 });
 
 test("unsupported scope, untrusted route overrides, stale revisions and wrong secret owner fail closed", async () => {
@@ -153,11 +153,16 @@ test("unsupported scope, untrusted route overrides, stale revisions and wrong se
     { text: false },
     { privateReplyFromCommentWindowSeconds: 60 },
   ]) {
-    row.capability_snapshot = { ...directText, ...override };
+    row.capability_snapshot = { ...mock.directText, ...override };
     assert.equal(await enqueue(), false);
   }
-  row.capability_snapshot = directText;
-  for (const destination of [null, {}, { groupId: "Support" }, { groupId: "8", url: "https://other.invalid" }]) {
+  row.capability_snapshot = mock.directText;
+  for (const destination of [
+    null,
+    {},
+    { groupId: "Support" },
+    { groupId: "8", url: "https://other.invalid" },
+  ]) {
     row.destination = destination;
     assert.equal(await enqueue(), false);
   }
@@ -180,7 +185,9 @@ test("an unbound search hit or malformed search response never authorizes a crea
   server.fetchImpl = async (url) => {
     const query = url.searchParams.get("query");
     assert.match(query, /^wasalx_correlation_key:/u);
-    return Response.json([{ id: 47, state: "open", wasalx_correlation_key: query.split(":")[1] }]);
+    return Response.json([
+      { id: 47, state: "open", wasalx_correlation_key: query.split(":")[1] },
+    ]);
   };
   await assert.rejects(send(), /unavailable/);
   server.fetchImpl = async () => Response.json({});

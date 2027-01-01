@@ -1,9 +1,15 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
-import { ChannelCapabilitiesSchema, ParticipantAddressSchema } from "../../../packages/core/src/messaging-contract.js";
+import {
+  ChannelCapabilitiesSchema,
+  ParticipantAddressSchema,
+} from "../../../packages/core/src/messaging-contract.js";
 import { isOwnedSecretReference } from "../../../packages/core/src/secret-reference.js";
-import { ZammadClient, ZammadError } from "../../../packages/zammad/src/client.js";
+import {
+  ZammadClient,
+  ZammadError,
+} from "../../../packages/zammad/src/client.js";
 import type { SecretResolver } from "./secrets.js";
 
 const scope = z.strictObject({
@@ -14,7 +20,11 @@ const scope = z.strictObject({
   messageId: z.uuid(),
 });
 type Work = Readonly<z.infer<typeof scope>>;
-type Dependencies = { pool: Pool; secrets: SecretResolver; fetchImpl?: typeof fetch };
+type Dependencies = {
+  pool: Pool;
+  secrets: SecretResolver;
+  fetchImpl?: typeof fetch;
+};
 type Route = {
   instance_id: string;
   base_url: string;
@@ -32,7 +42,9 @@ type Route = {
   capability_snapshot: unknown;
   recipient_addresses: unknown;
 };
-const destination = z.strictObject({ groupId: z.string().regex(/^[1-9]\d{0,9}$/u) });
+const destination = z.strictObject({
+  groupId: z.string().regex(/^[1-9]\d{0,9}$/u),
+});
 
 function deny(): never {
   throw new ZammadError("Canonical handoff is unavailable", false);
@@ -46,8 +58,10 @@ function identifier(id: unknown) {
 }
 
 async function route(client: PoolClient, work: Work) {
-  const { tenantId, connectionId, revisionId, conversationId, messageId } = work;
-  if (client.getTransactionStatus() !== "T" || !scope.safeParse(work).success) deny();
+  const { tenantId, connectionId, revisionId, conversationId, messageId } =
+    work;
+  if (client.getTransactionStatus() !== "T" || !scope.safeParse(work).success)
+    deny();
   const lock = await client.query(
     `SELECT pg_try_advisory_xact_lock_shared(hashtextextended('privacy:'||app.current_tenant_id()::text,0)) AS acquired
      WHERE app.current_tenant_id()=$1 AND current_setting('transaction_isolation')='read committed'
@@ -92,7 +106,9 @@ async function route(client: PoolClient, work: Work) {
   if (rows.length !== 1) return;
   const row = rows[0];
   const group = destination.safeParse(row.destination).data;
-  const capabilities = ChannelCapabilitiesSchema.safeParse(row.capability_snapshot).data;
+  const capabilities = ChannelCapabilitiesSchema.safeParse(
+    row.capability_snapshot,
+  ).data;
   // No implicit private route on transports that can also carry public traffic.
   if (
     !group ||
@@ -104,41 +120,33 @@ async function route(client: PoolClient, work: Work) {
     capabilities.publicCommentReplies ||
     capabilities.privateReplyFromCommentWindowSeconds !== null ||
     !Object.hasOwn(row.capability_snapshot as object, "publicComments") ||
-    !z.tuple([ParticipantAddressSchema]).safeParse(row.recipient_addresses).success ||
+    !z.tuple([ParticipantAddressSchema]).safeParse(row.recipient_addresses)
+      .success ||
     !row.text_content.trim() ||
     row.external_conversation_id.length > 255 ||
-    [row.external_conversation_id, row.external_message_id].some((id) => id.trim() !== id)
+    [row.external_conversation_id, row.external_message_id].some(
+      (id) => id.trim() !== id,
+    )
   )
     return;
   const { groupId } = group;
-  const digest = createHash("sha256")
-    .update(
-      JSON.stringify([
-        "canonical",
-        tenantId,
-        connectionId,
-        revisionId,
-        conversationId,
-        row.version,
-        row.channel_type_id,
-        row.channel_key,
-        row.provider_key,
-        row.instance_id,
-        row.base_url,
-        groupId,
-        row.sender_address_id,
-        row.external_conversation_id,
-      ]),
-    )
-    .digest("hex");
-  return { ...row, groupId, digest };
+  const ids = [tenantId, connectionId, revisionId, conversationId];
+  const catalog = [row.channel_type_id, row.channel_key, row.provider_key];
+  const instance = [row.instance_id, row.base_url, groupId];
+  const peer = [row.sender_address_id, row.external_conversation_id];
+  const key = ["canonical"].concat(ids, row.version, catalog, instance, peer);
+  const digest = createHash("sha256").update(JSON.stringify(key)).digest("hex");
+  return { ...work, ...row, groupId, digest };
 }
 
 type Target = NonNullable<Awaited<ReturnType<typeof route>>>;
 
 /** Called only from authenticated, unsuppressed routing inside its tenant transaction.
  * The optional destination is server-approved configuration on the immutable revision. */
-export async function enqueueCanonicalZammadHandoff(client: PoolClient, work: Work) {
+export async function enqueueCanonicalZammadHandoff(
+  client: PoolClient,
+  work: Work,
+) {
   const target = await route(client, work);
   if (!target) return false;
   const inserted = await client.query(
@@ -149,19 +157,23 @@ export async function enqueueCanonicalZammadHandoff(client: PoolClient, work: Wo
   return inserted.rowCount === 1;
 }
 
-async function transaction<T>(pool: Pool, work: Work, run: (client: PoolClient, target: Target) => Promise<T>) {
+async function transaction<T>(
+  pool: Pool,
+  work: Work,
+  run: (client: PoolClient, target: Target) => Promise<T>,
+) {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    await client.query("SELECT set_config('app.tenant_id',$1,true),set_config('app.request_id',$2,true)", [
-      work.tenantId,
-      work.messageId,
-    ]);
+    await client.query(
+      "SELECT set_config('app.tenant_id',$1,true),set_config('app.request_id',$2,true)",
+      [work.tenantId, work.messageId],
+    );
     // Serialize writers and conflicting FK inserts, then read bindings in a fresh snapshot.
-    await client.query("SELECT id FROM messaging_conversations WHERE tenant_id=$1 AND id=$2 FOR UPDATE", [
-      work.tenantId,
-      work.conversationId,
-    ]);
+    await client.query(
+      "SELECT id FROM messaging_conversations WHERE tenant_id=$1 AND id=$2 FOR UPDATE",
+      [work.tenantId, work.conversationId],
+    );
     const target = await route(client, work);
     if (!target) deny();
     const result = await run(client, target);
@@ -182,22 +194,29 @@ type Intent = {
   handoff_id: string | null;
   article_id: string | null;
 };
-type Binding = { customer_id: string; id: string; zammad_ticket_id: string; previous: string | null; valid: boolean };
+type Binding = {
+  customer_id: string;
+  id: string;
+  zammad_ticket_id: string;
+  previous: string | null;
+  valid: boolean;
+};
 
-async function context(client: PoolClient, work: Work, target: Target) {
-  const { tenantId, messageId, connectionId, conversationId } = work;
-  const intent = (
-    await client.query<Intent>(
-      `SELECT attempt_id,handoff_id,article_id,customer_id,ticket_id FROM messaging_handoff_intents i
+async function context(client: PoolClient, target: Target) {
+  const { tenantId, messageId, connectionId, conversationId } = target;
+  const { channel_type_id, instance_id, groupId, digest } = target;
+  const routeIds = [tenantId, conversationId, connectionId];
+  const intents = await client.query<Intent>(
+    `SELECT attempt_id,handoff_id,article_id,customer_id,ticket_id FROM messaging_handoff_intents i
       WHERE tenant_id=$1 AND id=$2 AND conversation_id=$3 AND route_digest=$4
         AND NOT EXISTS (SELECT FROM messaging_handoff_intents other WHERE other.tenant_id=i.tenant_id
           AND other.conversation_id=i.conversation_id AND other.id<>i.id
           AND i.completed_at IS NULL AND other.completed_at IS NULL
           AND (other.attempt_id IS NOT NULL OR (other.created_at,other.id)<(i.created_at,i.id)))
       FOR UPDATE`,
-      [tenantId, messageId, conversationId, target.digest],
-    )
-  ).rows[0];
+    [tenantId, messageId, conversationId, target.digest],
+  );
+  const [intent] = intents.rows;
   if (!intent) deny();
   const { rows } = await client.query<Binding>(
     `SELECT h.id,h.zammad_ticket_id,latest.customer_id,latest.previous,
@@ -215,7 +234,7 @@ async function context(client: PoolClient, work: Work, target: Target) {
            AND i.ticket_id=h.zammad_ticket_id AND i.conversation_id=h.messaging_conversation_id
          ORDER BY i.completed_at DESC LIMIT 1) latest ON true
       WHERE h.tenant_id=$1 AND h.messaging_conversation_id=$2 LIMIT 2 FOR UPDATE OF h`,
-    [tenantId, conversationId, connectionId, target.channel_type_id, target.instance_id, target.groupId, target.digest],
+    [...routeIds, channel_type_id, instance_id, groupId, digest],
   );
   const binding = rows[0];
   if (
@@ -233,30 +252,27 @@ async function context(client: PoolClient, work: Work, target: Target) {
   return { intent, binding };
 }
 
-async function service(deps: Dependencies, client: PoolClient, work: Work, target: Target) {
-  const owner = { kind: "zammad", tenantId: work.tenantId, purpose: "service" } as const;
-  if (!isOwnedSecretReference(target.service_secret_reference, owner) || !URL.canParse(target.base_url)) deny();
-  const url = new URL(target.base_url);
-  if (!["https:", "http:"].includes(url.protocol) || url.username || url.password) deny();
-  const { token } = await deps.secrets.resolve(target.service_secret_reference, owner);
+async function service(deps: Dependencies, db: PoolClient, target: Target) {
+  const { tenantId, base_url: baseUrl, expires } = target;
+  const ref = target.service_secret_reference;
+  const owner = { kind: "zammad", tenantId, purpose: "service" } as const;
+  if (!isOwnedSecretReference(ref, owner) || !URL.canParse(baseUrl)) deny();
+  const { protocol, username, password } = new URL(baseUrl);
+  if (!["https:", "http:"].includes(protocol) || username || password) deny();
+  const { token } = await deps.secrets.resolve(ref, owner);
   if (!token) deny();
-  return new ZammadClient({
-    baseUrl: target.base_url,
-    token,
-    fetchImpl: deps.fetchImpl,
-    async beforeRequest() {
-      if (
-        target.expires &&
-        !(await client.query("SELECT 1 WHERE clock_timestamp()<$1::timestamptz", [target.expires])).rowCount
-      )
-        deny();
-    },
-  });
+  async function beforeRequest() {
+    if (!expires) return;
+    const sql = "SELECT 1 WHERE clock_timestamp()<$1::timestamptz";
+    if (!(await db.query(sql, [expires])).rowCount) deny();
+  }
+  const { fetchImpl } = deps;
+  return new ZammadClient({ baseUrl, token, fetchImpl, beforeRequest });
 }
 
-function identity(work: Work, target: Target) {
+function identity(target: Target) {
   return {
-    wasalx_connection_id: work.connectionId,
+    wasalx_connection_id: target.connectionId,
     wasalx_provider: target.provider_key,
     wasalx_channel: target.channel_key,
     wasalx_conversation_id: target.external_conversation_id,
@@ -266,21 +282,24 @@ function identity(work: Work, target: Target) {
   };
 }
 
-async function verifyTicket(
+async function checkTicket(
   zammad: ZammadClient,
   id: number,
   customerId: number,
-  work: Work,
   target: Target,
   previous?: string | null,
 ) {
-  const ticket: Record<string, unknown> = await zammad.getTicket(identifier(id));
+  identifier(id);
+  const ticket: Record<string, unknown> = await zammad.getTicket(id);
   if (
     ticket.customer_id !== customerId ||
     ticket.group_id !== Number(target.groupId) ||
     !["open", "new"].includes(String(ticket.state)) ||
-    Object.entries(identity(work, target)).some(([key, value]) => ticket[key] !== value) ||
-    (ticket.wasalx_message_id !== target.external_message_id && (!previous || ticket.wasalx_message_id !== previous))
+    Object.entries(identity(target)).some(
+      ([key, value]) => ticket[key] !== value,
+    ) ||
+    (ticket.wasalx_message_id !== target.external_message_id &&
+      (!previous || ticket.wasalx_message_id !== previous))
   )
     deny();
   return ticket.wasalx_message_id;
@@ -288,13 +307,11 @@ async function verifyTicket(
 
 async function project(
   zammad: ZammadClient,
-  work: Work,
   target: Target,
   binding: Binding | undefined,
-  attemptId: string,
-  fresh: boolean,
-  customerId: number,
+  attempt: { attemptId: string; fresh: boolean; customerId: number },
 ) {
+  const { attemptId, fresh, customerId } = attempt;
   const external = target.external_message_id;
   const preferences = {
     wasalx_origin: "provider",
@@ -314,7 +331,7 @@ async function project(
       articleContentType: "text/plain",
       reference: "WX-" + target.digest.slice(0, 12),
       priority: "2 normal",
-      metadata: { ...identity(work, target), ...ticketMessage },
+      metadata: { ...identity(target), ...ticketMessage },
       articlePreferences: preferences,
     });
     ticket = identifier(created.id);
@@ -323,8 +340,11 @@ async function project(
     if (!candidate) uncertain();
     ticket = identifier(candidate.id);
   }
-  const anchor = await verifyTicket(zammad, ticket, customerId, work, target, binding?.previous);
-  const find = () => zammad.findTicketArticlePreference(ticket, "wasalx_external_message_id", external, attemptId);
+  const prior = binding?.previous;
+  const anchor = await checkTicket(zammad, ticket, customerId, target, prior);
+  const key = "wasalx_external_message_id";
+  const find = () =>
+    zammad.findTicketArticlePreference(ticket, key, external, attemptId);
   let article = await find();
   if (binding && fresh && !article) {
     const added = await zammad.addArticle(ticket, {
@@ -343,7 +363,7 @@ async function project(
   const articleId = String(identifier(article.id));
   if (anchor !== external) {
     await zammad.updateTicket(ticket, ticketMessage);
-    await verifyTicket(zammad, ticket, customerId, work, target);
+    await checkTicket(zammad, ticket, customerId, target);
   }
   return { ticketId: String(ticket), articleId };
 }
@@ -355,83 +375,71 @@ export async function handoffCanonicalMessage(deps: Dependencies, work: Work) {
   if (!parsed.success) deny();
   work = parsed.data;
   const { tenantId, connectionId, conversationId, messageId } = work;
-  const prepared = await transaction(deps.pool, work, async (client, target) => {
-    const { intent, binding } = await context(client, work, target);
-    if (intent.article_id) return { receipt: { ticketId: binding.zammad_ticket_id, articleId: intent.article_id } };
-    if (intent.attempt_id)
-      return { attemptId: intent.attempt_id, customerId: identifier(Number(intent.customer_id)), fresh: false };
-    const zammad = await service(deps, client, work, target);
+  const run = <T>(fn: (db: PoolClient, target: Target) => Promise<T>) =>
+    transaction(deps.pool, work, fn);
+  const prepared = await run(async (db, target) => {
+    const { intent, binding } = await context(db, target);
+    const ticketId = binding?.zammad_ticket_id;
+    if (intent.article_id)
+      return { receipt: { ticketId, articleId: intent.article_id } };
+    if (intent.attempt_id) {
+      const customerId = identifier(Number(intent.customer_id));
+      return { attemptId: intent.attempt_id, customerId, fresh: false };
+    }
+    const zammad = await service(deps, db, target);
     let customerId: number;
     if (binding) {
       customerId = identifier(Number(binding.customer_id));
-      await verifyTicket(zammad, Number(binding.zammad_ticket_id), customerId, work, target, binding.previous);
+      const previous = binding.previous;
+      const id = Number(ticketId);
+      await checkTicket(zammad, id, customerId, target, previous);
     } else {
       if (await zammad.findByCorrelationKey(target.digest, true)) deny();
       const login = "wasalx-" + target.digest;
-      const customer = await zammad.ensureCustomer({ login, firstname: target.channel_key + " participant" });
+      const firstname = target.channel_key + " participant";
+      const customer = await zammad.ensureCustomer({ login, firstname });
       if (customer.login !== login) deny();
       customerId = identifier(customer.id);
     }
     const attemptId = randomUUID();
-    await client.query(
+    await db.query(
       "UPDATE messaging_handoff_intents SET attempt_id=$3,customer_id=$4,ticket_id=$5 WHERE tenant_id=$1 AND id=$2",
-      [tenantId, messageId, attemptId, String(customerId), binding?.zammad_ticket_id],
+      [tenantId, messageId, attemptId, String(customerId), ticketId],
     );
     return { attemptId, customerId, fresh: true };
   });
   if (prepared.receipt) return prepared.receipt;
-  return transaction(deps.pool, work, async (client, target) => {
-    const { intent, binding } = await context(client, work, target);
+  return run(async (client, target) => {
+    const { intent, binding } = await context(client, target);
     if (intent.attempt_id !== prepared.attemptId || intent.article_id) deny();
-    const blocked = await client.query(
-      `SELECT FROM privacy_job_targets WHERE tenant_id=$1 AND target_type='ZAMMAD_USER'
-       AND target_id=$2 AND state IN ('PENDING','EXTERNAL_COMPLETE','COMPLETE') LIMIT 1`,
-      [tenantId, String(prepared.customerId)],
-    );
-    if (blocked.rowCount) deny();
-    const zammad = await service(deps, client, work, target);
-    const receipt = await project(
-      zammad,
-      work,
-      target,
-      binding,
-      prepared.attemptId,
-      prepared.fresh,
-      prepared.customerId,
-    );
-    if (
-      !binding &&
-      (
-        await client.query(
-          `SELECT FROM privacy_job_targets WHERE tenant_id=$1 AND target_type='ZAMMAD_TICKET'
-       AND target_id=$2 AND state IN ('PENDING','EXTERNAL_COMPLETE','COMPLETE') LIMIT 1`,
-          [tenantId, receipt.ticketId],
-        )
-      ).rowCount
-    )
-      deny();
-    const handoff =
-      binding ??
-      (
-        await client.query<{ id: string }>(
-          `INSERT INTO messaging_ticket_handoffs (tenant_id,messaging_connection_id,messaging_conversation_id,
-         channel_type_id,zammad_instance_id,zammad_ticket_id,zammad_group_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
-          [
-            tenantId,
-            connectionId,
-            conversationId,
-            target.channel_type_id,
-            target.instance_id,
-            receipt.ticketId,
-            target.groupId,
-          ],
-        )
-      ).rows[0];
+    async function checkPrivacy(type: string, id: string) {
+      const blocked = await client.query(
+        `SELECT FROM privacy_job_targets WHERE tenant_id=$1 AND target_type=$2
+         AND target_id=$3 AND state IN ('PENDING','EXTERNAL_COMPLETE','COMPLETE') LIMIT 1`,
+        [tenantId, type, id],
+      );
+      if (blocked.rowCount) deny();
+    }
+    await checkPrivacy("ZAMMAD_USER", String(prepared.customerId));
+    const zammad = await service(deps, client, target);
+    const receipt = await project(zammad, target, binding, prepared);
+    let handoffId = binding?.id;
+    if (!binding) {
+      await checkPrivacy("ZAMMAD_TICKET", receipt.ticketId);
+      const ids = [tenantId, connectionId, conversationId];
+      const { channel_type_id, instance_id, groupId } = target;
+      const { rows } = await client.query<{ id: string }>(
+        `INSERT INTO messaging_ticket_handoffs (tenant_id,messaging_connection_id,messaging_conversation_id,
+          channel_type_id,zammad_instance_id,zammad_ticket_id,zammad_group_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
+        [...ids, channel_type_id, instance_id, receipt.ticketId, groupId],
+      );
+      handoffId = rows[0].id;
+    }
     await client.query(
       `UPDATE messaging_handoff_intents SET handoff_id=$3,article_id=$4,ticket_id=$5,completed_at=clock_timestamp()
         WHERE tenant_id=$1 AND id=$2`,
-      [tenantId, messageId, handoff.id, receipt.articleId, receipt.ticketId],
+      [tenantId, messageId, handoffId, receipt.articleId, receipt.ticketId],
     );
     return receipt;
   });

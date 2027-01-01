@@ -1,4 +1,21 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+
+export function newWork() {
+  return {
+    tenantId: randomUUID(),
+    connectionId: randomUUID(),
+    revisionId: randomUUID(),
+    conversationId: randomUUID(),
+    messageId: randomUUID(),
+  };
+}
+export const expectedWrites = [
+  "users",
+  "tickets",
+  "ticket_articles",
+  "tickets/47",
+];
 
 // Synthetic HTTP boundary shared by the unit and PostgreSQL scenarios.
 export function syntheticZammad(tenantId) {
@@ -29,7 +46,8 @@ export function syntheticZammad(tenantId) {
       if (path === "users/search") return Response.json(user ? [user] : []);
       if (path === "users") user = { ...data, id: 22, lastname: "" };
       if (path === "users" || path === "users/22") return Response.json(user);
-      if (path === "tickets/search") return Response.json(server.hidden ? [] : tickets);
+      if (path === "tickets/search")
+        return Response.json(server.hidden ? [] : tickets);
       if (path === "tickets") {
         const { article, ...ticket } = data;
         tickets.push({ ...ticket, state: "open", id: 47 });
@@ -45,7 +63,9 @@ export function syntheticZammad(tenantId) {
         server.lose = undefined;
         throw new Error("Lost synthetic response");
       }
-      return Response.json(path === "ticket_articles" ? articles.at(-1) : tickets[0]);
+      return Response.json(
+        path === "ticket_articles" ? articles.at(-1) : tickets[0],
+      );
     },
   };
   return server;
