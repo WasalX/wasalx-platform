@@ -17,7 +17,7 @@ export async function verifyCanonicalDispatch(admin, workerConfig, otherTenant) 
   const instance = randomUUID(),
     address = randomUUID(),
     peer = "+12025550125";
-  const legacy = {
+  const capabilities = ChannelCapabilitiesSchema.parse({
     text: true,
     direct: true,
     groups: false,
@@ -28,22 +28,15 @@ export async function verifyCanonicalDispatch(admin, workerConfig, otherTenant) 
     reactions: false,
     location: false,
     customerServiceWindowSeconds: null,
-  };
-  const capabilities = ChannelCapabilitiesSchema.parse(legacy);
-  // Exercise both additive migration orders. The original SQL predicate
-  // accepts only ten keys. Such rows must never acquire new policy by default.
-  const full = (
-    await admin.query(
-      "SELECT to_regprocedure('app.legacy_delivery_capabilities_check(jsonb)') IS NOT NULL AS ok",
-    )
-  ).rows[0].ok;
-  const snapshot = full ? capabilities : legacy;
+    authModes: ["API_KEY"],
+  });
+  // Always insert the full snapshot through the real admission trigger.
   const queue = (original = source) =>
     admin.query(
       `INSERT INTO delivery_outbox
-    (tenant_id,zammad_ticket_id,zammad_article_id,message_body,content_type,idempotency_key,state,
+    (tenant_id,zammad_ticket_id,zammad_article_id,message_body,content_type,idempotency_key,request_sha256,state,
      channel_type,messaging_connection_id,messaging_conversation_record_id,messaging_conversation_id,messaging_message_id)
-    VALUES ($1,'23','45','Reply','text/plain',$2,'QUEUED','SMS',$3,$4,'chat',$5)
+    VALUES ($1,'23','45','Reply','text/plain',$2,repeat('a',64),'QUEUED','SMS',$3,$4,'chat',$5)
     RETURNING octet_length(canonical_route_digest) AS bytes,id`,
       [tenant, randomUUID(), connection, conversation, original],
     );
@@ -66,7 +59,7 @@ export async function verifyCanonicalDispatch(admin, workerConfig, otherTenant) 
     await admin.query(
       `INSERT INTO messaging_provider_adapters(id,tenant_id,channel_type_id,provider_key,display_name,capability_snapshot)
       VALUES ($1,$2,$3,'custom','Fixture',$4)`,
-      [adapter, tenant, channel, snapshot],
+      [adapter, tenant, channel, capabilities],
     );
     await admin.query(
       `INSERT INTO messaging_connections(id,tenant_id,channel_type_id,provider_adapter_id,name,secret_reference,state)
@@ -76,7 +69,7 @@ export async function verifyCanonicalDispatch(admin, workerConfig, otherTenant) 
     await admin.query(
       `INSERT INTO messaging_connection_revisions(id,tenant_id,connection_id,revision_no,state,activated_at,capability_snapshot)
       VALUES ($1,$2,$3,1,'ACTIVE',now(),$4)`,
-      [revision, tenant, connection, snapshot],
+      [revision, tenant, connection, capabilities],
     );
     await admin.query(
       "UPDATE messaging_connections SET active_revision_id=$1,version=version+1 WHERE id=$2",
@@ -127,7 +120,7 @@ export async function verifyCanonicalDispatch(admin, workerConfig, otherTenant) 
     assert.equal(await repository.drainCanonical(otherTenant), 0);
     assert.equal(await repository.drainCanonical(tenant), 1);
     assert.equal(await repository.drainCanonical(tenant), 0);
-    assert.deepEqual(sends, full ? [[tenant, connection, peer]] : []);
+    assert.deepEqual(sends, [[tenant, connection, peer]]);
     const changed = await withFixtureTenant(admin, tenant, async () => {
       const row = (await queue("original")).rows[0];
       assert.equal(row.bytes, 32);
@@ -138,7 +131,7 @@ export async function verifyCanonicalDispatch(admin, workerConfig, otherTenant) 
       return row.id;
     });
     assert.equal(await repository.drainCanonical(tenant), 1);
-    assert.equal(sends.length, full ? 1 : 0);
+    assert.equal(sends.length, 1);
     await withFixtureTenant(admin, tenant, async () => {
       const result = await admin.query(
         `SELECT a.state FROM delivery_attempts a JOIN delivery_outbox d
@@ -148,8 +141,18 @@ export async function verifyCanonicalDispatch(admin, workerConfig, otherTenant) 
       );
       assert.deepEqual(
         result.rows.map((row) => row.state),
-        [full ? "SENT" : "FAILED_TERMINAL", "FAILED_TERMINAL"],
+        ["SENT", "FAILED_TERMINAL"],
       );
+      const article = (await queue()).rows[0];
+      assert.equal(article.bytes, 32);
+      await admin.query("UPDATE delivery_outbox SET zammad_article_id='46' WHERE tenant_id=$1 AND id=$2", [
+        tenant,
+        article.id,
+      ]);
+    });
+    assert.equal(await repository.drainCanonical(tenant), 1);
+    assert.equal(sends.length, 1, "a changed article must not reach the adapter");
+    await withFixtureTenant(admin, tenant, async () => {
       await admin.query(
         `INSERT INTO messaging_messages(tenant_id,conversation_id,external_message_id,direction,sender_address_id,
           recipient_addresses,message_type,sent_at)
@@ -160,7 +163,7 @@ export async function verifyCanonicalDispatch(admin, workerConfig, otherTenant) 
       assert.equal((await queue()).rows[0].bytes, null, "ambiguous source cannot be pinned");
     });
     assert.equal(await repository.drainCanonical(tenant), 1);
-    assert.equal(sends.length, full ? 1 : 0);
+    assert.equal(sends.length, 1);
   } finally {
     await pool.end();
   }

@@ -9,7 +9,7 @@ CREATE FUNCTION app.lock_canonical_delivery_route(d public.delivery_outbox)
 RETURNS TABLE (binding bytea, route jsonb)
 LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_temp AS $$
   SELECT sha256(convert_to(jsonb_build_array(
-           d.tenant_id,d.id,d.message_body,d.content_type,d.reply_to_message_id,d.zammad_article_id,
+           d.tenant_id,d.id,d.request_sha256,d.message_body,d.content_type,d.reply_to_message_id,d.zammad_article_id,
            c.id,c.provider_connection_id,c.secret_reference,r.id,t.id,t.channel_key,a.id,a.provider_key,
            h.id,h.zammad_instance_id,h.zammad_ticket_id,h.zammad_group_id,
            v.id,v.external_conversation_id,d.messaging_message_id,m.id,m.external_message_id,m.direction,m.message_type,
@@ -58,6 +58,10 @@ LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_
    WHERE c.tenant_id=app.current_tenant_id() AND c.tenant_id=d.tenant_id
      AND c.id=d.messaging_connection_id AND c.state='WORKING' AND c.legacy_connection_id IS NULL
      AND d.connection_id IS NULL AND d.content_redacted_at IS NULL
+     AND d.delivery_origin='TICKET' AND d.zammad_article_id ~ '^[1-9][0-9]{0,15}$'
+     AND d.request_sha256 IS NOT NULL AND d.bot_content IS NULL AND cardinality(d.mentions)=0
+     AND NOT EXISTS (SELECT 1 FROM public.delivery_ticket_links link WHERE link.tenant_id=d.tenant_id
+       AND link.delivery_id=d.id AND link.zammad_ticket_id<>h.zammad_ticket_id)
      AND d.messaging_capability_snapshot=r.capability_snapshot AND r.capability_snapshot=a.capability_snapshot
      AND (v.retention_expires_at IS NULL OR v.retention_expires_at>clock_timestamp())
      AND (m.retention_expires_at IS NULL OR m.retention_expires_at>clock_timestamp())
