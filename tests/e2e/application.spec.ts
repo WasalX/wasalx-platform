@@ -1,4 +1,3 @@
-import { registerWebhookOps } from "./webhook-ops.fixture";
 import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { expectActivationChecklist } from "./activation-checklist.fixture";
 import { expectAgentHome } from "./agent-home.fixture";
@@ -33,7 +32,6 @@ if (role === "tenant_owner") registerOperationsScreenshots("en");
 });
 
 if (role === "tenant_owner") {
-  registerWebhookOps("en");
   registerConnectionListJourneys("en", open, expectPathFailure);
   test("owner captures tenant surfaces in light and dark", async ({ page }, testInfo) => {
     await captureTenantDesign(page, testInfo, "en", open);

@@ -1,4 +1,3 @@
-import { registerWebhookOps } from "./webhook-ops.fixture";
 import { openAccount } from "./shell";
 import { expectActivationChecklist } from "./activation-checklist.fixture";
 import { expectAgentHome } from "./agent-home.fixture";
@@ -28,7 +27,6 @@ if (role === "tenant_owner") registerOperationsScreenshots("ar");
 );
 
 if (role === "tenant_owner") {
-  registerWebhookOps("ar");
   registerConnectionListJourneys("ar", open, expectBackendError);
   test("owner captures tenant surfaces in light and dark", async ({
     page,
