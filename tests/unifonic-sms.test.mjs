@@ -35,10 +35,11 @@ const rejection = {
 
 test("single-send uses the preset identity and confines AppSid and text to the UTF-8 form", () => {
   assert.equal(unifonicProvider, preset.identity.id);
-  const { request } = prepareUnifonicSms(sendBinding, {
+  const { request, recipient } = prepareUnifonicSms(sendBinding, {
     ...input,
     to: "+1 (202) 555-0123",
   });
+  assert.equal(recipient, input.to);
   assert.equal(request.url, "https://el.cloud.unifonic.com/rest/SMS/messages");
   assert.equal(request.method, "POST");
   assert.equal(request.retries, 0);
@@ -156,7 +157,7 @@ test("only explicit rejection is a known failure; ambiguous submissions never in
     });
   const unknown = {
     message: "Unconfirmed Unifonic SMS submission",
-    code: "UNIFONIC_OUTCOME_UNKNOWN",
+    code: "OUTCOME_UNKNOWN",
     retryable: false,
     outcomeKnown: false,
   };

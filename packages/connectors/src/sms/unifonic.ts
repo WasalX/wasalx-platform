@@ -191,7 +191,7 @@ export function prepareUnifonicSms(
 ) {
   const { appSidRef, senderId: sender } = binding;
   const { from, to, text } = input;
-  const recipient = normalizeSmsE164(to)?.slice(1);
+  const recipient = normalizeSmsE164(to);
   if (
     !secretReference.safeParse(appSidRef).success ||
     !senderId.safeParse(sender).success ||
@@ -209,7 +209,10 @@ export function prepareUnifonicSms(
       "UNIFONIC_INVALID_REQUEST",
     );
 
+  const destination = recipient.slice(1);
   return {
+    // Authorize the exact E.164 address encoded in this single-recipient form.
+    recipient,
     request: {
       preset: "unifonicSms",
       appSidRef,
@@ -235,7 +238,7 @@ export function prepareUnifonicSms(
         return new URLSearchParams({
           AppSid: appSid,
           SenderID: sender,
-          Recipient: recipient,
+          Recipient: destination,
           Body: text,
           responseType: "JSON",
           async: "false",
@@ -250,7 +253,7 @@ export function prepareUnifonicSms(
         const parsed = accepted.safeParse(response).data;
         if (
           parsed &&
-          parsed.data.Recipient === recipient &&
+          parsed.data.Recipient === destination &&
           (parsed.data.SenderID === undefined ||
             parsed.data.SenderID === sender)
         )
@@ -278,7 +281,7 @@ export function prepareUnifonicSms(
       throw new ProviderError(
         "Unconfirmed Unifonic SMS submission",
         false,
-        "UNIFONIC_OUTCOME_UNKNOWN",
+        "OUTCOME_UNKNOWN",
         status,
         false,
       );
