@@ -13,6 +13,7 @@ const base = {
   connectionId: uuid(2),
   version: 2,
   rotationId: uuid(3),
+  accountApprovalId: uuid(9),
 };
 const x = {
   ...base,
@@ -68,16 +69,49 @@ function file(t) {
   const dir = mkdtempSync(join(tmpdir(), "oauth-apps-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const path = join(dir, "apps.json");
-  return (apps, schemaVersion = 1) => {
-    writeFileSync(path, JSON.stringify({ schemaVersion, apps }));
+  return (apps, schemaVersion = 1, accounts = []) => {
+    writeFileSync(path, JSON.stringify({ schemaVersion, apps, accounts }));
     return loadChannelOAuthApps(path);
   };
 }
 
-function fixture(t, row) {
-  const apps = file(t)([row]);
+const now = Date.UTC(2026, 0, 1);
+function fixture(t, row, overrides = {}) {
+  const load = file(t);
+  const apps = load([row]);
   const receipt = stage(row);
   const pinned = { ...receipt, ...apps.registration(receipt) };
+  const evidence = {
+    tenantId: row.tenantId,
+    connectionId: row.connectionId,
+    version: row.version,
+    provider: row.provider,
+    revisionId: pinned.revisionId,
+    approvalId: row.accountApprovalId,
+    consentVerified: true,
+    validFromMs: now,
+    expiresAtMs: now + 600000,
+    revoked: false,
+    ...(row.provider === "x"
+      ? {
+          accountId: "1234",
+          scopes: [...row.verifiedScopes].reverse(),
+          meteredApproved: true,
+          appEntitled: true,
+        }
+      : {
+          businessId: "fixture-business",
+          signupCountry: "SA",
+          signupRegion: "REST_OF_WORLD",
+          ownerOver18: true,
+          usReviewPassed: false,
+          usdsAddendumSigned: false,
+        }),
+    ...overrides,
+  };
+  const replace = (changes = {}, app = row) =>
+    load([app], 1, changes === null ? [] : [{ ...evidence, ...changes }]);
+  replace();
   const reads = [],
     requests = [],
     writes = [],
@@ -86,7 +120,7 @@ function fixture(t, row) {
   const deps = {
     scope: pinned,
     authorize: async () => pinned,
-    now: () => Date.UTC(2026, 0, 1),
+    now: () => now,
     secrets: {
       async resolve(...args) {
         reads.push(args);
@@ -162,7 +196,20 @@ function fixture(t, row) {
     },
   };
   const reference = `secret://${row.tenantId}/connections/${row.connectionId}/${row.provider}/oauth/${pinned.revisionId}/client-secret`;
-  return { apps, deps, pinned, reads, requests, writes, approved, reference };
+  return {
+    apps,
+    deps,
+    pinned,
+    reads,
+    requests,
+    writes,
+    approved,
+    reference,
+    replace,
+    load,
+    evidence,
+    attempt: () => attempt,
+  };
 }
 
 test("default off, disabled or missing approvals never yield a registration or trusted reference", (t) => {
@@ -494,8 +541,8 @@ test("a stage revoked during sidecar I/O cannot issue state or send credentials"
   }
 });
 
-for (const row of [x, tiktok]) {
-  test(`${row.provider} rejects app revocation during exchange before persistence`, async (t) => {
+for (const row of [x, tiktok, { ...tiktok, businessId: "fixture-business" }]) {
+  test(`${row.provider} rejects app revocation during exchange before persistence (${row === tiktok ? "initial" : "bound"})`, async (t) => {
     for (const change of [{ enabled: false }, { rotationId: uuid(9) }]) {
       const f = fixture(t, row);
       const load = file(t);
@@ -514,10 +561,308 @@ for (const row of [x, tiktok]) {
       const query = callback(link.searchParams.get("state"));
       await assert.rejects(
         row === x ? client.callback(query) : client.complete(query),
-        row === x ? /storage failed/u : /grant acceptance failed/u,
+        row === x
+          ? /storage failed/u
+          : row === tiktok
+            ? /identity or scope verification failed/u
+            : /grant acceptance failed/u,
       );
-      assert.equal(f.requests.length, row === x ? 2 : 3);
+      assert.equal(f.requests.length, row === x ? 2 : row === tiktok ? 1 : 3);
       assert.deepEqual(f.writes, []);
     }
   });
 }
+
+async function flow(f) {
+  const { apps, deps, pinned } = f;
+  const isX = pinned.provider === "x";
+  const client = apps[pinned.provider](deps);
+  const link = new URL(await (isX ? client.start() : client.begin()));
+  return () =>
+    isX
+      ? client.callback(callback(link.searchParams.get("state")))
+      : client.complete(callback());
+}
+
+test("attempt registration projects the protocol binding and always rereads the app", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now });
+  for (const row of [x, tiktok]) {
+    const f = fixture(t, row);
+    const receipt = stage(row);
+    const { revisionId, provider } = f.pinned;
+    const registration = f.apps.attemptRegistration(receipt);
+    assert.deepEqual(f.reads, []);
+    await flow(f);
+    assert.deepEqual(
+      registration,
+      row === x
+        ? { provider, revisionId, configHash: f.attempt().configHash }
+        : {
+            provider,
+            revisionId,
+            appId: tiktok.appId,
+            authorizationUrl: tiktok.authorizationUrl,
+            redirectUri,
+            businessId: null,
+          },
+    );
+    if (row === tiktok)
+      assert.deepEqual(f.attempt(), {
+        tenantId: receipt.tenantId,
+        connectionId: receipt.connectionId,
+        actorId: receipt.actorId,
+        ...registration,
+      });
+    assert.throws(
+      () => f.apps.attemptRegistration({ ...receipt, approved: true }),
+      unavailable,
+    );
+    const rotated = { ...row, accountApprovalId: uuid(11) };
+    f.replace({}, rotated);
+    assert.throws(() => f.apps.attemptRegistration(receipt), unavailable);
+    const next = f.apps.registration(receipt);
+    assert.notEqual(next.revisionId, revisionId);
+    f.replace(
+      { revisionId: next.revisionId, approvalId: rotated.accountApprovalId },
+      rotated,
+    );
+    assert.equal(
+      f.apps.attemptRegistration(receipt).revisionId,
+      next.revisionId,
+    );
+    assert.throws(() => f.apps[provider](f.deps), unavailable);
+    f.load([]);
+    assert.throws(() => f.apps.attemptRegistration(receipt), unavailable);
+  }
+});
+
+test("account proof is scoped, independent, expiring and revocable on every transaction read", (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now });
+  for (const row of [x, tiktok]) {
+    const f = fixture(t, row);
+    const linkedId = row === x ? "1234" : "fixture-business";
+    const check = () => f.apps.accountProof(f.pinned, linkedId);
+    assert.deepEqual(check(), {
+      approvalId: row.accountApprovalId,
+      expiresAtMs: f.evidence.expiresAtMs,
+      registrationVersion: row.version,
+    });
+    assert.throws(
+      () =>
+        f.apps.accountProof(
+          { ...f.pinned, version: row.version + 1 },
+          linkedId,
+        ),
+      unavailable,
+    );
+    assert.throws(() => f.apps.accountProof(f.pinned, "other"), unavailable);
+    assert.throws(() => f.apps.accountProof(f.pinned, undefined), unavailable);
+    assert.throws(
+      () => f.apps.accountProof({ ...f.pinned, account: f.evidence }, linkedId),
+      unavailable,
+    );
+    for (const changes of [
+      null,
+      { approvalId: uuid(8) },
+      { revoked: true },
+      { consentVerified: false },
+      { revisionId: "b".repeat(64) },
+      { version: 3 },
+      { validFromMs: now + 1 },
+      { validFromMs: now - 1, expiresAtMs: now },
+    ]) {
+      f.replace(changes);
+      assert.throws(check, unavailable);
+      assert.throws(() => f.apps.attemptRegistration(stage(row)), unavailable);
+    }
+    for (const changes of [
+      { tenantId: uuid(7) },
+      { connectionId: uuid(8) },
+      { expiresAtMs: now },
+      { validFromMs: undefined },
+      { consentVerified: undefined },
+      { revoked: "false" },
+      { accessToken: "synthetic" },
+      { signupLocationVerified: true },
+    ])
+      assert.throws(
+        () => f.replace(changes),
+        /CHANNEL_OAUTH_APPS_FILE invalid/u,
+      );
+    assert.throws(
+      () => f.load([row], 1, [f.evidence, f.evidence]),
+      /invalid at accounts.1/u,
+    );
+    assert.deepEqual(f.reads, []);
+    assert.deepEqual(f.requests, []);
+  }
+});
+
+test("X requires independent account consent, exact scopes, metering and entitlement before secret access", async (t) => {
+  for (const changes of [
+    { accountId: "2345" },
+    { meteredApproved: false },
+    { appEntitled: false },
+    { scopes: ["users.read", "tweet.read"] },
+    { scopes: [...x.verifiedScopes, "dm.write"] },
+    { consentVerified: false },
+    { revoked: true },
+  ]) {
+    const f = fixture(t, x, changes);
+    await assert.rejects(f.apps.x(f.deps).start(), /storage failed/u);
+    assert.deepEqual(f.reads, []);
+    assert.deepEqual(f.requests, []);
+    assert.equal(f.attempt(), undefined);
+  }
+});
+
+test("TikTok requires actual eligible signup country, over-18 holder, and both US reviews", async (t) => {
+  for (const changes of [
+    { ownerOver18: false },
+    { ownerOver18: undefined },
+    { signupRegion: undefined },
+  ])
+    assert.throws(
+      () => fixture(t, tiktok, changes),
+      /CHANNEL_OAUTH_APPS_FILE invalid/u,
+    );
+  for (const signupCountry of ["ZZ", "UK", "REST_OF_WORLD", undefined])
+    assert.throws(
+      () => fixture(t, tiktok, { signupCountry }),
+      /CHANNEL_OAUTH_APPS_FILE invalid/u,
+    );
+  for (const changes of [
+    ...["DE", "IS", "LI", "NO", "GB", "CH", "GF"].map((signupCountry) => ({
+      signupCountry,
+      usReviewPassed: true,
+      usdsAddendumSigned: true,
+    })),
+    { signupCountry: "US", usReviewPassed: true, usdsAddendumSigned: true },
+    { signupCountry: "US", signupRegion: "US", usReviewPassed: true },
+    { signupCountry: "US", signupRegion: "US", usdsAddendumSigned: true },
+    {
+      signupCountry: "US",
+      signupRegion: "US",
+      usdsAddendumSigned: undefined,
+      usReviewPassed: true,
+    },
+    { businessId: "other" },
+  ]) {
+    const f = fixture(
+      t,
+      { ...tiktok, businessId: "fixture-business" },
+      changes,
+    );
+    await assert.rejects(
+      f.apps.tiktok(f.deps).begin(),
+      /approval or configuration failed/u,
+    );
+    assert.equal(f.attempt(), undefined);
+    assert.deepEqual(f.reads, []);
+  }
+  const f = fixture(t, tiktok, {
+    signupCountry: "US",
+    signupRegion: "US",
+    usReviewPassed: true,
+    usdsAddendumSigned: true,
+  });
+  assert.deepEqual(await (await flow(f))(), { businessId: "fixture-business" });
+});
+
+test("initial binding checks the provider-confirmed user, never callback account fields or flags", async (t) => {
+  for (const row of [{ ...x, accountId: null }, tiktok]) {
+    const f = fixture(
+      t,
+      row,
+      row === tiktok ? { businessId: "other" } : { accountId: "9876" },
+    );
+    const complete = await flow(f);
+    await assert.rejects(
+      complete(),
+      /storage failed|identity or scope verification failed/u,
+    );
+    assert.equal(f.requests.length, row === tiktok ? 1 : 2);
+    assert.deepEqual(f.writes, []);
+  }
+});
+
+test("rotation while consuming state or resolving the secret prevents any provider request", async (t) => {
+  for (const row of [x, tiktok]) {
+    for (const boundary of ["consume", "secret"]) {
+      const f = fixture(t, row);
+      const complete = await flow(f);
+      const [target, method] =
+        boundary === "secret"
+          ? [f.deps.secrets, "resolve"]
+          : row === x
+            ? [f.deps.store, "consume"]
+            : [f.deps.lifecycle, "consumeState"];
+      const original = target[method];
+      target[method] = async (...args) => {
+        const value = await original(...args);
+        f.replace({}, { ...row, rotationId: uuid(12) });
+        return value;
+      };
+      await assert.rejects(complete(), /failed/u);
+      assert.deepEqual(f.requests, []);
+      assert.deepEqual(f.writes, []);
+    }
+  }
+});
+
+test("grant acceptance rechecks app, unchanged account proof, expiry and revocation after provider verification", async (t) => {
+  for (const row of [x, tiktok]) {
+    for (const change of [
+      "app",
+      "replacement",
+      "consent",
+      "revocation",
+      "expired",
+      "missing",
+    ]) {
+      const f = fixture(t, row);
+      let clock = now;
+      f.deps.now = () => clock;
+      const request = f.deps.fetchImpl;
+      const count = row === x ? 2 : 3;
+      f.deps.fetchImpl = async (...args) => {
+        const result = await request(...args);
+        if (f.requests.length === count) {
+          if (change === "app") f.replace({}, { ...row, rotationId: uuid(12) });
+          if (change === "replacement")
+            f.replace({ expiresAtMs: f.evidence.expiresAtMs + 1 });
+          if (change === "consent") f.replace({ consentVerified: false });
+          if (change === "revocation") f.replace({ revoked: true });
+          if (change === "expired") clock = f.evidence.expiresAtMs;
+          if (change === "missing") f.replace(null);
+        }
+        return result;
+      };
+      const complete = await flow(f);
+      await assert.rejects(
+        complete(),
+        /storage failed|grant acceptance failed/u,
+      );
+      assert.equal(f.requests.length, count);
+      assert.deepEqual(f.writes, []);
+    }
+  }
+});
+
+test("an existing client cannot issue or consume state after app rotation", async (t) => {
+  for (const row of [{ ...x, mode: "public" }, tiktok]) {
+    const f = fixture(t, row);
+    const client = f.apps[row.provider](f.deps);
+    const complete = await flow(f);
+    const attempt = f.attempt();
+    f.replace({}, { ...row, rotationId: uuid(12) });
+    await assert.rejects(
+      row === tiktok ? client.begin() : client.start(),
+      /failed/u,
+    );
+    await assert.rejects(complete(), /failed/u);
+    assert.equal(f.attempt(), attempt);
+    assert.deepEqual(f.reads, []);
+    assert.deepEqual(f.requests, []);
+  }
+});
