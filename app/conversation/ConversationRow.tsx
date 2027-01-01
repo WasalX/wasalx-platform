@@ -3,6 +3,7 @@
 import { memo, type ReactNode } from "react";
 import {
   channelBadgeFor,
+  channelText,
   resolveConversationChannel,
 } from "../../lib/channels-catalog";
 import type { Conversation } from "../../lib/conversations-contract";
@@ -65,7 +66,7 @@ export const ConversationRow = memo(function ConversationRow({
   const { t, locale } = useI18n();
   const channel = resolveConversationChannel(item);
   const badge = channelBadgeFor(channel);
-  const channelLabel = t(`channels.type.${channel}`);
+  const channelLabel = channelText[locale](`channels.type.${channel}`);
   const status: ReactNode[] = [];
   if (item.closed)
     status.push(

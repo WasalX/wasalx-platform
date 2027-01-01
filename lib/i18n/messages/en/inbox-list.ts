@@ -15,7 +15,6 @@ export const englishInboxListMessages = {
   "inboxList.private": "Private",
   "inboxList.groups": "Groups",
   "inboxList.email": "Email",
-  "inboxList.channel": "Channel",
   "inboxList.closed": "Closed",
   "inboxList.team": "Team",
   "inboxList.number": "Number",

@@ -1,3 +1,4 @@
+import { channelText } from "../../lib/channels-catalog";
 import { setTheme } from "./shell";
 import { openNumberSection } from "../helpers/number-sections";
 import {
@@ -119,12 +120,12 @@ export function registerConnectionListJourneys(
   }) => {
     await open(page, "connections");
     const catalog = page.getByRole("region", {
-      name: messages["channels.catalog.title"],
+      name: channelText[locale]("channels.catalog.title"),
     });
     const choose = (filter: "all" | "connected" | "available") =>
       catalog
         .getByRole("button", {
-          name: messages[`channels.catalog.filter.${filter}`],
+          name: channelText[locale](`channels.catalog.filter.${filter}`),
         })
         .click();
     const linked = catalog.locator('[data-catalog-provider="waha"]');
@@ -132,7 +133,7 @@ export function registerConnectionListJourneys(
     await expect(preview).toBeVisible();
     await choose("connected");
     await expect(linked).toContainText(
-      messages["channels.catalog.status.active"],
+      channelText[locale]("channels.catalog.status.active"),
     );
     await expect(
       catalog.locator('[data-catalog-provider="email"]'),
@@ -147,7 +148,7 @@ export function registerConnectionListJourneys(
     const hint = linked.getByRole("button");
     await hint.focus();
     await expect(linked.getByRole("tooltip")).toContainText(
-      messages["channels.catalog.capability.media"],
+      channelText[locale]("channels.catalog.capability.media"),
     );
     await hint.press("Escape");
     await expect(linked.getByRole("tooltip")).toHaveCount(0);

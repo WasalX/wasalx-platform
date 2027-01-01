@@ -6,6 +6,20 @@ import type { Hue } from "../app/design-system/kit";
 import type { IconName } from "../app/MarketingIcon";
 import { channelState } from "./channel-state.ts";
 import { CHANNEL_TOKEN, type Conversation } from "./conversations-contract.ts";
+import { arabicChannelLabels } from "./i18n/messages/ar/channel-catalog.ts";
+import { englishChannelLabels } from "./i18n/messages/en/channel-catalog.ts";
+import { createTranslator } from "./i18n/translate.ts";
+
+// The lazy Inbox and Connections views share these labels without growing the shell.
+export const channelText = {
+  en: createTranslator(englishChannelLabels),
+  ar: createTranslator(arabicChannelLabels),
+};
+type Label = keyof typeof englishChannelLabels;
+type Channel =
+  Extract<Label, `channels.type.${string}`> extends `channels.type.${infer Id}`
+    ? Id
+    : never;
 
 export const CAPABILITY_ICONS = {
   text: "message",
@@ -24,12 +38,12 @@ function indicators(caps: ChannelCapabilities) {
 }
 
 function adapter(
-  channel: string,
+  channel: Channel,
   icon: IconName,
   hue: Hue,
   capabilities?: readonly Capability[],
   provider = channel.toLowerCase(),
-  nameKey = `channels.type.${channel}`,
+  nameKey: Label = `channels.type.${channel}`,
 ) {
   return { channel, icon, hue, provider, nameKey, capabilities };
 }
@@ -154,7 +168,7 @@ export function availableInboxChannels(
         (entry) => entry.channel,
       ),
       ...rows.map(resolveConversationChannel),
-      ...(selected ? [selected] : []),
+      ...(selected ? [channelBadgeFor(selected).channel] : []),
     ]),
   ];
 }

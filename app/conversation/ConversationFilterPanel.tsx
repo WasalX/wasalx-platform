@@ -1,7 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { availableInboxChannels } from "../../lib/channels-catalog";
+import {
+  availableInboxChannels,
+  channelText,
+} from "../../lib/channels-catalog";
 import {
   DEFAULT_CONVERSATION_FILTERS,
   activeFilterCount,
@@ -41,7 +44,7 @@ export function ConversationFilterPanel({
   onChange: (filters: ConversationFilters) => void;
   rows: readonly Conversation[];
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [loaded, setLoaded] = useState<Options>({
     teams: [],
     numbers: [],
@@ -99,9 +102,9 @@ export function ConversationFilterPanel({
     () =>
       availableInboxChannels(rows, filters.channel).map((id) => ({
         id,
-        name: t(`channels.type.${id}`),
+        name: channelText[locale](`channels.type.${id}`),
       })),
-    [filters.channel, rows, t],
+    [filters.channel, rows, locale],
   );
 
   const chip = (label: string, on: boolean, next: ConversationFilters) => (
@@ -179,7 +182,11 @@ export function ConversationFilterPanel({
         })}
       </div>
       <div className={styles.fields}>
-        {select(t("inboxList.channel"), "channel", channelOptions)}
+        {select(
+          channelText[locale]("inboxList.channel"),
+          "channel",
+          channelOptions,
+        )}
         {basic ? null : (
           <>
             {select(t("inboxList.team"), "team", options.teams)}

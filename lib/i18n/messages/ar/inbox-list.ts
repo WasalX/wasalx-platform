@@ -15,7 +15,6 @@ export const arabicInboxListMessages = {
   "inboxList.private": "الخاصة",
   "inboxList.groups": "المجموعات",
   "inboxList.email": "البريد",
-  "inboxList.channel": "القناة",
   "inboxList.closed": "المغلقة",
   "inboxList.team": "الفريق",
   "inboxList.number": "الرقم",

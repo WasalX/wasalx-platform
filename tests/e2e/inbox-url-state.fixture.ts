@@ -1,3 +1,4 @@
+import { channelText } from "../../lib/channels-catalog";
 import { expect, test, type Page } from "@playwright/test";
 import { conversationPage, emptyConversationExtras } from "./conversation-page";
 import type { ConversationListInput } from "../../lib/conversations-contract";
@@ -161,12 +162,17 @@ export function registerInboxUrlStateJourneys(
     await open(page, "inbox");
     const panel = list(page);
     const first = panel.locator('[data-channel="WHATSAPP"]');
-    await expect(first).toHaveAttribute("title", t("channels.type.WHATSAPP"));
+    await expect(first).toHaveAttribute(
+      "title",
+      channelText[locale]("channels.type.WHATSAPP"),
+    );
     await showFilters(page);
     const channel = panel.getByRole("combobox", {
-      name: t("inboxList.channel"),
+      name: channelText[locale]("inboxList.channel"),
     });
-    await channel.selectOption({ label: t("channels.type.TELEGRAM") });
+    await channel.selectOption({
+      label: channelText[locale]("channels.type.TELEGRAM"),
+    });
     await expect(first).toHaveCount(0);
     await expect(panel.getByRole("status")).toHaveText(t("inboxList.more"));
     await expect(
@@ -176,7 +182,7 @@ export function registerInboxUrlStateJourneys(
     await panel.getByRole("button", { name: t("inboxList.more") }).click();
     const match = row(page, tickets[1]!.title);
     await expect(match).toHaveAccessibleName(
-      new RegExp(t("channels.type.TELEGRAM"), "u"),
+      new RegExp(channelText[locale]("channels.type.TELEGRAM"), "u"),
     );
     await expect(first).toHaveCount(0);
     await panel

@@ -3,6 +3,7 @@
 import { memo, useMemo, useState } from "react";
 import {
   CAPABILITY_ICONS,
+  channelText,
   filterCatalogSummaries,
   summarizeCatalogConnections,
   type CatalogFilter,
@@ -39,7 +40,8 @@ export const ChannelsCatalog = memo(function ChannelsCatalog({
   hasMore: boolean;
   rows: readonly RecordRow[];
 }) {
-  const { t, locale } = useI18n();
+  const { locale } = useI18n();
+  const label = channelText[locale];
   const [filter, setFilter] = useState<CatalogFilter>("all");
   const summaries = useMemo(() => summarizeCatalogConnections(rows), [rows]);
   const visible = filterCatalogSummaries(summaries, filter);
@@ -51,14 +53,14 @@ export const ChannelsCatalog = memo(function ChannelsCatalog({
       <div className={styles.heading}>
         <SectionHead
           id="channels-catalog-title"
-          title={t("channels.catalog.title")}
+          title={label("channels.catalog.title")}
         />
         <Segmented<CatalogFilter>
-          label={t("channels.catalog.filterLabel")}
+          label={label("channels.catalog.filterLabel")}
           onChange={setFilter}
           options={FILTERS.map((value) => ({
             value,
-            label: t(`channels.catalog.filter.${value}`),
+            label: label(`channels.catalog.filter.${value}`),
             count: formatNumber(
               filterCatalogSummaries(summaries, value).length,
               locale,
@@ -80,10 +82,12 @@ export const ChannelsCatalog = memo(function ChannelsCatalog({
                 active,
                 status,
               }) => {
-                const name = t(nameKey);
+                const name = label(nameKey);
                 const count =
                   formatNumber(active, locale) + (hasMore ? "+" : "");
-                const countLabel = t("channels.catalog.activeCount", { count });
+                const countLabel = label("channels.catalog.activeCount", {
+                  count,
+                });
                 return (
                   <li
                     className={styles.row}
@@ -101,7 +105,7 @@ export const ChannelsCatalog = memo(function ChannelsCatalog({
                       filled={STATUS_HUE[status] !== "gray"}
                       hue={STATUS_HUE[status]}
                     >
-                      {t(`channels.catalog.status.${status}`)}
+                      {label(`channels.catalog.status.${status}`)}
                     </Tag>
                     {capabilities && (
                       <span className={styles.capabilities}>
@@ -109,20 +113,20 @@ export const ChannelsCatalog = memo(function ChannelsCatalog({
                           <span
                             aria-hidden="true"
                             key={key}
-                            title={t(`channels.catalog.capability.${key}`)}
+                            title={label(`channels.catalog.capability.${key}`)}
                           >
                             <MarketingIcon name={CAPABILITY_ICONS[key]} />
                           </span>
                         ))}
                         <InfoHint
-                          label={t("channels.catalog.capabilitiesFor", {
+                          label={label("channels.catalog.capabilitiesFor", {
                             name,
                           })}
                         >
                           {capabilities.map((key) => (
                             <span key={key} className={styles.detail}>
                               <MarketingIcon name={CAPABILITY_ICONS[key]} />
-                              {t(`channels.catalog.capability.${key}`)}
+                              {label(`channels.catalog.capability.${key}`)}
                             </span>
                           ))}
                         </InfoHint>
@@ -136,7 +140,7 @@ export const ChannelsCatalog = memo(function ChannelsCatalog({
         ) : (
           <EmptyNote
             icon="plugin"
-            title={t("channels.catalog.emptyConnected")}
+            title={label("channels.catalog.emptyConnected")}
           />
         )}
       </Card>

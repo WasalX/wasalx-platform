@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import {
   CHANNEL_CATALOG,
+  channelText,
   CAPABILITY_ICONS,
   availableInboxChannels,
   channelBadgeFor,
@@ -20,8 +21,8 @@ import {
   parseConversationFilters,
 } from "../lib/conversation-list.ts";
 import { parseConversation } from "../lib/conversations-contract.ts";
-import { arabicChannelsMessages as ar } from "../lib/i18n/messages/ar/channels.ts";
-import { englishChannelsMessages as en } from "../lib/i18n/messages/en/channels.ts";
+import { arabicChannelLabels as ar } from "../lib/i18n/messages/ar/channel-catalog.ts";
+import { englishChannelLabels as en } from "../lib/i18n/messages/en/channel-catalog.ts";
 import { ChannelTypeSchema } from "../packages/core/src/messaging-contract.ts";
 
 test("catalog projects provider capabilities and tenant connection readiness", () => {
@@ -174,6 +175,15 @@ test("channel metadata is optional and rejects malformed identifiers", () => {
 
 test("catalog identifiers have bilingual labels and logical styles", async () => {
   assert.deepEqual(Object.keys(ar).sort(), Object.keys(en).sort());
+  for (const [locale, labels] of [
+    ["en", en],
+    ["ar", ar],
+  ]) {
+    for (const [key, value] of Object.entries(labels)) {
+      assert.equal(channelText[locale](key), value);
+      assert.deepEqual(value.match(/{\w+}/g), en[key].match(/{\w+}/g));
+    }
+  }
   for (const { channel, nameKey } of CHANNEL_CATALOG) {
     assert.equal(ChannelTypeSchema.parse(channel), channel);
     assert.ok(en[nameKey] && ar[`channels.type.${channel}`]);
