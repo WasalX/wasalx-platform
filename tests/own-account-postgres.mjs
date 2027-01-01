@@ -274,6 +274,11 @@ export async function verifyOwnAccount(adminUrl) {
     const requested = [];
     const history = new SignInHistoryService(
       {
+        rows: (tenantId, sql, values) =>
+          withTenant(
+            tenantId,
+            async (db) => (await db.query(sql, values)).rows,
+          ),
         signInHistoryRecordedThrough: async () =>
           (
             await asRuntime(
@@ -337,6 +342,158 @@ export async function verifyOwnAccount(adminUrl) {
       ],
       [password],
     ]);
+
+    // Two workspaces share an account. Portal logins are account-wide, a
+    // company login belongs only to the originating workspace.
+    for (const tenantId of tenants) {
+      await scope(tenantId);
+      await client.query(
+        `UPDATE tenant_memberships SET created_at='2025-01-01',state=$3
+          WHERE tenant_id=$1 AND user_id=$2`,
+        [tenantId, colleague, tenantId === tenants[0] ? "ACTIVE" : "SUSPENDED"],
+      );
+    }
+    const login = (when, tenantId = null, who = subject) => ({
+      ...change(randomUUID(), "signed_in", when, who),
+      tenantId,
+    });
+    const beforeJoin = "2025-12-31T23:59:59.999Z";
+    const later = "2026-01-02T03:05:00.000Z";
+    const portal = login(at);
+    const company = login(later, tenants[1]);
+    const logins = [
+      login(beforeJoin),
+      portal,
+      portal,
+      login(at),
+      login(at, null, colleague),
+      login(at, null, randomUUID()),
+      login(at, randomUUID()),
+      company,
+    ];
+    changes.push(...logins);
+    await history.record();
+    const chains = async () => {
+      const results = [];
+      for (const tenantId of tenants) {
+        await scope(tenantId);
+        const [row] = await asRuntime(
+          "SELECT app.verify_audit_chain($1) AS result",
+          [tenantId],
+        );
+        assert.equal(row.result.valid, true);
+        results.push(row.result);
+      }
+      return results;
+    };
+    const firstChains = await chains();
+    await history.record();
+    assert.deepEqual(await chains(), firstChains);
+    assert.deepEqual(requested.at(-1), [
+      Date.parse(later) - 5 * 60_000,
+      changes.length,
+    ]);
+
+    const byTenant = [];
+    for (const tenantId of tenants) {
+      await scope(tenantId);
+      const rows = await asRuntime(
+        `SELECT id,actor_id,target_id,request_id,created_at,previous_value,new_value,
+                client_ip,user_agent,trace_id,impersonator_subject,event_source
+           FROM audit_events WHERE tenant_id=$1 AND action='account.signed_in'
+          ORDER BY created_at DESC,id DESC`,
+        [tenantId],
+      );
+      for (const { id, actor_id, created_at, ...metadata } of rows) {
+        assert.ok(!logins.some((event) => event.id === id));
+        assert.deepEqual(metadata, {
+          target_id: actor_id,
+          request_id: id,
+          previous_value: null,
+          new_value: null,
+          client_ip: null,
+          user_agent: null,
+          trace_id: null,
+          impersonator_subject: null,
+          event_source: "identity_provider",
+        });
+        assert.ok(created_at instanceof Date);
+      }
+      byTenant.push(rows);
+    }
+    const [first, second] = byTenant;
+    assert.deepEqual(
+      first.map((row) => row.actor_id).sort(),
+      [userId, userId, userId, colleague].sort(),
+    );
+    assert.deepEqual(
+      first.map((row) => row.created_at.toISOString()),
+      [at, at, at, beforeJoin],
+    );
+    assert.deepEqual(
+      second.map((row) => row.actor_id),
+      [userId, userId, userId],
+    );
+    assert.deepEqual(
+      second.map((row) => row.created_at.toISOString()),
+      [later, at, at],
+    );
+    assert.equal(new Set([...first, ...second].map((row) => row.id)).size, 7);
+
+    // Neither unsuccessful nor unrelated audit entries can be used as logins or cursors.
+    await scope(tenants[0]);
+    const { rows: excluded } = await client.query(
+      `INSERT INTO audit_events
+         (tenant_id,actor_type,actor_id,action,target_type,target_id,request_id,outcome,event_source)
+       VALUES ($1,'USER',$2,'account.signed_in','user',$2,'failed','FAILED','identity_provider'),
+              ($1,'USER',$2,'account.signed_in','user',$2,'untrusted','SUCCESS','control_api'),
+              ($1,'USER',$2,'account.signed_in','user',$3,'wrong-target','SUCCESS','identity_provider'),
+              ($1,'USER',$2,'other','user',$2,'unrelated','SUCCESS','control_api')
+       RETURNING id`,
+      [tenants[0], userId, colleague],
+    );
+    const api = new OwnAccountController({ withTenant }, accounts, history);
+    const page = (principal, cursor) =>
+      api.signInHistory(as(principal), cursor, "1");
+    for (const { id } of [
+      ...excluded,
+      ...second,
+      first.find((row) => row.actor_id === colleague),
+    ]) {
+      assert.deepEqual(await page({}, id), { events: [], next_cursor: null });
+    }
+    for (const [index, tenantId] of tenants.entries()) {
+      const own = byTenant[index].filter((row) => row.actor_id === userId);
+      const expected = [
+        ...audits.filter(() => index === 0).map(({ action }) => action),
+        ...recorded[index].map(({ action }) => action),
+        ...own.map(() => "account.signed_in"),
+      ];
+      const seen = [];
+      let cursor;
+      for (let i = 0; i < expected.length; i++) {
+        const result = await page({ tenantId }, cursor);
+        assert.equal(result.events.length, 1);
+        const [event] = result.events;
+        seen.push(event);
+        cursor = result.next_cursor;
+        assert.equal(cursor, i === expected.length - 1 ? null : event.id);
+      }
+      assert.equal(new Set(seen.map(({ id }) => id)).size, expected.length);
+      assert.deepEqual(
+        seen.map(({ action }) => action).sort(),
+        expected.sort(),
+      );
+      assert.deepEqual(
+        seen.filter(({ action }) => action === "account.signed_in"),
+        own.map(({ id, created_at }) => ({
+          id,
+          action: "account.signed_in",
+          created_at: created_at.toISOString(),
+        })),
+      );
+    }
+    await chains();
     await client.query("SAVEPOINT invalid");
     await assert.rejects(
       asRuntime("SELECT app.record_sign_in_changes($1::jsonb)", [
@@ -345,6 +502,18 @@ export async function verifyOwnAccount(adminUrl) {
       (error) => error.code === "22023",
     );
     await client.query("ROLLBACK TO SAVEPOINT invalid");
+    for (const invalid of [
+      change(randomUUID(), "signed_in", at),
+      { ...portal, id: "invalid" },
+    ]) {
+      await assert.rejects(
+        asRuntime("SELECT app.record_sign_in_changes($1::jsonb)", [
+          JSON.stringify([invalid]),
+        ]),
+        (error) => error.code === "22023",
+      );
+      await client.query("ROLLBACK TO SAVEPOINT invalid");
+    }
   } finally {
     await client.query("ROLLBACK");
     await client.end();
