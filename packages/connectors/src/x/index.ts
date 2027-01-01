@@ -19,11 +19,8 @@ import {
   xId,
 } from "./activity.js";
 
-export {
-  xCrcResponse,
-  dmConversation,
-  mentionConversation,
-} from "./activity.js";
+export { dmConversation, mentionConversation };
+export { xCrcResponse } from "./activity.js";
 
 // Resolved by the trusted dispatcher from the connection and source event.
 // Never derive send permission or the target from message metadata.
@@ -169,6 +166,33 @@ const dmResult = result.extend({
   data: z.object({ dm_event_id: xId, dm_conversation_id: z.string() }),
 });
 
+async function readBody(response: Response): Promise<unknown> {
+  const bytes = await readBoundedBytes(response, 64 * 1024, unknownOutcome);
+  return JSON.parse(UTF8_FATAL_DECODER.decode(bytes));
+}
+
+// Account cooldowns and usage caps can carry unrelated endpoint reset headers.
+const rateProblem = "https://api.x.com/2/problems/rate-limit-exceeded";
+const throttle = z.strictObject({
+  type: z.enum(["about:blank", rateProblem]),
+  title: z.string().optional(),
+  detail: z.string().optional(),
+  status: z.literal(429),
+  limit_scope: z.enum(["app", "user"]),
+  limit_window: z.enum(["1s", "15m", "24h"]),
+  limit: z.int().positive().optional(),
+  remaining: z.literal(0),
+  reset: z.int().positive().optional(),
+  retry_after: z.int().positive().optional(),
+});
+
+const errors: Record<number, string> = {
+  401: "X_ACCESS_DENIED",
+  402: "X_CREDITS_REQUIRED",
+  403: "X_ACCESS_DENIED",
+  429: "X_RATE_LIMIT",
+};
+
 async function delivery(
   response: Response,
   account: string,
@@ -177,27 +201,29 @@ async function delivery(
   const rate = diagnostics(response.headers);
   const status = response.status;
   if (status !== 201) {
-    cancelResponseBody(response);
-    const code =
-      status === 429
-        ? "X_RATE_LIMIT"
-        : status === 402
-          ? "X_CREDITS_REQUIRED"
-          : status === 401 || status === 403
-            ? "X_ACCESS_DENIED"
-            : "X_SEND_FAILED";
+    let retryable = false;
+    if (status === 429 && rate["x-rate-limit-remaining"] === 0) {
+      const { data } = throttle.safeParse(
+        await readBody(response).catch(() => null),
+      );
+      if (data) {
+        const delay = rate["retry-after"];
+        const reset = rate["x-rate-limit-reset"];
+        retryable = response.headers.has("retry-after")
+          ? delay > 0 && (data.retry_after ?? delay) === delay
+          : data.limit_window === "15m" &&
+            reset > Date.now() / 1000 &&
+            (data.reset ?? reset) === reset;
+      }
+    } else cancelResponseBody(response);
+    const code = errors[status] ?? "X_SEND_FAILED";
     const known = status >= 400 && status < 500 && status !== 408;
-    // 429 can also mean the usage cap was reached. Require a retry window.
-    const retryable =
-      status === 429 &&
-      (rate["retry-after"] > 0 || rate["x-rate-limit-reset"] > 0);
     return Object.assign(
       new ProviderError("X send failed", retryable, code, status, known),
       { rate },
     );
   }
-  const bytes = await readBoundedBytes(response, 64 * 1024, unknownOutcome);
-  const body: unknown = JSON.parse(UTF8_FATAL_DECODER.decode(bytes));
+  const body = await readBody(response);
   if (destination.route.kind === "mention")
     return { externalId: result.parse(body).data.id, rate };
   const { dm_event_id, dm_conversation_id } = dmResult.parse(body).data;
@@ -301,12 +327,8 @@ export class XAdapter implements CanonicalMessagingAdapter {
       !transport
     )
       throw denied();
-    const request = outbound(
-      parsed.data,
-      accountId,
-      access.target,
-      access.scopes,
-    );
+    const { target, scopes } = access;
+    const request = outbound(parsed.data, accountId, target, scopes);
     // Bound the complete operation, including response reads and transports that ignore abort.
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -331,7 +353,7 @@ export class XAdapter implements CanonicalMessagingAdapter {
       ]);
       outcome = await Promise.race([
         timeout,
-        delivery(response, accountId, access.target),
+        delivery(response, accountId, target),
       ]);
     } catch {
       throw unknownOutcome();

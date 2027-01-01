@@ -10,20 +10,11 @@ import {
 } from "../services/connector-worker/dist/packages/connectors/src/x/index.js";
 
 const signing = { kind: "oauth2", secret: "synthetic signing fixture" };
-const binding = {
-  tenantId: "tenant-a",
-  connectionId: "channel-a",
-  accountId: "10",
-};
+const binding = { tenantId: "org", connectionId: "chan", accountId: "10" };
 const simulation = { mode: "simulation" };
-const scopes = [
-  "tweet.read",
-  "users.read",
-  "dm.read",
-  "dm.write",
-  "tweet.write",
-  "media",
-];
+const baseScopes = ["tweet.read", "users.read"];
+const scopes = [...baseScopes, "dm.read", "dm.write", "tweet.write", "media"];
+const denied = { code: "X_ACCESS_DENIED" };
 const direct = { peerId: "22", route: { kind: "dm" } };
 const mention = { peerId: "22", route: { kind: "mention", postId: "87" } };
 const approved = {
@@ -35,27 +26,21 @@ const approved = {
 };
 
 function adapter(access = simulation, transport, options) {
-  const x = createXAdapter(
-    { ...binding, signing, access, ...options },
-    transport,
-  );
+  const input = { ...binding, signing, access, ...options };
+  const x = createXAdapter(input, transport);
   return new MessagingAdapterRegistry().registerCanonicalAdapter(x);
 }
 function sign(bytes) {
-  return (
-    "sha256=" +
-    createHmac("sha256", signing.secret).update(bytes).digest("base64")
-  );
+  const hmac = createHmac("sha256", signing.secret);
+  return "sha256=" + hmac.update(bytes).digest("base64");
 }
+const signature = "X-Twitter-Webhooks-Signature";
 function signed(bytes, suffix = "-OAuth2") {
-  return new Headers({
-    ["X-Twitter-Webhooks-Signature" + suffix]: sign(bytes),
-  });
+  return new Headers({ [signature + suffix]: sign(bytes) });
 }
 function webhook(data) {
-  const bytes = Buffer.from(
-    JSON.stringify({ for_user_id: "10", ...data }, null, 2),
-  );
+  const body = JSON.stringify({ for_user_id: "10", ...data }, null, 2);
+  const bytes = Buffer.from(body);
   return [bytes, signed(bytes)];
 }
 const media = { id_str: "31", type: "photo", media_url_https: "private URL" };
@@ -85,44 +70,40 @@ const post = {
 };
 
 test("runtime exports preserve access checks and project only granted capabilities", () => {
-  const access = { ...approved, scopes: ["users.read", "tweet.read"] };
+  const access = { ...approved, scopes: baseScopes };
   const input = { ...binding, signing, access };
   const caps = xChannelCapabilities(input);
   assert.deepEqual(caps, adapter(access).capabilities);
-  assert.deepEqual(
-    [caps.direct, caps.media, caps.publicCommentReplies],
-    [false, false, false],
-  );
+  assert.equal(caps.direct, false);
+  assert.equal(caps.media, false);
+  assert.equal(caps.publicCommentReplies, false);
   assert.equal(validateXConfig(input).accountId, "10");
-  assert.throws(() => validateXConfig({ ...input, signing: undefined }), {
-    code: "X_ACCESS_DENIED",
-  });
-  assert.throws(
-    () => xChannelCapabilities({ ...input, access: { ...access, scopes: [] } }),
-    { code: "X_ACCESS_DENIED" },
-  );
+  const unsigned = { ...input, signing: undefined };
+  assert.throws(() => validateXConfig(unsigned), denied);
+  const noScopes = { ...input, access: { ...access, scopes: [] } };
+  assert.throws(() => xChannelCapabilities(noScopes), denied);
 });
 
 test("CRC requires a signed, unambiguous query and strictly formatted token", () => {
   const token = "a-_1".repeat(12);
   const query = new URLSearchParams({ crc_token: token, nonce: "123" });
   const headers = signed(query.toString());
-  assert.deepEqual(xCrcResponse(query, headers, signing), {
-    response_token: sign(token),
-  });
-  assert.equal(xCrcResponse(query, new Headers(), signing), null);
+  const crc = (h) => xCrcResponse(query, h, signing);
+  assert.deepEqual(crc(headers), { response_token: sign(token) });
+  assert.equal(crc(new Headers()), null);
   query.set("nonce", "456");
-  assert.equal(xCrcResponse(query, headers, signing), null);
+  assert.equal(crc(headers), null);
   query.append("nonce", "123");
-  assert.equal(xCrcResponse(query, headers, signing), null);
+  assert.equal(crc(headers), null);
   query.set("nonce", "123");
   query.set("crc_token", "{}");
-  assert.equal(xCrcResponse(query, signed(query.toString()), signing), null);
+  assert.equal(crc(signed(query.toString())), null);
 });
 
 test("raw bytes, configured signature version, subscription and target must match", async () => {
   const x = adapter();
-  const [bytes, headers] = webhook({ direct_message_events: [dm] });
+  const events = { direct_message_events: [dm] };
+  const [bytes, headers] = webhook(events);
   assert.equal(await x.verifyWebhook(bytes, headers), true);
   const legacy = adapter(simulation, undefined, {
     signing: { ...signing, kind: "oauth1" },
@@ -131,22 +112,17 @@ test("raw bytes, configured signature version, subscription and target must matc
   const invalid = Buffer.from([255]);
   const downgrade = signed(bytes, "");
   downgrade.set("X-Twitter-Webhooks-Signature-OAuth2", sign("different"));
-  const wrong = {
-    ...dm,
-    message_create: { ...dm.message_create, target: { recipient_id: "23" } },
-  };
+  const wrong = structuredClone(dm);
+  wrong.message_create.target.recipient_id = "23";
   for (const args of [
     [bytes, downgrade],
-    webhook({
-      data: { event_type: "chat.received" },
-      direct_message_events: [dm],
-    }),
+    webhook({ ...events, data: { event_type: "chat.received" } }),
     [JSON.parse(bytes), headers],
     [bytes, signed(bytes, "")],
     [bytes, new Headers()],
     [Buffer.concat([bytes, Buffer.from(" ")]), headers],
     [invalid, signed(invalid)],
-    webhook({ for_user_id: "11", direct_message_events: [dm] }),
+    webhook({ ...events, for_user_id: "11" }),
     webhook({ direct_message_events: [dm, wrong] }),
     webhook({ direct_message_events: [{ ...dm, id: 9007199254740992 }] }),
   ]) {
@@ -161,12 +137,10 @@ test("registry separates public and DM replays, drops echoes and strips raw prof
   const x = adapter();
   assert.equal(x.provider, "x");
   assert.equal(x.channelType, "X");
+  const echo = structuredClone(dm);
+  echo.message_create.sender_id = "10";
   const args = webhook({
-    direct_message_events: [
-      dm,
-      dm,
-      { ...dm, message_create: { ...dm.message_create, sender_id: "10" } },
-    ],
+    direct_message_events: [dm, dm, echo],
     tweet_create_events: [
       post,
       { ...post, user: { ...post.user, protected: true }, id_str: "88" },
@@ -185,17 +159,12 @@ test("registry separates public and DM replays, drops echoes and strips raw prof
   );
   assert.equal(a.metadata.simulation, true);
   assert.equal(a.mediaAttachments[0].providerMediaId, "31");
-  assert.deepEqual(
-    [b.id, b.type, b.conversationId, b.text, b.commentId, b.replyToExternalId],
-    [
-      "x:10:post:87",
-      "COMMENT",
-      "x:10:mention:22:87",
-      "full mention",
-      "87",
-      "71",
-    ],
-  );
+  assert.equal(b.id, "x:10:post:87");
+  assert.equal(b.type, "COMMENT");
+  assert.equal(b.conversationId, "x:10:mention:22:87");
+  assert.equal(b.text, "full mention");
+  assert.equal(b.commentId, "87");
+  assert.equal(b.replyToExternalId, "71");
   assert.equal(b.mediaAttachments[0].metadata.xType, "animated_gif");
   assert.doesNotMatch(JSON.stringify(events), /private/);
 });
@@ -223,11 +192,9 @@ const comment = {
 const attachment = { type: "IMAGE", providerMediaId: "31" };
 const image = { ...reply, type: "MEDIA", mediaAttachments: [attachment] };
 const dmData = { dm_event_id: "91", dm_conversation_id: "10-22" };
-const success = (data) =>
-  Response.json(
-    { data },
-    { status: 201, headers: { "x-rate-limit-remaining": "7" } },
-  );
+const remaining = "x-rate-limit-remaining";
+const created = { status: 201, headers: { [remaining]: "7" } };
+const success = (data) => Response.json({ data }, created);
 
 test("approved sends use only the bound route and return provider ids and safe rate data", async () => {
   const requests = [];
@@ -239,7 +206,7 @@ test("approved sends use only the bound route and return provider ids and safe r
     adapter({ ...approved, target }, send).sendCanonicalMessage(message);
   const result = await deliver({ ...direct, mediaId: "31" }, image);
   assert.equal(result.externalId, "91");
-  assert.deepEqual(result.metadata.rate, { "x-rate-limit-remaining": 7 });
+  assert.deepEqual(result.metadata.rate, { [remaining]: 7 });
   const { signal, ...request } = requests[0];
   assert.ok(signal instanceof AbortSignal);
   assert.deepEqual(request, {
@@ -262,94 +229,106 @@ test("approved sends use only the bound route and return provider ids and safe r
   assert.deepEqual(requests[2].body, { text: "reply" });
 });
 
-test("unverified grants and mismatched destinations cannot invoke transport", async () => {
-  let calls = 0;
-  const send = async () => {
-    calls++;
-    return success(dmData);
-  };
+test("unverified grants and mismatched destinations cannot invoke transport", async (t) => {
+  const send = t.mock.fn(async () => success(dmData));
   for (const bad of [
     { subscriptionVerified: false },
     { meteredApproved: false },
     { scopes: [] },
   ])
-    assert.throws(() => adapter({ ...approved, ...bad }, send), {
-      code: "X_ACCESS_DENIED",
-    });
-  const without = (scope) => scopes.filter((s) => s !== scope);
-  const readOnly = adapter({ ...approved, scopes: without("dm.read") }, send);
+    assert.throws(() => adapter({ ...approved, ...bad }, send), denied);
+  const without = (scope, target = direct) => ({
+    ...approved,
+    target,
+    scopes: scopes.filter((s) => s !== scope),
+  });
+  const readOnly = adapter(without("dm.read"), send);
   assert.equal(readOnly.capabilities.direct, false);
-  assert.equal(
-    await readOnly.verifyWebhook(...webhook({ direct_message_events: [dm] })),
-    false,
-  );
-  for (const [access, message] of [
+  const events = webhook({ direct_message_events: [dm] });
+  assert.equal(await readOnly.verifyWebhook(...events), false);
+  const publicReply = { ...approved, target: mention };
+  for (const [access, msg] of [
     [simulation, reply],
     [{ ...approved, target: undefined }, reply],
-    [{ ...approved, scopes: without("dm.write") }, reply],
-    [{ ...approved, target: mention, scopes: without("tweet.write") }, comment],
-    [
-      {
-        ...approved,
-        target: { ...direct, mediaId: "31" },
-        scopes: without("media"),
-      },
-      image,
-    ],
+    [without("dm.write"), reply],
+    [without("tweet.write", mention), comment],
+    [without("media", { ...direct, mediaId: "31" }), image],
     [{ ...approved, target: { ...direct, mediaId: "32" } }, image],
     [approved, comment],
     [approved, { ...reply, replyToExternalId: "87" }],
     [approved, { ...reply, conversationId: comment.conversationId }],
     [approved, { ...reply, recipients: [address("22"), address("33")] }],
     [approved, { ...reply, metadata: { target: mention } }],
-    [{ ...approved, target: mention }, reply],
-    [
-      { ...approved, target: mention },
-      { ...comment, replyToExternalId: "88" },
-    ],
+    [publicReply, reply],
+    [publicReply, { ...comment, replyToExternalId: "88" }],
     [approved, { ...reply, recipients: [address("33")] }],
     [approved, { ...reply, sender: address("11") }],
     [approved, { ...reply, commentId: "87" }],
+  ]) {
+    const x = adapter(access, send);
+    await assert.rejects(x.sendCanonicalMessage(msg), denied);
+  }
+  assert.equal(send.mock.callCount(), 0);
+});
+
+test("only timed endpoint throttles can retry", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_700_000_000_000 });
+  const reset = "x-rate-limit-reset";
+  const endpoint = {
+    type: "about:blank",
+    status: 429,
+    limit_scope: "app",
+    limit_window: "15m",
+    remaining: 0,
+    detail: "private",
+  };
+  const type = "https://api.x.com/2/problems/usage-capped";
+  const capped = { type, used: 10, cap: 10 };
+  const exhausted = { [remaining]: 0 };
+  const timed = { ...exhausted, [reset]: 1_700_000_030 };
+  const delay = { ...exhausted, "retry-after": 30 };
+  const daily = { ...endpoint, limit_window: "24h" };
+  const failure = { status: 429, code: "X_RATE_LIMIT" };
+  for (const [name, body, rate, retryable] of [
+    ["account limit", endpoint, { ...timed, [remaining]: 5 }, false],
+    ["monthly cap", capped, timed, false],
+    ["missing quota", endpoint, { "retry-after": 30 }, false],
+    ["missing window", endpoint, exhausted, false],
+    ["expired reset", endpoint, { ...exhausted, [reset]: 1 }, false],
+    ["no diagnostics", null, {}, false],
+    ["oversized", { ...endpoint, detail: "a".repeat(65537) }, timed, false],
+    ["unrelated reset", daily, timed, false],
+    ["conflicting delay", { ...daily, retry_after: 60 }, delay, false],
+    ["endpoint reset", endpoint, timed, true],
+    ["endpoint delay", daily, delay, true],
   ])
-    await assert.rejects(adapter(access, send).sendCanonicalMessage(message), {
-      code: "X_ACCESS_DENIED",
+    await t.test(name, async () => {
+      const x = adapter(approved, async () =>
+        Response.json(body, { status: 429, headers: rate }),
+      );
+      const expected = {
+        ...failure,
+        retryable,
+        rate,
+        message: "X send failed",
+      };
+      await assert.rejects(x.sendCanonicalMessage(reply), expected);
     });
-  assert.equal(calls, 0);
 });
 
 test("rate and credit failures expose no response data and ambiguous outcomes never retry", async () => {
+  const rate = { "retry-after": 30, [remaining]: 0 };
+  const headers = { ...rate, "x-rate-limit-reset": "private" };
   for (const [status, code] of [
     [429, "X_RATE_LIMIT"],
     [402, "X_CREDITS_REQUIRED"],
     [403, "X_ACCESS_DENIED"],
   ]) {
-    const x = adapter(
-      approved,
-      async () =>
-        new Response("private", {
-          status,
-          headers: {
-            "retry-after": "30",
-            "x-rate-limit-reset": "private",
-            "x-rate-limit-remaining": "0",
-          },
-        }),
-    );
-    await assert.rejects(x.sendCanonicalMessage(reply), {
-      code,
-      status,
-      retryable: status === 429,
-      rate: { "retry-after": 30, "x-rate-limit-remaining": 0 },
-      message: "X send failed",
-    });
+    const send = async () => new Response("private", { status, headers });
+    const result = adapter(approved, send).sendCanonicalMessage(reply);
+    const error = { code, status, retryable: false, rate };
+    await assert.rejects(result, { ...error, message: "X send failed" });
   }
-  const capped = adapter(
-    approved,
-    async () => new Response(null, { status: 429 }),
-  );
-  await assert.rejects(capped.sendCanonicalMessage(reply), {
-    retryable: false,
-  });
   for (const send of [
     () => {
       throw new Error("private");
