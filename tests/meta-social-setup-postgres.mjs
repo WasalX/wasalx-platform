@@ -46,6 +46,7 @@ export async function verifyMetaSocialSetup(fixture) {
     };
     const settings = { ...attempt, secretRef: ref };
     let loseAck = false;
+    let writes = 0;
     const deps = {
       actor,
       requestId: randomUUID(),
@@ -60,13 +61,20 @@ export async function verifyMetaSocialSetup(fixture) {
         },
       },
       provisioning: {
-        async storeMetaCredential(reference, value) {
+        async storeMessagingCredential(reference, value, writeBefore) {
+          writes++;
           assert.equal(reference, ref);
           assert.equal(value.accessToken, marker);
           // A second pool client must already see the committed staging record.
-          const [row] = await setupRows(tenantId, connectionId);
+          const rows = await setupRows(tenantId, connectionId);
+          assert.equal(rows.length, 1);
+          const [row] = rows;
           assert.equal(row.phase, "STAGED");
           assert.equal(row.secret_reference, ref);
+          assert.equal(
+            writeBefore,
+            new Date(row.expires_at.getTime() - 60_000).toISOString(),
+          );
           for (const raw of [marker, appId, pageId, accountId])
             assert(!JSON.stringify(row).includes(raw));
           if (scenario === "write")
@@ -98,9 +106,13 @@ export async function verifyMetaSocialSetup(fixture) {
     const store = ({ secrets }) =>
       secrets.storeMetaCredential(ref, { accessToken: marker });
     const stagedWrite = store(reservation);
-    if (scenario === "write")
+    if (scenario === "write") {
       await assert.rejects(stagedWrite, /write acknowledgement/);
-    else await stagedWrite;
+      await assert.rejects(store(reservation), /META_SOCIAL_SETUP/);
+      await assert.rejects(store(reserve()), conflict);
+      assert.equal(await reservation.claim(binding), false);
+    } else await stagedWrite;
+    assert.equal(writes, 1);
     return {
       ref,
       connectionId,
