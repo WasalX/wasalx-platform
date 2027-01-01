@@ -106,3 +106,80 @@ for (const locale of ["en", "ar"] as const) {
     });
   }
 }
+
+for (const locale of ["en", "ar"] as const) {
+  test(`X and TikTok catalog staging (${locale})`, async ({ page }) => {
+    const ar = locale === "ar";
+    const m = ar ? arabicXTikTokSetup : englishXTikTokSetup;
+    const name = ar ? "خدمة العملاء" : "Customer care";
+    const id = `product-x-tiktok-setup--${ar ? "arabic" : "english"}`;
+    const calls: unknown[] = [];
+    const release = Promise.withResolvers<void>();
+    await page.setViewportSize({ width: 390, height: 900 });
+    await page.route("**/api/connections/catalog", (route) =>
+      route.fulfill({ json: { data: [] } }),
+    );
+    await page.route("**/api/messaging/connections/stage", async (route) => {
+      const request = route.request();
+      calls.push(request.postDataJSON());
+      expect(request.method()).toBe("POST");
+      expect(request.headers()["x-wasalx-csrf"]).toBe("synthetic");
+      await release.promise;
+      await route.fulfill({
+        status: 201,
+        json:
+          calls.length === 1
+            ? {
+                connectionId: "44000000-0000-4000-8000-000000000001",
+                version: 1,
+              }
+            : { message: "synthetic private detail" },
+      });
+    });
+    await page.goto(
+      `/iframe.html?id=${id}&viewMode=story&globals=a11y.manual:!true`,
+    );
+    const main = page.getByRole("main");
+    const choose = (key: string) =>
+      main.getByRole("combobox").selectOption(key);
+    await choose("catalog");
+    const row = (provider: string) =>
+      main.locator(`[data-catalog-provider="${provider}"]`);
+    const toggle = (provider: string) =>
+      row(provider).locator("button[aria-expanded]");
+    const submit = main.getByRole("button", { name: m.submit, exact: true });
+    const field = main.getByRole("textbox", { name: m.name });
+    await expect(main).toHaveCSS("direction", textDirection(locale));
+    await toggle("x").click();
+    await field.fill(name);
+    await submit.click();
+    await expect(submit).toHaveAttribute("aria-busy", "true");
+    await toggle("x").click();
+    await toggle("x").click();
+    await expect(submit).toHaveAttribute("aria-busy", "true");
+    const reload = page.waitForRequest("**/api/connections/catalog");
+    release.resolve();
+    await reload;
+    await expect(row("x")).toContainText(m.pending);
+    await expect(row("x")).not.toContainText(m.verified);
+    await toggle("x").click();
+    await toggle("tiktok").click();
+    await expect(field).toHaveValue("");
+    await field.fill(name);
+    await submit.click();
+    await expect(row("tiktok")).toContainText(m.uncertain);
+    await toggle("tiktok").click();
+    await toggle("tiktok").click();
+    await expect(row("tiktok")).toContainText(m.uncertain);
+    await expect(main).not.toContainText("synthetic private detail");
+    await expect(submit).toHaveCount(0);
+    await choose("revoked");
+    await expect(toggle("x")).toHaveCount(0);
+    await expect(toggle("tiktok")).toHaveCount(0);
+    await expect(main.getByRole("form")).toHaveCount(0);
+    expect(calls).toEqual([
+      { provider: "x", name },
+      { provider: "tiktok", name },
+    ]);
+  });
+}

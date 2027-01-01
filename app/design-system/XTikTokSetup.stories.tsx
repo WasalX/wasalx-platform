@@ -5,6 +5,11 @@ import { getMessages } from "../../lib/i18n/messages";
 import { providerCapabilities } from "../../packages/core/src/messaging-providers";
 import { I18nProvider } from "../I18nProvider";
 import {
+  ChannelsCatalog,
+  type ChannelSetup,
+} from "../channels/ChannelsCatalog";
+import {
+  createXTikTokRenderer,
   XTikTokSetup,
   type XTikTokAccess,
   type XTikTokStageInput,
@@ -20,6 +25,8 @@ const scenarios = {
   tiktok: { ...tiktok, phase: "available" },
   workspace: { ...x, phase: "available", workspaceKey: "two" },
   preview: undefined,
+  catalog: undefined,
+  revoked: undefined,
   authorize: { ...x, phase: "authorize" },
   throttle: {
     ...x,
@@ -52,6 +59,18 @@ const scenarios = {
 
 function Workspace({ locale }: { locale: Locale }) {
   const [scenario, setScenario] = useState<keyof typeof scenarios>("x");
+  const [setups] = useState<ChannelSetup[]>(() =>
+    [x, tiktok].map((binding) => {
+      const authority = { ...binding, authorized: true };
+      return {
+        ...binding,
+        authority,
+        render: createXTikTokRenderer(authority, {
+          "x-wasalx-csrf": "synthetic",
+        }),
+      };
+    }),
+  );
   const [requests, setRequests] = useState<XTikTokStageInput[]>([]);
   const [pending, setPending] = useState<{
     finish: () => void;
@@ -70,7 +89,18 @@ function Workspace({ locale }: { locale: Locale }) {
         data-requests={JSON.stringify(requests)}
         data-authorizations={authorizations}
       >
-        <div className="wx-story-card">
+        {(scenario === "catalog" || scenario === "revoked") && (
+          <ChannelsCatalog
+            workspaceKey={scope.workspaceKey}
+            refreshKey={scope}
+            canConfigure
+            setups={scenario === "catalog" ? setups : []}
+          />
+        )}
+        <div
+          className="wx-story-card"
+          hidden={scenario === "catalog" || scenario === "revoked"}
+        >
           <XTikTokSetup
             workspaceKey={access?.workspaceKey ?? scope.workspaceKey}
             provider={access?.provider ?? "x"}
