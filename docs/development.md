@@ -173,6 +173,8 @@ Use `createMetaSocialVerifier` for challenge handling and signed events. It only
 
 ## Native SMS outbox
 
+Only the server may add `stageId` to an adopted Twilio revision. The worker keeps this lowercase UUIDv4 in the locked revision comparison and omits it from carrier settings. Other SMS providers reject the field.
+
 Pass the locked canonical scope and `{ client, job, route }` to [createSmsRegistryFactory](../services/connector-worker/src/sms-registry.ts)'s returned function once per delivery. Keep the tenant transaction and STOP lock through settlement. The job includes the delivery ID, lease and attempt number. Only the send callback may query the client. The route includes the delivery ID, source row UUID and external ID. Settings and the secret reference stay in the scope. Never reuse a registry or replay uncertain submissions. This factory is not installed in the dispatcher yet.
 
 Use [native SMS settings](../services/connector-worker/src/sms-binding.ts) without tenant, connection or callback fields. The shared `zammadHandoff.groupId` stays outside carrier settings. The only credential lookup is the active revision's exact secret record. Store the Twilio Auth Token, Vonage API secret or Unifonic AppSid in `token`, the Vonage key in `apiKey`, and separate callback signing secrets in `hmacKey`. For Twilio, provisioning must supply the issued `routeToken` securely in that record and update it on rotation. The worker checks its SHA-256 digest against the locked active route and builds the status callback from the trusted HTTPS public origin. Keep tokens and URLs out of revision JSON and logs.
