@@ -12,9 +12,15 @@ import { deleteMetaSocialStages } from "../services/control-api/dist/secret-clea
 import { protocol } from "../services/control-api/dist/meta-social-oauth.config.js";
 import { isMetaCredentialSecretReference } from "../services/control-api/dist/connection-secret-reference.js";
 
+import {
+  graph,
+  instagramId,
+  marker,
+  other,
+  pageId,
+} from "./support/meta-social-graph.mjs";
+
 const now = 1800000000000;
-const pageId = "23456789123456701";
-const other = "23456789123456702";
 const direct = {
   actorId: "30000000-0000-4000-8000-000000000003",
   tenantId: "10000000-0000-4000-8000-000000000001",
@@ -26,7 +32,7 @@ const direct = {
   callbackPath: "/oauth/meta/callback",
   provider: "instagram",
   authMode: "INSTAGRAM_LOGIN",
-  accountId: "17840000000000001",
+  accountId: instagramId,
 };
 const linked = { ...direct, authMode: "PAGE_OAUTH", pageId };
 const messenger = {
@@ -36,7 +42,6 @@ const messenger = {
   accountId: pageId,
 };
 const code = "synthetic-code+=/value";
-const marker = "synthetic-private-detail";
 const fail = async () => {
   throw new Error(marker + code);
 };
@@ -53,50 +58,6 @@ beforeEach((t) => {
     return Response.json(next);
   });
 });
-
-function graph(context) {
-  const scopes = protocol(context).scopes.split(",");
-  const me = { id: "987654321", user_id: direct.accountId };
-  if (context.authMode === "INSTAGRAM_LOGIN")
-    return [
-      { access_token: marker, permissions: scopes, user_id: me.id },
-      { access_token: marker, token_type: "bearer", expires_in: 3600 },
-      me,
-      me,
-      { data: [] },
-      { success: true },
-    ];
-  const proof = { is_valid: true, app_id: context.appId, expires_at: 0 };
-  const page = {
-    id: pageId,
-    instagram_business_account: { id: direct.accountId },
-  };
-  const pageProof = {
-    data: {
-      ...proof,
-      type: "PAGE",
-      profile_id: pageId,
-      scopes: scopes.slice(1),
-    },
-  };
-  return [
-    { access_token: marker },
-    { access_token: marker },
-    { data: { ...proof, type: "USER", scopes } },
-    {
-      data: [
-        { id: other },
-        { ...page, tasks: ["MESSAGING", "MODERATE"], access_token: marker },
-      ],
-    },
-    pageProof,
-    page,
-    pageProof,
-    page,
-    { data: [] },
-    { success: true },
-  ];
-}
 
 async function setup(context = direct) {
   const events = [];
