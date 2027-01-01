@@ -239,18 +239,14 @@ test("Slack URL verification, bot echo suppression, Arabic text, threads, edits,
 });
 
 test("Slack outbound preserves thread and prepared file references without exposing tokens", async () => {
-  let request;
-  const adapter = slackAdapter(async (url, init) => {
-    request = { url: String(url), body: JSON.parse(init.body) };
-    return new Response(JSON.stringify({ ok: true, ts: "1710000000.003" }), {
-      headers: { "content-type": "application/json" },
-    });
-  });
-  const result = await adapter.send({
+  const thread_ts = "1710000000.000";
+  const ts = "1710000000.003";
+  const text = "رد مع مرفق";
+  const input = {
     connectionId: "c",
     groupId: "C1",
-    text: "reply",
-    replyToMessageId: "1710000000.000",
+    text,
+    replyToMessageId: thread_ts,
     media: {
       filename: "doc.pdf",
       mimeType: "application/pdf",
@@ -258,10 +254,35 @@ test("Slack outbound preserves thread and prepared file references without expos
       providerMediaId: "F1",
     },
     idempotencyKey: "i",
+  };
+  const files = [{ id: "F1", title: "doc.pdf" }];
+  const shares = { public: { C1: [{ ts, thread_ts }] } };
+  const calls = [];
+  const adapter = slackAdapter(async (url, init) => {
+    if (url.pathname === "/api/files.info") {
+      calls.push([url.pathname, init.body.toString()]);
+      return Response.json({ ok: true, file: { id: "F1", shares } });
+    }
+    calls.push([url.pathname, JSON.parse(init.body)]);
+    return Response.json({ ok: true, files });
   });
-  assert.equal(result.externalMessageId, "1710000000.003");
-  assert.equal(request.body.thread_ts, "1710000000.000");
-  assert.deepEqual(request.body.files, [{ id: "F1", name: "doc.pdf" }]);
+  const result = await adapter.send(input);
+  assert.equal(result.externalMessageId, ts);
+  const body = { files, thread_ts, channel_id: "C1", initial_comment: text };
+  assert.deepEqual(calls, [
+    ["/api/files.completeUploadExternal", body],
+    ["/api/files.info", "file=F1"],
+  ]);
+  const uncertain = [];
+  const ambiguous = slackAdapter(async (url) => {
+    uncertain.push(url.pathname);
+    return Response.json({ ok: true, ts });
+  });
+  await assert.rejects(ambiguous.send(input), {
+    retryable: false,
+    outcomeKnown: false,
+  });
+  assert.deepEqual(uncertain, ["/api/files.completeUploadExternal"]);
 
   const token = "xoxb-secret-fixture";
   const failing = new SlackAdapter({
