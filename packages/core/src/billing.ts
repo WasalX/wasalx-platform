@@ -71,11 +71,6 @@ export type BillingInterval = (typeof BILLING_INTERVALS)[number];
 export type BillingPaymentMethod = (typeof BILLING_PAYMENT_METHODS)[number];
 export type BillingInvoiceState = (typeof BILLING_INVOICE_STATES)[number];
 export const BILLING_ENFORCEMENTS = ["OBSERVE", "WARN", "BLOCK"] as const;
-export function billingEnforcements(kind: "COUNT" | "PERIOD") {
-  return BILLING_ENFORCEMENTS.filter(
-    (mode) => kind === "COUNT" || mode !== "BLOCK",
-  );
-}
 export type BillingEffectiveEnforcement = (typeof BILLING_ENFORCEMENTS)[number];
 export type BillingEnforcement = BillingEffectiveEnforcement | "NOTIFY";
 export type BillingThresholdState = "OK" | "WARNING" | "REACHED" | "BLOCKED";

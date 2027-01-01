@@ -1,4 +1,5 @@
 import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
+import type { BillingCatalog } from "../../packages/core/src/billing";
 import type { PlatformSetting } from "@wasalx/core/platform-settings";
 import {
   expect,
@@ -69,6 +70,38 @@ test.beforeEach(async ({ page }) => {
     locale === "ar" ? "rtl" : "ltr",
   );
   await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1_000);
+});
+
+test("operators can block period usage without changing the default warning mode", async ({ page }) => {
+  await page.clock.resume();
+  const catalogRead = page.waitForResponse(response => new URL(response.url()).pathname === `${api}/billing/catalog`);
+  await openPlatformPlace(page, "billing");
+  const catalog: BillingCatalog = await (await catalogRead).json();
+  const billing = page.locator("#billing");
+  await billing.getByRole("button", { name: t("operatorBilling.section.plans"), exact: true }).click();
+  await billing.getByRole("button", { name: t("operatorBilling.plan.new") }).click();
+  const dialog = page.getByRole("dialog", { name: t("operatorBilling.plan.new") });
+  const periods = catalog.limitDefinitions.filter(limit => limit.kind === "PERIOD");
+  expect(periods.map(limit => limit.key)).toEqual(expect.arrayContaining(["INBOUND_MESSAGES", "OUTBOUND_MESSAGES", "MEDIA_BYTES"]));
+  for (const { key, kind, labelEn, labelAr } of catalog.limitDefinitions) {
+    const name = locale === "ar" ? labelAr! : labelEn!;
+    const mode = dialog.getByRole("combobox", { name: t("operatorBilling.plan.enforcement", { name }), exact: true });
+    await expect(mode).toHaveValue(kind === "COUNT" ? "BLOCK" : "WARN");
+    await expect(mode.locator("option")).toHaveText([
+      t("billing.usage.tip.OBSERVE"), t("billing.usage.tip.WARN"), t("billing.usage.tip.BLOCK"),
+    ]);
+    if (kind === "PERIOD") {
+      await dialog.locator(`input[name="limit:${key}"]`).fill("0");
+      await mode.selectOption("BLOCK");
+    }
+  }
+  for (const [field, value] of Object.entries({ nameEn: "Limits", nameAr: "الحدود", key: "test-limits", price: "0" }))
+    await dialog.locator(`input[name="${field}"]`).fill(value);
+  await page.route(`**${api}/billing/plans`, route => route.fulfill({ json: { duplicate: false } }));
+  const submitted = page.waitForRequest(request => new URL(request.url()).pathname === `${api}/billing/plans`);
+  await dialog.getByRole("button", { name: t("billing.save"), exact: true }).click();
+  expect((await submitted).postDataJSON().limits).toEqual(periods.map(({ key }) => ({ key, value: 0, enforcement: "BLOCK" })));
+  await expect(dialog).toHaveCount(0);
 });
 
 test("health reads the signed queue matrix and recovers from an unavailable snapshot", async ({ page }) => {

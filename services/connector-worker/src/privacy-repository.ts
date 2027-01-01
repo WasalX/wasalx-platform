@@ -58,6 +58,7 @@ const PRIVACY_WORK_COUNTERS = [
   "exportArtifacts",
   "exportObjects",
   "unmatchedDiagnostics",
+  "deferredInboxEvents",
   "META_COEXISTENCE_MESSAGE",
   "META_COEXISTENCE_CONTACT",
   "META_COEXISTENCE_EVENT",
@@ -344,6 +345,8 @@ export class PrivacyRepository {
         && await this.hasApplicableHold(client, job)) throw new PrivacyLegalHoldError();
       await this.expireAbandonedBotUploads(client,job);
       await this.assertPrivacyWorkDrained(client,job);
+      if (job.jobType === "DELETE" || (job.jobType === "RETENTION_SWEEP" && job.stage === "DISCOVER"))
+        await this.deferredInboxEvents(client,job,false);
       if (job.stage !== "DISCOVER") {
         if(job.jobType!=="EXPORT")await client.query("SELECT app.discover_meta_cost_privacy($1,$2,$3)",[job.id,leaseId,job.fencingToken]);
         return this.targetCounts(client, job);
@@ -867,6 +870,7 @@ export class PrivacyRepository {
             AND ((${TARGETED_DELIVERY_SQL} AND NOT ${NON_TARGET_DELIVERY_REFERENCE_SQL}) OR ${SMS_SCOPE_SQL})`,
           [job.tenantId,job.id]);
       }
+      const deferredInboxEvents = await this.deferredInboxEvents(client,job,true);
       const metaSignupAttempts = targetCounts.META_SIGNUP_METADATA
         ? Number(await this.signupPrivacy(client,job,leaseId,"redact")) : 0;
       // Forward-seal only still-present ordinary completion evidence before
@@ -1286,6 +1290,7 @@ export class PrivacyRepository {
         exportArtifacts: targetCounts.EXPORT_ARTIFACT ?? 0,
         exportObjects: targetCounts.EXPORT_OBJECT ?? 0,
         unmatchedDiagnostics: unmatched,
+        deferredInboxEvents,
       };
       const completed=(await client.query<{completed:boolean}>(
           "SELECT app.complete_privacy_job($1,$2,$3,$4::jsonb) AS completed",
@@ -2042,6 +2047,58 @@ export class PrivacyRepository {
     );
   }
 
+  // The tenant privacy lock excludes claims during discovery and finalization.
+  // After discovery the existing stage fence also prevents replay between them.
+  private async deferredInboxEvents(client:PoolClient,job:PrivacyJob,finalize:boolean) {
+    const result=await client.query<{held:boolean;removed:number}>(`
+      WITH scoped AS (
+        SELECT e.id, j.job_type, j.stage, m.id AS message_id, EXISTS (
+          SELECT 1 FROM privacy_legal_holds h WHERE h.tenant_id=e.tenant_id AND h.state='ACTIVE'
+            AND (h.expires_at IS NULL OR h.expires_at>now()) AND (
+              h.scope_type='TENANT'
+              OR (h.scope_type='PARTICIPANT' AND app.meta_direct_participant_matches(e.connection_id,e.quota_participant_id,h.scope_value))
+              OR (h.scope_type='ZAMMAD_USER' AND e.quota_customer_id::text=h.scope_value)
+              OR (h.scope_type='WHATSAPP_GROUP' AND g.id::text=lower(h.scope_value))
+              OR (h.scope_type='GROUP_BINDING' AND b.id::text=lower(h.scope_value))
+            )
+        ) AS held
+        FROM event_inbox e JOIN privacy_jobs j ON j.tenant_id=e.tenant_id AND j.id=$2
+        LEFT JOIN normalized_messages m ON m.tenant_id=e.tenant_id AND m.event_inbox_id=e.id
+        LEFT JOIN retention_policies p ON p.tenant_id=e.tenant_id
+        LEFT JOIN whatsapp_groups g ON g.tenant_id=e.tenant_id AND g.connection_id=e.connection_id AND g.external_group_id=e.quota_chat_id
+        LEFT JOIN group_bindings b ON b.tenant_id=g.tenant_id AND b.whatsapp_group_id=g.id
+        LEFT JOIN group_workspace_settings w ON w.tenant_id=g.tenant_id AND w.whatsapp_group_id=g.id
+        WHERE e.tenant_id=$1 AND e.received_at<=j.created_at
+          AND e.status='FAILED_RETRYABLE' AND e.quota_participant_id IS NOT NULL
+          AND (m.id IS NULL OR (m.connection_id=e.connection_id AND m.external_group_id=e.quota_chat_id
+            AND m.external_participant_id=e.quota_participant_id
+            AND NOT EXISTS (SELECT FROM message_links l WHERE l.tenant_id=m.tenant_id
+              AND l.connection_id=m.connection_id AND l.external_message_id=m.external_message_id)))
+          AND ((j.job_type='DELETE' AND (j.scope_type='TENANT'
+            OR (j.scope_type='PARTICIPANT' AND app.meta_direct_participant_matches(e.connection_id,e.quota_participant_id,j.scope_value))
+            OR (j.scope_type='ZAMMAD_USER' AND e.quota_customer_id::text=j.scope_value)))
+          OR (j.job_type='RETENTION_SWEEP' AND p.state='ACTIVE'
+            AND e.received_at<=j.created_at-make_interval(days=>LEAST(p.resolved_case_days,b.retention_days,w.retention_days))
+            AND (m.id IS NULL OR (m.processing_status='PROCESSING' AND m.history_captured_at IS NULL
+              AND m.provider_timestamp<=j.created_at-make_interval(days=>LEAST(p.resolved_case_days,b.retention_days,w.retention_days))))
+            AND NOT app.has_applicable_privacy_hold('PARTICIPANT',e.quota_participant_id)))
+      ), partial_messages AS (
+        INSERT INTO privacy_job_targets (tenant_id,job_id,target_type,target_id,target_sha256)
+        SELECT $1,$2,'NORMALIZED_MESSAGE',message_id::text,encode(digest(message_id::text,'sha256'),'hex')
+          FROM scoped WHERE NOT $3 AND stage='DISCOVER' AND NOT held AND message_id IS NOT NULL
+        ON CONFLICT (tenant_id,job_id,target_type,target_sha256) DO NOTHING
+      ), removed AS (
+        UPDATE event_inbox e SET payload='{}'::jsonb,provider_event_id='redacted:'||e.provider_event_id_sha256,
+          status='REDACTED',safe_error=NULL,processed_at=now(),updated_at=now()
+        FROM scoped s WHERE $3 AND NOT s.held AND e.tenant_id=$1 AND e.id=s.id
+          AND s.message_id IS NULL RETURNING e.id
+      )
+      SELECT EXISTS(SELECT FROM scoped WHERE held AND job_type='DELETE') AS held,
+        (SELECT count(*)::int FROM removed) AS removed`,[job.tenantId,job.id,finalize]);
+    if(result.rows[0]?.held)throw new PrivacyLegalHoldError();
+    return result.rows[0]?.removed ?? 0;
+  }
+
   private async assertPrivacyWorkDrained(client:PoolClient,job:PrivacyJob){
     if(job.jobType==="EXPORT")return;
     const finance=await client.query(`SELECT 1 FROM public.meta_provider_effect_checkpoints WHERE tenant_id=$1 AND outcome IN('ATTEMPTED','UNKNOWN') LIMIT 1`,[job.tenantId]);
@@ -2067,7 +2124,9 @@ export class PrivacyRepository {
             -- locks/reduces their exact subjects before local completion.
             AND NOT (event.meta_coexistence_admission IS NOT NULL AND event.meta_direct_asset IS NULL
               AND event.event_type IN('meta.coexistence.history','meta.coexistence.history_media','meta.coexistence.contacts','meta.coexistence.echo','meta.coexistence.declined'))
-            AND event.status IN ('ACCEPTED','PROCESSING','FAILED_RETRYABLE'))
+            AND event.status IN ('ACCEPTED','PROCESSING','FAILED_RETRYABLE')
+            AND NOT (privacy.job_type IN ('DELETE','RETENTION_SWEEP') AND event.status='FAILED_RETRYABLE'
+              AND event.quota_participant_id IS NOT NULL))
         OR EXISTS (SELECT 1 FROM direct_native_reply_intents intent WHERE intent.tenant_id=privacy.tenant_id AND intent.state IN ('PENDING','OUTCOME_UNKNOWN'))
         OR EXISTS (SELECT 1 FROM meta_thread_control_actions action WHERE action.tenant_id=privacy.tenant_id AND action.state IN ('RUNNING','OUTCOME_UNKNOWN'))
         OR EXISTS (SELECT 1 FROM direct_customer_close_commands command JOIN bot_conversations conversation

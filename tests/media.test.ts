@@ -21,3 +21,12 @@ test("infected media never reaches storage",async()=>{const {service,objects}=ha
 test("identical bytes deduplicate only inside the same tenant",async()=>{const {service,objects}=harness();await service.ingest({tenantId:"tenant-a",bytes:png,declaredMime:"image/png",filename:"a.png",retentionDays:1});const duplicate=await service.ingest({tenantId:"tenant-a",bytes:png,declaredMime:"image/png",filename:"b.png",retentionDays:1});await service.ingest({tenantId:"tenant-b",bytes:png,declaredMime:"image/png",filename:"c.png",retentionDays:1});assert.equal(duplicate.deduplicated,true);assert.equal(objects.size,2)});
 test("a failed media promotion leaves a durable reservation that the retry reuses",async()=>{let fail=true;let puts=0;let reservation:MediaReservation|undefined;const service=new MediaService({scan:async()=>({state:"CLEAN",engine:"clamav"})},{put:async()=>{puts+=1},signedUrl:async()=>""},{findByHash:async()=>null,reserve:async record=>(reservation??={...record,scanState:"STAGING" as const}),promote:async record=>{if(fail){fail=false;throw new Error("transient database failure")}return{...record,id:reservation!.id,scanState:"CLEAN" as const}}});const input={tenantId:"tenant-a",bytes:png,declaredMime:"image/png",filename:"proof.png",retentionDays:1};await assert.rejects(()=>service.ingest(input),error=>error instanceof MediaValidationError&&error.code==="MEDIA_PROMOTION_UNAVAILABLE"&&error.retryable);assert.equal(reservation?.scanState,"STAGING");const retried=await service.ingest(input);assert.equal(retried.record.id,reservation?.id);assert.equal(retried.record.scanState,"CLEAN");assert.equal(puts,2)});
 test("media filenames remove traversal, zero-width, bidi, and control characters",()=>{const value=safeMediaFilename("../\u202Eproof\u200B/evil.png");assert.doesNotMatch(value,/\.\.|[/\\\u202E\u200B]/);assert.match(value,/proof_+evil\.png/)});
+
+test("quota errors survive media reservation without uploading bytes", async () => {
+  const service = new MediaService({scan:async()=>({state:"CLEAN",engine:"clamav"})},
+    {put:async()=>assert.fail("unexpected upload"),signedUrl:async()=>""},
+    {findByHash:async()=>null, promote:async()=>assert.fail("unexpected promotion"),
+      reserve:async()=>{throw Object.assign(new Error("blocked"), {code:"WX402"})}});
+  await assert.rejects(service.ingest({tenantId:"tenant-a",bytes:png,declaredMime:"image/png",filename:"x.png",retentionDays:1}),
+    {code:"WX402",retryable:true,quarantine:false});
+});

@@ -10,6 +10,7 @@ import {
 } from "react";
 import {
   BILLING_CURRENCIES,
+  BILLING_ENFORCEMENTS,
   BILLING_INTERVALS,
   BILLING_INVOICE_STATES,
   BILLING_PAYMENT_METHODS,
@@ -17,7 +18,6 @@ import {
   BILLING_RECORD_YEARS,
   BILLING_TAX_TREATMENTS,
   billingEInvoiceProblems,
-  billingEnforcements,
   normalizeBillingEnforcement,
   type BillingAccount,
   type BillingCatalog,
@@ -895,7 +895,7 @@ function PlanDialog({
                   defaultValue={defaultEnforcement}
                   name={`enforcement:${key}`}
                 >
-                  {billingEnforcements(kind).map((value) => (
+                  {BILLING_ENFORCEMENTS.map((value) => (
                     <option key={value} value={value}>
                       {t(`billing.usage.tip.${value}`)}
                     </option>

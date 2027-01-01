@@ -272,6 +272,22 @@ export class MediaService {
     this.repository = repository;
   }
 
+  private async reserve(candidate: MediaRecord) {
+    try {
+      return await this.repository.reserve(candidate);
+    } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "WX402")
+        throw new MediaValidationError("Media limit reached", error.code, {
+          retryable: true,
+        });
+      throw new MediaValidationError(
+        "Media reservation is temporarily unavailable",
+        "MEDIA_RESERVATION_UNAVAILABLE",
+        { retryable: true, quarantine: false },
+      );
+    }
+  }
+
   async ingest(input: {
     tenantId: string;
     bytes: Uint8Array;
@@ -331,16 +347,7 @@ export class MediaService {
           "Existing media content has a different type",
           "MEDIA_DEDUP_MIME_CONFLICT",
         );
-      let renewed: MediaReservation;
-      try {
-        renewed = await this.repository.reserve({ ...existing, expiresAt });
-      } catch {
-        throw new MediaValidationError(
-          "Media reservation is temporarily unavailable",
-          "MEDIA_RESERVATION_UNAVAILABLE",
-          { retryable: true, quarantine: false },
-        );
-      }
+      const renewed = await this.reserve({ ...existing, expiresAt });
       if (renewed.scanState !== "CLEAN")
         throw new MediaValidationError(
           "Existing media reservation is not ready",
@@ -387,16 +394,7 @@ export class MediaService {
       createdAt: now.toISOString(),
       expiresAt,
     };
-    let reservation: MediaReservation;
-    try {
-      reservation = await this.repository.reserve(candidate);
-    } catch {
-      throw new MediaValidationError(
-        "Media reservation is temporarily unavailable",
-        "MEDIA_RESERVATION_UNAVAILABLE",
-        { retryable: true, quarantine: false },
-      );
-    }
+    const reservation = await this.reserve(candidate);
     if (
       reservation.sha256 !== digest ||
       reservation.objectKey !== key ||

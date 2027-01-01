@@ -7,8 +7,8 @@ export type TicketEventTransaction = {
   query<Row extends Record<string,unknown> = Record<string,unknown>>(sql:string,values?:unknown[]):Promise<{rows:Row[];rowCount:number|null}>;
 };
 export type TicketEventSelection={mode:"CUSTOM"|"OFF"|"LEGACY";flowVersionId:string|null};
-export type TicketEventReceipt=TicketEventSelection&{id:string;tenantId:string;correlationId:string;event:TicketEvent;state:"PENDING"|"APPLIED"|"SKIPPED"};
-type ReceiptRow={id:string;tenant_id:string;correlation_id:string;event:TicketEvent;mode:TicketEventSelection["mode"];flow_version_id:string|null;state:TicketEventReceipt["state"]};
+export type TicketEventReceipt=TicketEventSelection&{previousState?:string;id:string;tenantId:string;correlationId:string;event:TicketEvent;state:"PENDING"|"APPLIED"|"SKIPPED"};
+type ReceiptRow={reference_previous_state?:string|null;id:string;tenant_id:string;correlation_id:string;event:TicketEvent;mode:TicketEventSelection["mode"];flow_version_id:string|null;state:TicketEventReceipt["state"]};
 
 export function ticketEventSourceHash(kind:"INBOUND"|"NATIVE_STATE"|"ARTICLE",ownerId:string,sourceId:string){
   return createHash("sha256").update(JSON.stringify([kind,ownerId,sourceId])).digest("hex");
@@ -24,27 +24,27 @@ export async function loadEffectiveTicketEvent(client:TicketEventTransaction,inp
   return row?{mode:row.mode,flowVersionId:row.flow_version_id}:{mode:"LEGACY",flowVersionId:null};
 }
 export async function pinTicketEventExecution(client:TicketEventTransaction,input:{
-  tenantId:string;correlationId:string;event:TicketEvent;sourceSha256:string;selection:TicketEventSelection;
+  tenantId:string;correlationId:string;event:TicketEvent;sourceSha256:string;selection:TicketEventSelection;previousState?:string;
 }):Promise<TicketEventReceipt>{
   if(!/^[a-f0-9]{64}$/.test(input.sourceSha256))throw new Error("Ticket event source identity is invalid");
   const values=[input.tenantId,input.correlationId,input.event,input.sourceSha256];
   // Always honor an existing execution before considering newly activated config.
   let row=(await client.query<ReceiptRow>(
-    "SELECT id,tenant_id,correlation_id,event,mode,flow_version_id,state FROM ticket_event_executions WHERE tenant_id=$1 AND correlation_id=$2 AND event=$3 AND source_sha256=$4 FOR UPDATE",values,
+    "SELECT id,tenant_id,correlation_id,event,mode,flow_version_id,state,reference_previous_state FROM ticket_event_executions WHERE tenant_id=$1 AND correlation_id=$2 AND event=$3 AND source_sha256=$4 FOR UPDATE",values,
   )).rows[0];
   if(!row){
     row=(await client.query<ReceiptRow>(
-      `INSERT INTO ticket_event_executions (tenant_id,correlation_id,event,source_sha256,mode,flow_version_id)
-         VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (tenant_id,correlation_id,event,source_sha256) DO NOTHING
-         RETURNING id,tenant_id,correlation_id,event,mode,flow_version_id,state`,
-      [...values,input.selection.mode,input.selection.flowVersionId],
+      `INSERT INTO ticket_event_executions (tenant_id,correlation_id,event,source_sha256,mode,flow_version_id,reference_previous_state)
+         VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (tenant_id,correlation_id,event,source_sha256) DO NOTHING
+         RETURNING id,tenant_id,correlation_id,event,mode,flow_version_id,state,reference_previous_state`,
+      [...values,input.selection.mode,input.selection.flowVersionId,input.previousState??null],
     )).rows[0];
     if(!row)row=(await client.query<ReceiptRow>(
-      "SELECT id,tenant_id,correlation_id,event,mode,flow_version_id,state FROM ticket_event_executions WHERE tenant_id=$1 AND correlation_id=$2 AND event=$3 AND source_sha256=$4 FOR UPDATE",values,
+      "SELECT id,tenant_id,correlation_id,event,mode,flow_version_id,state,reference_previous_state FROM ticket_event_executions WHERE tenant_id=$1 AND correlation_id=$2 AND event=$3 AND source_sha256=$4 FOR UPDATE",values,
     )).rows[0];
   }
   if(!row)throw new Error("Ticket event execution could not be pinned");
-  return{id:row.id,tenantId:row.tenant_id,correlationId:row.correlation_id,event:row.event,mode:row.mode,flowVersionId:row.flow_version_id,state:row.state};
+  return{...(row.reference_previous_state?{previousState:row.reference_previous_state}:{}),id:row.id,tenantId:row.tenant_id,correlationId:row.correlation_id,event:row.event,mode:row.mode,flowVersionId:row.flow_version_id,state:row.state};
 }
 export async function loadPinnedTicketEvent(client:TicketEventTransaction,receipt:Pick<TicketEventReceipt,"tenantId"|"event"|"mode"|"flowVersionId">):Promise<TicketEventDefinition>{
   if(receipt.mode!=="CUSTOM"||!receipt.flowVersionId)throw new Error("Ticket event has no custom graph");

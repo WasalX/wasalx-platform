@@ -107,7 +107,7 @@ test("retries an accepted direct message while its assigned dependencies are una
 test("a direct reaction is stored without starting a conversation or ticket",async()=>{
   const queries=[];
   const repository=new InboundRepository({connect:async()=>({
-    query:async(sql)=>{queries.push(sql);if(sql==="BEGIN"||sql==="COMMIT"||sql==="ROLLBACK"||sql.includes("set_config")||sql.includes("pg_advisory_xact_lock")||sql.includes("participant_identities")||sql.includes("UPDATE normalized_messages"))return{rows:[],rowCount:0};if(sql.includes("SELECT 1 FROM normalized_messages"))return{rows:[],rowCount:0};if(sql.includes("FROM bot_conversations conversation"))return{rows:[],rowCount:0};if(sql.includes("SELECT assignment.flow_version_id"))return{rows:[{flow_version_id:"flow-1",start_node:"start",state:"ACTIVE"}],rowCount:1};if(sql.includes("INSERT INTO normalized_messages"))return{rows:[{id:"message-row-1"}],rowCount:1};throw new Error(`Unexpected reaction query: ${sql}`)},
+    query:async(sql)=>{queries.push(sql);if(sql==="BEGIN"||sql==="COMMIT"||sql==="ROLLBACK"||sql.includes("set_config")||sql.includes("pg_advisory_xact_lock")||sql.includes("participant_identities")||sql.includes("UPDATE normalized_messages"))return{rows:[],rowCount:0};if(sql.includes("SELECT CASE WHEN event_inbox_id=$4"))return{rows:[],rowCount:0};if(sql.includes("FROM bot_conversations conversation"))return{rows:[],rowCount:0};if(sql.includes("SELECT assignment.flow_version_id"))return{rows:[{flow_version_id:"flow-1",start_node:"start",state:"ACTIVE"}],rowCount:1};if(sql.includes("INSERT INTO normalized_messages"))return{rows:[{id:"message-row-1"}],rowCount:1};throw new Error(`Unexpected reaction query: ${sql}`)},
     release(){},
   })});
   const event=directEvent("reaction");
@@ -121,8 +121,8 @@ for(const held of [false,true])test(`unsupported direct input ${held?"holds unre
   const queries=[];let appended=0;let eventMetadata;
   const repository=new InboundRepository({connect:async()=>(
     {query:async(sql,values=[])=>{queries.push(sql);
-      if(sql==="BEGIN"||sql==="COMMIT"||sql==="ROLLBACK"||sql.includes("set_config")||sql.includes("pg_advisory_xact_lock")||sql.includes("participant_identities")||sql.includes("UPDATE normalized_messages")||sql.includes("INSERT INTO message_links")||sql.includes("UPDATE bot_conversations"))return{rows:[],rowCount:0};
-      if(sql.includes("SELECT 1 FROM normalized_messages"))return{rows:[],rowCount:0};
+      if(sql==="BEGIN"||sql==="COMMIT"||sql==="ROLLBACK"||sql.includes("set_config")||sql.includes("pg_advisory_xact_lock")||sql.includes("participant_identities")||sql.includes("UPDATE normalized_messages")||sql==="SAVEPOINT direct_reply"||sql.includes("INSERT INTO message_links")||sql.includes("UPDATE bot_conversations"))return{rows:[],rowCount:0};
+      if(sql.includes("SELECT CASE WHEN event_inbox_id=$4"))return{rows:[],rowCount:0};
       if(sql.includes("SELECT 'reply' AS kind,id FROM direct_native_reply_intents")){
         assert.deepEqual(values,['t1','conversation-1',null,null]);return{rows:held?[{kind:'close',id:'pending-close'}]:[],rowCount:held?1:0};
       }
@@ -217,7 +217,7 @@ for(const abandoned of [false,true]) test(`rejects ${abandoned?"abandoned":"stal
   let inserted=false;
   const client={query:async(sql,values=[])=>{
     if(sql==="BEGIN"||sql==="COMMIT"||sql==="ROLLBACK"||sql.includes("set_config")||sql.includes("pg_advisory_xact_lock"))return{rows:[],rowCount:0};
-    if(sql.includes("SELECT 1 FROM normalized_messages"))return{rows:[],rowCount:0};
+    if(sql.includes("SELECT CASE WHEN event_inbox_id=$4"))return{rows:[],rowCount:0};
     if(sql.includes("SELECT 'reply' AS kind,id FROM direct_native_reply_intents")){
       assert.deepEqual(values,['t1','conversation-1',null,null]);return{rows:[],rowCount:0};
     }
@@ -661,7 +661,7 @@ test("P03 joint and phone-less turns share canonical customer, routed ticket, qu
   ] };
   const fixture = p03Client(joint, { additional(sql, values) {
     const empty = { rows: [], rowCount: 0 }, one = rows => ({ rows, rowCount: rows.length });
-    if (sql.includes("pg_advisory_xact_lock(") || sql.includes("SELECT 1 FROM normalized_messages") || sql.includes("FROM bot_conversations conversation") || sql.includes("SELECT zammad_ticket_id,zammad_ticket_number")) return empty;
+    if (sql.includes("pg_advisory_xact_lock(") || sql.includes("SELECT CASE WHEN event_inbox_id=$4") || sql.includes("FROM bot_conversations conversation") || sql.includes("SELECT zammad_ticket_id,zammad_ticket_number")) return empty;
     if (sql.includes("SELECT assignment.flow_version_id")) return one([{ flow_version_id: "flow-1", start_node: "reply", state: "ACTIVE" }]);
     if (sql.startsWith("INSERT INTO normalized_messages")) { normalized.push(values); return one([{ id: "normalized-hidden" }]); }
     if (sql === "SELECT app.seal_meta_direct_native_anchor($1)") { assert.deepEqual(values, [hidden.id]); assert.equal(normalized.length, 1); return one([{ seal_meta_direct_native_anchor: null }]); }
@@ -671,7 +671,7 @@ test("P03 joint and phone-less turns share canonical customer, routed ticket, qu
     if (sql.startsWith("SELECT definition FROM bot_flow_versions")) return one([{ definition: flow }]);
     if (sql.startsWith("INSERT INTO delivery_outbox")) { deliveries.push(values); return one([{ id: "queued-reply" }]); }
     if (sql.startsWith("INSERT INTO bot_handoff_jobs")) { handoffs.push(values); return { rows: [], rowCount: 1 }; }
-    if (sql.startsWith("UPDATE normalized_messages") || sql.startsWith("INSERT INTO message_links") || sql.startsWith("INSERT INTO delivery_ticket_links") || sql.startsWith("INSERT INTO bot_conversation_events") || sql.startsWith("UPDATE bot_conversations")) return { rows: [], rowCount: 1 };
+    if (sql.startsWith("UPDATE normalized_messages") || sql === "SAVEPOINT direct_reply" || sql.startsWith("INSERT INTO message_links") || sql.startsWith("INSERT INTO delivery_ticket_links") || sql.startsWith("INSERT INTO bot_conversation_events") || sql.startsWith("UPDATE bot_conversations")) return { rows: [], rowCount: 1 };
     return undefined;
   } });
   const first = await resolveMetaDirectMessage(fixture.client, joint, p03Lease, await p03Message(joint), p03AppId);
@@ -907,11 +907,23 @@ function commandRuntimeFixture(options = {}) {
   const conversation = { id: "entry-conversation", flow_version_id: "pinned-flow", state: options.state ?? "BOT", current_node_id: "menu", variables: { "action.stale": "unrelated", "message.old": "old" }, step_count: 1,
     zammad_customer_id: 7, zammad_ticket_id: "42", zammad_ticket_number: "90042", human_ownership_epoch: 0, human_pause_started_at: null, customer_control: null, fencing_token: 1, last_activity_at: new Date("2026-10-18T12:00:00Z") };
   const state = { queries: [], normalized: 0, append: 0, create: 0, deliveries: [], events: [], updates: [], messageSeen: false };
+  if (options.pinnedHandoff) {
+    commandFlow.nodes[2] = { id: "done", type: "handoff", target: "CLIENT_PRIMARY", priority: "2 normal" };
+    Object.assign(context, { zammadGroup: "8", ownerId: "41", clientRoute: { versionId: "new", status: "FALLBACK", matchedBy: "FALLBACK" } });
+    Object.assign(conversation, {
+      client_routing_version_id: "original", client_route_status: "FALLBACK", client_route_matched_by: "FALLBACK",
+      routing_definition: { schemaVersion: 1, name: "Original", fallback: { zammadGroupId: "9", ownerId: "42" },
+        sources: [{ id: "manual", name: "Manual", kind: "MANUAL", syncMode: "MANUAL", fieldMapping: {} }], clients: [] },
+    });
+  }
   const result = rows => ({ rows, rowCount: rows.length });
   const client = { release() {}, query: async (sql, values = []) => {
     state.queries.push(sql);
     if (["BEGIN", "COMMIT", "ROLLBACK"].includes(sql) || sql.includes("set_config") || sql.includes("pg_advisory_xact_lock")) return result([]);
-    if (sql.includes("SELECT 1 FROM normalized_messages")) return result(state.messageSeen ? [{}] : []);
+    if (sql.includes("SELECT CASE WHEN event_inbox_id=$4")) {
+      if (options.resume) return result([{ reply: { conversationId: conversation.id, fence: "1", node: "menu", steps: 1, existing: false } }]);
+      return result(state.messageSeen ? [{}] : []);
+    }
     if (sql.includes("FROM bot_conversations conversation") && sql.includes("FOR UPDATE OF conversation")) return result(options.fresh ? [] : [conversation]);
     if (sql.includes("SELECT assignment.flow_version_id")) return result([{ flow_version_id: "assigned-flow", start_node: "menu", state: options.paused ? "PAUSED" : "ACTIVE", definition: commandFlow }]);
     if (sql.includes("SELECT 'reply' AS kind")) return result(options.nativeUnknown ? [{ id: "held-native" }] : []);
@@ -921,9 +933,10 @@ function commandRuntimeFixture(options = {}) {
     if (sql.includes("FROM bot_conversations WHERE") && sql.includes("state='RESOLVED'")) return result([]);
     if (sql.startsWith("INSERT INTO bot_conversations")) return result([conversation]);
     if (sql.startsWith("INSERT INTO delivery_outbox")) { state.deliveries.push(values); return result([{ id: "entry-delivery" }]); }
+    if (sql.startsWith("INSERT INTO bot_handoff_jobs")) { state.handoff = values; return result([{ id: "handoff" }]); }
     if (sql.startsWith("INSERT INTO bot_conversation_events")) { state.events.push(values); return result([]); }
     if (sql.startsWith("UPDATE bot_conversations")) { state.updates.push(values); return result([]); }
-    if (sql.includes("participant_identities") || sql.startsWith("UPDATE normalized_messages") || sql.startsWith("INSERT INTO message_links") || sql.startsWith("INSERT INTO delivery_ticket_links")) return result([]);
+    if (sql.includes("participant_identities") || sql.startsWith("UPDATE normalized_messages") || sql === "SAVEPOINT direct_reply" || sql.startsWith("INSERT INTO message_links") || sql.startsWith("INSERT INTO delivery_ticket_links")) return result([]);
     throw new Error(`Unexpected entry boundary query: ${sql}`);
   } };
   const repository = new InboundRepository({ connect: async () => client });
@@ -933,6 +946,15 @@ function commandRuntimeFixture(options = {}) {
   });
   return { state, run };
 }
+
+for (const resume of [false, true]) test(`direct handoff keeps the saved route for ${resume ? "a resumed first input" : "an existing conversation"}`, async () => {
+  const fixture = commandRuntimeFixture({ pinnedHandoff: true, resume });
+  assert.equal((await fixture.run()).state, "HANDOFF_PENDING");
+  assert.deepEqual(fixture.state.handoff.slice(4, 6), ["9", "42"]);
+  assert.equal(fixture.state.normalized, resume ? 0 : 1);
+  assert.equal(fixture.state.append, resume ? 0 : 1);
+  assert.equal(fixture.state.create, 0);
+});
 
 test("entry commands: settled own BOT dispatch consumes one input and clears stale branch variables", async () => {
   const fixture = commandRuntimeFixture();

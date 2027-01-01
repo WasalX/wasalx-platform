@@ -9,6 +9,7 @@ import type { DirectProviderMessage, ProviderMessage, ProviderMessageMutation, P
 import { supportsBotActionInvocation } from "../../../packages/core/src/bot-action-capabilities.js";
 import { advanceBotFlow, parseBotFlow, resolveBotEntryCommand, resolveBotHandoff, type BotFlowEffect } from "../../../packages/core/src/bot-flow.js";
 import { clientRoutingApplies, parseClientRouting, resolveClientRoute, type ClientRoutingInput } from "../../../packages/core/src/client-routing.js";
+import type { PreparedInboundMedia } from "./media-runtime.js";
 import type { MediaRecord, MediaReservation } from "../../../packages/core/src/media.js";
 import { completeTicketEventExecution, enqueueTicketEventFeedback, findTicketMessage, loadEffectiveTicketEvent, pinTicketEventExecution, resolveGroupQuote, resolveTicketEventQuotes, ticketEventSourceHash } from "../../../packages/core/src/ticket-event-runtime.js";
 import { directLocationText } from "./direct-location.js";
@@ -46,6 +47,9 @@ export type RecordedMessageMutation={targetExternalMessageId:string;ticketIds:st
 export type DeliveryReceiptResult="APPLIED"|"RECORDED"|"DUPLICATE"|"UNMATCHED";
 export type ProviderStatusObservation={opaqueSessionId:string;observedAt:string;providerState:string;connectionState:string;reason?:string};
 export type WahaIdentityContext={providerSessionId:string;opaqueSessionId:string;wahaWorkerId:string;baseUrl:string;secretReference:string};
+export function isQuotaError(error:unknown):error is Error & {code:"WX402"} {
+  return error instanceof Error && "code" in error && error.code==="WX402";
+}
 export class InboundAssociationError extends Error {
   constructor(readonly code:"QUOTE_REFERENCE_CONFLICT"|"QUOTE_TARGET_AMBIGUOUS"|"QUOTE_TARGET_UNAVAILABLE",message:string){super(message)}
 }
@@ -760,7 +764,7 @@ export class InboundRepository{
     expectedTicketId?:string,
     matchesReference=false,
   ):Promise<TicketIdentity>{
-    return this.tenant(event.tenantId,async client=>{
+    const result=await this.tenant(event.tenantId,async client=>{
       const baseKey=`${event.tenantId}:${context.bindingId}:${reference}`;
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[baseKey]);
       // Match native ticket-state callback lock order before locking the row.
@@ -854,7 +858,7 @@ export class InboundRepository{
       )).rows[0];
       if(!group)throw new Error("Ticket event group context is unavailable");
       const selection = await loadEffectiveTicketEvent(client,{tenantId:event.tenantId,whatsappGroupId:group.whatsapp_group_id,event:"reference_received"});
-      const receipt=await pinTicketEventExecution(client,{tenantId:event.tenantId,correlationId:correlation.id,event:"reference_received",
+      const receipt=await pinTicketEventExecution(client,{tenantId:event.tenantId,correlationId:correlation.id,event:"reference_received",previousState,
         sourceSha256:ticketEventSourceHash("INBOUND",event.connectionId,message.messageId),selection});
       const afterHoursAcknowledgementTemplate = receipt.mode === "LEGACY" && group.original_external_message_id === message.messageId
         ? group.after_hours_acknowledgement_template ?? undefined : undefined;
@@ -870,18 +874,29 @@ export class InboundRepository{
           )).rows[0]?.sender:"unknown";
           const quotes=receipt.mode==="CUSTOM"?await resolveTicketEventQuotes(client,{tenantId:event.tenantId,connectionId:event.connectionId,
             groupId:message.groupId,ticketId:correlation.zammad_ticket_id,originalMessageId:group.original_external_message_id,currentMessageId:message.messageId}):{};
+          // The external article already exists. Preserve the link and pinned
+          // transition even if the last part of a feedback batch exceeds quota.
+          const transition=receipt.previousState??previousState;
+          await client.query("SAVEPOINT group_feedback");
           const feedback=await enqueueTicketEventFeedback(client,{receipt,connectionId:event.connectionId,groupBindingId:context.bindingId,
             ticketId:correlation.zammad_ticket_id,provider:event.provider==="waha"?"WAHA":"META",reactions:event.provider==="waha",quotes,
             variables:{"event.kind":"reference_received","provider.kind":event.provider==="waha"?"WAHA":"META",
               "group.name":context.groupName,"case.number":correlation.zammad_ticket_number,"case.reference":reference,
-              "case.state":"OPEN","case.transition":previousState==="NONE"?"CREATED":previousState==="RESOLVED"?"REOPENED":"APPENDED",
-              "case.previous_state":previousState,"message.text":message.text,"message.has_media":Boolean(message.media),"message.matches_reference":matchesReference,
-              "sender.kind":sender==="team"?"AGENT":sender==="customer"?"CUSTOMER":"UNKNOWN"}});
+              "case.state":"OPEN","case.transition":transition==="NONE"?"CREATED":transition==="RESOLVED"?"REOPENED":"APPENDED",
+              "case.previous_state":transition,"message.text":message.text,"message.has_media":Boolean(message.media),"message.matches_reference":matchesReference,
+              "sender.kind":sender==="team"?"AGENT":sender==="customer"?"CUSTOMER":"UNKNOWN"}}).catch(async error=>{
+            if(!isQuotaError(error))throw error;
+            await client.query("ROLLBACK TO SAVEPOINT group_feedback");
+            return error;
+          });
+          if(feedback instanceof Error)return feedback;
           feedbackQueued=feedback.queued>0;
         }
       }
       return{id:correlation.zammad_ticket_id,number:correlation.zammad_ticket_number,...(afterHoursAcknowledgementTemplate?{afterHoursAcknowledgementTemplate}:{}),...(feedbackQueued?{feedbackQueued:true}:{})};
     });
+    if(result instanceof Error)throw result;
+    return result;
   }
 
   async linkQuotedMessage(
@@ -1036,15 +1051,21 @@ export class InboundRepository{
       append:(ticketId:string)=>Promise<string|undefined>;
     },
     afterHoursReply?: { text: string; periodMinutes: number },
+    preparedMedia?: PreparedInboundMedia,
   ){
-    return this.tenant(event.tenantId,async client=>{
+    type ReplyCheckpoint = {conversationId:string; fence:string; node:string; steps:number; existing:boolean};
+    let checkpoint:ReplyCheckpoint|undefined;
+    const processMessage = async (client:PoolClient) => {
       const routeKey=`${event.tenantId}:${context.assignmentId}:${message.chatId}`;
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[routeKey]);
-      const duplicate=(await client.query(`SELECT 1 FROM normalized_messages
-        WHERE tenant_id=$1 AND connection_id=$2 AND external_message_id=$3`,[
-        event.tenantId,event.connectionId,message.messageId,
-      ])).rowCount;
-      if(duplicate)return{duplicate:true,queued:false,state:undefined,ignored:false};
+      const previous=(await client.query<{reply:ReplyCheckpoint|null}>(`SELECT CASE WHEN event_inbox_id=$4
+          AND processing_status='PROCESSING' AND external_group_id=$5 AND external_participant_id=$6
+          AND provider_metadata->>'zammad_customer_id'=$7 THEN provider_metadata->'quota_reply' END AS reply
+        FROM normalized_messages WHERE tenant_id=$1 AND connection_id=$2 AND external_message_id=$3`,[
+        event.tenantId,event.connectionId,message.messageId,event.id,message.chatId,message.senderId,String(customer.id),
+      ])).rows[0];
+      const resume=previous?.reply;
+      if(previous&&!resume)return{duplicate:true,queued:false,state:undefined,ignored:false};
       let conversation=(await client.query<DirectConversationRow>(`SELECT conversation.human_ownership_epoch,conversation.human_pause_started_at,conversation.customer_control,conversation.zammad_customer_id,conversation.fencing_token,conversation.id,conversation.flow_version_id,conversation.state,conversation.current_node_id,
                conversation.step_count,conversation.variables,conversation.zammad_ticket_id,conversation.zammad_ticket_number,
                conversation.last_activity_at,
@@ -1057,7 +1078,14 @@ export class InboundRepository{
          ORDER BY conversation.created_at DESC LIMIT 1 FOR UPDATE OF conversation`,[
         event.tenantId,context.assignmentId,message.chatId,
       ])).rows[0];
-      const existingConversation=Boolean(conversation);
+      // Never apply a delayed input to a new conversation or a later bot step.
+      if(resume&&(!conversation||resume.conversationId!==conversation.id||resume.fence!==String(conversation.fencing_token)
+        ||resume.node!==conversation.current_node_id||resume.steps!==conversation.step_count)){
+        await client.query(`UPDATE normalized_messages SET processing_status='COMPLETE',provider_metadata=provider_metadata-'quota_reply'
+          WHERE tenant_id=$1 AND event_inbox_id=$2 AND external_message_id=$3`,[event.tenantId,event.id,message.messageId]);
+        return{duplicate:true,queued:false,state:undefined,ignored:false};
+      }
+      const existingConversation=resume?.existing??Boolean(conversation);
       const assignment=(await client.query<{flow_version_id:string;start_node:string;state:string;definition:unknown}>(`SELECT assignment.flow_version_id,
                assignment.state,version.definition,version.definition->>'start' AS start_node
           FROM bot_assignments assignment
@@ -1125,7 +1153,7 @@ export class InboundRepository{
           return{duplicate:false,queued:false,state:conversation?.state,ignored:true,ignoreReason:"DIRECT_CHOICE_PROMPT_MISMATCH"};
         }
       }
-      const inserted=(await client.query<{id:string}>(`INSERT INTO normalized_messages
+      const inserted=resume??(await client.query<{id:string}>(`INSERT INTO normalized_messages
         (tenant_id,event_inbox_id,connection_id,external_message_id,external_group_id,
          external_participant_id,participant_name,message_text,quoted_external_message_id,from_api,from_me,
          provider_timestamp,provider_metadata)
@@ -1167,18 +1195,28 @@ export class InboundRepository{
           context.clientRoute?.status??null,context.clientRoute?.clientId??null,context.clientRoute?.matchedBy??null,customer.id,
         ])).rows[0];
         if(!conversation)throw new Error("Direct bot conversation could not be created");
-      }else{
+      }else if(!resume){
         inboundArticleId=await actions.append(conversation.zammad_ticket_id);
       }
-      // The Meta anchor guard requires the native ticket link before sealing.
-      await client.query(`INSERT INTO message_links
-        (tenant_id,connection_id,external_message_id,zammad_ticket_id,zammad_article_id,direction,quoted_external_message_id)
-        VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (connection_id,external_message_id,zammad_ticket_id)
-        DO UPDATE SET zammad_article_id=COALESCE(message_links.zammad_article_id,EXCLUDED.zammad_article_id)`,[
-        event.tenantId,event.connectionId,message.messageId,conversation.zammad_ticket_id,inboundArticleId??null,
-        message.fromMe?"MANUAL_DEVICE":"INBOUND",message.quotedMessageId??null,
-      ]);
-      if(event.provider==='meta'&&!message.fromMe)await client.query('SELECT app.seal_meta_direct_native_anchor($1)',[event.id]);
+      if(resume){
+        await client.query(`UPDATE normalized_messages SET provider_metadata=provider_metadata-'quota_reply'
+          WHERE tenant_id=$1 AND event_inbox_id=$2 AND external_message_id=$3`,[event.tenantId,event.id,message.messageId]);
+      }else{
+        // The Meta anchor guard requires the native ticket link before sealing.
+        await client.query(`INSERT INTO message_links
+          (tenant_id,connection_id,external_message_id,zammad_ticket_id,zammad_article_id,direction,quoted_external_message_id)
+          VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (connection_id,external_message_id,zammad_ticket_id)
+          DO UPDATE SET zammad_article_id=COALESCE(message_links.zammad_article_id,EXCLUDED.zammad_article_id)`,[
+          event.tenantId,event.connectionId,message.messageId,conversation.zammad_ticket_id,inboundArticleId??null,
+          message.fromMe?"MANUAL_DEVICE":"INBOUND",message.quotedMessageId??null,
+        ]);
+        if(event.provider==='meta'&&!message.fromMe)await client.query('SELECT app.seal_meta_direct_native_anchor($1)',[event.id]);
+      }
+      // Native writes are irreversible. Roll back all bot effects together while
+      // keeping the normalized input, ticket and article available to privacy.
+      await client.query("SAVEPOINT direct_reply");
+      checkpoint={conversationId:conversation.id,fence:String(conversation.fencing_token),
+        node:conversation.current_node_id,steps:conversation.step_count,existing:existingConversation};
       let queuedAfterHours=false;
       if(afterHoursReply&& !message.fromMe && assignment.state==='ACTIVE' && conversation.state==='BOT'){
         const periodMs=afterHoursReply.periodMinutes*60_000;
@@ -1300,7 +1338,7 @@ export class InboundRepository{
       if(advanced.state==="HANDOFF"){
         const handoff=advanced.effects.find((effect):effect is Extract<BotFlowEffect,{type:"handoff"}>=>effect.type==="handoff");
         if(!handoff)throw new Error("Bot handoff effect is unavailable");
-        const pinned=existingConversation?storedClientRoute(conversation.client_routing_version_id,conversation.routing_definition,conversation.client_route_status,conversation.client_id,conversation.client_route_matched_by):context.clientRoute?{zammadGroupId:context.zammadGroup,...(context.ownerId?{ownerId:context.ownerId}:{}),decision:context.clientRoute}:null;
+        const pinned=existingConversation||resume?storedClientRoute(conversation.client_routing_version_id,conversation.routing_definition,conversation.client_route_status,conversation.client_id,conversation.client_route_matched_by):context.clientRoute?{zammadGroupId:context.zammadGroup,...(context.ownerId?{ownerId:context.ownerId}:{}),decision:context.clientRoute}:null;
         const target=resolveBotHandoff(handoff,pinned?.zammadGroupId??context.assignmentZammadGroup,pinned?.ownerId,pinned?.decision);
         const handoffJob=await client.query(`INSERT INTO bot_handoff_jobs
           (tenant_id,conversation_id,source_event_id,handoff_node_id,zammad_group_id,zammad_owner_id,priority)
@@ -1327,7 +1365,24 @@ export class InboundRepository{
         state,advanced.currentNodeId,advanced.steps,variables,message.messageId,message.timestamp,event.tenantId,conversation.id,
       ]);
       return{duplicate:false,queued:queued||queuedAfterHours,state,ignored:false};
+    };
+    const result=await this.tenant(event.tenantId,async client=>{
+      try{return await processMessage(client)}
+      catch(error){
+        if(!checkpoint||!isQuotaError(error))throw error;
+        await client.query("ROLLBACK TO SAVEPOINT direct_reply");
+        const saved=await client.query(`UPDATE normalized_messages SET provider_metadata=provider_metadata||$4::jsonb
+          WHERE tenant_id=$1 AND event_inbox_id=$2 AND external_message_id=$3 AND processing_status='PROCESSING'`,
+          [event.tenantId,event.id,message.messageId,{quota_reply:checkpoint,
+            ...(preparedMedia?{media_object_id:preparedMedia.mediaObjectId,media_scan_state:"CLEAN",
+              fileName:preparedMedia.attachment.filename,mimeType:preparedMedia.attachment["mime-type"]}:{})}]);
+        if(saved.rowCount!==1)throw new Error("Direct reply checkpoint lost");
+        return error;
+      }
     });
+    // Propagate the quota error only after the native association has committed.
+    if(result instanceof Error)throw result;
+    return result;
   }
 
   async applyMetaLifecycle(event:InboundEvent,leaseId:string,appId:string){
@@ -1641,6 +1696,17 @@ export class InboundRepository{
   }
 
   async complete(event:InboundEvent,leaseId:string,status:"PROCESSED"|"UNMATCHED"|"IGNORED"|"DUPLICATE"|"QUARANTINED",redactPayload:boolean,safeError?:string){return this.tenant(event.tenantId,async client=>{if(status==="PROCESSED"||status==="UNMATCHED"||status==="QUARANTINED")await client.query("UPDATE normalized_messages SET processing_status='COMPLETE' WHERE tenant_id=$1 AND event_inbox_id=$2",[event.tenantId,event.id]);const payload=redactPayload?"jsonb_build_object('redacted',true,'payload_sha256',payload_sha256)":"payload";const providerEventId=redactPayload?"'redacted:'||provider_event_id_sha256":"provider_event_id";const result=await client.query(`UPDATE event_inbox SET status=$1,payload=${payload},provider_event_id=${providerEventId},processed_at=now(),lease_id=NULL,lease_expires_at=NULL,safe_error=$5,updated_at=now() WHERE tenant_id=$2 AND id=$3 AND lease_id=$4`,[status,event.tenantId,event.id,leaseId,safeError?.slice(0,120)??null]);if(result.rowCount!==1)throw new Error("Inbound event lease was lost")})}
+
+  async deferQuota(event:InboundEvent,leaseId:string,availableAt:string,message:ProviderMessage,customerId?:number){
+    return this.tenant(event.tenantId,async client=>{
+      const result=await client.query(`UPDATE event_inbox SET status='FAILED_RETRYABLE',safe_error='PLAN_LIMIT_REACHED',
+        quota_participant_id=$5,quota_chat_id=$6,quota_customer_id=$7,
+        attempts=GREATEST(0,attempts-1),available_at=$1,lease_id=NULL,lease_expires_at=NULL,updated_at=now()
+        WHERE tenant_id=$2 AND id=$3 AND lease_id=$4 AND status='PROCESSING'`,
+        [availableAt,event.tenantId,event.id,leaseId,message.participantId,message.groupId,customerId]);
+      if(result.rowCount!==1)throw new Error("Inbound event lease was lost");
+    });
+  }
 
   async fail(event:InboundEvent,leaseId:string,retryable:boolean,error:string,availableAt?:string){return this.tenant(event.tenantId,async client=>{const state=retryable?"FAILED_RETRYABLE":"FAILED_TERMINAL";const result=await client.query("UPDATE event_inbox SET status=$1,safe_error=$2,available_at=COALESCE($3,available_at),processed_at=CASE WHEN $1='FAILED_TERMINAL' THEN now() ELSE NULL END,lease_id=NULL,lease_expires_at=NULL,updated_at=now() WHERE tenant_id=$4 AND id=$5 AND lease_id=$6",[state,error.slice(0,500),availableAt??null,event.tenantId,event.id,leaseId]);if(result.rowCount!==1)throw new Error("Inbound event lease was lost")})}
   async close(){await this.pool.end()}
