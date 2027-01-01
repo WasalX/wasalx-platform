@@ -57,6 +57,7 @@ BEGIN
      OR jsonb_typeof(definition->'channelKind') IS DISTINCT FROM 'string'
      OR jsonb_typeof(definition#>'{outbound,url}') IS DISTINCT FROM 'string'
      OR jsonb_typeof(definition#>'{outbound,headers}') IS DISTINCT FROM 'object'
+     OR jsonb_typeof(definition#>'{inbound,signatureHeader}')<>'string'
      OR EXISTS (SELECT FROM unnest(ARRAY['identity','capabilities','outbound','inbound','mappings']) k
                  WHERE jsonb_typeof(definition->k) IS DISTINCT FROM 'object') THEN
     RAISE EXCEPTION 'invalid custom HTTP definition fields' USING ERRCODE='23514';
@@ -96,19 +97,49 @@ BEGIN
      )
      OR public_definition::text ~* 'secret://|\m(bearer|basic)[[:space:]]+[^[:space:]]|-----BEGIN [A-Z ]*PRIVATE KEY'
      OR EXISTS (
-       SELECT FROM jsonb_path_query(public_definition-'auth','strict $.** ? (@.type() == "object")') obj
-       CROSS JOIN LATERAL jsonb_object_keys(obj) k
-       WHERE regexp_replace(lower(k),'[^a-z0-9]','','g') ~
-         '(sample|preview|credential|authorization|cookie|passwd|password|secret|privatekey|apikey|accesskey|token$|^key$|^pwd$|^auth$|^signature$)'
+       SELECT FROM unnest(ARRAY[definition#>>'{outbound,url}',auth->>'tokenUrl']) url
+       WHERE url !~* '^https://[^/?#@[:space:]]+([/?]|$)' OR url ~ '[#[:cntrl:]]'
      )
      OR EXISTS (
-       SELECT FROM unnest(ARRAY[definition#>>'{outbound,url}',auth->>'tokenUrl']) url
-       WHERE url IS NOT NULL AND (url !~* '^https://[^/?#@[:space:]]+([/?]|$)'
-         OR url ~* '[?&][^=&]*(token|key|auth|secret|password|credential|signature|%)[^=&]*=')
+       WITH query_keys AS (
+         -- Split before decoding so escaped delimiters stay inside a single name.
+         SELECT replace(split_part(param,'=',1),'+',' ') AS raw_key
+         FROM unnest(ARRAY[definition#>>'{outbound,url}',auth->>'tokenUrl']) url
+         CROSS JOIN LATERAL string_to_table(substring(url FROM '\?(.*)$'),'&') param
+       ), keys AS (
+         -- The inbound signature header setting holds a public header name.
+         SELECT k AS name, true AS template
+         FROM jsonb_path_query((public_definition-'auth')#-'{inbound,signatureHeader}',
+                               'strict $.** ? (@.type() == "object")') obj
+         CROSS JOIN LATERAL jsonb_object_keys(obj) k
+         UNION ALL
+         -- A scalar default can also supply a credential via its RFC 6901 target.
+         SELECT replace(replace(part,'~1','/'),'~0','~'), true
+         FROM jsonb_path_query(definition,'$.mappings.*[*].target') target
+         CROSS JOIN LATERAL string_to_table(target#>>'{}','/') part
+         UNION ALL
+         SELECT CASE WHEN strpos(raw_key,'%')=0 THEN raw_key ELSE (
+           SELECT convert_from(string_agg(
+             coalesce(decode(piece[1],'hex'),convert_to(piece[2],'UTF8')), ''::bytea ORDER BY pos
+           ),'UTF8')
+           FROM regexp_matches(raw_key,'%([a-fA-F0-9]{2})|([^%]+|%)','g') WITH ORDINALITY AS m(piece,pos)
+         ) END, false
+         FROM query_keys
+       ), normalized AS (
+         -- Mirror core/client-routing hasCredentialFields, independent of the DB locale.
+         SELECT regexp_replace(lower(replace(normalize(name,NFKC),'İ','i') COLLATE "C"),
+                               '[^a-z0-9]','','g') AS key, template FROM keys
+       )
+       SELECT FROM normalized
+       WHERE key IN ('auth','pwd','sig','key')
+          OR key ~ 'token|secret|password|passwd|credential|authorization|apikey|accesskey|privatekey|signature|accessid'
+          OR (template AND key ~ 'sample|preview|cookie')
      ) THEN
     RAISE EXCEPTION 'unsafe custom HTTP definition' USING ERRCODE='23514';
   END IF;
   RETURN NEW;
+EXCEPTION WHEN character_not_in_repertoire OR untranslatable_character THEN
+  RAISE EXCEPTION 'invalid custom HTTP query encoding' USING ERRCODE='23514';
 END $$;
 REVOKE ALL ON FUNCTION app.check_custom_http_definition() FROM PUBLIC;
 

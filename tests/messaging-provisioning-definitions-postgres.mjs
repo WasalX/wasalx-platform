@@ -9,17 +9,97 @@ import { privacyOperation } from "./sms-suppression-postgres.mjs";
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 const table = "custom_http_definition_revisions";
 
+const reference = (tenant, connection) =>
+  `secret://${tenant}/connections/${connection}/custom_http/${randomUUID()}`;
+
 function configuration(tenant, connection) {
-  const reference = () =>
-    `secret://${tenant}/connections/${connection}/custom_http/${randomUUID()}`;
   const definition = structuredClone(customHttpPresets.unifonicSms);
-  definition.auth.token = reference();
+  definition.auth.token = reference(tenant, connection);
   Object.assign(definition.inbound, {
     signatureHeader: "X-Signature",
     timestampHeader: "X-Timestamp",
     hmacAlgorithm: "SHA256",
   });
-  return { schemaVersion: 1, definition, webhookSecretRef: reference() };
+  return {
+    schemaVersion: 1,
+    definition,
+    webhookSecretRef: reference(tenant, connection),
+  };
+}
+
+function oauthConfiguration(tenant, connection) {
+  const config = configuration(tenant, connection);
+  config.definition.auth = {
+    scheme: "OAUTH2_CLIENT_CREDENTIALS",
+    clientId: reference(tenant, connection),
+    clientSecret: reference(tenant, connection),
+    tokenUrl: "https://example.invalid/token",
+  };
+  return config;
+}
+
+async function verifyCredentialFields(tenant, line, append) {
+  const unsafe = { code: "23514", message: "unsafe custom HTTP definition" };
+  const literal = "synthetic-inline";
+  for (const key of [
+    "sig",
+    "Ｘ-ＡＰＩ＿Ｋｅｙ",
+    "X-APİ-Key",
+    "client.Secret",
+    "tokenValue",
+    "Access-ID",
+    "x-signature-v2",
+    "private_key",
+    "accessKeyId",
+    "authorization",
+    "credentials",
+    "Password",
+    "passwd",
+    "auth",
+    "pwd",
+    "key",
+  ]) {
+    const config = configuration(tenant, line);
+    config.definition.outbound.body = { nested: [{ [key]: literal }] };
+    await assert.rejects(append(1, line, config), unsafe, key);
+  }
+  for (const query of [
+    "?sig=synthetic-inline",
+    "?page=1&%73%69%67=synthetic-inline",
+    "?page=1&access%2Did=synthetic-inline",
+    `?${encodeURIComponent("Ｘ-ＡＰＩ＿Ｋｅｙ")}=${literal}`,
+    "?X+Token+Value=synthetic-inline",
+    "?pwd",
+  ]) {
+    const outbound = configuration(tenant, line);
+    outbound.definition.outbound.url += query;
+    await assert.rejects(append(1, line, outbound), unsafe, query);
+    const oauth = oauthConfiguration(tenant, line);
+    oauth.definition.auth.tokenUrl += query;
+    await assert.rejects(append(1, line, oauth), unsafe, query);
+  }
+  for (const direction of ["inbound", "outbound"]) {
+    const config = configuration(tenant, line);
+    config.definition.mappings[direction][0].default = [{ sig: literal }];
+    await assert.rejects(append(1, line, config), unsafe, direction);
+  }
+  for (const target of ["/wrapped/s~1ig", "/API~0Key/value", "/ＳＩＧ"]) {
+    const config = configuration(tenant, line);
+    Object.assign(config.definition.mappings.outbound[0], {
+      target,
+      default: literal,
+    });
+    await assert.rejects(append(1, line, config), unsafe, target);
+  }
+  const header = configuration(tenant, line);
+  header.definition.outbound.headers["X-Access-ID"] = literal;
+  await assert.rejects(append(1, line, header), unsafe);
+  const invalid = configuration(tenant, line);
+  invalid.definition.outbound.url += "?%FF=value";
+  await assert.rejects(append(1, line, invalid), {
+    code: "23514",
+    message: "invalid custom HTTP query encoding",
+  });
 }
 
 async function verifyCleanup(admin, db, owner, connection, kind) {
@@ -228,8 +308,16 @@ export async function verifyCustomHttpDefinitions({
     alter(config);
     await assert.rejects(append(1, line, config), { code: "23514" });
   }
+  await verifyCredentialFields(tenantId, line, append);
   await assert.rejects(append(2), { code: "40001" });
   const config = configuration(tenantId, line);
+  config.definition.outbound.url += "?monkey=example";
+  config.definition.outbound.headers["Idempotency-Key"] = "{{/messageId}}";
+  config.definition.outbound.body = { nested: [{ monkey: "example" }] };
+  Object.assign(config.definition.mappings.outbound[0], {
+    target: "/wrapped/mon~1key",
+    default: { messageId: "example" },
+  });
   const attempts = await Promise.allSettled([
     append(1, line, config),
     append(1, line, config),
@@ -288,7 +376,10 @@ export async function verifyCustomHttpDefinitions({
   await assert.rejects(update(first.id, "published_at=NULL"), {
     code: "23514",
   });
-  const [stale] = await append(2);
+  const oauth = oauthConfiguration(tenantId, line);
+  oauth.definition.auth.tokenUrl +=
+    "?%6Donkey=example&author=sig&signal=key&name%26sig=value";
+  const [stale] = await append(2, line, oauth);
   const [latest] = await append(3);
   await assert.rejects(publish(stale.id), { code: "40001" });
   const [lastPublication] = await publish(latest.id);
