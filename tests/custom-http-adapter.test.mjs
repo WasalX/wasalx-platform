@@ -38,6 +38,7 @@ const message = {
 };
 const outbound = {
   ...message,
+  externalId: "external-outbound-1",
   direction: "OUTBOUND",
   sender: localAddress,
   recipients: [sender],
