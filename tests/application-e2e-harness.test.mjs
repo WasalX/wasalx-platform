@@ -756,8 +756,8 @@ test("application E2E harness is role-complete, bounded, fixture-only, and artif
           audit.include(selector);
         }
         await expect
-          .poll(() => pageSettled(page), {
-            message: "Fonts and finite animations must settle before an axe audit",
+          .poll(() => pageSettled(page, { forAudit: true }), {
+            message: "Fonts, finite animations and Storybook hooks must settle before an axe audit",
           })
           .toBe(true);
         return audit;

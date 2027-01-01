@@ -24,7 +24,7 @@ How to set up, run and test WasalX locally. Release checks run in [CI](../DELIVE
 - The Playwright runner import-closure test requires `node` on your PATH. The corresponding-source pin test requires `/bin/bash` on POSIX systems and Git Bash installed under `ProgramFiles` on Windows.
 - The isolated application E2E fixture server sends `Connection: close` on each HTTP response so Playwright pass-through requests cannot reuse sockets as the server expires them. Team pass-through failures still log the client socket and matching server events.
 - Unit tests that assert on the source of a compact stylesheet read it through the [canonical CSS helper](../tests/helpers/css-source.mjs), so the assertions hold before and after Prettier formats it. Write those assertions in the helper's compact form, such as `.tabs{position:relative}`, with one top-level rule or at-rule per line.
-- Browser journeys wait for the state under test. Use the [shared readiness helper](../tests/helpers/browser-readiness.mjs) for keyboard activation, bounding boxes and axe audits; import axe only through axeOnReady. Call axeOnReady without selectors for a full-page audit. Measurements and audits wait for fonts and finite animations, and cancel looping animations to their base style for the rest of the page's life; an animation runs again only when its element remounts or its animation changes. Pair file-chooser keyboard activation with the listener and verify focus on the intended input. For a reload or captured request, wait for the operation's settled UI state or its matching request before navigating or reading recorded data. After a tab switch, navigation or reload that mounts a panel, wait for that panel's own read to render before changing mocked route state. The [hosted Unit guard](../tests/browser-readiness.test.mjs) checks every test and script that audits, measures or presses keys, wrappers included; a unit test pins each file-selection token, and type-only axe imports and re-exports are allowed. Activate a control with Enter, Space or `" "`, or a key computed at run time, through pressWhenReady, never a bare `locator.press(key)` or `page.press(selector, key)`. Frozen release drivers cannot import the helper; they focus as before, wait with Playwright's own checks on the same locator (`click({ trial: true })` on the same locator immediately before `locator.press`, as a statement or the previous `.then` step, and `scrollIntoViewIfNeeded()` right before `boundingBox()`), and take those reads after any screenshot so release evidence is unchanged. The guard enforces both waits, and a wait does not excuse a press or read deferred into a callback.
+- Browser journeys wait for the state under test. Use the [shared readiness helper](../tests/helpers/browser-readiness.mjs) for keyboard activation, bounding boxes and axe audits; import axe only through axeOnReady. Call axeOnReady without selectors for a full-page audit. In Storybook the helper also waits for the current render to finish its add-on hooks before Playwright starts axe. Measurements and audits wait for fonts and finite animations, and cancel looping animations to their base style for the rest of the page's life; an animation runs again only when its element remounts or its animation changes. Pair file-chooser keyboard activation with the listener and verify focus on the intended input. For a reload or captured request, wait for the operation's settled UI state or its matching request before navigating or reading recorded data. After a tab switch, navigation or reload that mounts a panel, wait for that panel's own read to render before changing mocked route state. The [hosted Unit guard](../tests/browser-readiness.test.mjs) checks every test and script that audits, measures or presses keys, wrappers included; a unit test pins each file-selection token, and type-only axe imports and re-exports are allowed. Activate a control with Enter, Space or `" "`, or a key computed at run time, through pressWhenReady, never a bare `locator.press(key)` or `page.press(selector, key)`. Frozen release drivers cannot import the helper; they focus as before, wait with Playwright's own checks on the same locator (`click({ trial: true })` on the same locator immediately before `locator.press`, as a statement or the previous `.then` step, and `scrollIntoViewIfNeeded()` right before `boundingBox()`), and take those reads after any screenshot so release evidence is unchanged. The guard enforces both waits, and a wait does not excuse a press or read deferred into a callback.
 - After building the services and portal, run the full [signed tenant suite](../tests/multitenant-e2e.test.mjs) with `node --test --test-concurrency=1 tests/multitenant-e2e.test.mjs`. The OIDC session journeys and signed route journeys run sequentially. They share one pair of disposable containers. Each uses a separate PostgreSQL database, Redis database, identity provider, API, portal and browser. Both seed a second owner in Beta so role changes preserve an active owner. Node reports fixture startup and journey times separately. File duration includes the final container teardown.
 - In signed portal integration tests, scope primary-view controls to the [hydrated workspace](../tests/e2e/tenant-view-ready.ts) and sidebar controls to the mounted shell. On the platform console, scope content to the visible main and sidebar landmarks, and locate tenant names by their cell role. Find overlays by their visible dialog role so dialogs outside the primary workspace remain reachable.
 - Hosted Chromium uses synthetic fixtures to check forced-colors rendering, 390 px Arabic Meta forms, and Team loading at 390 px and 820 px. Keep the capture manifest's producer files, titles and projects aligned with the hosted shards when moving or renaming a screenshot journey.
@@ -46,6 +46,33 @@ server-derived visitor key reference for that binding. Use `revokeSession` with 
 scoped token digest and origin for logout. Session access ends on expiry, revocation
 or a connection version change. The PostgreSQL scenario is `webChatSessions`.
 
+## Native SMS credential staging
+
+The server-only [SMS handoff](../packages/connectors/src/sms/staging.ts) has no HTTP route or activation caller.
+After the shared name and provider stage, supply `connectionId`, its `expectedVersion`, `provider`,
+`configuration` and write-only `credentials`. All senders use canonical E.164. Twilio and Vonage
+accept optional `additionalOptOutKeywords`. Never log the request or accept URLs, aliases, route tokens
+or verification flags from the form.
+
+| Provider | Configuration in addition to sender | Write-only fields |
+| --- | --- | --- |
+| `twilio-sms` | `accountSid`, optional `signing` with `keyId` and `algorithm` | `token`, plus `hmacKey` exactly when signing is configured |
+| `vonage-sms` | `signedWebhooks` must be `HMAC_SHA256` | Eight-character `apiKey`, `token`, `hmacKey` |
+| `unifonic-sms` | `accountId` and registered `senderId` | AppSid in `token`, dedicated report header secret in `hmacKey` |
+
+Bind `reserve` to `reserveMessagingConnection` with the authenticated actor and request.
+The trusted verifier must independently authenticate the account with those credentials and confirm
+the reserved sender and callback mode. Unifonic supports delivery reports only. Leave setup disabled
+where verification is unavailable. Twilio additionally needs the shared issuer to preissue a token
+and digest for the exact reservation. Pass the new reservation version to `stageMessagingCredentials`
+with one primary record. Only the provisioning receipt (connection ID, provider, channel, state and
+version) is serializable. Keep the stage ID, revision settings and optional route digest server-side.
+
+Before enabling traffic, the shared lifecycle must recheck ownership and verification, atomically
+adopt the exact primary reference for the revision and bind the same route digest. Never substitute
+a freshly issued Twilio token. Require the worker to compare the stored token with the locked
+active route before sending. Treat an uncertain write as pending cleanup and do not replay it.
+
 ## Request limits
 
 The invitation mailer uses separate bounded claim budgets for invitations and
@@ -63,6 +90,14 @@ The control API counts requests in Redis under `wasalx:rate:*`, so its Redis ACL
 
 `TRUSTED_PROXY_HOPS` (1) is the number of proxies in front of the API. Set these through `apiRateLimits` in the Helm values.
 
+## Stage a messaging connection
+
+Portal callers use `stageMessagingConnection(input, mutationHeaders)` from `app/channels/messaging-stage-client.ts`. It sends one JSON POST to `/api/messaging/connections/stage` with the session CSRF header. The Portal authenticates the workspace and forwards the request to `POST /v1/messaging/connections/stage`. The control API requires a tenant bearer token, `x-wasalx-tenant-id`, active membership with `connection:write` and recent MFA.
+
+Send `{"provider":"slack","name":"Support"}` or another provider from [the shared setup schema](../packages/core/src/messaging-providers.ts). Only `custom_http` requires and accepts `channelType`, for example `{"provider":"custom_http","channelType":"SMS","name":"Alerts"}`. Query parameters and extra fields, including identity, permissions, credentials and references, are rejected.
+
+HTTP 201 returns only `{"connectionId":"<uuid>","version":1}`. Each successful POST creates a new `PROVISIONING` connection and records `messaging.connection.staged`. Do not automatically retry after an uncertain response. A 403 with `REAUTHENTICATION_REQUIRED` requires fresh authentication. A 409 indicates a setup conflict. Staging does not reserve credentials, contact a provider, publish a route or activate delivery.
+
 ## Custom provider request bodies
 
 Outbound requests use JSON by default. To send a form, set one static `Content-Type` header in `outbound.headers` to `application/x-www-form-urlencoded` with an optional `charset=utf-8`. Header names and media types are case-insensitive. Templates, authentication and idempotency headers cannot set the content type.
@@ -74,6 +109,14 @@ The mapping preview shows the rendered fields. For forms, supply a nonempty flat
 Workspace owners and admins with `connection:write` can POST `{"url":"<outbound HTTPS URL>"}` (up to 2,048 characters) to `/v1/custom-providers/test-ping` before saving a draft. Only the origin receives a single `HEAD /` over port 443. The five-second deadline includes DNS and TLS. All addresses must be public. The connection targets the first validated IP directly and keeps the provider hostname for TLS certificate verification and the HTTP `Host` header. The probe omits the configured path, query, headers and credentials and never follows redirects.
 
 HTTP 200 returns only `{status, latencyMs, code}`. `REACHABLE` means the origin replied, including 4xx and 5xx responses. It provides no assurance about credentials or message delivery. A 3xx returns `REDIRECT_BLOCKED`. Other diagnostics have null status (`INVALID_URL`, `PRIVATE_ADDRESS`, `DNS_FAILED`, `TIMEOUT`, `CONNECTION_FAILED`). The tenant audit records the same diagnostics without the URL. Malformed bodies return 400.
+
+## Internal Instagram and Messenger setup
+
+After one-use state consumption, the server's `reserve(attempt)` calls `reserveMessagingConnection` with the authenticated principal, request ID, provider, connection ID and expected version. Pass its receipt and the frozen attempt to [reserveMetaSocialSetup(deps, attempt, receipt)](../services/control-api/src/meta-social-setup.ts). Supply the tenant database, actor, request ID, registered app secret lookup, provisioning and credential services. The returned reservation implements [the OAuth callback contract](../services/control-api/src/meta-social-oauth-callback.ts). Public setup stays disabled.
+
+A committed claim serializes subscription changes across both providers for an app and Page. Instagram Login and Page-linked Instagram compete for the same app and Instagram account. Messenger can share a Page with one linked Instagram connection in the same workspace after adoption. Before a Page POST the setup commits `WRITING`. Only a confirmed success restores `CLAIMED`. Timeout, crash and expiry retain exclusive ownership until positive reconciliation. Never replay or release an uncertain write based on a timer or a single read. Abort never unsubscribes the Page.
+
+Supply [createMetaSocialActivation(issueRoute)](../services/control-api/src/meta-social-activation.ts) as `activate(client, receipt, binding, settings)`. It publishes the active revision, exact reference and verified binding under the held connection and claim locks. The route issuer must use the same SQL client. The [active-grant loader](../services/connector-worker/src/meta-social-grants.ts) verifies ownership and expiry independently. State storage, verified disconnect and dispatch remain separate.
 
 ## Instagram and Messenger worker bindings
 
