@@ -28,13 +28,18 @@ const claimRequest = scopeSchema.extend(installation.shape).extend({
   operation: z.enum(["register", "health", "revoke"]),
 });
 const routeToken = z.string().regex(/^[A-Za-z0-9_-]{32,256}$/u);
-const claimSchema = claimRequest.extend({
-  routeToken,
-  previousRouteTokenHash: z
-    .string()
-    .regex(/^[a-f0-9]{64}$/u)
-    .optional(),
-});
+const routeTokenHash = z.string().regex(/^[a-f0-9]{64}$/u);
+const claimSchema = z.discriminatedUnion("operation", [
+  claimRequest.extend({
+    operation: z.literal("register"),
+    routeToken,
+    previousRouteTokenHash: routeTokenHash.optional(),
+  }),
+  claimRequest.extend({
+    operation: z.enum(["health", "revoke"]),
+    routeTokenHash,
+  }),
+]);
 type ClaimRequest = z.infer<typeof claimRequest>;
 type Claim = z.infer<typeof claimSchema>;
 type Transport = Pick<TelegramConfig, "fetchImpl" | "resolveDns" | "timeoutMs">;
@@ -62,8 +67,9 @@ export type TelegramSetupDependencies = Transport & {
   };
   /**
    * Shared connection lifecycle must serialize by global Telegram bot ID, verify
-   * the authorized revision and hold its claim until work finishes. Supply the
-   * issued route and, only for rotation, the current owned route's token hash.
+   * the authorized revision and hold its claim until work finishes. Supply only
+   * the digest for health/revoke. Registration needs the one-time issued token
+   * and, only for rotation, the previous owned route's digest.
    * Retain both revisions for reconciliation on an uncertain mutation outcome.
    */
   withBotClaim(
@@ -186,9 +192,26 @@ class SetupClient extends TelegramAdapter {
   }
 }
 
-function diagnostics(info: z.infer<typeof webhookInfo>, expected: string) {
-  const route =
-    info.url === expected ? "MATCH" : info.url === "" ? "UNSET" : "OTHER";
+function routeStatus(url: string, prefix: string, claim: Claim) {
+  if (url === "") return "UNSET";
+  // Compare the exact configured origin and path before hashing. URL parsing
+  // would normalize alternate paths that must never authorize a mutation.
+  if (!url.startsWith(prefix)) return "OTHER";
+  const observed = routeToken.safeParse(url.slice(prefix.length));
+  if (!observed.success) return "OTHER";
+  const digest = createHash("sha256").update(observed.data).digest("hex");
+  const owned =
+    claim.operation === "register"
+      ? observed.data === claim.routeToken ||
+        digest === claim.previousRouteTokenHash
+      : digest === claim.routeTokenHash;
+  return owned ? "MATCH" : "OTHER";
+}
+
+function diagnostics(
+  info: z.infer<typeof webhookInfo>,
+  route: ReturnType<typeof routeStatus>,
+) {
   return {
     route,
     pendingUpdates: info.pending_update_count,
@@ -199,16 +222,6 @@ function diagnostics(info: z.infer<typeof webhookInfo>, expected: string) {
       ? new Date(info.last_synchronization_error_date * 1000).toISOString()
       : null,
   } as const;
-}
-
-function ownedPreviousRoute(url: string, prefix: string, claim: Claim) {
-  if (!claim.previousRouteTokenHash || !url.startsWith(prefix)) return false;
-  const previous = routeToken.safeParse(url.slice(prefix.length));
-  return (
-    previous.success &&
-    createHash("sha256").update(previous.data).digest("hex") ===
-      claim.previousRouteTokenHash
-  );
 }
 
 /** Provider operations only. The shared lifecycle owns activation, retirement and cleanup. */
@@ -290,6 +303,9 @@ export class TelegramBotSetup {
         const claim = validate(claimSchema, raw, "CLAIM_REQUIRED");
         if (
           !accepting ||
+          // The issuer hides the one-time token from enumeration, including
+          // strict schemas' unknown-key checks.
+          (claim.operation !== "register" && "routeToken" in raw) ||
           Object.entries(request).some(
             ([key, value]) => claim[key as keyof ClaimRequest] !== value,
           )
@@ -309,22 +325,14 @@ export class TelegramBotSetup {
         if ((await client.verifyIdentity()) !== staged.botId)
           throw new SetupError("INVALID_IDENTITY");
         const base = this.origin.origin + "/webhooks/channels/telegram/";
-        const expected = base + claim.routeToken;
         const info = await client.info();
-        const status = diagnostics(info, expected);
-        if (
-          operation !== "health" &&
-          status.route === "OTHER" &&
-          !(
-            operation === "register" &&
-            ownedPreviousRoute(info.url, base, claim)
-          )
-        )
+        const status = diagnostics(info, routeStatus(info.url, base, claim));
+        if (claim.operation !== "health" && status.route === "OTHER")
           throw new SetupError("WEBHOOK_CONFLICT");
-        if (operation === "register") {
+        if (claim.operation === "register") {
           mutating = true;
-          await client.register(expected);
-        } else if (operation === "revoke" && status.route === "MATCH") {
+          await client.register(base + claim.routeToken);
+        } else if (claim.operation === "revoke" && status.route === "MATCH") {
           mutating = true;
           await client.revoke();
         }
