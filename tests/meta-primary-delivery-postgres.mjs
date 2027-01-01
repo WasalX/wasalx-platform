@@ -44,6 +44,8 @@ export async function verifyMetaPrimaryDelivery({admin,db,pool,controller,reques
   await admin.query("UPDATE direct_native_reply_intents SET state='CANCELLED_PROVEN_ABSENT',completed_at=now(),reconciliation='{\"native_ticket_locked\":true,\"article_absent\":true}' WHERE conversation_id IN(SELECT id FROM bot_conversations WHERE connection_id=$1) AND state='PENDING'",[connectionId]);
   await admin.query('UPDATE zammad_conversation_state_outbox SET completed_at=clock_timestamp(),lease_id=NULL,lease_expires_at=NULL WHERE conversation_id IN(SELECT id FROM bot_conversations WHERE connection_id=$1)',[connectionId]);
  });
+ const metaActive=async()=>(await controller.catalog(request)).find(row=>row.provider==='meta').active;
+ assert.equal(await metaActive(),0,'Provisioned Meta needs a processed message from this session');
  const failures=[],contexts=[];
  for(const [index,kind] of ['PHONE','BSUID'].entries()){
   try{
@@ -270,6 +272,7 @@ export async function verifyMetaPrimaryDelivery({admin,db,pool,controller,reques
    await c.query("UPDATE event_inbox SET status='FAILED_TERMINAL',lease_id=NULL,lease_expires_at=NULL WHERE id=$1",[staleEvent.id]);
   });
   assert.equal((await controller.detail(request,connectionId)).meta_routing_configuration_ready,true);
+  assert.equal(await metaActive(),1,'Only the admitted Meta connection is active');
   await db.withTenant(foreignTenant,async c=>{assert.equal((await guard(c,participant,[id])).allowed,false);assert.equal((await c.query('SELECT count(*)::int n FROM meta_primary_delivery_admissions')).rows[0].n,0)});
   contexts.push({id,participant,canonical,job,message,value});
   }catch(error){failures.push(new Error(`Primary delivery ${kind}`,{cause:error}))}

@@ -62,6 +62,7 @@ test("edited PostgreSQL tests select their registered parent scenarios", () => {
   const plan = createSelectionPlanner(new Set(), process.cwd());
   const changes = [];
   for (const [file, scenario] of [
+    ["tests/connection-catalog-postgres.mjs", "sharedCore"],
     ["tests/direct-keep-open-postgres.mjs", "sharedCore"],
     ["tests/meta-primary-delivery-postgres.mjs", "metaNumberRelease"],
     ["tests/meta-number-release-postgres.mjs", "metaNumberRelease"],

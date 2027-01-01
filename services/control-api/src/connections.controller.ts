@@ -1,4 +1,7 @@
 import { readMetaNumberRelease, releaseMetaNumber } from "./meta-number-release.js";
+import { catalogChannels, ConnectionCatalogSchema, type ConnectionCatalogTotal } from "@wasalx/core/messaging-contract";
+import { messagingProviderDescriptor, providerCapabilities } from "@wasalx/core/messaging-providers";
+import { SMS_PROVIDER_IDS } from "@wasalx/core/sms";
 import { metaRoutingRuntime } from "@wasalx/core/meta-routing";
 import {parseMetaTariffQuery} from '@wasalx/core/meta-billing-policy-contract';
 import {can} from './rbac.js';
@@ -116,11 +119,27 @@ const META_PROCESSED_MESSAGE_SQL = `(SELECT max(source.received_at) FROM event_i
   WHERE source.tenant_id=c.tenant_id AND source.connection_id=c.id AND source.provider='META'
     AND source.event_type='messages' AND source.status='PROCESSED' AND source.meta_routing_epoch IS NOT NULL
     AND source.meta_direct_asset->>'providerSessionId'=ps.id::text)`;
-const META_READINESS_JOIN_SQL = `LEFT JOIN LATERAL (
+const META_READINESS_SQL = `
   SELECT allowed,reason FROM app.meta_direct_routing_guard(c.id,ps.id,ps.opaque_session_id,
     ps.provider_state_data->>'wabaId',NULL,__BINDING__::jsonb->>'appId',__BINDING__::jsonb->'runtime',NULL,NULL,NULL,false)
   WHERE c.provider='META' AND ps.id IS NOT NULL AND jsonb_typeof(__BINDING__::jsonb->'runtime')='object'
-) meta_readiness ON true`;
+`;
+const META_READINESS_JOIN_SQL = `LEFT JOIN LATERAL (${META_READINESS_SQL}) meta_readiness ON true`;
+
+// Only registered catalog pairs can contribute. A tenant's own adapter key
+// must never escape through this count, even if its channel is familiar.
+const catalogSources = Object.entries(catalogChannels).flatMap(([provider, channel]) => {
+  if (channel === "WHATSAPP") return []; // Legacy rows own both counts and readiness.
+  const keys = provider === "sms" ? [provider, ...Object.values(SMS_PROVIDER_IDS)]
+    : provider === "webchat" ? [provider, "web-chat"] : [provider];
+  return keys.flatMap(key => {
+    const source = Object.hasOwn(providerCapabilities, key)
+      ? messagingProviderDescriptor({ provider: key as keyof typeof providerCapabilities }).channelType
+      : channel;
+    return (provider === "webchat" ? [source, "WEBCHAT"] : [source])
+      .map(channel_key => ({ key, channel_key, provider, channel }));
+  });
+});
 
 function metaReadinessBinding() {
   let runtime;
@@ -743,6 +762,50 @@ export class ConnectionsController {
       [tenantId,metaReadinessBinding(),cursor,limit+1],
     );
     return withListCursor(reply, takeListPage(rows, limit, row => row.id)).map(withNameProblem);
+  }
+
+  @Get("catalog")
+  @Requires("connection:read")
+  @Header("Cache-Control", "private, no-store")
+  async catalog(@Req() request: AuthenticatedRequest) {
+    const { tenantId, role } = request.principal;
+    const sources = can(role, "settings:read") ? catalogSources
+      : catalogSources.filter(source => source.provider !== "email");
+    // One snapshot across all pages. Keep the same active-session, worker
+    // lease and Meta admission fences used by the number list and detail.
+    const rows = await this.database.rows<ConnectionCatalogTotal>(
+      tenantId,
+      `WITH observations AS (
+         SELECT lower(c.provider) AS provider, 'WHATSAPP' AS channel,
+           CASE WHEN c.state='WORKING' AND c.last_heartbeat_at IS NOT NULL AND ps.state='WORKING'
+             THEN CASE c.provider
+               WHEN 'WAHA' THEN ps.provider_state='WORKING' AND ${WAHA_RUNTIME_READY_SQL}
+               WHEN 'META' THEN ps.provider_state='AVAILABLE' AND wr.state='ACTIVE'
+                 AND EXISTS (SELECT FROM (${META_READINESS_SQL.replaceAll("__BINDING__","$2")}) readiness WHERE readiness.allowed)
+                 AND ${META_PROCESSED_MESSAGE_SQL}>=wr.admission_opened_at
+             END
+           END AS ready
+         FROM connections c
+         LEFT JOIN provider_sessions ps ON ps.tenant_id=c.tenant_id AND ps.connection_id=c.id AND ps.ownership_state='ACTIVE'
+         LEFT JOIN webhook_routes wr ON wr.tenant_id=c.tenant_id AND wr.connection_id=c.id AND wr.provider=c.provider
+         WHERE c.tenant_id=$1 AND c.state<>'REVOKED'
+         UNION ALL
+         -- Provisioning, a selected revision and even WORKING do not attest
+         -- current inbound health for a neutral transport.
+         SELECT source.provider, source.channel, false
+         FROM messaging_connections c
+         JOIN messaging_channel_types t ON t.tenant_id=c.tenant_id AND t.id=c.channel_type_id AND t.state='ACTIVE'
+         JOIN messaging_provider_adapters a ON a.tenant_id=c.tenant_id AND a.id=c.provider_adapter_id
+           AND a.channel_type_id=t.id AND a.state='ACTIVE'
+         JOIN jsonb_to_recordset($3::jsonb) AS source(key text, channel_key text, provider text, channel text)
+           ON source.key=a.provider_key AND source.channel_key=t.channel_key
+         WHERE c.tenant_id=$1 AND c.state<>'REVOKED' AND c.legacy_connection_id IS NULL
+       )
+       SELECT provider, channel, count(*)::int AS configured, count(*) FILTER (WHERE ready)::int AS active
+       FROM observations GROUP BY provider, channel ORDER BY provider, channel`,
+      [tenantId, metaReadinessBinding(), JSON.stringify(sources)],
+    );
+    return ConnectionCatalogSchema.parse(rows);
   }
 
   @Get(":id")

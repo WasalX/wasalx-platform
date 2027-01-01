@@ -59,6 +59,8 @@ import { verifyTicketEventFeedbackInserts } from "../tests/ticket-event-feedback
 import { verifyGroupQuoteProjection, verifyTicketEventTargets } from "../tests/group-quote-postgres.mjs";
 import { verifyGroupParticipantDedup } from "../tests/group-participant-dedup-postgres.mjs";
 import { verifyGroupMemberRoutingBulk } from "../tests/group-member-routing-bulk-postgres.mjs";
+import { verifyConnectionCatalog } from "../tests/connection-catalog-postgres.mjs";
+import { connectionIsReady } from "../lib/connection-readiness.ts";
 import { verifyDirectKeepOpenConstraints } from "../tests/direct-keep-open-postgres.mjs";
 import { verifyTenantRoleConstraints } from "../tests/tenant-roles-postgres.mjs";
 import { verifyTeamNumberValidation } from "../tests/team-numbers-postgres.mjs";
@@ -5710,11 +5712,15 @@ try{
   const lifecycleController=new ConnectionsController(lifecycleDatabase,{}, {wakeConnection:async tenantId=>wakeCalls.push(tenantId)});
   const ownerRequest={id:"request-postgres-lifecycle",principal:{subject:"oidc-owner-a",userId:"10100000-0000-4000-8000-000000000001",tenantId:"10000000-0000-4000-8000-000000000001",email:"owner@a.invalid",displayName:"Owner A",role:"tenant_owner",authenticatedAt:Math.floor(Date.now()/1000),authenticationMethods:["mfa"]}};
   try{
+    await verifyConnectionCatalog(readinessAdmin);
     const readinessSession=(await readinessAdmin.query("SELECT id,waha_worker_id,assignment_fencing_token,assignment_lease_expires_at,assigned_at,last_provider_status_at,state,provider_state FROM provider_sessions WHERE tenant_id=$1 AND connection_id=$2 AND ownership_state='ACTIVE'",[ownerRequest.principal.tenantId,providerStatusEvent.connectionId])).rows[0];
     assert.ok(readinessSession?.waha_worker_id,"readiness fixture needs its existing worker assignment");
     const readinessWorker=(await readinessAdmin.query("SELECT health_state,lifecycle_state,last_heartbeat_at,last_started_at FROM waha_workers WHERE id=$1",[readinessSession.waha_worker_id])).rows[0];
     const assertWorkerReady=async expected=>{
-      assert.equal((await lifecycleController.list(ownerRequest)).find(row=>row.id===providerStatusEvent.connectionId)?.worker_ready,expected);
+      const numbers=await lifecycleController.list(ownerRequest);
+      assert.equal(numbers.find(row=>row.id===providerStatusEvent.connectionId)?.worker_ready,expected);
+      const catalog=await lifecycleController.catalog(ownerRequest);
+      assert.equal(catalog.find(row=>row.provider==="waha").active,numbers.filter(row=>row.provider==="WAHA" && connectionIsReady(row)).length);
       assert.equal((await lifecycleController.detail(ownerRequest,providerStatusEvent.connectionId)).worker_ready,expected);
     };
     try{
@@ -5737,6 +5743,7 @@ try{
       try{
         assert.equal(await restoredStatusRepository.applyProviderStatus({...providerStatusEvent,providerEventId:"readiness-after-boot"},{opaqueSessionId:"session-a",observedAt:restoredStatusAt,providerState:"WORKING",connectionState:"WORKING"},{phoneE164:restoredIdentity.phone_e164,pinnedWahaWorkerId:readinessSession.waha_worker_id}),"APPLIED");
         await assertWorkerReady(true);
+        assert.ok((await lifecycleController.catalog(ownerRequest)).find(row=>row.provider==="waha").active>0);
         assert.equal((await lifecycleController.detail(ownerRequest,providerStatusEvent.connectionId)).onboarding_working_at,null);
         const stoppedStatusAt=new Date(Date.parse(restoredStatusAt)+1).toISOString();
         assert.equal(await restoredStatusRepository.applyProviderStatus({...providerStatusEvent,providerEventId:"readiness-current-stopped"},{opaqueSessionId:"session-a",observedAt:stoppedStatusAt,providerState:"STOPPED",connectionState:"ACTION_REQUIRED",reason:"Provider session reported STOPPED"}),"APPLIED");

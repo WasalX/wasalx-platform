@@ -1,3 +1,4 @@
+import type { RequestPrincipal } from "./request-auth.ts";
 import { matchesAuditFilter, type AuditFilter, type AuditPerson } from "./audit-filter.ts";
 import type { TriggerRule } from "./domain";
 import { scopeDashboard, type DashboardScope } from "./dashboard-scope.ts";
@@ -216,6 +217,17 @@ export async function getDashboardData(scope: DashboardScope = "full") {
     })),
     audit,
   }, scope);
+}
+
+export async function getConnectionCatalogTotals(principal: RequestPrincipal) {
+  if (controlPlaneMode) return (await controlPlane()).getConnectionCatalogTotals(principal);
+  if (fixtureMode) return (await fixture()).getConnectionCatalogTotals(principal.tenantId);
+  // The private demo stores no transport readiness evidence.
+  return all(
+    `SELECT lower(provider) AS provider, 'WHATSAPP' AS channel, count(*) AS configured, 0 AS active
+     FROM connections WHERE tenant_id = ? AND state <> 'REVOKED' GROUP BY provider`,
+    principal.tenantId,
+  );
 }
 
 export async function getConnectionsPage(query: ListQuery = {}): Promise<ListPage<Record<string, unknown>>> {
