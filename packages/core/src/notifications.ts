@@ -240,6 +240,46 @@ export const notificationKinds = {
       },
     },
   },
+  "billing.quota_warning": {
+    category: "billing",
+    permission: "billing:read",
+    emailPermission: "billing:read",
+    view: "billing",
+    label: {
+      en: "A plan limit reaches 80%",
+      ar: "وصول أحد حدود الباقة إلى 80%",
+    },
+    text: {
+      en: {
+        title: "{name} reached 80% of its plan limit",
+        body: "Usage for {name} is approaching its plan limit. Open billing to review usage or upgrade your plan.",
+      },
+      ar: {
+        title: "وصل {name} إلى ٨٠٪ من حد الباقة",
+        body: "اقترب استخدام {name} من حد الباقة. افتح الفوترة لمراجعة الاستخدام أو ترقية باقتك.",
+      },
+    },
+  },
+  "billing.quota_reached": {
+    category: "billing",
+    permission: "billing:read",
+    emailPermission: "billing:read",
+    view: "billing",
+    label: {
+      en: "A plan limit is reached",
+      ar: "بلوغ أحد حدود الباقة",
+    },
+    text: {
+      en: {
+        title: "{name} reached its plan limit",
+        body: "Usage for {name} reached 100% of its plan limit. Open billing to review usage or change your plan.",
+      },
+      ar: {
+        title: "بلغ {name} حد الباقة",
+        body: "وصل استخدام {name} إلى ١٠٠٪ من حد الباقة. افتح الفوترة لمراجعة الاستخدام أو تغيير باقتك.",
+      },
+    },
+  },
   "workspace.closing": {
     category: "workspace",
     permission: "privacy:read",
@@ -334,6 +374,9 @@ export function notificationText(
   occurrences: number,
 ): NotificationText {
   const values: NotificationParams = { ...params, count: occurrences };
+  if (kind === "billing.quota_warning" || kind === "billing.quota_reached")
+    values.name =
+      params[locale === "ar" ? "labelAr" : "labelEn"] ?? params.name ?? params.limitKey ?? "";
   const fill = (template: string) =>
     template.replace(/\{([a-z_]+)\}/gu, (_match, name: string) => {
       const value = values[name] ?? "";

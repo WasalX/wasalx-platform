@@ -53,9 +53,15 @@ The control API counts requests in Redis under `wasalx:rate:*`, so its Redis ACL
 
 ## Custom provider draft ping
 
-Workspace owners and admins with `connection:write` can POST `{"url":"<outbound HTTPS URL>"}` (up to 2,048 characters) to `/v1/custom-providers/test-ping` before saving a draft. Only the origin receives a single `HEAD /` over port 443. The five-second deadline includes DNS and TLS. All addresses must be public and the connection uses one validated address. The probe omits the configured path, query, headers and credentials and never follows redirects.
+Workspace owners and admins with `connection:write` can POST `{"url":"<outbound HTTPS URL>"}` (up to 2,048 characters) to `/v1/custom-providers/test-ping` before saving a draft. Only the origin receives a single `HEAD /` over port 443. The five-second deadline includes DNS and TLS. All addresses must be public. The connection targets the first validated IP directly and keeps the provider hostname for TLS certificate verification and the HTTP `Host` header. The probe omits the configured path, query, headers and credentials and never follows redirects.
 
 HTTP 200 returns only `{status, latencyMs, code}`. `REACHABLE` means the origin replied, including 4xx and 5xx responses. It provides no assurance about credentials or message delivery. A 3xx returns `REDIRECT_BLOCKED`. Other diagnostics have null status (`INVALID_URL`, `PRIVATE_ADDRESS`, `DNS_FAILED`, `TIMEOUT`, `CONNECTION_FAILED`). The tenant audit records the same diagnostics without the URL. Malformed bodies return 400.
+
+## Instagram and Messenger worker bindings
+
+[The registry factory](../services/connector-worker/src/meta-social-registry.ts) takes a locked canonical route and resolves its active OAuth grant independently. Supply the grant projection with expiry in Unix seconds, the app verification secret resolver, the worker secret resolver and a transactional `authorizeAndSend`. The latter must check conversation and comment ownership, reserve each delivery ID and request hash, and reconcile uncertain sends before retry. For Messenger the grant's Page is the account itself. Only linked Instagram settings include a separate Page ID.
+
+Use `createMetaSocialVerifier` for challenge handling and signed events. It only needs the grant and app verification dependencies. After compiling the worker, run `node --test tests/meta-social-registry.test.mjs tests/meta-social-adapter.test.mjs` against simulated Graph responses.
 
 ## Background tenant sync
 
@@ -68,6 +74,8 @@ Each control API replica syncs several workspaces at once, so one unreachable he
 Member and time zone sync each hold a database connection per workspace while the help desk answers. Keep their sum well below `DATABASE_POOL_SIZE`.
 
 The connector worker reuses a resolved secret in memory for `SECRET_CACHE_TTL_MS` (15000, from 0 to 300000). A secret rewritten under the same reference can stay in use that long. 0 reads the sidecar on every lookup.
+
+For native messaging credentials, create `bindMessagingSecretResolver(resolver, binding)` inside the operation that locks and verifies the active revision. Pass the trusted tenant, connection, provider, revision ID and reserved `secretReference` from that read. Never build this binding from a job or webhook payload or reuse the callback across operations. The provider can request only that versioned reference. Pending reads and cached values are scoped to the revision. Keep the worker's exact allowlist restricted to configured WAHA references.
 
 ## Case workspace health
 

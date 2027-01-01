@@ -21,30 +21,39 @@ export type MessageApi = {
   request: (
     route: Route,
     params: URLSearchParams | FormData | Record<string, unknown>,
+    beforeDispatch?: () => void,
   ) => Promise<z.infer<typeof envelope>["data"]>;
   download: (url: URL) => Promise<Response>;
 };
 
 export async function withMessageApi<T>(
-  { accessToken, timeoutMs }: { accessToken: string; timeoutMs: number },
+  {
+    accessToken,
+    timeoutMs,
+    expiresAtMs,
+  }: { accessToken: string; timeoutMs: number; expiresAtMs: number },
   transport: typeof fetch,
+  upstream: AbortSignal | undefined,
   now: () => number,
   run: (api: MessageApi) => Promise<T>,
 ): Promise<T> {
   const controller = new AbortController();
-  const { signal } = controller;
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  const deadline = new Promise<never>((_, reject) =>
-    signal.addEventListener("abort", () => reject(signal.reason), {
-      once: true,
-    }),
-  );
+  const signal = upstream
+    ? AbortSignal.any([controller.signal, upstream])
+    : controller.signal;
   function check() {
     signal.throwIfAborted();
-    return now();
+    const time = now();
+    signal.throwIfAborted();
+    return time;
   }
-  async function fetchResponse(url: URL, init: RequestInit) {
+  async function fetchResponse(
+    url: URL,
+    init: RequestInit,
+    beforeDispatch?: () => void,
+  ) {
     check();
+    beforeDispatch?.();
     const response = await transport(url.href, {
       ...init,
       redirect: "error",
@@ -59,7 +68,7 @@ export async function withMessageApi<T>(
   const api: MessageApi = {
     signal,
     check,
-    async request(route, params) {
+    async request(route, params, beforeDispatch) {
       const url = new URL(route, endpoint);
       const headers: Record<string, string> = { "Access-Token": accessToken };
       let body;
@@ -69,25 +78,40 @@ export async function withMessageApi<T>(
         headers["Content-Type"] = "application/json";
         body = JSON.stringify(params);
       }
-      const response = await fetchResponse(url, {
-        method: body ? "POST" : "GET",
-        headers,
-        body,
-      });
+      const response = await fetchResponse(
+        url,
+        {
+          method: body ? "POST" : "GET",
+          headers,
+          body,
+        },
+        beforeDispatch,
+      );
       const bytes = await readBoundedBytes(
         response,
         65536,
         () => new Error("Oversized TikTok response"),
+        signal,
       );
+      check();
       return envelope.parse(JSON.parse(UTF8_FATAL_DECODER.decode(bytes))).data;
     },
     download: (url) =>
       fetchResponse(url, { method: "GET", headers: { "x-user": accessToken } }),
   };
+  const remaining = Math.min(timeoutMs, expiresAtMs - check());
+  const timer = setTimeout(() => controller.abort(), remaining);
+  let abort!: () => void;
+  const deadline = new Promise<never>((_, reject) => {
+    abort = () => reject(signal.reason);
+  });
+  signal.addEventListener("abort", abort, { once: true });
   try {
+    const result = await Promise.race([run(api), deadline]);
     check();
-    return await Promise.race([run(api), deadline]);
+    return result;
   } finally {
+    signal.removeEventListener("abort", abort);
     clearTimeout(timer);
   }
 }
