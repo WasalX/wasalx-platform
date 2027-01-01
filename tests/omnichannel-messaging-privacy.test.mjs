@@ -149,10 +149,8 @@ test("export omits secrets/tokens/config, scopes config to TENANT, and wires pro
   await exportOmni(ten.client, tJob, [], exportRows(ten.client, ep, next));
   const find = (tbl) => ten.sqls().find((s) => s.includes(`FROM ${tbl}`));
   assert.doesNotMatch(find("messaging_connections"), /secret_reference/u);
-  assert.doesNotMatch(
-    find("messaging_connection_revisions"),
-    /\bconfiguration\b/u,
-  );
+  const revisionSql = find("messaging_connection_revisions");
+  assert.doesNotMatch(revisionSql, /\bconfiguration\b/u);
   assert.doesNotMatch(find("messaging_webhook_routes"), /route_token_hash/u);
   assert.equal(Object.keys(next).length, 9);
 
