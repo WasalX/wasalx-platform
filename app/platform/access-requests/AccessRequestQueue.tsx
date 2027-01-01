@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatDateTime } from "../../../lib/i18n/format.ts";
-import { platformRequest } from "../../../lib/platform-client";
+import { platformFailureStatus, platformRequest } from "../../../lib/platform-client";
 import type { AccessRequestState } from "../../../packages/core/src/access-request.ts";
 import { busyButton, Button, StatusBadge } from "../../design-system/primitives";
 import { useI18n } from "../../I18nProvider";
@@ -146,31 +146,70 @@ export function AccessRequestQueue({ csrfToken }: { csrfToken: string }) {
     }
   }
 
-  async function decide(request: AccessRequest, decision: "approve" | "decline") {
+  async function decide(request: AccessRequest, decision: "approve" | "decline" | "resume") {
     setBusy(true);
     setFeedback(undefined);
-    const key = decisionKeys.current.get(`${request.id}:${decision}`) ?? crypto.randomUUID();
-    decisionKeys.current.set(`${request.id}:${decision}`, key);
+    const entry = `${request.id}:${request.version}:${decision}`;
+    const key = decision === "resume" ? undefined : (decisionKeys.current.get(entry) ?? crypto.randomUUID());
+    if (key) decisionKeys.current.set(entry, key);
     try {
       let body: Record<string, unknown> = { expectedVersion: request.version };
       if (decision === "approve") {
-        const options = await platformRequest<{ regions: string[]; resourceProfiles: string[]; zammadVersions: string[] }>(operator, "tenants/deployment-options");
+        const options = await platformRequest<{
+          regions: string[];
+          resourceProfiles: string[];
+          zammadVersions: string[];
+        }>(operator, "tenants/deployment-options");
         body = {
           ...body,
-          slug: request.organization.normalize("NFKD").replace(/[^a-z0-9]+/giu, "-").replace(/^-|-$/gu, "").toLowerCase().slice(0, 63) || `workspace-${request.id.slice(0, 8)}`,
+          slug:
+            request.organization
+              .normalize("NFKD")
+              .replace(/[^a-z0-9]+/giu, "-")
+              .replace(/^-|-$/gu, "")
+              .toLowerCase()
+              .slice(0, 63) || `workspace-${request.id.slice(0, 8)}`,
           retentionDays: 90,
-          deployment: { region: options.regions[0], resourceProfile: options.resourceProfiles[0], zammadVersion: options.zammadVersions[0] },
+          deployment: {
+            region: options.regions[0],
+            resourceProfile: options.resourceProfiles[0],
+            zammadVersion: options.zammadVersions[0],
+          },
         };
       }
-      await platformRequest(operator, `access-requests/${request.id}/${decision}`, { method: "POST", body, idempotencyKey: key });
-      decisionKeys.current.delete(`${request.id}:${decision}`);
-      setPage((current) => current && { ...current, items: current.items.filter((item) => item.id !== request.id) });
+      const result = await platformRequest<{ state: AccessRequestState }>(
+        operator,
+        `access-requests/${request.id}/${decision}`,
+        { method: "POST", body, idempotencyKey: key },
+      );
+      decisionKeys.current.delete(entry);
+      if (result.state === "PENDING") {
+        await reload();
+        setFeedback(t("public.queue.reviewAgain"));
+        heading.current?.focus();
+        return;
+      }
+      setPage(
+        (current) => current && { ...current, items: current.items.filter((item) => item.id !== request.id) },
+      );
       heading.current?.focus();
     } catch (error) {
-      const conflict = error instanceof Error && "status" in error && (error.status === 409 || error.status === 404);
-      if (conflict) await reload();
-      setFeedback(t(conflict ? "public.queue.conflict" : "public.queue.changeFailed"));
-    } finally { setBusy(false); }
+      const status = platformFailureStatus(error);
+      const conflict = status === 409 || status === 404;
+      // A lost response may mean either CREATE or the link has committed.
+      if (conflict || decision !== "decline") await reload();
+      setFeedback(
+        t(
+          status === 403 && decision === "resume"
+            ? "public.queue.resumeDenied"
+            : conflict
+              ? "public.queue.conflict"
+              : "public.queue.changeFailed",
+        ),
+      );
+    } finally {
+      setBusy(false);
+    }
   }
 
   const actionButton = (
@@ -272,7 +311,20 @@ export function AccessRequestQueue({ csrfToken }: { csrfToken: string }) {
                   {request.message}
                 </p>
               ) : null}
-              {deleting === request.id ? (
+              {request.state === "APPROVING" ? (
+                <div className="wx-card-actions">
+                  <Button
+                    {...busyButton(busy)}
+                    onClick={() => void decide(request, "resume")}
+                    aria-label={t("public.queue.actionFor", {
+                      action: t("public.queue.action.RESUME"),
+                      organization: request.organization,
+                    })}
+                  >
+                    {t("public.queue.action.RESUME")}
+                  </Button>
+                </div>
+              ) : deleting === request.id ? (
                 <InlineConfirmation
                   cancel={() => setDeleting(undefined)}
                   busy={busy}

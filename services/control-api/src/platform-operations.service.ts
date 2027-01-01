@@ -3,6 +3,7 @@ import type { PublicSiteKind } from "@wasalx/core/public-site";
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
   ServiceUnavailableException,
@@ -82,7 +83,10 @@ export class PlatformOperationsService {
     return this.execute(() => this.repository.deleteRelease(id, expectedVersion, operator, requestId));
   }
   accessRequest(id:string,operator:PlatformOperatorPrincipal,requestId:string){ return this.execute(()=>this.repository.accessRequest(id,operator,requestId)); }
-  beginAccessRequestApproval(id:string,expectedVersion:number,key:string,hash:string,operator:PlatformOperatorPrincipal,requestId:string){ return this.execute(()=>this.repository.beginAccessRequestApproval(id,expectedVersion,key,hash,operator,requestId)); }
+  beginAccessRequestApproval(id:string,expectedVersion:number,key:string,hash:string,operator:PlatformOperatorPrincipal,requestId:string,choices:object){ return this.execute(()=>this.repository.beginAccessRequestApproval(id,expectedVersion,key,hash,operator,requestId,choices)); }
+  resumeAccessRequestApproval(id:string,version:number,operator:PlatformOperatorPrincipal,requestId:string) {
+    return this.execute(()=>this.repository.resumeAccessRequestApproval(id,version,operator,requestId));
+  }
   completeAccessRequestApproval(id:string,key:string,tenantId:string,operator:PlatformOperatorPrincipal,requestId:string){ return this.execute(()=>this.repository.completeAccessRequestApproval(id,key,tenantId,operator,requestId)); }
   resetAccessRequestApproval(id:string,expectedVersion:number,key:string,operator:PlatformOperatorPrincipal,requestId:string){ return this.execute(()=>this.repository.resetAccessRequestApproval(id,expectedVersion,key,operator,requestId)); }
   declineAccessRequest(id:string,expectedVersion:number,key:string,operator:PlatformOperatorPrincipal,requestId:string){ return this.execute(()=>this.repository.declineAccessRequest(id,expectedVersion,key,operator,requestId)); }
@@ -212,6 +216,7 @@ export class PlatformOperationsService {
         throw error;
       }
       const code = errorCode(error);
+      if (code === "WX403") throw new ForbiddenException("Platform operation is not permitted");
       if (["23505", "40001", "55000"].includes(code)) {
         throw new ConflictException(
           "The platform configuration changed or the idempotency key was reused",

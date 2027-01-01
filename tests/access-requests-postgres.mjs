@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Client } from "pg";
+import { AccessRequestLifecycleService } from "../services/control-api/dist/access-request-lifecycle.service.js";
+import { PlatformOperationsRepository } from "../services/control-api/dist/platform-operations.repository.js";
+import { PlatformOperationsService } from "../services/control-api/dist/platform-operations.service.js";
+import { TenantProvisioningRepository } from "../services/control-api/dist/tenant-provisioning.repository.js";
+import { TenantProvisioningService, requestHash } from "../services/control-api/dist/tenant-provisioning.service.js";
 
 const submit = "SELECT app.submit_access_request($1,$2,$3,$4,$5,$6)";
 const list =
@@ -10,7 +15,7 @@ const setState =
 const remove = "SELECT app.operator_delete_access_request($1,$2,$3) AS result";
 
 // Synthetic people only. Covers who may reach the queue, one open request per address, paging, review and retention.
-export async function verifyAccessRequests(adminUrl, appUrl, platformUrl) {
+export async function verifyAccessRequests(adminUrl, appUrl, platformUrl, provisioningUrl, release) {
   const admin = new Client({ connectionString: adminUrl });
   const app = new Client({ connectionString: appUrl });
   const operator = new Client({
@@ -201,6 +206,7 @@ export async function verifyAccessRequests(adminUrl, appUrl, platformUrl) {
       /^(?:operational|degraded|outage|unused)$/u,
     );
     await verifyPublicSite(admin, app, operator, `public-site-${run}`);
+    await verifyApprovalRecovery({admin,app,platformUrl,provisioningUrl,release,actor});
   } finally {
     await admin
       .query("DELETE FROM public.public_site_versions")
@@ -317,4 +323,253 @@ async function verifyPublicSite(admin, app, operator, actor) {
       { target_id: "company", safe_metadata: { version: 1 } },
     ],
   );
+}
+
+// Use the actual repositories, independent transactions and CI's isolated
+// database. Only the identity provider, token envelope and worker are synthetic.
+async function verifyApprovalRecovery({ admin, app, platformUrl, provisioningUrl, release, actor }) {
+  const config = {
+    PLATFORM_OPERATIONS_DATABASE_URL: platformUrl,
+    PROVISIONING_DATABASE_URL: provisioningUrl,
+    WORKSPACE_REGIONS: "original",
+    ZAMMAD_IMAGE_BY_VERSION_JSON: JSON.stringify({ "7.1.3": release.images.zammad }),
+    WASALX_ZAMMAD_PACKAGE_VERSION: release.packageVersion,
+    WASALX_ZAMMAD_PACKAGE_SHA256: release.packageSha256,
+    ZAMMAD_CONFIGURATOR_IMAGE: release.images.configurator,
+    ZAMMAD_NGINX_IMAGE: release.images.nginx,
+    ZAMMAD_REDIS_IMAGE: release.images.redis,
+    ZAMMAD_MEMCACHED_IMAGE: release.images.memcached,
+  };
+  const previous = Object.entries(config).map(([name]) => [name, process.env[name]]);
+  Object.assign(process.env, config);
+  const platform = new PlatformOperationsRepository();
+  const repository = new TenantProvisioningRepository();
+  const operations = new PlatformOperationsService(platform);
+  let issued = 0;
+  const provisioning = new TenantProvisioningService(
+    repository,
+    { isConfigured: () => true },
+    { isOperational: () => true, kick() {} },
+    { enabled: true, reserve: async (email) => requestHash(email) },
+    {
+      issue() {
+        issued++;
+        return { tokenHash: requestHash(randomUUID()), ciphertext: Buffer.alloc(256, 1), keyVersion: "v1" };
+      },
+    },
+  );
+  const lifecycle = new AccessRequestLifecycleService(operations, provisioning);
+  const operator = { subject: actor };
+  const call = { operator, requestId: "recovery" };
+  const conflict = (error) => error.getStatus() === 409;
+  const forbidden = (error) => error.getStatus() === 403;
+  const seed = async () => {
+    const id = randomUUID(),
+      key = randomUUID();
+    await admin.query(
+      `INSERT INTO public.access_requests(id,full_name,email,organization,team_size,locale)
+      VALUES($1,'Synthetic Owner',$2,'Synthetic Workspace','1-5','ar')`,
+      [id, `${id}@example.invalid`],
+    );
+    const choices = {
+      slug: `workspace-${id}`,
+      retentionDays: 123,
+      deployment: { region: "original", resourceProfile: "medium", zammadVersion: "7.1.3" },
+    };
+    const hash = requestHash({ action: "APPROVE", requestId: id, ...choices });
+    return { id, key, choices, hash };
+  };
+  const begin = ({ id, key, choices, hash }) =>
+    operations.beginAccessRequestApproval(id, 1, key, hash, operator, "start", choices);
+  const verifyLinked = async ({ id, key, choices }, tenant) => {
+    const { rows } = await admin.query(
+      `SELECT ar.state,ar.version::int,ar.tenant_id,t.slug,t.retention_days,
+        (op.spec->'deployment')-'release' AS deployment,i.create_idempotency_key,outbox.idempotency_key
+      FROM public.access_requests ar JOIN public.tenants t ON ar.tenant_id=t.id
+      JOIN public.provisioning_operations op ON op.tenant_id=t.id
+      JOIN public.tenant_invitations i ON i.tenant_id=t.id
+      JOIN public.tenant_invitation_email_outbox outbox ON outbox.invitation_id=i.id
+      WHERE ar.id=$1`,
+      [id],
+    );
+    assert.deepEqual(rows, [
+      {
+        state: "ACCEPTED",
+        version: 3,
+        tenant_id: tenant,
+        slug: choices.slug,
+        retention_days: choices.retentionDays,
+        deployment: choices.deployment,
+        create_idempotency_key: key,
+        idempotency_key: key,
+      },
+    ]);
+    const owners = await admin.query("SELECT tenant_id FROM public.tenant_invitations WHERE email=$1", [
+      `${id}@example.invalid`,
+    ]);
+    assert.deepEqual(owners.rows, [{ tenant_id: tenant }]);
+    const audit = (
+      await admin.query(
+        `SELECT action,safe_metadata FROM public.platform_operations_audit_events
+      WHERE target_id IN ($1,$2)`,
+        [id, tenant],
+      )
+    ).rows;
+    for (const event of [
+      "access_request.approval_started",
+      "access_request.accepted",
+      "tenant.provisioning_linked",
+    ]) {
+      assert.equal(audit.filter((row) => row.action === event).length, 1);
+    }
+    assert.equal(JSON.stringify(audit).includes(key), false);
+    assert.doesNotMatch(JSON.stringify(audit), /example\.invalid|Synthetic Owner/u);
+    await assert.rejects(lifecycle.resume(id, 2, call), conflict);
+  };
+  try {
+    const first = await seed();
+    await begin(first); // worker stopped before CREATE
+    const { id, key, choices } = first;
+    const page = await operations.accessRequests(
+      { open: true, cursorTime: null, cursorId: null },
+      operator,
+      "open",
+    );
+    assert.equal(page.items.find((item) => item.id === id).state, "APPROVING");
+    assert.doesNotMatch(JSON.stringify(page), /decision_key|decision_sha256|approval_spec|approval_actor/u);
+    assert.equal(JSON.stringify(page).includes(key), false);
+    assert.equal(JSON.stringify(await operations.accessRequest(id, operator, "detail")).includes(key), false);
+    await assert.rejects(
+      app.query("SELECT app.operator_resume_access_request_approval($1,2,$2,'denied')", [id, actor]),
+      (e) => e.code === "42501",
+    );
+    const other = { ...call, operator: { subject: "different-operator" } };
+    await assert.rejects(lifecycle.resume(id, 2, other), forbidden);
+    await assert.rejects(
+      lifecycle.approve(id, { ...choices, expectedVersion: 1 }, { ...other, idempotencyKey: key }),
+      forbidden,
+    );
+    await assert.rejects(lifecycle.resume(id, 1, call), conflict);
+    await assert.rejects(operations.deleteAccessRequest(id, operator, "delete"), conflict);
+    await assert.rejects(lifecycle.decline(id, 2, { ...call, idempotencyKey: randomUUID() }), conflict);
+    await assert.rejects(begin({ ...first, key: randomUUID() }), conflict);
+    assert.equal(issued, 0);
+    process.env.WORKSPACE_REGIONS = "new-default,original";
+    const concurrent = await Promise.allSettled([
+      lifecycle.resume(id, 2, call),
+      lifecycle.resume(id, 2, call),
+    ]);
+    const accepted = concurrent.filter((r) => r.status === "fulfilled").map((r) => r.value);
+    assert.ok(accepted.length >= 1);
+    for (const result of concurrent) {
+      if (result.status === "rejected") assert.ok(conflict(result.reason));
+      else assert.equal(result.value.tenant_id, accepted[0].tenant_id);
+    }
+    await verifyLinked(first, accepted[0].tenant_id);
+
+    const stale = await seed();
+    await begin(stale);
+    await operations.resetAccessRequestApproval(stale.id, 2, stale.key, operator, "reset");
+    await lifecycle.decline(stale.id, 3, { ...call, idempotencyKey: randomUUID() });
+    await assert.rejects(
+      provisioning.create(
+        {
+          tenant: { name: "Synthetic", slug: stale.choices.slug, retentionDays: 123 },
+          owner: { email: `${stale.id}@example.invalid`, displayName: "Synthetic Owner" },
+          deployment: stale.choices.deployment,
+        },
+        { ...call, idempotencyKey: stale.key, approval: { id: stale.id, version: 2 } },
+      ),
+      conflict,
+    );
+    assert.equal(
+      (await admin.query("SELECT 1 FROM public.tenants WHERE slug=$1", [stale.choices.slug])).rowCount,
+      0,
+    );
+
+    const oldBegin = ({ id, key, choices }, requestId = id) => platform.jsonFunction(
+      "SELECT app.operator_begin_access_request_approval($1,1,$2,$3,$4,'legacy') AS result",
+      [requestId, key, requestHash({ action: "APPROVE", requestId, ...choices }), actor],
+    );
+    const oldCreate = ({ id, key, choices }) => provisioning.create({
+      tenant: { name: "Synthetic Workspace", slug: choices.slug, retentionDays: choices.retentionDays },
+      owner: { email: `${id}@example.invalid`, displayName: "Synthetic Owner" },
+      deployment: choices.deployment,
+    }, { ...call, idempotencyKey: key });
+    const legacy = await seed();
+    await oldBegin(legacy);
+    assert.deepEqual(await lifecycle.resume(legacy.id, 2, call), {
+      id: legacy.id,
+      state: "PENDING",
+      version: 3,
+    });
+
+    await assert.rejects(oldCreate(legacy), conflict);
+    await assert.rejects(operations.beginAccessRequestApproval(
+      legacy.id, 3, legacy.key, legacy.hash, operator, "reused", legacy.choices,
+    ), conflict);
+    await operations.deleteAccessRequest(legacy.id, operator, "delete");
+    await assert.rejects(oldCreate(legacy), conflict);
+    assert.equal((await admin.query("SELECT 1 FROM public.tenants WHERE slug=$1", [legacy.choices.slug])).rowCount, 0);
+
+    for (const spelling of ["current", "lower", "upper", "mixed"]) {
+      const item = await seed();
+      if (spelling !== "current") {
+        const urlId = spelling === "upper" ? item.id.toUpperCase()
+          : spelling === "mixed" ? item.id.replace(/[a-f]/u, (c) => c.toUpperCase()) : item.id;
+        await oldBegin(item, urlId);
+        await oldCreate(item);
+      } else {
+        const interrupted = Object.create(operations);
+        interrupted.completeAccessRequestApproval = async () => {
+          throw new Error("link interrupted");
+        };
+        await assert.rejects(
+          new AccessRequestLifecycleService(interrupted, provisioning).approve(
+            item.id,
+            { ...item.choices, expectedVersion: 1 },
+            { ...call, idempotencyKey: item.key },
+          ),
+          /link interrupted/u,
+        );
+      }
+      const tenant = (
+        await admin.query(
+          "SELECT tenant_id FROM public.provisioning_operator_requests WHERE idempotency_key=$1",
+          [item.key],
+        )
+      ).rows[0].tenant_id;
+      await admin.query("UPDATE public.access_requests SET received_at=now()-interval '366 days' WHERE id=$1", [item.id]);
+      await operations.accessRequests({ open: true, cursorTime: null, cursorId: null }, operator, "reload");
+      assert.equal((await admin.query("SELECT state FROM public.access_requests WHERE id=$1", [item.id])).rows[0]?.state, "APPROVING");
+      await assert.rejects(
+        operations.resetAccessRequestApproval(item.id, 2, item.key, operator, "reset"),
+        conflict,
+      );
+      await assert.rejects(lifecycle.resume(item.id, 2, other), forbidden);
+      if (spelling === "mixed") {
+        const mismatched = Object.create(operations);
+        mismatched.accessRequest = async (...args) => ({
+          ...await operations.accessRequest(...args), email: "another@example.invalid",
+        });
+        await assert.rejects(new AccessRequestLifecycleService(mismatched, provisioning).resume(item.id, 2, call), conflict);
+      }
+      process.env.WORKSPACE_REGIONS = "different";
+      const before = issued;
+      const result = await lifecycle.resume(item.id, 2, call);
+      assert.equal(result.tenant_id, tenant);
+      assert.equal(issued, before);
+      assert.equal(JSON.stringify(result).includes(item.key), false);
+      await verifyLinked(item, tenant);
+      await app.query("SELECT app.purge_access_requests()");
+      assert.equal((await admin.query("SELECT 1 FROM public.access_requests WHERE id=$1", [item.id])).rowCount, 0);
+      process.env.WORKSPACE_REGIONS = "original";
+    }
+  } finally {
+    for (const [name, value] of previous) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    await Promise.all([repository.onModuleDestroy(), platform.onModuleDestroy()]);
+  }
 }

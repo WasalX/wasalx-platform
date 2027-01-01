@@ -48,6 +48,8 @@ export type PlatformOperatorRequest = FastifyRequest & {
   platformOperator: PlatformOperatorPrincipal;
 };
 
+export type AccessApproval = { id: string; version: number; legacyTenant?: string };
+
 export type TenantProvisioningCreateSpec = {
   tenant: {
     name: string;

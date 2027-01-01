@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { AccessRequestLifecycleService } from "../services/control-api/dist/access-request-lifecycle.service.js";
+import { TenantProvisioningService, requestHash } from "../services/control-api/dist/tenant-provisioning.service.js";
+import { AccessRequestReviewController } from "../services/control-api/dist/public-site.controller.js";
+import { PlatformOperatorGuard } from "../services/control-api/dist/platform-operator-auth.js";
+import { Reflector } from "../services/control-api/node_modules/@nestjs/core/index.js";
 
 const approval = {
   expectedVersion: 1,
@@ -121,4 +125,120 @@ test("failed provisioning resets with the begin version compare-and-set", async 
       "request-3",
     ],
   ]);
+});
+
+test("only current workspace managers may resume and the browser supplies only the version", async () => {
+  const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const request = { method: "POST", headers: {}, id: "resume" };
+  let roles = ["workspace_manager"];
+  const guard = new PlatformOperatorGuard({ authenticate: async () => operator }, new Reflector(), {
+    resolveOperatorRoles: async () => roles,
+    recordPlatformSecurityAudit: async () => {},
+  });
+  const context = {
+    getClass: () => AccessRequestReviewController,
+    getHandler: () => AccessRequestReviewController.prototype.resume,
+    switchToHttp: () => ({ getRequest: () => request }),
+  };
+  assert.equal(await guard.canActivate(context), true);
+  const controller = new AccessRequestReviewController({}, { resume: (...args) => args });
+  assert.deepEqual(controller.resume(request, id, { expectedVersion: 2 }), [
+    id,
+    2,
+    { operator: request.platformOperator, requestId: "resume" },
+  ]);
+  for (const body of [
+    { expectedVersion: 0 },
+    { expectedVersion: 2, decision_key: "replacement" },
+    approval,
+  ]) {
+    assert.throws(
+      () => controller.resume(request, id, body),
+      (error) => error.getStatus() === 400,
+    );
+  }
+  roles = ["viewer"];
+  await assert.rejects(guard.canActivate(context), (error) => error.getStatus() === 403);
+});
+
+test("reload replays the exact CREATE receipt before checking changed defaults or issuing another invitation", async () => {
+  const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const tenant = "11111111-1111-4111-8111-111111111111";
+  const call = { operator, requestId: "resume" };
+  const key = "synthetic-original-decision";
+  const { expectedVersion, ...spec } = approval;
+  const request = { organization: "Synthetic", full_name: "Owner", email: "owner@example.invalid" };
+  const receipt = {
+    state: "APPROVING",
+    version: expectedVersion + 1,
+    decision_key: key,
+    spec,
+    decision_sha256: requestHash({ action: "APPROVE", requestId: id, ...spec }),
+  };
+  const operations = {
+    async resumeAccessRequestApproval(...args) {
+      assert.deepEqual(args, [id, 2, operator, call.requestId]);
+      return receipt;
+    },
+    async accessRequest() {
+      return request;
+    },
+    async beginAccessRequestApproval(...args) {
+      assert.deepEqual(args, [id, 2, key, receipt.decision_sha256, operator, call.requestId, spec]);
+      return { state: "APPROVING", version: 2, duplicate: true };
+    },
+    async completeAccessRequestApproval(...args) {
+      assert.deepEqual(args, [id, key, tenant, operator, call.requestId]);
+      return { state: "ACCEPTED", tenant_id: tenant, version: 3 };
+    },
+  };
+  const replays = [];
+  const provisioning = new TenantProvisioningService({
+    isConfigured: () => true,
+    async replayCreate(input) {
+      replays.push(input);
+      return { tenant_id: tenant, duplicate: true };
+    },
+  });
+  const lifecycle = new AccessRequestLifecycleService(operations, provisioning);
+  const result = await lifecycle.resume(id, 2, call);
+  assert.deepEqual(result, { state: "ACCEPTED", tenant_id: tenant, version: 3 });
+  assert.deepEqual(replays, [
+    {
+      ...call,
+      idempotencyKey: key,
+      approval: { id, version: 2 },
+      requestSha256: requestHash({
+        action: "CREATE",
+        spec: {
+          tenant: {
+            name: request.organization,
+            slug: approval.slug,
+            retentionDays: approval.retentionDays,
+          },
+          owner: { displayName: request.full_name, email: request.email },
+          deployment: approval.deployment,
+        },
+      }),
+    },
+  ]);
+  receipt.spec = { ...spec, deployment: { ...spec.deployment, region: "different" } };
+  await assert.rejects(lifecycle.resume(id, 2, call), (error) => error.getStatus() === 409);
+  assert.equal(replays.length, 1);
+
+  // Legacy UUID spelling is unavailable on reload. Only the exact committed
+  // CREATE may be linked, even when a provisioning driver is available.
+  receipt.spec = spec;
+  receipt.legacy_tenant = tenant;
+  operations.beginAccessRequestApproval = () => assert.fail("legacy decisions must never restart");
+  for (const spelling of [id.toUpperCase(), `A${id.slice(1)}`]) {
+    receipt.decision_sha256 = requestHash({ action: "APPROVE", requestId: spelling, ...spec });
+    assert.deepEqual(await lifecycle.resume(id, 2, call), result);
+    assert.equal(replays.at(-1).requestSha256, replays[0].requestSha256);
+  }
+  for (const replay of [null, { tenant_id: id }]) {
+    const missing = new TenantProvisioningService({ isConfigured: () => true, replayCreate: async () => replay });
+    await assert.rejects(new AccessRequestLifecycleService(operations, missing).resume(id, 2, call),
+      (error) => error.getStatus() === 409);
+  }
 });
