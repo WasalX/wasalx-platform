@@ -493,3 +493,31 @@ test("a stage revoked during sidecar I/O cannot issue state or send credentials"
     assert.deepEqual(f.writes, []);
   }
 });
+
+for (const row of [x, tiktok]) {
+  test(`${row.provider} rejects app revocation during exchange before persistence`, async (t) => {
+    for (const change of [{ enabled: false }, { rotationId: uuid(9) }]) {
+      const f = fixture(t, row);
+      const load = file(t);
+      let current = load([row]);
+      f.deps.authorize = async () => ({
+        ...stage(row),
+        ...current.registration(stage(row)),
+      });
+      const fetch = f.deps.fetchImpl;
+      f.deps.fetchImpl = async (...args) => {
+        current = load([{ ...row, ...change }]);
+        return fetch(...args);
+      };
+      const client = f.apps[row.provider](f.deps);
+      const link = new URL(await (row === x ? client.start() : client.begin()));
+      const query = callback(link.searchParams.get("state"));
+      await assert.rejects(
+        row === x ? client.callback(query) : client.complete(query),
+        row === x ? /storage failed/u : /grant acceptance failed/u,
+      );
+      assert.equal(f.requests.length, row === x ? 2 : 3);
+      assert.deepEqual(f.writes, []);
+    }
+  });
+}

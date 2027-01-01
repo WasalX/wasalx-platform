@@ -67,7 +67,7 @@ type Stage = z.infer<typeof stage>;
 type Scope = Readonly<z.infer<typeof pinned>>;
 type Dependencies = {
   scope: Scope;
-  /** Return the independently authorized current receipt and pinned app revision. */
+  /** Reauthorize the receipt and derive the app digest from current approved rows. */
   authorize(): Promise<Scope | null>;
   secrets: SecretResolver;
   fetchImpl?: typeof fetch;
@@ -270,7 +270,10 @@ export function loadChannelOAuthApps(
             ? attempt
             : null;
         },
-        commit: (proof, credentials) => deps.store.commit(proof, credentials),
+        async commit(proof, credentials) {
+          await check(deps, scope);
+          return deps.store.commit(proof, credentials);
+        },
         claimRefresh: async () => null,
       };
       const client = createXOAuth({
@@ -310,8 +313,10 @@ export function loadChannelOAuthApps(
         allowsBusiness: async (account) =>
           !containsReference(account.businessId) &&
           deps.lifecycle.allowsBusiness(account),
-        acceptGrant: (account, grant, claim) =>
-          deps.lifecycle.acceptGrant(account, grant, claim),
+        async acceptGrant(account, grant, claim) {
+          await check(deps, scope);
+          return deps.lifecycle.acceptGrant(account, grant, claim);
+        },
         async credentials(binding, purpose) {
           if (purpose !== "exchange") return unavailable();
           const claim = await deps.lifecycle.claimExchange(binding);
