@@ -58,6 +58,7 @@ function open(roles, controller, name, method) {
     { authenticate: async () => ({ subject: "operator" }) },
     reflector,
     {
+      recordPlatformSecurityAudit: async () => {},
       resolveOperatorRoles: async () => {
         if (roles === null) throw new Error("database unavailable");
         return roles;
@@ -161,5 +162,86 @@ test("only the named operator with a verified email can become the first owner",
   assert.equal(
     isNamedPlatformOwner({ email: "", emailVerified: true }, " "),
     false,
+  );
+});
+
+test("only a permission denial carries the verified operator subject", async () => {
+  const events = [];
+  const resolutions = new Map();
+  const identity = {
+    subject: "issuer|verified",
+    email: "private@example.test",
+    displayName: "Private profile",
+  };
+  const guard = new PlatformOperatorGuard(
+    {
+      authenticate: async (token) => {
+        if (token !== "Bearer valid") throw new Error("Rejected token");
+        return identity;
+      },
+    },
+    reflector,
+    {
+      resolveOperatorRoles: async (operator, namedOwner, requestId) => {
+        const roles = [];
+        resolutions.set(requestId, roles);
+        return roles;
+      },
+      recordPlatformSecurityAudit: async (event, roles) =>
+        events.push({ event, roles }),
+    },
+  );
+  const attempt = (id, headers) =>
+    guard.canActivate({
+      getClass: () => PlatformOperatorsController,
+      getHandler: () => PlatformOperatorsController.prototype.list,
+      switchToHttp: () => ({
+        getRequest: () => ({
+          id,
+          method: "GET",
+          headers: { "x-operator-subject": "forged", ...headers },
+          platformOperator: { subject: "forged" },
+        }),
+      }),
+    });
+
+  await assert.rejects(
+    attempt("forbidden", {
+      authorization: "Bearer valid",
+      "x-wasalx-tenant-id": "forged",
+    }),
+    (error) => error.getStatus() === 401,
+  );
+  await assert.rejects(
+    attempt("rejected", { authorization: "Bearer forged" }),
+    /Rejected token/u,
+  );
+  for (const id of ["first", "returning"]) {
+    await assert.rejects(
+      attempt(id, { authorization: "Bearer valid" }),
+      (error) => error.getStatus() === 403,
+    );
+  }
+  assert.deepEqual([...resolutions.keys()], ["first", "returning"]);
+  // The repository binds the receipt to this exact array, including for empty roles.
+  for (const { event, roles } of events)
+    assert.equal(roles, resolutions.get(event.requestId));
+  assert.deepEqual(
+    events.map(({ event: { requestId, action, actorId, metadata } }) => [
+      requestId,
+      action,
+      actorId,
+      metadata.outcome,
+    ]),
+    [
+      ["forbidden", "operator.tenant_header_forbidden", "anonymous", "DENIED"],
+      ["rejected", "operator.claims_rejected", "anonymous", "DENIED"],
+      ["first", "operator.permission_denied", identity.subject, "DENIED"],
+      ["returning", "operator.permission_denied", identity.subject, "DENIED"],
+    ],
+  );
+  assert.doesNotMatch(
+    JSON.stringify(events),
+    /private@example|Private profile|Bearer|forged/u,
   );
 });

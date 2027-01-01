@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test, { beforeEach } from "node:test";
+import { loadMetaSocialApps } from "../packages/core/dist/meta-social-apps.js";
 import {
+  metaSocialOAuthContext,
+  resolveMetaSocialAppSecret,
   startMetaSocialOAuth as start,
   completeMetaSocialOAuth as complete,
 } from "../services/control-api/dist/meta-social-oauth-callback.js";
@@ -618,5 +621,74 @@ test("fail closed and redact reservation, staging, ownership, subscription, acti
     if (stage === "CLAIM") assert.equal(calls.length, 3);
     await assert.rejects(complete(direct, query, deps), error("STATE"));
     calls.length = replies.length = 0;
+  }
+});
+
+test("registered OAuth starts and exchanges with the current server app only", async () => {
+  const path = new URL("./fixtures/meta-social-apps.json", import.meta.url);
+  for (const { provider, authMode, accountId, pageId } of [
+    direct,
+    linked,
+    messenger,
+  ]) {
+    calls.length = 0;
+    const target = {
+      provider,
+      authMode,
+      accountId,
+      ...(pageId ? { pageId } : {}),
+    };
+    const authorized = { ...direct, provider };
+    const context = metaSocialOAuthContext(
+      loadMetaSocialApps(path),
+      authorized,
+      target,
+    );
+    const { url, query, deps, reservation, issued, events, result } =
+      await setup(context);
+    const login = authMode === "INSTAGRAM_LOGIN";
+    const appId = login ? direct.appId : "12345678912345602";
+    const redirect =
+      direct.portalOrigin +
+      (login ? "/oauth/instagram/callback" : direct.callbackPath);
+    assert.equal(url.searchParams.get("client_id"), appId);
+    assert.equal(url.searchParams.get("redirect_uri"), redirect);
+    assert.equal(context.graphVersion, login ? "v24.0" : "v25.0");
+    assert(!JSON.stringify(issued).includes("secret://"));
+    const apps = loadMetaSocialApps(path);
+    const callback = metaSocialOAuthContext(apps, authorized, target);
+    const reads = [];
+    reservation.secrets.appSecret = () =>
+      resolveMetaSocialAppSecret(apps, callback, {
+        async resolveHmac(ref, owner) {
+          assert.deepEqual(events.slice(0, 2), ["consume", "reserve"]);
+          assert.deepEqual(owner, { kind: "exact", expectedReference: ref });
+          reads.push(ref);
+          return marker;
+        },
+      });
+    await assert.rejects(
+      complete({ ...callback, graphVersion: "v26.0" }, query, deps),
+      error("STATE"),
+    );
+    assert.deepEqual(reads, []);
+    assert.deepEqual(events.splice(0), ["consume"]);
+    replies.push(...graph(context));
+    await complete(callback, query, deps);
+    const params = login ? calls[0].init.body : calls[0].url.searchParams;
+    assert.equal(params.get("client_id"), appId);
+    assert.equal(params.get("client_secret"), marker);
+    assert.equal(params.get("redirect_uri"), redirect);
+    assert.deepEqual(
+      reads,
+      Array(login ? 1 : 2).fill(
+        `secret://platform/meta-social/${appId}/app-secret`,
+      ),
+    );
+    assert.equal(result().activated.binding.accountId, accountId);
+    assert.equal(
+      result().activated.binding.pageId,
+      provider === "messenger" ? accountId : pageId,
+    );
   }
 });

@@ -133,6 +133,22 @@ export type SlackOAuthDependencies = {
       owner: { kind: "exact"; expectedReference: string },
     ): Promise<string>;
   };
+  now?: () => number;
+  resolveDns?: ResolveDns;
+  fetchImpl?: typeof fetch;
+} & (DirectProvisioning | CredentialStaging);
+
+type CredentialStaging = {
+  // Bind this server callback to the authorized connection reservation.
+  // The staging service owns reference allocation and durable cleanup.
+  stage(
+    installation: Identity,
+    credentials: { primary: { accessToken: string } },
+  ): Promise<{ stageId: string }>;
+};
+const stageReceipt = z.strictObject({ stageId: z.uuidv4() });
+
+type DirectProvisioning = {
   // Check the connection version captured at issue and workspace ownership.
   // Reserve a fresh version with durable cleanup *before* writing the sidecar.
   // Only activation may adopt it. A lost write acknowledgement must never
@@ -147,9 +163,6 @@ export type SlackOAuthDependencies = {
       accessToken: string,
     ): Promise<void>;
   };
-  now?: () => number;
-  resolveDns?: ResolveDns;
-  fetchImpl?: typeof fetch;
 };
 
 const grantSchema = z.object({
@@ -310,10 +323,10 @@ export class SlackOAuthV2 {
     return { authorizationUrl };
   }
 
-  async complete(
+  async #verifiedGrant(
     context: SlackInstallContext,
     callback: URLSearchParams,
-  ): Promise<Identity & { secretReference: string }> {
+  ) {
     if (!(callback instanceof URLSearchParams)) throw failure("CALLBACK");
     const states = callback.getAll("state");
     const state = stateSchema.safeParse(states[0]);
@@ -358,6 +371,38 @@ export class SlackOAuthV2 {
     )
       throw failure("IDENTITY");
     await this.#verify(workspace, grant.access_token);
+    return { attempt, workspace, accessToken: grant.access_token };
+  }
+
+  async completeAndStage(
+    context: SlackInstallContext,
+    callback: URLSearchParams,
+  ): Promise<Identity & { stageId: string }> {
+    if (!("stage" in this.#deps) || typeof this.#deps.stage !== "function")
+      throw failure("CONFIG");
+    const { workspace, accessToken } = await this.#verifiedGrant(
+      context,
+      callback,
+    );
+    try {
+      const { stageId } = stageReceipt.parse(
+        await this.#deps.stage({ ...workspace }, { primary: { accessToken } }),
+      );
+      return { ...workspace, stageId };
+    } catch {
+      throw failure("STAGE");
+    }
+  }
+
+  async complete(
+    context: SlackInstallContext,
+    callback: URLSearchParams,
+  ): Promise<Identity & { secretReference: string }> {
+    if ("stage" in this.#deps) throw failure("CONFIG");
+    const { attempt, workspace, accessToken } = await this.#verifiedGrant(
+      context,
+      callback,
+    );
     try {
       const reference = referencePrefix(attempt) + randomUUID();
       const reserved = await this.#deps.reserve(attempt, {
@@ -367,7 +412,7 @@ export class SlackOAuthV2 {
       if (reserved !== true) throw failure("STAGE");
       await this.#deps.provisioning.storeBotActionCredential(
         reference,
-        grant.access_token,
+        accessToken,
       );
       return { ...workspace, secretReference: reference };
     } catch {

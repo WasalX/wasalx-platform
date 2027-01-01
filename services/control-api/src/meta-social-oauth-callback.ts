@@ -1,6 +1,11 @@
 import { createHash, randomBytes } from "node:crypto";
 import { isUUID } from "class-validator";
-import { metaId } from "@wasalx/core/meta-signup";
+import {
+  MetaSocialRegistration,
+  type MetaSocialApps,
+} from "@wasalx/core/meta-social-apps";
+import { MetaSocialSetupSelection } from "@wasalx/core/meta-social-setup";
+import type { WebhookSecretService } from "./webhook-secret.service.js";
 import { protocol } from "./meta-social-oauth.config.js";
 import {
   MetaSocialOAuthClient,
@@ -53,44 +58,90 @@ export type MetaSocialOAuthDependencies = {
   reserve(attempt: Attempt): Promise<Reservation | null>;
 };
 
-function validId(value: unknown) {
-  return metaId(value) && value[0] !== "0";
+type AuthorizedConnection = Pick<
+  MetaSocialOAuthContext,
+  "actorId" | "tenantId" | "connectionId" | "expectedVersion" | "provider"
+>;
+
+// Rebuild from the current registration on both start and callback. Never
+// merge operator or persisted data over server-selected fields.
+export function metaSocialOAuthContext(
+  apps: MetaSocialApps,
+  authorized: AuthorizedConnection,
+  input: unknown,
+): MetaSocialOAuthContext {
+  const selection = MetaSocialSetupSelection.safeParse(input).data;
+  if (!selection || selection.provider !== authorized.provider)
+    throw new Error("META_SOCIAL_CONTEXT");
+  const { actorId, tenantId, connectionId, expectedVersion } = authorized;
+  return bindingFor({
+    ...selection,
+    ...apps.registration(selection),
+    actorId,
+    tenantId,
+    connectionId,
+    expectedVersion,
+  });
 }
 
-function attemptFor(context: MetaSocialOAuthContext, state: string): Attempt {
-  const { actorId, expectedVersion, accountId, pageId } = context;
+// Supply this as reservation.secrets.appSecret only after consuming state.
+export async function resolveMetaSocialAppSecret(
+  apps: MetaSocialApps,
+  context: MetaSocialOAuthContext,
+  secrets: Pick<WebhookSecretService, "resolveHmac">,
+): Promise<string> {
+  const binding = bindingFor(context);
+  const registration = apps.registration(binding);
+  if (
+    binding.portalOrigin !== registration.portalOrigin ||
+    binding.callbackPath !== registration.callbackPath
+  )
+    throw new Error("META_SOCIAL_UNAVAILABLE");
+  const owner = apps.owner(binding, "appSecret");
+  try {
+    return await secrets.resolveHmac(owner.expectedReference, owner);
+  } catch {
+    throw new Error("META_SOCIAL_CREDENTIAL");
+  }
+}
+
+function bindingFor(context: MetaSocialOAuthContext): MetaSocialOAuthContext {
+  const {
+    actorId,
+    tenantId,
+    connectionId,
+    expectedVersion,
+    accountId,
+    pageId,
+  } = context;
   const mode = protocol(context);
-  const linked =
-    context.provider === "instagram" && context.authMode === "PAGE_OAUTH";
+  const registration = MetaSocialRegistration.safeParse(context).data;
+  const target = { accountId, ...(pageId === undefined ? {} : { pageId }) };
   if (
     !mode ||
+    !registration ||
     !isUUID(actorId) ||
+    !isUUID(tenantId) ||
+    !isUUID(connectionId) ||
     !Number.isSafeInteger(expectedVersion) ||
     expectedVersion < 1 ||
-    !validId(accountId) ||
-    (linked ? !validId(pageId) : pageId !== undefined)
-  ) {
+    !MetaSocialSetupSelection.safeParse({ ...mode.identity, ...target }).success
+  )
     throw new Error("META_SOCIAL_CONTEXT");
-  }
-  // Fixed field order also makes a digest-only lookup reject a changed binding.
-  const registration = {
+  return Object.freeze({
     ...mode.identity,
-    tenantId: context.tenantId,
-    connectionId: context.connectionId,
-    appId: context.appId,
-    graphVersion: context.graphVersion,
-    portalOrigin: context.portalOrigin,
-    callbackPath: context.callbackPath,
-  };
-  if (Object.values(registration).some((value) => typeof value !== "string"))
-    throw new Error("META_SOCIAL_CONTEXT");
-  const binding = {
+    tenantId,
+    connectionId,
     ...registration,
     actorId,
     expectedVersion,
-    accountId,
-    ...(linked ? { pageId } : {}),
-  };
+    ...target,
+  });
+}
+
+function attemptFor(context: MetaSocialOAuthContext, state: string): Attempt {
+  // Fixed field order also makes a digest-only lookup reject a changed binding.
+  const binding = bindingFor(context);
   const stateHash = createHash("sha256")
     .update(JSON.stringify(["meta-social-oauth", binding, state]))
     .digest("hex");
