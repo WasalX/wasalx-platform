@@ -1,3 +1,4 @@
+import { verifyTelegramStage } from "./telegram-stage-postgres.mjs";
 import { verifyMetaSocialSetup } from "./meta-social-setup-postgres.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -326,6 +327,8 @@ export async function verifyMessagingProvisioning(
       actors,
       reserve,
     );
+
+    await verifyTelegramStage({ db, admin, owner, peer, other, stage });
 
     const sms = { channelType: "SMS" };
     const voice = { channelType: "VOICE" };

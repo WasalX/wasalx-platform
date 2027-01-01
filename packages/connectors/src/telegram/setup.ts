@@ -1,5 +1,9 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
+import {
+  TelegramStageCredential as credential,
+  type TelegramStageWriter,
+} from "../../../core/src/messaging-providers.js";
 import { assertPublicProviderEndpoint } from "../provider-endpoint-policy.js";
 import { ProviderError } from "../types.js";
 import { TelegramAdapter, type TelegramConfig } from "./index.js";
@@ -10,15 +14,6 @@ const scopeSchema = z.strictObject({
 });
 type Scope = z.infer<typeof scopeSchema>;
 const botId = z.string().regex(/^[1-9][0-9]{0,15}$/u);
-const token = z
-  .string()
-  .min(16)
-  .max(4096)
-  .regex(/^[1-9][0-9]{0,15}:[A-Za-z0-9_-]+$/u);
-const credential = z.strictObject({
-  accessToken: token,
-  hmacKey: z.string().regex(/^[A-Za-z0-9_-]{43}$/u),
-});
 const installation = z.strictObject({
   botId,
   secretReference: z.string().max(512),
@@ -48,14 +43,7 @@ type ClaimRequest = z.infer<typeof claimRequest>;
 type Claim = z.infer<typeof claimSchema>;
 type Transport = Pick<TelegramConfig, "fetchImpl" | "resolveDns" | "timeoutMs">;
 
-export type TelegramStageDependencies = Transport & {
-  /** Bind to the authorized reservation and recheck ownership after getMe.
-   * The server owns reference allocation, cleanup and subsequent adoption. */
-  stageCredentials(
-    owner: Readonly<Scope & { botId: string }>,
-    material: { readonly primary: Readonly<z.infer<typeof credential>> },
-  ): Promise<{ stageId: string }>;
-};
+export type TelegramStageDependencies = Transport & TelegramStageWriter;
 
 export type TelegramSetupDependencies = Transport & {
   /** Server configuration only. No URL or route token is accepted from the installer. */
@@ -244,7 +232,11 @@ async function verifiedBot(
 ) {
   const scope = validate(scopeSchema, context, "INVALID_SCOPE");
   const value = {
-    accessToken: validate(token, botToken, "INVALID_TOKEN"),
+    accessToken: validate(
+      credential.shape.accessToken,
+      botToken,
+      "INVALID_TOKEN",
+    ),
     hmacKey: randomBytes(32).toString("base64url"),
   };
   const client = new SetupClient(scope, value, transport);

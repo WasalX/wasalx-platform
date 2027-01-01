@@ -119,6 +119,12 @@ export async function stageMessagingCredentials(
   requestId: string,
   reservation: unknown,
   input: unknown,
+  // SQL only. Commit the provider claim and its recovery binding with
+  // WRITING or roll back all three before any sidecar request.
+  bind?: (
+    client: PoolClient,
+    stage: Readonly<{ stageId: string; version: number }>,
+  ) => Promise<void>,
 ) {
   const values = credentials(input);
   let inserted: { stageId: string; version: number } | undefined;
@@ -135,10 +141,11 @@ export async function stageMessagingCredentials(
         [...stageArgs(actor, current, binding), [...values.keys()]],
       );
       if (!result.rows[0]) throw unavailable();
-      inserted = {
+      inserted = Object.freeze({
         stageId: result.rows[0].id,
         version: current.expectedVersion,
-      };
+      });
+      await bind?.(client, inserted);
     },
   );
 

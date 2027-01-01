@@ -111,6 +111,14 @@ The connector worker reuses a resolved secret in memory for `SECRET_CACHE_TTL_MS
 
 For native messaging credentials, create `bindMessagingSecretResolver(resolver, binding)` inside the operation that locks and verifies the active revision. Pass the trusted tenant, connection, provider, revision ID and reserved `secretReference` from that read. Never build this binding from a job or webhook payload or reuse the callback across operations. The provider can request only that versioned reference. Pending reads and cached values are scoped to the revision. Keep the worker's exact allowlist restricted to configured WAHA references.
 
+## Telegram bot staging
+
+`TelegramStageController` is unmounted. Keep it disabled until the control API can supply the connector’s `stageTelegramBot`, the write-only sidecar client and a durable recovery implementation of `TELEGRAM_STAGE`. Register `registerTelegramStageBoundary` before HTTP observability when mounting. Only a signed-in connection writer with current membership and recent MFA may send `POST /v1/messaging/connections/telegram/stage` with `connectionId`, `expectedVersion` from the initial stage and `botToken` in JSON. A successful submission returns only HTTP 201 with `{"status":"pending"}`.
+
+Reservation consumes the submitted version before `getMe`. An interruption there needs server-side reconciliation of the consumed reservation. Never resubmit the token automatically. After verification, the backend must retain the verified bot, claim and stage binding for the same tenant, operator, connection and reserved version in the transaction that creates the `WRITING` row. Preserve the digest-only identity policy. Only a committed `STARTED` authorizes a single credential write.
+
+The shared lifecycle must reconcile pending claims even when credential cleanup has removed an expired stage. Cleanup alone cannot release an unconfirmed bot claim. Before enabling this route, provide recovery for missing or uncertain writes, registration with separate mutation authorization, and confirmation plus adoption of the exact `READY` stage. A pending receipt grants no permission to register, activate or repeat the write.
+
 ## Case workspace health
 
 Set `ZAMMAD_HEALTH_CHECK_INTERVAL_SECONDS` on the control API to change how often
