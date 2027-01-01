@@ -75,20 +75,22 @@ export async function changeCustomHttpProvider(
   requestId: string,
   input: CustomHttpChange | (Draft & { action: "create" }),
 ) {
-  const { tenantId, userId } = principal;
+  const tenantId = principal.tenantId.toLowerCase();
+  const actor = { ...principal, tenantId };
   const { connectionId, expectedVersion, action } = input;
   if (!isTenantRole(principal.role) || !can(principal.role, "connection:write"))
     throw new ForbiddenException();
   const shape = ReserveMessagingConnection.shape;
   const uuid = shape.connectionId;
   if (
+    !uuid.safeParse(tenantId).success ||
     !uuid.safeParse(connectionId).success ||
     ("revisionId" in input && !uuid.safeParse(input.revisionId).success)
   )
     throw new BadRequestException("Invalid provider identifier");
   if (!shape.expectedVersion.safeParse(expectedVersion).success) conflict();
   return db.withTenant(tenantId, async (client) => {
-    await authorizeMessagingSetup(client, principal, requestId);
+    await authorizeMessagingSetup(client, actor, requestId);
     const args = [tenantId, connectionId];
     const parent = await client.query<Connection>(
       `
@@ -136,7 +138,43 @@ export async function changeCustomHttpProvider(
       if (!isDeepStrictEqual(row.capability_snapshot, expected)) conflict();
       return config;
     }
+    // The parent lock serializes inserts. Include abandoned drafts and retired
+    // revisions, even after intervening rotations or a switch of auth scheme.
+    async function checkDestinations({ definition }: CustomHttpConfiguration) {
+      const { auth, outbound } = definition;
+      const refs = authFields.map((key) => auth[key]).filter(Boolean);
+      let after = "0";
+      for (;;) {
+        const history = await client.query<{
+          revision_no: string;
+          url: string;
+          issuer: string | null;
+        }>(
+          `SELECT revision_no,configuration#>>'{definition,outbound,url}' AS url,
+                  configuration#>>'{definition,auth,tokenUrl}' AS issuer
+             FROM messaging_connection_revisions
+            WHERE tenant_id=$1 AND connection_id=$2 AND revision_no>$3
+              AND (configuration#>>'{definition,outbound,url}' IS DISTINCT FROM $4
+                OR configuration#>>'{definition,auth,tokenUrl}' IS DISTINCT FROM $5)
+              AND EXISTS (SELECT FROM jsonb_each_text(configuration#>'{definition,auth}')
+                           WHERE value=ANY($6::text[]))
+            ORDER BY revision_no LIMIT 64`,
+          [...args, after, outbound.url, auth.tokenUrl ?? null, refs],
+        );
+        for (const row of history.rows) {
+          if (
+            row.issuer !== (auth.tokenUrl ?? null) ||
+            !URL.canParse(row.url) ||
+            new URL(row.url).origin !== origin(definition)
+          )
+            conflict();
+          after = row.revision_no;
+        }
+        if (history.rows.length < 64) return;
+      }
+    }
     async function append(config: CustomHttpConfiguration, published: boolean) {
+      await checkDestinations(config);
       const last = latest?.revision_no ?? "0";
       const inserted = await client.query<{ id: string }>(
         `
@@ -144,7 +182,14 @@ export async function changeCustomHttpProvider(
           (tenant_id,connection_id,revision_no,configuration,capability_snapshot,created_by,published_at)
         SELECT $1,$2,$3::bigint+1,$4::jsonb,$5,$6,CASE WHEN $7 THEN now() END
         WHERE octet_length($4::jsonb::text)<=65536 RETURNING id`,
-        [...args, last, config, snapshot(config.definition), userId, published],
+        [
+          ...args,
+          last,
+          config,
+          snapshot(config.definition),
+          actor.userId,
+          published,
+        ],
       );
       if (!inserted.rowCount)
         throw new BadRequestException(
@@ -162,27 +207,14 @@ export async function changeCustomHttpProvider(
       case "draft": {
         if (action === "create" ? latest || activeId : !latest) conflict();
         const config = parse({ schemaVersion: 1, ...input.configuration });
-        if (activeId) {
-          const active = load(activeId, "ACTIVE").definition;
-          const next = config.definition;
-          // Changing the destination must never forward a previously bound key to another host.
-          const retargeted =
-            origin(next) !== origin(active) ||
-            next.auth.tokenUrl !== active.auth.tokenUrl;
-          if (retargeted) {
-            for (const field of authFields) {
-              const bound = active.auth[field];
-              if (bound && bound === next.auth[field]) conflict();
-            }
-          }
-        }
+        if (activeId) load(activeId, "ACTIVE");
         revisionId = await append(config, false);
         if (!activeId) binding = config;
         break;
       }
       case "publish":
         if (latest?.id !== input.revisionId) conflict();
-        load(input.revisionId, "DRAFT", false);
+        await checkDestinations(load(input.revisionId, "DRAFT", false));
         revisionId = latest.id;
         await client.query(
           "UPDATE messaging_connection_revisions SET published_at=now() WHERE tenant_id=$1 AND connection_id=$2 AND id=$3",
@@ -197,6 +229,7 @@ export async function changeCustomHttpProvider(
           binding = load(latest.id, "DRAFT");
           nextActive = revisionId = latest.id;
         }
+        await checkDestinations(binding);
         state = "WORKING";
         break;
       case "pause":
@@ -213,6 +246,8 @@ export async function changeCustomHttpProvider(
           if (
             previous.definition.auth.scheme !==
               current.definition.auth.scheme ||
+            previous.definition.auth.tokenUrl !==
+              current.definition.auth.tokenUrl ||
             origin(previous.definition) !== origin(current.definition)
           )
             conflict();
@@ -289,7 +324,7 @@ export async function changeCustomHttpProvider(
       revisionId,
       activeRevisionId: nextActive,
     };
-    await appendAudit(client, principal, {
+    await appendAudit(client, actor, {
       action: `custom_http.${action}`,
       targetType: "messaging_connection",
       targetId: connectionId,

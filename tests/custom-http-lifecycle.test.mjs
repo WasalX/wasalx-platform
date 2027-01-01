@@ -95,6 +95,7 @@ test("configuration binds the required credential slots and independent webhook 
 test("raw, misplaced, foreign, ambiguous and unversioned bindings fail without reflecting values", () => {
   for (const token of [
     "sentinel",
+    reference("token").replace(tenant, tenant.toUpperCase()),
     reference("token").replace(tenant, connection),
     reference("token").replace(connection, tenant),
     reference("token") + "/../sentinel",
@@ -103,6 +104,18 @@ test("raw, misplaced, foreign, ambiguous and unversioned bindings fail without r
   ]) {
     const input = provider();
     input.definition.auth.token = token;
+    refuses(input);
+  }
+  for (const target of [
+    "/api_key",
+    "/X~1API~1Key",
+    "/nested/Password/value",
+    "/Cookie",
+  ]) {
+    const input = provider();
+    input.definition.mappings.outbound = [
+      { source: "/text", target, default: "sentinel" },
+    ];
     refuses(input);
   }
   for (const change of [

@@ -71,7 +71,7 @@ export function isOwnedSecretReference(reference: string, owner: SecretOwner) {
     return reference.startsWith(prefix) && UUID.test(reference.slice(prefix.length));
   }
   if (owner.kind === "custom-http") {
-    const prefix = `secret://tenants/${owner.tenantId}/custom-http/${owner.connectionId}/${owner.field}/`;
+    const prefix = `secret://tenants/${owner.tenantId.toLowerCase()}/custom-http/${owner.connectionId}/${owner.field}/`;
     return reference.startsWith(prefix) && UUID.test(reference.slice(prefix.length));
   }
   if (owner.kind === "routing") {

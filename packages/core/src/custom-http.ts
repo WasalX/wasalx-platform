@@ -8,6 +8,8 @@ import {
   hasTargetCollision,
 } from "./custom-http-pointer.js";
 
+export { decodePointer };
+
 export const SECRET_REFERENCE =
   /^secret:\/\/[A-Za-z0-9][A-Za-z0-9._/-]{0,254}$/;
 export const secretReference = z

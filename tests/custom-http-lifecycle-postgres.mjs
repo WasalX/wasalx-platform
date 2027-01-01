@@ -14,7 +14,7 @@ export async function verifyCustomHttpLifecycle(adminUrl) {
   const other = "00000000-0000-4000-8000-000000000004";
   const userId = "00000000-0000-4000-8000-000000000005";
   const actor = {
-    tenantId: tenant,
+    tenantId: tenant.toUpperCase(),
     userId,
     role: "tenant_admin",
     subject: "custom-http-admin",
@@ -132,9 +132,24 @@ export async function verifyCustomHttpLifecycle(adminUrl) {
     await denied({ role: "agent" });
     await denied({ authenticationMethods: [] });
     await denied({ subject: "foreign" });
+    for (const sql of [
+      "UPDATE tenant_memberships SET role='agent' WHERE tenant_id=$1",
+      "UPDATE tenant_memberships SET state='SUSPENDED' WHERE tenant_id=$1",
+      "UPDATE tenants SET state='SUSPENDED' WHERE id=$1",
+    ]) {
+      await query("SAVEPOINT stale");
+      await query(sql, [tenant]);
+      await denied({});
+      await query("ROLLBACK TO stale");
+    }
     await reject(command("publish", first, { ...actor, tenantId: other }), 404);
     await reject(command("publish", { ...first, expectedVersion: 1 }), 409);
     await reject(command("activate", first), 409);
+    const retargeted = provider();
+    retargeted.definition.outbound.url =
+      "https://other.example.invalid/messages";
+    const saveDraft = (configuration) => command("draft", { configuration });
+    await reject(saveDraft(retargeted), 409);
     await change("publish", first);
     assert.equal((await row()).route, "PAUSED");
     await change("activate", first);
@@ -159,10 +174,7 @@ export async function verifyCustomHttpLifecycle(adminUrl) {
         (e) => e.code === "23514",
       );
     }
-    const retargeted = provider();
-    retargeted.definition.outbound.url =
-      "https://other.example.invalid/messages";
-    await reject(command("draft", { configuration: retargeted }), 409);
+    await reject(saveDraft(retargeted), 409);
     const configuration = provider();
     configuration.definition.inbound.path = "/replacement";
     const second = await change("draft", { configuration });
@@ -189,6 +201,7 @@ export async function verifyCustomHttpLifecycle(adminUrl) {
       400,
     );
     await change("rotate", { field: "token", reference: token });
+    await reject(saveDraft(retargeted), 409);
     await change("rotate", { field: "webhook", reference: signing });
     await reject(command("rollback", { revisionId: other }), 409);
     const rollback = await change("rollback", first);
@@ -209,6 +222,33 @@ export async function verifyCustomHttpLifecycle(adminUrl) {
     const resumed = await row();
     assert.equal(resumed.route, "ACTIVE");
     assert.equal(resumed.active_count, 1);
+    const oauth = provider();
+    oauth.definition.auth = {
+      scheme: "OAUTH2_CLIENT_CREDENTIALS",
+      clientId: reference("clientId"),
+      clientSecret: reference("clientSecret"),
+      tokenUrl: "https://example.invalid/issuer",
+    };
+    await change("draft", { configuration: oauth });
+    oauth.definition.auth.tokenUrl += "/changed";
+    await reject(saveDraft(oauth), 409);
+    // A previously imported published draft must pass the same checks on load.
+    const imported = await one(
+      `INSERT INTO messaging_connection_revisions(tenant_id,connection_id,revision_no,configuration,capability_snapshot,published_at)
+       VALUES($1,$2,7,$3,$4,now()) RETURNING id`,
+      [
+        tenant,
+        connection,
+        { schemaVersion: 1, ...retargeted },
+        active.capability_snapshot,
+      ],
+    );
+    await reject(command("activate", { revisionId: imported.id }), 409);
+    await reject(
+      command("rotate", { field: "token", reference: reference("token") }),
+      409,
+    );
+    assert.equal((await row()).active_revision_id, resumed.active_revision_id);
     const { rows: events } = await query(
       "SELECT action,previous_value,new_value FROM audit_events WHERE tenant_id=$1 AND request_id='custom-test' AND actor_id=$2",
       [tenant, userId],

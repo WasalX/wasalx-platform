@@ -17,7 +17,7 @@ export const expectedCapabilities = (receipts) =>
     authModes: ["CUSTOM_HTTP"],
   });
 
-export const tenant = "00000000-0000-4000-8000-000000000001";
+export const tenant = "aaaaaaaa-0000-4000-8000-000000000001";
 export const connection = "00000000-0000-4000-8000-000000000002";
 export const reference = (field) =>
   `secret://tenants/${tenant}/custom-http/${connection}/${field}/00000000-0000-4000-8000-000000000003`;

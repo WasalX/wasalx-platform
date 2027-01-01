@@ -6,6 +6,7 @@ import {
 import {
   customHttpCredentialFields as fields,
   customHttpConfigurationSchema,
+  decodePointer,
   type CustomHttpConfiguration,
 } from "@wasalx/core/custom-http";
 import { CanonicalBoundedJsonSchema } from "@wasalx/core/messaging-contract";
@@ -29,17 +30,18 @@ function invalid(): never {
 
 const optionalTemplate = CanonicalBoundedJsonSchema.optional();
 
+function sensitive(keys: string[]) {
+  return hasCredentialFields(keys) || keys.some((key) => /cookie/iu.test(key));
+}
+
 function safeTemplate(value: unknown): boolean {
   if (typeof value === "string")
     return !/secret:\/\/|\b(?:bearer|basic)\s+\S+|-----BEGIN .*PRIVATE KEY/iu.test(
       value,
     );
   if (!value || typeof value !== "object") return true;
-  const keys = Object.keys(value);
   return (
-    !hasCredentialFields(keys) &&
-    !keys.some((key) => /cookie/iu.test(key)) &&
-    Object.values(value).every(safeTemplate)
+    !sensitive(Object.keys(value)) && Object.values(value).every(safeTemplate)
   );
 }
 
@@ -65,10 +67,13 @@ export function parseCustomHttpConfiguration(
     } else if (auth[field] !== undefined) invalid();
     delete publicAuth[field];
   }
-  const defaults = [...mappings.inbound, ...mappings.outbound].map(
-    (rule) => rule.default,
-  );
-  const templates = [outbound.body, ...defaults];
+  const templates = [outbound.body];
+  for (const rule of [...mappings.inbound, ...mappings.outbound]) {
+    if (rule.default === undefined) continue;
+    const path = decodePointer(rule.target);
+    if (!path || sensitive(path)) invalid();
+    templates.push(rule.default);
+  }
   for (const value of templates) {
     if (!optionalTemplate.safeParse(value).success) invalid();
   }
