@@ -7,6 +7,8 @@ import {assertMetaCredentialProof} from "../../../packages/core/src/meta-account
 import {MetaDirectEffectNotAttempted,assertMetaDirectAccountProof,MetaDirectIdentityError,parseMetaDirectRecipientSnapshot} from "../../../packages/core/src/meta-direct-identity.js";
 import { renderNumberedChoices, renderOutboundText } from "../../../packages/core/src/outbound-text.js";
 import type { AgentReplySignalInput, MessagingProviderAdapter } from "../../../packages/connectors/src/types.js";
+import { isDeepStrictEqual } from "node:util";
+import { LegacyChannelCapabilitiesSchema } from "../../../packages/core/src/messaging-contract.js";
 import { Buffer } from "node:buffer";
 import timers from "node:timers/promises";
 import { MetaGroupsAdapter, assertMetaTestOutboundAllowed } from "../../../packages/connectors/src/meta.js";
@@ -42,10 +44,13 @@ const GROUP_REACTION_CONTENT_TYPE="application/vnd.wasalx.whatsapp-reaction";
 const AGENT_REPLY_SIGNAL_TIMEOUT_MS = 2_000;
 const AGENT_REPLY_SIGNAL_MAX_ATTEMPTS = 3;
 type RuntimeMessagingAdapter = MessagingProviderAdapter & Pick<RegisteredMessagingAdapter, "capabilities" | "delegate">;
-function capabilitiesEqual(left:RuntimeMessagingAdapter["capabilities"],right:RuntimeMessagingAdapter["capabilities"]){
-  return left.text===right.text&&left.media===right.media&&left.location===right.location&&left.choices===right.choices
-    &&left.templates===right.templates&&left.flows===right.flows&&left.reactions===right.reactions
-    &&left.groups===right.groups&&left.direct===right.direct&&left.customerServiceWindowSeconds===right.customerServiceWindowSeconds;
+const legacyProjection = LegacyChannelCapabilitiesSchema.strip();
+function capabilitiesEqual(
+  current: RuntimeMessagingAdapter["capabilities"],
+  snapshot: NonNullable<DeliveryJob["capabilitySnapshot"]>,
+) {
+  const expected = "authModes" in snapshot ? current : legacyProjection.parse(current);
+  return isDeepStrictEqual(snapshot, expected);
 }
 
 export class DeliveryProcessor{

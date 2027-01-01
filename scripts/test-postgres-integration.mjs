@@ -102,6 +102,7 @@ import {seedNotionOAuthUpgrade,verifyNotionOAuthUpgrade} from "../tests/notion-o
 import { verifyOperatorUuidReplays } from "../tests/operator-uuid-replay-postgres.mjs";
 import { verifyPlatformSettings } from "../tests/platform-settings-postgres.mjs";
 import { verifyPlatformStatus } from "../tests/platform-status-postgres.mjs";
+import { verifyDeliveryCapabilities } from "../tests/delivery-capabilities-postgres.mjs";
 import { verifyOmnichannelMessagingPrivacy } from "../tests/omnichannel-messaging-privacy-postgres.mjs";
 import { verifyClientRoutingPostgres } from "../tests/client-routing-postgres.mjs";
 import { verifyDeveloperAccess } from "../tests/developer-access-postgres.mjs";
@@ -910,6 +911,7 @@ try{
     false,
     "wasalx_app cannot update notice acknowledgements directly",
   );
+  await verifyDeliveryCapabilities(app);
   const tenantNoticeId="18000000-0000-4000-8000-000000000001";
   const otherTenantNoticeId="18000000-0000-4000-8000-000000000002";
   const globalNoticeId="18000000-0000-4000-8000-000000000003";
