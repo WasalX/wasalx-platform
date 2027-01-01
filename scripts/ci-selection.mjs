@@ -830,6 +830,11 @@ export function postgresScenarioSelection(changes = []) {
   const changed = new Set(relevant);
   for (const [file, scenario] of directPostgresScenarios)
     if (changed.has(file)) scenarios.add(scenario);
+  if (changed.has("services/control-api/src/audit.ts")) {
+    scenarios.add("platformOperatorAudit");
+    scenarios.add("auditChains");
+    scenarios.add("listPaging");
+  }
   const provisioning =
     /^(?:services\/control-api\/src\/messaging-(?:provisioning|setup|oauth-attempts)\.ts|packages\/core\/src\/messaging-providers\.ts|tests\/messaging-provisioning[.-]|services\/control-api\/migrations\/\d+_messaging_(?:provisioning|oauth_attempts)\.sql$)/u;
   const metaSetup =
