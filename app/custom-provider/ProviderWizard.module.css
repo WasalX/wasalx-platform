@@ -1,0 +1,89 @@
+.page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--wx-space-6);
+  inline-size: min(100%, 48rem);
+  margin-inline: auto;
+  padding-block: var(--wx-space-6);
+  color: var(--wx-color-text);
+}
+
+.page[data-wide] {
+  inline-size: min(100%, var(--wx-content-max));
+}
+
+.header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--wx-space-4);
+}
+
+.header h1 {
+  margin: 0;
+  font-size: var(--wx-font-size-6);
+  font-weight: var(--wx-weight-semibold);
+  text-wrap: balance;
+}
+
+.progress,
+.actions {
+  display: flex;
+  align-items: center;
+  gap: var(--wx-space-3);
+}
+
+.progress {
+  grid-column: 1 / -1;
+  color: var(--wx-color-text-muted);
+  font-size: var(--wx-font-size-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.progress ol {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--wx-space-1);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.progress li {
+  flex: 1;
+  block-size: var(--wx-space-1);
+  background: var(--wx-color-border-strong);
+  border-radius: var(--wx-radius-control);
+}
+
+.progress li[data-done],
+.progress li[aria-current] {
+  background: var(--wx-color-accent);
+}
+
+.progress li[aria-current] {
+  block-size: var(--wx-space-2);
+}
+
+.content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--wx-space-4);
+}
+
+.actions {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+@media (width <= 760px) {
+  .page {
+    gap: var(--wx-space-4);
+    padding-block: var(--wx-space-2);
+  }
+
+  .header h1 {
+    font-size: var(--wx-font-size-5);
+  }
+}

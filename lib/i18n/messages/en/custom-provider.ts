@@ -6,6 +6,9 @@ export const englishProviderMessages = {
   step3: "Signed webhook",
   step4: "Outgoing request",
   continue: "Continue",
+  review: "Review settings",
+  fixMappings:
+    "Check both mapping directions and remove any secret references.",
   resume: "Keep current settings",
   title: "Add custom API provider",
   complete: "Configuration checked",
