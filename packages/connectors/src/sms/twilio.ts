@@ -35,6 +35,7 @@ const provider = smsPresetIdentities.twilioSms!.id;
 const id = z.string().regex(/^[\w.-]{1,128}$/u);
 const phone = z.string().refine((value) => normalizeSmsE164(value) === value);
 const MAX_BODY = 1600;
+export { messageSid as twilioMessageSid };
 const messageSid = z.string().regex(/^SM[\da-fA-F]{32}$/u);
 const callback = z.string().max(2048).refine(publicCallback);
 const binding = z.strictObject({

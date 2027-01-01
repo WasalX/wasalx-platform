@@ -41,3 +41,11 @@ The signed-in portal reads and changes conversations through `POST /api/inbox` w
 - `GROUP_NOTE` adds an internal note to a group chat. The control API asks the add-on only whether the person may reply in the group, then keeps the note itself, so it never reaches the send queue. The same `request_token` always gives the same note. `GROUP_MESSAGES` and `GROUP_CONTEXT` answer with the `notes` that belong between their messages, at most the newest 200 between two messages. Until the control API is updated, the composer has no Note choice.
 - `next_cursor` keeps the order of its first page. A cursor of the waiting order is refused in another view.
 - `CONVERSATION_START` works only from an official number, with an approved template. The [release guide](release.md) describes its limits.
+
+### Customer rating delivery
+
+For a closed private WhatsApp case, the help desk can include `rating: {version: 1, closed_at}` on `POST /internal/v1/zammad/reply-preview`. Use the original UTC close instant with up to six fractional digits. Only an open window returns a usable `rating.expires_at`. An error or an absent or null expiry must suppress question creation. Echo the exact `{version: 1, closed_at, expires_at}` as `rating` on `outbound/native-intent` when required and on `outbound`, including delayed communication of a committed article. A late committed intent receives a terminal delivery receipt so ticket closure can finish.
+
+If a reopen, state change or customer change invalidates a committed, reserved survey before communication, send top-level `rating_invalidated: true` on `outbound` with the original rating proof, native intent ID, article, actor, destination and idempotency key. This settles the reservation with a non-retryable `FAILED_TERMINAL` receipt even when the window is open. Omit the flag otherwise. A matching request that already won admission keeps its existing receipt. Invalidation cannot recall an accepted send.
+
+The deadline is the linked customer message's provider time plus at most 24 hours. A shorter connection limit wins. A new customer message, a newer ticket transition or missing evidence invalidates the original window. Retries never extend it. Roll out the platform API and workers before enabling the add-on contract. Replies without rating metadata keep their existing behavior.

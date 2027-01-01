@@ -36,6 +36,19 @@ export class WebhookSecretService implements OnModuleDestroy{
   async resolveHmac(reference:string,owner:SecretOwner){const value=await this.resolve(reference,owner);const secret=typeof value.hmacKey==="string"?value.hmacKey:typeof value.value==="string"?value.value:"";if(Buffer.byteLength(secret,"utf8")<16)throw invalidSecret();return secret}
   async resolveRoutingCredential(reference:string,owner:SecretOwner){const value=await this.resolve(reference,owner);if(typeof value.hmacKey!=="string"||Buffer.byteLength(value.hmacKey,"utf8")<16)throw invalidSecret();return{hmacKey:value.hmacKey,...(typeof value.accessToken==="string"?{accessToken:value.accessToken}:{}),...(typeof value.refreshToken==="string"?{refreshToken:value.refreshToken}:{})}}
   async resolveZatcaUnit(reference:string){const {privateKey,secret,token}=await this.resolve(reference,{kind:"exact",expectedReference:reference});if(typeof privateKey!=="string"||typeof secret!=="string"||typeof token!=="string")throw invalidSecret();return{privateKey,secret,token}}
+  async resolveMailboxOAuthValue(owner: { tenantId: string } & (
+    { instanceId: string; mailboxId: string } | { provider: string; clientId: string }
+  )) {
+    const parts = "instanceId" in owner
+      ? ["targets", owner.instanceId, owner.mailboxId]
+      : ["clients", owner.provider, owner.clientId];
+    if (![owner.tenantId, ...parts].every(part => typeof part === "string" && /^[a-z0-9][a-z0-9._-]*$/iu.test(part)))
+      throw invalidSecret();
+    const reference = `secret://tenants/${owner.tenantId}/mailbox-oauth/${parts.join("/")}`;
+    const record = await this.resolve(reference, { kind: "exact", expectedReference: reference });
+    if (Object.keys(record).length !== 1 || typeof record.value !== "string") throw invalidSecret();
+    return record.value;
+  }
   private async resolve(reference:string,owner:SecretOwner){
     validateReference(reference);if(!isOwnedSecretReference(reference,owner))throw invalidSecret();let response:Response;
     try{response=await fetch(new URL("/v1/resolve",this.baseUrl),{method:"POST",headers:{authorization:`Bearer ${this.bearerToken}`,"content-type":"application/json",accept:"application/json"},body:JSON.stringify({reference}),redirect:"error",signal:AbortSignal.any([this.controller.signal,AbortSignal.timeout(5_000)])})}

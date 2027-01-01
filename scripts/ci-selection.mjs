@@ -43,6 +43,16 @@ const postgresCoreScenarios = [
   "nativeRouting",
   "nativeMembership",
 ];
+// A test helper can run inside a larger registered scenario. Select its
+// parent even when no migration or database source file changed.
+const postgresTestScenarios = [
+  ["tests/direct-keep-open-postgres.mjs", "sharedCore"],
+  ["tests/meta-number-release-postgres.mjs", "metaNumberRelease"],
+  ["tests/meta-primary-delivery-postgres.mjs", "metaNumberRelease"],
+  ["tests/platform-settings-postgres.mjs", "platformSettings"],
+  ["tests/platform-status-postgres.mjs", "platformStatus"],
+  ["tests/workspace-closure-postgres.mjs", "workspaceClosure"],
+];
 const postgresScenarioHints = [
   [/routing/iu, ["nativeRouting", "clientRouting"]],
   [/membership/iu, ["nativeMembership"]],
@@ -810,11 +820,11 @@ export function postgresScenarioSelection(changes = []) {
     typeof entry === "string" ? entry : entry?.file,
   );
   const relevant = files.filter((file) => typeof file === "string");
-  const scenarios = affectedDatabaseScenarios(relevant);
-  // Keep directly edited scenarios even when migrations select the core set.
-  if (relevant.includes("tests/workspace-closure-postgres.mjs"))
-    scenarios.push("workspaceClosure");
-  return scenarios;
+  const scenarios = new Set(affectedDatabaseScenarios(relevant));
+  const changed = new Set(relevant);
+  for (const [file, scenario] of postgresTestScenarios)
+    if (changed.has(file)) scenarios.add(scenario);
+  return [...scenarios];
 }
 
 function affectedDatabaseScenarios(relevant) {
@@ -827,23 +837,25 @@ function affectedDatabaseScenarios(relevant) {
     )
   )
     return [];
-  // Migration files and shared database/RLS primitives can affect every
-  // tenant boundary. Run a small, deterministic core set in that case.
-  if (relevant.some((file) => postgresMigrationPath.test(file)))
-    return [...postgresCoreScenarios];
+  // Migrations and unrecognised inputs require the core set, but other
+  // changes in the same diff can still require additional scenarios.
+  let needsCore = false;
   const selected = new Set();
   for (const file of relevant) {
+    if (postgresMigrationPath.test(file)) {
+      needsCore = true;
+      continue;
+    }
     let matched = false;
     for (const [pattern, scenarios] of postgresScenarioHints) {
       if (!pattern.test(file)) continue;
       matched = true;
       for (const scenario of scenarios) selected.add(scenario);
     }
-    // An unrecognised control-api database edit is unsafe to narrow. The core
-    // set remains the fail-closed fallback for new repository/RLS surfaces.
-    if (!matched) return [...postgresCoreScenarios];
+    if (!matched) needsCore = true;
   }
-  return selected.size ? [...selected].sort() : [...postgresCoreScenarios];
+  const hints = [...selected].sort();
+  return needsCore ? [...new Set([...postgresCoreScenarios, ...hints])] : hints;
 }
 
 export function shouldRunDevInstall(changes = [], full = false) {
@@ -1145,7 +1157,13 @@ export function createSelectionPlanner(tracked, cwd) {
       .filter(({ status }) => status === "D")
       .map(({ file }) => file)
       .sort();
-    const { jobInputs, checkInputs } = load(deleted);
+    let graphInputs;
+    try {
+      graphInputs = load(deleted);
+    } catch (error) {
+      return fullPlan(`selection unavailable (${error.code ?? error.message})`);
+    }
+    const { jobInputs, checkInputs } = graphInputs;
     const files = changes.map(({ file }) => file);
     const selects = (inputs) => files.some((file) => inputs.has(file));
     const unmapped = files.find(

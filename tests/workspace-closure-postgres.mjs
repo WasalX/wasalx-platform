@@ -379,6 +379,35 @@ export async function verifyWorkspaceClosure({
     assert.equal(await advance(false), 0);
     assert.deepEqual(await closureOf(tenantId), blocked);
 
+    // Exercise manual retry on the real erased and suspended workspace, then
+    // roll back so the same blocked record also proves automatic recovery.
+    assert.equal(blocked.can_retry, false);
+    const retryStorage = (ready) =>
+      call(
+        platform,
+        "operator_change_workspace_closure",
+        tenantId,
+        "RETRY",
+        blocked.version,
+        owner,
+        "retry-storage",
+        ready,
+      );
+    await refused(retryStorage(false), "55000");
+    await platform.query("BEGIN");
+    try {
+      const { closure: queued } = await retryStorage(true);
+      assert.equal(queued.state, "REMOVING");
+      assert.equal(queued.version, blocked.version + 1);
+      assert.equal(queued.deletion_state, "SUCCEEDED");
+      assert.equal(queued.closed_at, null);
+      assert.equal(await advance(), 0, "Retry still needs removal evidence");
+    } finally {
+      await platform.query("ROLLBACK");
+    }
+    assert.deepEqual(await closureOf(tenantId), blocked);
+    await refused(resume(), "55000");
+
     assert.equal(await advance(), 1);
     const removing = await closureOf(tenantId);
     assert.equal(removing.state, "REMOVING");
