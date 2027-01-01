@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import test from "node:test";
+import { MailboxOAuthEnrollment } from "../services/control-api/dist/mailbox-oauth-enrollment.js";
 import { mailboxOAuthTargets } from "../services/control-api/dist/mailbox-oauth-target.js";
 import { PortalWorkspaceController } from "../services/control-api/dist/portal-workspace.controller.js";
 import { WebhookSecretService } from "../services/control-api/dist/webhook-secret.service.js";
@@ -30,7 +31,7 @@ const microsoft = {
   redirectUri: portal + "/api/mailbox-oauth/microsoft_365/callback",
 };
 
-function fixture(t, provider = google) {
+function fixture(t, provider = google, enrollment = false) {
   t.mock.timers.enable({ apis: ["Date"], now });
   const env = {
     OIDC_ISSUER: "https://identity.example.test",
@@ -104,6 +105,7 @@ function fixture(t, provider = google) {
       ...provider,
     },
     client: { value: "synthetic-client-secret" },
+    audit: [],
     queries: [],
     native: [],
     reads: [],
@@ -115,11 +117,16 @@ function fixture(t, provider = google) {
       withTenant: async (tenant, run) => {
         assert.equal(tenant, tenantId);
         return run({
-          query: async () => ({ rows: [{ privileged_reauth_minutes: 5 }] }),
+          query: async (sql, values) => {
+            if (sql.startsWith("INSERT INTO audit_events"))
+              f.audit.push(values);
+            return { rows: [{ privileged_reauth_minutes: 5 }] };
+          },
         });
       },
       rows: async (tenant, sql, values) => {
         f.queries.push({ tenant, sql, values });
+        if (f.reassigned && values.length === 5) return [];
         return f.actor ? [{ ...f.actor }] : [];
       },
     },
@@ -133,11 +140,18 @@ function fixture(t, provider = google) {
         };
       },
     },
+    enrollment ? new MailboxOAuthEnrollment(f.secrets) : undefined,
   );
   t.mock.method(globalThis, "fetch", async (url, options) => {
     const body = JSON.parse(options.body);
     if (url.href === "https://secrets.example.test/v1/resolve") {
       f.reads.push(body.reference);
+      if (f.registrations) {
+        f.duringRegistration?.();
+        const row = f.registrations.get(body.reference);
+        if (!row) return Response.json({}, { status: 404 });
+        return Response.json({ value: JSON.stringify(row) });
+      }
       if (body.reference === targetPath)
         return Response.json(f.record ?? { value: JSON.stringify(f.approval) });
       return Response.json(f.client);
@@ -149,6 +163,11 @@ function fixture(t, provider = google) {
     f.native.push({ ...body, options });
     f.duringRead?.(body.operation);
     if (body.operation === f.deny) return Response.json({}, { status: 403 });
+    if (body.operation === "MAILBOX_LIST") return Response.json(f.page);
+    if (body.operation === "MAILBOX_CREATE")
+      return Response.json(
+        f.receipt ?? { state: "APPLIED", mailbox_id: mailboxId },
+      );
     return Response.json(
       body.operation === "MAILBOX_SHOW" ? f.mailbox : f.team,
     );
@@ -476,4 +495,339 @@ test("fresh reads bind team, sender, approval and membership revisions through c
       message: "Mailbox client credentials are unavailable",
     });
   }
+});
+
+const legacyPage = {
+  items: [{ id: mailboxId, oauth_provider: google.provider }],
+  next_cursor: "100",
+  can_create: true,
+  mail_ready: false,
+};
+const createInput = {
+  operation_id: "50000000-0000-4000-8000-000000000001",
+  config: {
+    name: "Support",
+    email: mailboxAddress,
+    team_id: teamId,
+    oauth_provider: google.provider,
+  },
+};
+
+test("without the callback and broker integration LIST strips native capabilities", async (t) => {
+  const f = fixture(t);
+  f.request.principal.sessionId = "synthetic-session";
+  f.page = { ...legacyPage, oauth_providers: [google.provider] };
+  assert.deepEqual(
+    await f.workspace.execute(f.request, {
+      operation: "MAILBOX_LIST",
+      input: {},
+    }),
+    legacyPage,
+  );
+  assert.deepEqual(f.reads, []);
+});
+
+test("direct OAuth CREATE is off without the callback and broker integration", async (t) => {
+  const f = fixture(t);
+  f.request.principal.sessionId = "synthetic-session";
+  await assert.rejects(
+    f.workspace.execute(f.request, {
+      operation: "MAILBOX_CREATE",
+      input: createInput,
+    }),
+    { status: 403 },
+  );
+  assert.deepEqual(f.native, []);
+});
+
+const registrationPath = ({ provider }) =>
+  `secret://tenants/${tenantId}/mailbox-oauth/registrations/${provider}`;
+
+function enrollmentFixture(t) {
+  const f = fixture(t, google, true);
+  f.request.principal.sessionId = "synthetic-session";
+  f.page = {
+    ...legacyPage,
+    oauth_providers: [microsoft.provider, google.provider],
+  };
+  f.registrations = new Map(
+    [google, microsoft].map(({ provider, clientId, redirectUri }) => [
+      registrationPath({ provider }),
+      {
+        schema: 1,
+        approved: true,
+        tenantId,
+        instanceId,
+        revision,
+        provider,
+        clientId,
+        redirectUri,
+      },
+    ]),
+  );
+  f.list = (input = {}) =>
+    f.workspace.execute(f.request, { operation: "MAILBOX_LIST", input });
+  f.create = (provider = google) =>
+    f.workspace.execute(f.request, {
+      operation: "MAILBOX_CREATE",
+      input: {
+        ...createInput,
+        config: { ...createInput.config, oauth_provider: provider.provider },
+      },
+    });
+  return f;
+}
+
+for (const app of [google, microsoft]) {
+  test(`${app.provider} requires native capability and current tenant registration on both signed operations`, async (t) => {
+    const f = enrollmentFixture(t);
+    const other = app === google ? microsoft : google;
+    f.registrations.delete(registrationPath(other));
+    f.page.clientId = app.clientId;
+    f.receipt = { state: "APPLIED", mailbox_id: mailboxId, token: "synthetic" };
+    assert.deepEqual(await f.list({ before: "10" }), {
+      ...legacyPage,
+      oauth_providers: [app.provider],
+    });
+    assertNativeRead(f.native[0].options, "MAILBOX_LIST", { before: "10" });
+    assert.deepEqual(await f.create(app), {
+      state: "APPLIED",
+      mailbox_id: mailboxId,
+    });
+    assert.equal(f.native.length, 3);
+    assertNativeRead(f.native[1].options, "MAILBOX_LIST", {});
+    assertNativeRead(f.native[2].options, "MAILBOX_CREATE", {
+      ...createInput,
+      config: { ...createInput.config, oauth_provider: app.provider },
+    });
+    assert.deepEqual(
+      f.audit.map((values) => values[5]),
+      [
+        {
+          operation: "MAILBOX_CREATE",
+          operation_id: createInput.operation_id,
+          mailbox_id: mailboxId,
+        },
+      ],
+    );
+    assert.deepEqual(
+      f.reads,
+      [...Array(2)].flatMap(() => [
+        registrationPath(google),
+        registrationPath(microsoft),
+      ]),
+    );
+    assert.ok(
+      f.queries
+        .at(-1)
+        .sql.includes("p.requested_native_user_id=p.native_user_id"),
+    );
+    assert.equal(f.queries.at(-1).values[4], f.request.principal.email);
+    await assert.rejects(f.create(other), { status: 403 });
+    f.registrations.clear();
+    await assert.rejects(f.create(app), { status: 403 });
+    assert.deepEqual(
+      f.native.slice(3).map((row) => row.operation),
+      ["MAILBOX_LIST", "MAILBOX_LIST"],
+    );
+  });
+
+  test(`${app.provider} excludes substituted, revoked or malformed registration metadata`, async (t) => {
+    const f = enrollmentFixture(t);
+    f.page.oauth_providers = [app.provider];
+    const key = registrationPath(app);
+    const valid = f.registrations.get(key);
+    for (const patch of [
+      { schema: "1" },
+      { approved: false },
+      { revision: "invalid" },
+      { tenantId: actorId },
+      { instanceId: actorId },
+      { provider: app === google ? microsoft.provider : google.provider },
+      { clientId: app === google ? microsoft.clientId : google.clientId },
+      { redirectUri: app.redirectUri + "?other" },
+      { clientSecret: "synthetic-secret" },
+    ]) {
+      f.registrations.set(key, { ...valid, ...patch });
+      assert.deepEqual(await f.list(), legacyPage);
+      await assert.rejects(f.create(app), { status: 403 });
+    }
+    assert.ok(f.native.every((row) => row.operation === "MAILBOX_LIST"));
+    assert.ok(f.reads.every((reference) => reference === key));
+  });
+}
+
+test("invalid or absent native capabilities never authorize an inferred provider", async (t) => {
+  const f = enrollmentFixture(t);
+  for (const page of [
+    legacyPage,
+    ...[
+      null,
+      [],
+      "google_workspace",
+      [google.provider, google.provider],
+      [google.provider, "other"],
+      [{ provider: google.provider, secret: "synthetic" }],
+    ].map((oauth_providers) => ({ ...legacyPage, oauth_providers })),
+    { ...f.page, can_create: false },
+    { ...f.page, next_cursor: "invalid" },
+  ]) {
+    f.page = page;
+    const { oauth_providers: _, ...expected } = page;
+    assert.deepEqual(await f.list(), expected);
+    await assert.rejects(f.create(), { status: 403 });
+  }
+  assert.deepEqual(f.reads, []);
+  assert.ok(f.native.every((row) => row.operation === "MAILBOX_LIST"));
+});
+
+test("only the configured HTTPS Portal callback origin can advertise enrollment", async (t) => {
+  const f = enrollmentFixture(t);
+  delete process.env.PUBLIC_PORTAL_BASE_URL;
+  assert.deepEqual(await f.list(), legacyPage);
+  for (const base of [
+    "invalid",
+    "http://portal.example.test",
+    portal + "/other",
+    "https://other.example.test",
+  ]) {
+    process.env.PUBLIC_PORTAL_BASE_URL = base;
+    assert.deepEqual(await f.list(), legacyPage);
+    await assert.rejects(f.create(), { status: 403 });
+  }
+  process.env.PUBLIC_PORTAL_BASE_URL = portal + "/";
+  assert.deepEqual(await f.list(), {
+    ...legacyPage,
+    oauth_providers: [google.provider, microsoft.provider],
+  });
+});
+
+test("read-only roles, absent sessions and stale MFA cannot enroll", async (t) => {
+  const f = enrollmentFixture(t);
+  for (const role of ["tenant_admin", "supervisor"]) {
+    f.request.principal.role = role;
+    assert.deepEqual(await f.list(), legacyPage);
+    await assert.rejects(f.create(), { status: 403 });
+  }
+  f.request.principal.role = "tenant_owner";
+  delete f.request.principal.sessionId;
+  assert.deepEqual(await f.list(), legacyPage);
+  await assert.rejects(f.create(), { status: 403 });
+  f.request.principal.sessionId = "synthetic-session";
+  f.request.principal.authenticatedAt -= 301;
+  await assert.rejects(
+    f.create(),
+    (error) => error.getResponse().code === "REAUTHENTICATION_REQUIRED",
+  );
+  assert.deepEqual(f.reads, []);
+  assert.ok(f.native.every((row) => row.operation === "MAILBOX_LIST"));
+});
+
+test("membership, native capability and step-up are current at enrollment", async (t) => {
+  const f = enrollmentFixture(t);
+  f.reassigned = true;
+  assert.deepEqual(await f.list(), legacyPage);
+  await assert.rejects(f.create(), { status: 403 });
+  f.reassigned = false;
+  assert.deepEqual((await f.list()).oauth_providers, [
+    google.provider,
+    microsoft.provider,
+  ]);
+  f.page.oauth_providers = [microsoft.provider];
+  await assert.rejects(f.create(), { status: 403 });
+  f.deny = "MAILBOX_LIST";
+  await assert.rejects(f.create(microsoft), { status: 403 });
+  f.deny = undefined;
+  f.duringRegistration = () => {
+    f.actor.revision = "8";
+  };
+  await assert.rejects(f.create(microsoft), { status: 403 });
+  f.duringRegistration = () => t.mock.timers.tick(301_000);
+  await assert.rejects(
+    f.create(microsoft),
+    (error) => error.getResponse().code === "REAUTHENTICATION_REQUIRED",
+  );
+  assert.ok(f.native.every((row) => row.operation === "MAILBOX_LIST"));
+  assert.deepEqual(f.audit, []);
+});
+
+test("reject mixed OAuth writes, client claims, invalid IDs and in-place conversions before signing", async (t) => {
+  const f = enrollmentFixture(t);
+  for (const input of [
+    { ...createInput, credentials: {} },
+    { ...createInput, oauth_providers: [google.provider] },
+    { ...createInput, operation_id: "bad" },
+    ...[
+      { oauth_provider: null },
+      { oauth_provider: "other" },
+      { oauth_provider: [google.provider] },
+      { inbound: {} },
+      { outbound: {} },
+      { name: "" },
+      { team_id: 5 },
+      { email: "invalid" },
+    ].map((patch) => ({
+      ...createInput,
+      config: { ...createInput.config, ...patch },
+    })),
+  ]) {
+    await assert.rejects(
+      f.workspace.execute(f.request, { operation: "MAILBOX_CREATE", input }),
+      { status: 400 },
+    );
+  }
+  await assert.rejects(
+    f.workspace.execute(f.request, {
+      operation: "MAILBOX_SAVE",
+      input: createInput,
+    }),
+    { status: 400 },
+  );
+  assert.deepEqual([f.reads, f.native], [[], []]);
+});
+
+test("uncertain native OAuth receipts disclose no details and never retry the write", async (t) => {
+  const f = enrollmentFixture(t);
+  f.receipt = { state: "APPLIED", mailbox_id: "synthetic-secret" };
+  await assert.rejects(f.create(), (error) => {
+    assert.equal(error.getResponse().code, "WORKSPACE_OUTCOME_UNKNOWN");
+    assert.doesNotMatch(
+      JSON.stringify(error.getResponse()),
+      /synthetic-secret/,
+    );
+    return true;
+  });
+  assert.deepEqual(
+    f.native.map((row) => row.operation),
+    ["MAILBOX_LIST", "MAILBOX_CREATE"],
+  );
+  assert.deepEqual(f.audit, []);
+});
+
+test("password CREATE retains the single signed write and requires no registration or session", async (t) => {
+  const f = enrollmentFixture(t);
+  delete f.request.principal.sessionId;
+  const { oauth_provider: _, ...identity } = createInput.config;
+  const input = {
+    operation_id: createInput.operation_id,
+    config: {
+      ...identity,
+      inbound: { host: "imap.gmail.com" },
+      outbound: { host: "smtp.gmail.com" },
+    },
+    credentials: {
+      inbound: "synthetic-inbound",
+      outbound: "synthetic-outbound",
+    },
+  };
+  assert.deepEqual(
+    await f.workspace.execute(f.request, {
+      operation: "MAILBOX_CREATE",
+      input,
+    }),
+    { state: "APPLIED", mailbox_id: mailboxId },
+  );
+  assert.equal(f.native.length, 1);
+  assertNativeRead(f.native[0].options, "MAILBOX_CREATE", input);
+  assert.deepEqual(f.reads, []);
 });

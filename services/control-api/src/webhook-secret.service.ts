@@ -37,11 +37,11 @@ export class WebhookSecretService implements OnModuleDestroy{
   async resolveRoutingCredential(reference:string,owner:SecretOwner){const value=await this.resolve(reference,owner);if(typeof value.hmacKey!=="string"||Buffer.byteLength(value.hmacKey,"utf8")<16)throw invalidSecret();return{hmacKey:value.hmacKey,...(typeof value.accessToken==="string"?{accessToken:value.accessToken}:{}),...(typeof value.refreshToken==="string"?{refreshToken:value.refreshToken}:{})}}
   async resolveZatcaUnit(reference:string){const {privateKey,secret,token}=await this.resolve(reference,{kind:"exact",expectedReference:reference});if(typeof privateKey!=="string"||typeof secret!=="string"||typeof token!=="string")throw invalidSecret();return{privateKey,secret,token}}
   async resolveMailboxOAuthValue(owner: { tenantId: string } & (
-    { instanceId: string; mailboxId: string } | { provider: string; clientId: string }
+    { instanceId: string; mailboxId: string } | { provider: string; clientId: string } | { registration: string }
   )) {
     const parts = "instanceId" in owner
       ? ["targets", owner.instanceId, owner.mailboxId]
-      : ["clients", owner.provider, owner.clientId];
+      : "registration" in owner ? ["registrations", owner.registration] : ["clients", owner.provider, owner.clientId];
     if (![owner.tenantId, ...parts].every(part => typeof part === "string" && /^[a-z0-9][a-z0-9._-]*$/iu.test(part)))
       throw invalidSecret();
     const reference = `secret://tenants/${owner.tenantId}/mailbox-oauth/${parts.join("/")}`;

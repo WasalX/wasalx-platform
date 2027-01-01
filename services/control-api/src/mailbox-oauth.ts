@@ -9,12 +9,17 @@ import {
   UTF8_FATAL_DECODER,
 } from "@wasalx/core/http-pool";
 
+export const mailboxOAuthProviders = Object.freeze([
+  "google_workspace",
+  "microsoft_365",
+] as const);
+
 /** Reconstruct from authorized server records on both legs, never callback input. */
 export type MailboxOAuthScope = Readonly<{
   tenantId: string;
   actorId: string;
   mailboxId: string;
-  provider: "google_workspace" | "microsoft_365";
+  provider: (typeof mailboxOAuthProviders)[number];
   redirectUri: string;
   clientId: string;
   mailboxAddress: string;
@@ -121,6 +126,18 @@ export function isMailboxOAuthAddress(value: unknown): value is string {
     opaque(value, 255) &&
     /^[^@]+@[^@]+$/u.test(value) &&
     domain.test(value.split("@")[1]!.toLowerCase())
+  );
+}
+
+export function isMailboxOAuthClientId(
+  provider: MailboxOAuthScope["provider"],
+  value: unknown,
+): value is string {
+  return (
+    opaque(value, 255) &&
+    (provider === "google_workspace"
+      ? /^[a-zA-Z0-9-]+\.apps\.googleusercontent\.com$/u.test(value)
+      : provider === "microsoft_365" && guid.test(value))
   );
 }
 
