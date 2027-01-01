@@ -3,23 +3,18 @@ import {
   mediaDownloader,
   mediaLimit,
   requireMedia,
-  scope,
   type MediaDependencies,
 } from "../inbound-media.js";
-import { SLACK_API_BASE } from "./index.js";
 import {
   SlackIdentitySchema,
   SlackAuthTestSchema,
-  SlackBotTokenSchema,
+  SLACK_API_BASE,
+  SlackBotCredentialSchema,
+  SlackReservedInstallationSchema,
+  matchesSlackIdentity,
 } from "./oauth.js";
 
-const installation = scope.extend({
-  ...SlackIdentitySchema.shape,
-  secretReference: z.string().max(512),
-});
-const grant = z.strictObject({ accessToken: SlackBotTokenSchema });
 const success = z.object({ ok: z.literal(true), error: z.never().optional() });
-const auth = SlackAuthTestSchema.extend(success.shape);
 const shares = z.record(
   z.string(),
   z.array(
@@ -73,7 +68,7 @@ export function createSlackMediaDownloader(
   return mediaDownloader(
     "slack",
     config,
-    installation,
+    SlackReservedInstallationSchema,
     deps,
     async ({ binding, message, attachment, http, credential }) => {
       const { teamId, botUserId } = binding;
@@ -96,17 +91,17 @@ export function createSlackMediaDownloader(
           (!thread || timestamp.test(thread)) &&
           ["FILE", "AUDIO", "IMAGE", "VIDEO"].includes(attachment.type),
       );
-      const token = grant.parse(await credential()).accessToken;
-      const identity = auth.parse(
+      const token = SlackBotCredentialSchema.parse(
+        await credential(),
+      ).accessToken;
+      const identity = SlackAuthTestSchema.parse(
         await http.metadata(
           new URL(`${SLACK_API_BASE}/auth.test`),
           new URLSearchParams(),
           token,
         ),
       );
-      requireMedia(
-        identity.team_id === teamId && identity.user_id === botUserId,
-      );
+      requireMedia(matchesSlackIdentity(binding, identity));
       const { file } = info.parse(
         await http.metadata(
           new URL(`${SLACK_API_BASE}/files.info`),
