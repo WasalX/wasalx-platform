@@ -41,3 +41,31 @@ export const MetaSocialSetupSelection = z.union([
   messenger.extend({ accountId: MetaSocialId }),
 ]);
 export type MetaSocialSetupSelection = z.infer<typeof MetaSocialSetupSelection>;
+
+// Public redirect contract shared by the issuing client and Portal. Registration
+// lookup and all credential-bearing endpoints stay on the control plane.
+export const MetaSocialCallbackPath = z
+  .string()
+  .regex(/^(?:\/[A-Za-z0-9_-]+)+\/?$/u);
+export const MetaSocialGraphVersion = z
+  .string()
+  .regex(/^v[1-9]\d{0,2}\.\d{1,3}$/u);
+
+const pageScopes = "pages_show_list,pages_manage_metadata";
+export const metaSocialScopes = Object.freeze({
+  direct:
+    "instagram_business_basic,instagram_business_manage_messages,instagram_business_manage_comments",
+  linked:
+    pageScopes +
+    ",pages_read_engagement,instagram_basic,instagram_manage_messages,instagram_manage_comments",
+  messenger: pageScopes + ",pages_messaging",
+});
+
+export function metaSocialLoginEndpoint(
+  mode: MetaSocialMode,
+  graphVersion: string,
+) {
+  return mode.authMode === metaSocialModes.direct.authMode
+    ? "https://www.instagram.com/oauth/authorize"
+    : `https://www.facebook.com/${MetaSocialGraphVersion.parse(graphVersion)}/dialog/oauth`;
+}
