@@ -1,18 +1,28 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseBillingAddonOverride, parseBillingAdjustment } from "../packages/core/src/billing.ts";
+import {
+  parseBillingAddonOverride,
+  parseBillingAdjustment,
+} from "../packages/core/src/billing.ts";
 import { issuedDocument } from "../services/control-api/src/billing-document.ts";
 
 test("an add-on quote only starts or ends billing with an explicit boolean", () => {
   assert.equal(parseBillingAddonOverride({ quota: 20 }).billable, null);
-  assert.deepEqual(parseBillingAddonOverride({ billable: true, priceMinor: 0 }), {
-    billable: true,
-    priceMinor: 0,
-    quota: null,
-    term: null,
-    expectedRevision: 0,
-  });
-  assert.equal(parseBillingAddonOverride({ billable: false, expectedRevision: 4 }).billable, false);
+  assert.deepEqual(
+    parseBillingAddonOverride({ billable: true, priceMinor: 0 }),
+    {
+      billable: true,
+      priceMinor: 0,
+      quota: null,
+      term: null,
+      expectedRevision: 0,
+    },
+  );
+  assert.equal(
+    parseBillingAddonOverride({ billable: false, expectedRevision: 4 })
+      .billable,
+    false,
+  );
   for (const input of [
     { billable: "false" },
     { billable: null },
