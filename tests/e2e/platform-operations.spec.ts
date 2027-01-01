@@ -1,4 +1,5 @@
 import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
+import type { PlatformSetting } from "@wasalx/core/platform-settings";
 import {
   expect,
   test,
@@ -131,6 +132,57 @@ test("health reads the signed queue matrix and recovers from an unavailable snap
   await expect(health.locator("p [data-hue=coral]")).toHaveText([
     t("platform.states.failed"), t("platform.states.failed_retryable"),
   ]);
+});
+
+test("registry refreshes a conflicted setting before the next save", async ({ page }) => {
+  const path = `${api}/settings/registry`;
+  const key = "notification_defaults" as const;
+  const current = await page.evaluate(async ({ path, key }) => {
+    const response = await fetch(path);
+    if (!response.ok) throw new Error(`Registry read failed (${response.status})`);
+    const { items } = await response.json() as { items: PlatformSetting[] };
+    const setting = items.find((item) => item.key === key);
+    if (setting?.key !== key) throw new Error("Missing registry setting");
+    return setting;
+  }, { path, key });
+  expect(current).toMatchObject({ key, version: expect.any(Number) });
+  // Only the initial display is out of sync. Both writes and the refresh use the signed operator API.
+  const mismatch = current.version + 1;
+  await page.route(`**${path}`, (route) => route.fulfill({
+    json: { items: [{ ...current, version: mismatch }] },
+  }), { times: 1 });
+  await openPlatformPlace(page, "settings");
+  const registry = page.getByRole("region", { name: t("platformSettings.registry.title"), exact: true });
+  await registry.getByRole("button", {
+    name: t("platformSettings.actionFor", {
+      action: t("platformSettings.change"),
+      name: t("platformSettings.registry.notification_defaults.title"),
+    }),
+    exact: true,
+  }).click();
+  const email = registry.getByRole("checkbox", { name: t("platformSettings.registry.field.email") });
+  const save = registry.getByRole("button", { name: t("platformSettings.save"), exact: true });
+  await email.click();
+  const submit = async () => {
+    const response = page.waitForResponse((result) =>
+      new URL(result.url()).pathname === `${path}/${key}` && result.request().method() === "PUT",
+    );
+    await save.click();
+    return response;
+  };
+  const conflict = await submit();
+  expect(conflict.status()).toBe(409);
+  expect(conflict.request().postDataJSON()).toEqual({
+    expectedVersion: mismatch, value: { ...current.value, email: !current.value.email },
+  });
+  await expect(registry.getByRole("alert")).toHaveText(t("platformSettings.changed"));
+  await expect(email).toBeChecked({ checked: current.value.email });
+  // A no-op save verifies the current version without changing other operator journeys.
+  const saved = await submit();
+  expect(saved.status()).toBe(200);
+  expect(saved.request().postDataJSON()).toEqual({ expectedVersion: current.version, value: current.value });
+  await expect(registry.getByRole("status")).toHaveText(t("platformSettings.saved"));
+  await expect(email).toHaveCount(0);
 });
 
 test("tenant search retries a failed cursor and reaches workspace 201 without duplicates", async ({
