@@ -232,6 +232,8 @@ export const englishAccountMessages = {
     "started the grace period before deletion",
   "auditLog.action.workspace.deletion_started": "started deleting the data",
   "auditLog.action.workspace.data_deleted": "finished deleting the data",
+  "auditLog.action.workspace.storage_removal_blocked": "paused storage removal",
+  "auditLog.action.workspace.turned_off": "turned off the workspace and queued storage removal",
   "auditLog.action.workspace.closed": "closed the workspace",
   "auditLog.action.team.invitation_teams_given":
     "gave an invited person their teams",

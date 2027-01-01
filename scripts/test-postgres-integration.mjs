@@ -1,3 +1,4 @@
+import { verifyWorkspaceStorageRetry } from "../tests/workspace-storage-retry-postgres.mjs";
 import { verifyTenantForeignKeys } from "../tests/support/tenant-foreign-keys.mjs";
 import { verifyQualificationFixtures } from "../tests/qualification-fixtures-postgres.mjs";
 import {verifyOwnerInvitation} from "../tests/owner-invitation-postgres.mjs";
@@ -104,6 +105,7 @@ import { verifySupportOversight } from "../tests/support-oversight-postgres.mjs"
 import { verifyOperatorUuidReplays } from "../tests/operator-uuid-replay-postgres.mjs";
 import { verifyPlatformSettings } from "../tests/platform-settings-postgres.mjs";
 import { verifyPlatformStatus } from "../tests/platform-status-postgres.mjs";
+import { verifyWebChatSessions } from "../tests/web-chat-session-postgres.mjs";
 import { verifyMessagingProvisioning } from "../tests/messaging-provisioning-postgres.mjs";
 import { verifyOmnichannelMessagingPrivacy } from "../tests/omnichannel-messaging-privacy-postgres.mjs";
 import { verifyClientRoutingPostgres } from "../tests/client-routing-postgres.mjs";
@@ -762,6 +764,7 @@ try{
     app.valid_group_mentions(ARRAY['12025550112@invalid']::text[]) AS invalid`);
   assert.deepEqual(mentionValidation.rows,[{valid:true,lid:true,duplicate:false,invalid:false}]);
   await verifyTenantForeignKeys(admin);
+  await verifyWorkspaceStorageRetry(admin, provisioningRelease);
   const validatedTenantForeignKeys=await admin.query(`SELECT conname,convalidated FROM pg_constraint WHERE conname=ANY($1::text[]) ORDER BY conname`,[tenantForeignKeys]);
   assert.equal(validatedTenantForeignKeys.rowCount,27);
   assert.ok(validatedTenantForeignKeys.rows.every(row=>row.convalidated));
@@ -6537,6 +6540,7 @@ if (shouldRun("workspaceClosure")) {
       PLATFORM_OPERATIONS_DATABASE_URL:platformOperationsUrl.toString(),
     })],
     ["platformStatus",()=>verifyPlatformStatus(adminUrl,appUrl)],
+    ["webChatSessions",()=>verifyWebChatSessions(adminUrl,appUrl,connectorWorkerConfig)],
     ["messagingProvisioning",()=>verifyMessagingProvisioning(adminUrl,appUrl)],
     ["omnichannelMessagingPrivacy",()=>verifyOmnichannelMessagingPrivacy(adminUrl,appUrl)],
     ["productReleases",()=>verifyProductReleases(adminUrl,appUrl,platformOperationsUrl.toString())],

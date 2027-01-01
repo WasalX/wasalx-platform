@@ -36,6 +36,13 @@ observability:
     namespace: observability
     podLabels: { app.kubernetes.io/name: opentelemetry-collector }
     port: 4318
+  # Standard profile only. Set the internal exporter and populate targets to opt in.
+  # See docs/runbooks/alert-response.md#certificate-probe-failed for module requirements.
+  tlsProbes:
+    exporterHost: ""
+    exporterPort: 9115
+    module: wasalx_tls
+    targets: {}
   prometheusRule:
     enabled: false
     namespace: observability
