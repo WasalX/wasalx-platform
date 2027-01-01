@@ -27,6 +27,13 @@ import {
   PublicSiteController,
 } from "../services/control-api/dist/public-site.controller.js";
 
+const emptyStatus = {
+  components: [],
+  incidents: [],
+  maintenance: [],
+  notices: [],
+};
+
 const valid = {
   fullName: " Synthetic Person ",
   email: "Person@Example.invalid",
@@ -145,20 +152,42 @@ test("the control API reports coarse service states and maps form failures", asy
   const healthy = {
     ready: async () => true,
     publicMessagingState: async () => "operational",
+    publicStatusOverview: async () => ({
+      ...emptyStatus,
+      updatedBy: "private",
+      workspace: "outage",
+    }),
   };
   assert.deepEqual(await build(healthy).status(), {
+    ...emptyStatus,
     workspace: "operational",
     messaging: "operational",
   });
   assert.deepEqual(await build(healthy, false, false).status(), {
+    ...emptyStatus,
     workspace: "degraded",
     messaging: "outage",
   });
+  assert.deepEqual(
+    await build({
+      ...healthy,
+      publicMessagingState: async () => "private",
+      publicStatusOverview: async () => ({
+        ...emptyStatus,
+        notices: [{ scope: "TENANT", tenantId: id }],
+      }),
+    }).status(),
+    { workspace: "operational", messaging: "unknown" },
+  );
   const down = async () => {
     throw new Error("database password in a driver message");
   };
   assert.deepEqual(
-    await build({ ready: down, publicMessagingState: down }).status(),
+    await build({
+      ready: down,
+      publicMessagingState: down,
+      publicStatusOverview: down,
+    }).status(),
     { workspace: "outage", messaging: "unknown" },
   );
   const failing = (code: string) =>
@@ -194,7 +223,12 @@ test("the status page never reports an unchecked service as working", async () =
         return value;
       };
     const { overall, services } = await checkServiceStatus(
-      { controlApi: answer(api), signIn: answer(signIn) },
+      {
+        controlApi: answer(
+          api && !(api instanceof Error) ? { ...emptyStatus, ...api } : api,
+        ),
+        signIn: answer(signIn),
+      },
       now,
     );
     return [overall, services.workspace, services.signIn, services.messaging];
@@ -237,12 +271,26 @@ test("public status accepts the database-supported notice body boundary", async 
       components: [],
       incidents: [],
       maintenance: [],
-      notices: [{ body: { en: "x".repeat(2_000), ar: "س".repeat(2_000) } }],
+      notices: [
+        {
+          id,
+          version: 1,
+          scope: "GLOBAL",
+          tenantId: null,
+          title: { en: "Update", ar: "تحديث" },
+          body: { en: "x".repeat(2_000), ar: "س".repeat(2_000) },
+          startsAt: "2026-12-25T07:00:00Z",
+          endsAt: null,
+          autoClearAt: null,
+          acknowledgementRequired: false,
+          acknowledgedAt: null,
+        },
+      ],
     }),
     { headers: { "content-type": "application/json" } },
   );
   const payload = await readPublicStatusPayload(response);
-  const notice = (payload.notices as Array<{ body: { en: string } }>)[0]!;
+  const notice = payload.notices[0]!;
   assert.equal(notice.body.en.length, 2_000);
 });
 
@@ -256,11 +304,14 @@ test("operators reach only the review commands, with a checked cursor and state"
   const record = (...values: unknown[]) => {
     calls.push(values);
   };
-  const controller = new AccessRequestReviewController({
-    accessRequests: record,
-    setAccessRequestState: record,
-    deleteAccessRequest: record,
-  } as never);
+  const controller = new AccessRequestReviewController(
+    {
+      accessRequests: record,
+      setAccessRequestState: record,
+      deleteAccessRequest: record,
+    } as never,
+    {} as never,
+  );
   const request = {
     platformOperator: { subject: "operator" },
     id: "request",

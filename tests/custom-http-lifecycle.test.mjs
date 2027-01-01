@@ -8,14 +8,10 @@ import {
   parseCustomHttpConfiguration as parseConfig,
   primaryReference,
 } from "../services/control-api/dist/custom-http-configuration.js";
+import * as fixture from "./helpers/custom-http-lifecycle.mjs";
 
-import {
-  tenant,
-  connection,
-  reference,
-  provider,
-  expectedCapabilities,
-} from "./helpers/custom-http-lifecycle.mjs";
+const { tenant, connection, reference, provider, expectedCapabilities } =
+  fixture;
 
 const parse = (input) =>
   parseConfig(tenant, connection, { schemaVersion: 1, ...input });

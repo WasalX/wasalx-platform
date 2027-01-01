@@ -24,9 +24,7 @@ import { can, isTenantRole } from "./rbac.js";
 import type { Principal } from "./types.js";
 
 type Target = { connectionId: string; expectedVersion: number };
-type Draft = Target & {
-  configuration: CustomHttpBinding;
-};
+type Draft = Target & { configuration: CustomHttpBinding };
 export type CustomHttpChange = Target &
   (
     | (Draft & { action: "draft" })
@@ -50,6 +48,9 @@ type Revision = {
   revision_no: string;
 };
 type Database = Pick<DatabaseService, "withTenant">;
+
+const origin = ({ outbound }: CustomHttpBinding["definition"]) =>
+  new URL(outbound.url).origin;
 
 function conflict(): never {
   throw new ConflictException("Provider version or revision state changed");
@@ -97,9 +98,7 @@ export async function changeCustomHttpProvider(
       "changing a custom messaging provider",
     );
     const args = [tenantId, connectionId];
-    const {
-      rows: [connection],
-    } = await client.query<Connection>(
+    const parent = await client.query<Connection>(
       `
       SELECT c.state,c.active_revision_id,c.version,t.channel_key
         FROM messaging_connections c
@@ -111,6 +110,7 @@ export async function changeCustomHttpProvider(
        FOR UPDATE OF c FOR SHARE OF a,t`,
       args,
     );
+    const connection = parent.rows[0];
     if (!connection) throw new NotFoundException();
     if (
       Number(connection.version) !== expectedVersion ||
@@ -140,10 +140,8 @@ export async function changeCustomHttpProvider(
       if (!row || row.state !== state || row.published !== published)
         conflict();
       const config = parse(row.configuration);
-      if (
-        !isDeepStrictEqual(row.capability_snapshot, snapshot(config.definition))
-      )
-        conflict();
+      const expected = snapshot(config.definition);
+      if (!isDeepStrictEqual(row.capability_snapshot, expected)) conflict();
       return config;
     }
     async function append(config: CustomHttpConfiguration, published: boolean) {
@@ -176,18 +174,15 @@ export async function changeCustomHttpProvider(
           const active = load(activeId, "ACTIVE").definition;
           const next = config.definition;
           // Changing the destination must never forward a previously bound key to another host.
-          const changedOrigin =
-            new URL(next.outbound.url).origin !==
-            new URL(active.outbound.url).origin;
-          const changedIssuer = next.auth.tokenUrl !== active.auth.tokenUrl;
-          if (
-            (changedOrigin || changedIssuer) &&
-            authFields.some(
-              (field) =>
-                active.auth[field] && active.auth[field] === next.auth[field],
-            )
-          )
-            conflict();
+          const retargeted =
+            origin(next) !== origin(active) ||
+            next.auth.tokenUrl !== active.auth.tokenUrl;
+          if (retargeted) {
+            for (const field of authFields) {
+              const bound = active.auth[field];
+              if (bound && bound === next.auth[field]) conflict();
+            }
+          }
         }
         revisionId = await append(config, false);
         if (!activeId) binding = config;
@@ -226,8 +221,7 @@ export async function changeCustomHttpProvider(
           if (
             previous.definition.auth.scheme !==
               current.definition.auth.scheme ||
-            new URL(previous.definition.outbound.url).origin !==
-              new URL(current.definition.outbound.url).origin
+            origin(previous.definition) !== origin(current.definition)
           )
             conflict();
           previous.definition.auth = current.definition.auth;

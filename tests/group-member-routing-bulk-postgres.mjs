@@ -757,6 +757,10 @@ export async function verifyGroupMemberRoutingBulk(
     await admin.query("BEGIN");
     await admin.query("SET LOCAL session_replication_role = 'replica'");
     await admin.query(
+      "DELETE FROM audit_target_events WHERE tenant_id = ANY($1::uuid[])",
+      [[tenantA, tenantB]],
+    );
+    await admin.query(
       "DELETE FROM audit_events WHERE tenant_id = ANY($1::uuid[])",
       [[tenantA, tenantB]],
     );

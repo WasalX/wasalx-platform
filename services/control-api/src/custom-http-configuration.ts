@@ -28,6 +28,8 @@ function invalid(): never {
   );
 }
 
+const optionalTemplate = CanonicalBoundedJsonSchema.optional();
+
 function safeTemplate(value: unknown): boolean {
   if (typeof value === "string")
     return !/secret:\/\/|\b(?:bearer|basic)\s+\S+|-----BEGIN .*PRIVATE KEY/iu.test(
@@ -59,25 +61,19 @@ export function parseCustomHttpConfiguration(
   const required: readonly AuthField[] = fields[auth.scheme];
   const publicAuth = { ...auth };
   for (const field of authFields) {
-    if (
-      required.includes(field)
-        ? !owned(field, auth[field])
-        : auth[field] !== undefined
-    )
-      invalid();
+    if (required.includes(field)) {
+      if (!owned(field, auth[field])) invalid();
+    } else if (auth[field] !== undefined) invalid();
     delete publicAuth[field];
   }
-  const templates = [
-    outbound.body,
-    ...mappings.inbound.map((rule) => rule.default),
-    ...mappings.outbound.map((rule) => rule.default),
-  ];
+  const defaults = [...mappings.inbound, ...mappings.outbound].map(
+    (rule) => rule.default,
+  );
+  const templates = [outbound.body, ...defaults];
+  for (const value of templates) {
+    if (!optionalTemplate.safeParse(value).success) invalid();
+  }
   if (
-    templates.some(
-      (value) =>
-        value !== undefined &&
-        !CanonicalBoundedJsonSchema.safeParse(value).success,
-    ) ||
     hasCredentialQueryParameter(new URL(outbound.url)) ||
     (auth.tokenUrl && hasCredentialQueryParameter(new URL(auth.tokenUrl))) ||
     Object.keys(outbound.headers).some(

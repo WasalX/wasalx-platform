@@ -42,7 +42,7 @@ export type PlatformOverview = {
     version: number | string;
   }>;
   support_requests: Array<
-    PlatformSupportAccessRequest & {
+    Omit<PlatformSupportAccessRequest, "is_requester"> & {
       tenant_name: string;
     }
   >;
@@ -62,9 +62,10 @@ export type PlatformSupportAccessRequest = {
   tenant_id: string;
   tenant_name?: string;
   assigned_operator_subject?: string | null;
+  is_requester: boolean;
   state: string;
   scope: string;
-  reason: string;
+  reason?: string;
   requested_duration_seconds?: number | string;
   requested_at: string;
   request_expires_at: string;

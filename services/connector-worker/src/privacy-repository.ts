@@ -563,6 +563,13 @@ export class PrivacyRepository {
               ORDER BY created_at,id`,
             identityParameters, tooLarge("many participant identities"))
         : [];
+      const smsSuppressions = job.scopeType === "TENANT" || job.scopeType === "PARTICIPANT"
+        ? await rows("smsSuppressions", ["id"],
+            `SELECT id,true AS opted_out,observed_at FROM sms_suppressions
+             WHERE tenant_id=$1 AND ($2::boolean OR id=app.sms_suppression_id($3))
+             ORDER BY id`, [job.tenantId, job.scopeType === "TENANT", job.scopeValue],
+            tooLarge("many SMS suppressions"))
+        : [];
       const whatsappMarketingPreferences = await rows("whatsappMarketingPreferences", ["id"],
         `SELECT id,subject_kind,subject,opted_out,observed_at
          FROM whatsapp_marketing_preferences WHERE tenant_id=$1 AND ($2::boolean
@@ -677,7 +684,7 @@ export class PrivacyRepository {
       if(!finance)throw new PrivacyRepositoryError("FINANCE_EXPORT_UNAVAILABLE","Financial privacy export is unavailable",false);
       const {metaCostStatements,metaCostSourceReviewStatus}=finance;
       const metaSignupAttempts = (firstPart ? await this.signupPrivacy(client,job,leaseId,"export") : []) as Array<Record<string,unknown>>;
-      return { ...(job.exportPart?{nextCursors}:{}), ...(whatsappMarketingPreferences.length?{whatsappMarketingPreferences}:{}), ...(groupDetails.length?{groupDetails}:{}), ...(groupNotes.length?{groupNotes}:{}), metaSignupAttempts, metaCostStatements, metaCostSourceReviewStatus, metaCostAssessments, metaCostTariffs, ticketIds, messages, participantIdentities, metaDirectAliases, metaDirectIdentityEvents, metaDirectRecipients, metaCoexistence, metaRouting, metaBillingEvidence, metaAccountPolicies, metaAccountTransitions, metaManagedAuthority, metaFinancialEffects, groupWorkspaceParticipants, correlations, botConversations, botEvents, botActions };
+      return { ...(job.exportPart?{nextCursors}:{}), ...(smsSuppressions.length?{smsSuppressions}:{}), ...(whatsappMarketingPreferences.length?{whatsappMarketingPreferences}:{}), ...(groupDetails.length?{groupDetails}:{}), ...(groupNotes.length?{groupNotes}:{}), metaSignupAttempts, metaCostStatements, metaCostSourceReviewStatus, metaCostAssessments, metaCostTariffs, ticketIds, messages, participantIdentities, metaDirectAliases, metaDirectIdentityEvents, metaDirectRecipients, metaCoexistence, metaRouting, metaBillingEvidence, metaAccountPolicies, metaAccountTransitions, metaManagedAuthority, metaFinancialEffects, groupWorkspaceParticipants, correlations, botConversations, botEvents, botActions };
     });
   }
 
@@ -992,6 +999,13 @@ export class PrivacyRepository {
           jsonb_build_object('redacted',true,'sha256',encode(digest((result->'metaAccountFundingProof')::text,'sha256'),'hex')))
           WHERE tenant_id=$1 AND result ? 'metaAccountFundingProof' AND NOT(result->'metaAccountFundingProof' ? 'redacted')`,[job.tenantId]);
       }
+      const smsSuppressionsMinimized = job.jobType === "DELETE" &&
+        (job.scopeType === "TENANT" || job.scopeType === "PARTICIPANT")
+        ? (await client.query<{ count: number }>(
+            "SELECT app.minimize_sms_suppressions($1,$2,$3) AS count",
+            [job.id, leaseId, job.fencingToken],
+          )).rows[0].count
+        : 0;
       if(job.jobType==="DELETE"&&(job.scopeType==="TENANT"||job.scopeType==="PARTICIPANT"||job.scopeType==="ZAMMAD_USER")){
         await client.query(`DELETE FROM whatsapp_marketing_preferences WHERE tenant_id=$1
           AND ($2='TENANT' OR app.whatsapp_marketing_subject_matches(subject_kind,subject,
@@ -1202,6 +1216,7 @@ export class PrivacyRepository {
       await this.assertLease(client, job, leaseId);
       const summary = {
         ...financeSummary,
+        ...(smsSuppressionsMinimized ? { smsSuppressionsMinimized } : {}),
         zammadTickets: ticketCount,
         botConversations,
         normalizedMessages: normalizedCount,

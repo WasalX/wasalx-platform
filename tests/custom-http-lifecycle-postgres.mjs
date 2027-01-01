@@ -4,13 +4,10 @@ import {
   createCustomHttpDraft,
   changeCustomHttpProvider,
 } from "../services/control-api/dist/custom-http-lifecycle.js";
-import {
-  tenant,
-  connection,
-  reference,
-  provider,
-  expectedCapabilities,
-} from "./helpers/custom-http-lifecycle.mjs";
+import * as fixture from "./helpers/custom-http-lifecycle.mjs";
+
+const { tenant, connection, reference, provider, expectedCapabilities } =
+  fixture;
 
 export async function verifyCustomHttpLifecycle(adminUrl) {
   const client = new Client({ connectionString: adminUrl });
@@ -24,24 +21,24 @@ export async function verifyCustomHttpLifecycle(adminUrl) {
     authenticatedAt: Math.floor(Date.now() / 1000),
   };
   const privateFields = /secret:|example.invalid|definition|token/i;
+  const query = (sql, values = []) => client.query(sql, values);
   const db = {
     async withTenant(id, run) {
-      await client.query("SAVEPOINT request");
+      await query("SAVEPOINT request");
       try {
-        await client.query("SELECT set_config('app.tenant_id',$1,true)", [id]);
-        await client.query("SET LOCAL ROLE wasalx_app");
+        await query("SELECT set_config('app.tenant_id',$1,true)", [id]);
+        await query("SET LOCAL ROLE wasalx_app");
         const result = await run(client);
-        await client.query("RESET ROLE");
+        await query("RESET ROLE");
         return result;
       } catch (error) {
-        await client.query("ROLLBACK TO SAVEPOINT request");
+        await query("ROLLBACK TO SAVEPOINT request");
         throw error;
       } finally {
-        await client.query("RELEASE SAVEPOINT request");
+        await query("RELEASE SAVEPOINT request");
       }
     },
   };
-  const query = (sql, values = []) => client.query(sql, values);
   const one = async (sql, values) => (await query(sql, values)).rows[0];
   await client.connect();
   try {
@@ -66,19 +63,16 @@ export async function verifyCustomHttpLifecycle(adminUrl) {
       );
     }
     await query("SELECT set_config('app.tenant_id',$1,true)", [tenant]);
-    const channel = await one(
-      "INSERT INTO messaging_channel_types(tenant_id,channel_key,display_name) VALUES($1,'CHAT','Chat') RETURNING id",
-      [tenant],
-    );
-    const adapter = await one(
-      `INSERT INTO messaging_provider_adapters(tenant_id,channel_type_id,provider_key,display_name,capability_snapshot)
-      VALUES($1,$2,'custom_http','Custom HTTP','{}') RETURNING id`,
-      [tenant, channel.id],
-    );
     await query(
-      `INSERT INTO messaging_connections(id,tenant_id,channel_type_id,provider_adapter_id,name,secret_reference)
-      VALUES($1,$2,$3,$4,'Synthetic',$5)`,
-      [connection, tenant, channel.id, adapter.id, reference("token")],
+      `WITH channel AS (
+        INSERT INTO messaging_channel_types(tenant_id,channel_key,display_name) VALUES($1,'CHAT','Chat') RETURNING id
+      ), adapter AS (
+        INSERT INTO messaging_provider_adapters(tenant_id,channel_type_id,provider_key,display_name,capability_snapshot)
+        SELECT $1,id,'custom_http','Custom HTTP','{}' FROM channel RETURNING id,channel_type_id
+      )
+      INSERT INTO messaging_connections(id,tenant_id,channel_type_id,provider_adapter_id,name,secret_reference)
+      SELECT $2,$1,channel_type_id,id,'Synthetic',$3 FROM adapter`,
+      [tenant, connection, reference("token")],
     );
     await query(
       `INSERT INTO messaging_webhook_routes(tenant_id,connection_id,route_token_hash,provider_path,state)

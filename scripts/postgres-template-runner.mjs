@@ -1,6 +1,21 @@
 import os from "node:os";
+import { migrationKind } from "./release/migration-format.mjs";
 
 const DEFAULT_WORKERS = 4;
+
+export function postgresMigrationFiles(names) {
+  const files = [...names];
+  const seen = new Set();
+  for (const name of files) {
+    const kind = migrationKind(name);
+    if (!kind) throw new Error(`invalid migration filename: ${name}`);
+    // The timestamp orders migrations. The slug distinguishes parallel merges.
+    const id = kind === "legacy" ? name.slice(0, 4) : name;
+    if (seen.has(id)) throw new Error(`duplicate migration ID: ${id}`);
+    seen.add(id);
+  }
+  return files.sort();
+}
 
 export function postgresWorkerCount(
   value = process.env.WASALX_PG_WORKERS,
