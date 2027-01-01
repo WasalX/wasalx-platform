@@ -59,6 +59,9 @@ test("visitor and Zammad identities reject unbound messages before opening a tra
     { sender: phone },
     { recipients: [phone] },
     { conversationId: "other" },
+    { text: " " },
+    { type: "MEDIA" },
+    { mediaAttachments: [{ type: "FILE", providerMediaId: "unverified" }] },
     { direction: "OUTBOUND" },
     { provider: "other" },
     { tenantId: "other" },
@@ -177,12 +180,8 @@ test("STOP uses the authenticated sender in the insert transaction and suppresse
     new Date(message.sentAt),
     route.requestId,
   ];
-  for (const text of [
-    " stop ",
-    "إلغاء الاشتراك",
-    "REMOVE",
-    "carrier keyword",
-  ]) {
+  const stops = [" stop ", "إلغاء الاشتراك", "REMOVE", "carrier keyword"];
+  for (const text of stops) {
     const { submit, events } = fixture();
     const result = await submit({
       text,

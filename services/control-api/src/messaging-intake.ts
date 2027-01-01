@@ -85,7 +85,9 @@ export async function admitVisitorMessage(
     message.recipients[0].type !== "EXTERNAL_ID" ||
     message.recipients[0].value !== connectionId ||
     message.id !== message.externalId ||
-    !["TEXT", "MEDIA"].includes(message.type)
+    message.type !== "TEXT" ||
+    !message.text?.trim() ||
+    message.mediaAttachments !== undefined
   )
     denied();
 
