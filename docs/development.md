@@ -34,6 +34,47 @@ How to set up, run and test WasalX locally. Release checks run in [CI](../DELIVE
 - The Zammad mobile Groups ticket-navigation diagnostic records trusted input delivery, Vue Router outcomes, and failed browser resource types and status codes. Find it in `native-mobile-public-failure.json` on failure and in the browser job log on success.
 - Run the mounted Zammad sidebar harness separately from the root suite. Use the Node.js version pinned in the [CI workflow](../.github/workflows/ci.yml). Run `pnpm run zammad:fetch` from the repository root. In `.zammad-addon/tests/zammad-sidebar-component`, run `pnpm install --frozen-lockfile` so Corepack reads the add-on's pin. Return to the repository root and run `node --test tests/zammad-sidebar-component-harness.test.mjs`.
 
+## Custom HTTP provider revisions
+
+Use `/v1/custom-providers/:connectionId` with a bearer token, the workspace
+header `X-WasalX-Tenant-Id` and `connection:write`. Use lowercase UUIDs.
+Onboarding must already have provisioned the custom HTTP connection, its
+adapter and a paused webhook route. These calls never provision credentials
+or contact the provider.
+
+Start with `GET /revisions` to obtain
+`{connectionId, version, state, activeRevisionId, revisions, nextBefore}`.
+An empty list still includes the connection version. Each entry contains
+`{revisionId, revisionNo, state, published}` in descending revision order.
+Keep revision numbers as decimal strings. Pass a non-null `nextBefore` as
+`before` to fetch strictly older revisions. The optional `limit` is 1–100
+and defaults to 25. A published draft stays in `DRAFT` until activation.
+
+Each POST requires recent authentication with MFA and a JSON object of at most
+65,536 bytes. Include the current connection version as a positive integer
+`expectedVersion` and only the additional fields listed below.
+
+| POST path | Additional fields | Effect |
+| --- | --- | --- |
+| `/create` | `configuration` | Save the first draft on the existing connection. |
+| `/draft` | `configuration` | Append a new draft without changing live traffic. |
+| `/publish` | `revisionId` | Publish the latest draft. |
+| `/activate` | `revisionId` | Activate the latest published draft or resume the paused active revision. |
+| `/pause` | None | Pause the active connection. |
+| `/rollback` | `revisionId` | Copy a compatible retired revision with current credentials. |
+| `/rotate` | `field`, `reference` | Replace an existing auth field or the `webhook` signing reference. |
+
+Supply `configuration` as [the shared binding](../packages/core/src/custom-http.ts)
+`{definition, webhookSecretRef}`. Use only [credential references](../packages/core/src/secret-reference.ts)
+scoped to this tenant, connection and field. The lifecycle sets the stored
+schema version. Successful writes return HTTP 200 with
+`{connectionId, version, state, revisionId, activeRevisionId}`. Keep the
+returned version for the next write. Neither read nor write responses include
+the definition or references. HTTP 400 indicates invalid input, 403 requires
+permission or renewed authentication, and 404 indicates an unavailable
+connection in this workspace. On HTTP 409, refresh revision metadata and
+reconcile the intended change before submitting again.
+
 ## Request limits
 
 The invitation mailer uses separate bounded claim budgets for invitations and
