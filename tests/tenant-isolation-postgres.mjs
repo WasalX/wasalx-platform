@@ -1,3 +1,4 @@
+import { verifyMessagingProviderIdentity } from "./messaging-provider-identity-postgres.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Client } from "pg";
@@ -188,6 +189,7 @@ export async function verifyTenantIsolation({
       [first.tenantId, second.tenantId].sort(),
     );
     await verifyCanonicalDispatch(admin, workerConfig, second.tenantId);
+    await verifyMessagingProviderIdentity(admin, app, appUrl, first, second);
     await verifyMetaSocialReceipts(admin, first.tenantId, second.tenantId);
     await verifySmsDelivery(admin, workerConfig, second.tenantId);
     await verifySmsSuppression({
