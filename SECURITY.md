@@ -10,6 +10,14 @@ The [attempt store](services/control-api/src/mailbox-oauth-attempts.ts) expects 
 
 Provision a separate random 32-byte key per tenant as unpadded base64url in the secret manager's `hmacKey` field at `secret://tenants/{tenantId}/mailbox-oauth/attempts`. The store derives a distinct authenticated encryption key for each attempt. Missing or rotated keys invalidate pending authorizations. Start a fresh authorization after rotation.
 
+## Staged messaging credentials
+
+For each fresh database-issued reference, send a single write-authorized `POST /v1/store-staged` with `{reference, value, writeBefore}`. Use the database deadline in canonical UTC with milliseconds and a trailing `Z`. Keep clocks synchronized and leave a skew margin before cleanup can claim an interrupted write. The deadline limits writing only. Existing credentials remain readable until deleted.
+
+Only `204` confirms storage. Treat an unknown route on an older sidecar, malformed input (`400`), expiry or contention (`409`), timeout, and uncertain results (`503`) as failures. Never retry through `/v1/store` or reuse the reference. Keep the durable cleanup receipt until `/v1/delete` confirms absence for every reference.
+
+The development sidecar serializes deletes with encrypted file replacement. The Kubernetes sidecar creates only an empty hash-named slot, then publishes by a UID and resource-version conditional update. Deletion invalidates outstanding updates. Kubernetes has no deadline predicate on an already dispatched update, so late confirmations trigger conditional removal and unknown outcomes still require receipt-based cleanup. Empty slots belong to one metadata-only Secret. The next staged write after restart or an uncertain reservation replaces that owner for Kubernetes garbage collection. Published credentials have no such owner.
+
 ## Security boundaries and controls
 
 - **Infrastructure-enforced isolation:** Never place production credentials, production database access, or real customer data on developer workstations or agent machines. Enforce isolation via OS, network, IAM, PostgreSQL RLS, and GitHub Environment boundaries rather than prompt instructions.
