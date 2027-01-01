@@ -25,6 +25,7 @@ import org.keycloak.storage.UserStoragePrivateUtil;
 
 /** A conditional transition. A normal Keycloak PUT cannot compare ownership under lock. */
 public final class MembershipFactory implements AdminRealmResourceProviderFactory {
+  static final String PROVISIONER = "wasalx-account-provisioner";
   static final String REVISION = "wasalx.membership.revision";
   static final String RECEIPT = "wasalx.membership.disable";
 
@@ -48,19 +49,23 @@ public final class MembershipFactory implements AdminRealmResourceProviderFactor
         var caller = auth.adminAuth();
         auth.users().requireManage();
         if (!realm.getId().equals(caller.getRealm().getId())
-            || !"wasalx-account-provisioner".equals(caller.getClient().getClientId())
+            || !PROVISIONER.equals(caller.getClient().getClientId())
             || !caller.getClient().getId().equals(caller.getUser().getServiceAccountClientLink()))
           throw new ForbiddenException();
         if (session.getProvider(EventListenerProvider.class, MembershipOverrideFactory.ID) == null)
           throw new ServiceUnavailableException();
-        return new Resource(session, realm);
+        return new Resource(session);
       }
 
       public void close() {}
     };
   }
 
-  public record Intent(String revision, UUID authority, Boolean active) {}
+  public record Intent(String revision, UUID authority, Boolean active) {
+    String marker() {
+      return revision + ":" + active;
+    }
+  }
 
   record Transition(String state, boolean enabled, String proof) {}
 
@@ -78,11 +83,17 @@ public final class MembershipFactory implements AdminRealmResourceProviderFactor
   }
 
   static Transition decide(
-      String subject, boolean enabled, long previous, String proof, Intent intent) {
+      String subject, boolean enabled, String marker, String proof, Intent intent) {
+    if (!marker.matches("[1-9][0-9]{0,17}:(true|false)") && !marker.isEmpty())
+      throw new ClientErrorException(409);
+    long previous = marker.isEmpty() ? 0 : Long.parseLong(marker.substring(0, marker.indexOf(':')));
     long revision = Long.parseLong(intent.revision());
-    if (revision < previous) throw new ClientErrorException(409);
+    if (revision < previous || (revision == previous && !intent.marker().equals(marker)))
+      throw new ClientErrorException(409);
     boolean owned =
-        previous > 0 && !enabled && receipt(intent.authority(), subject, previous).equals(proof);
+        marker.endsWith(":false")
+            && !enabled
+            && receipt(intent.authority(), subject, previous).equals(proof);
     if (intent.active()) {
       if (enabled) return new Transition("ACTIVE", true, null);
       if (owned && revision > previous) return new Transition("RESTORED", true, null);
@@ -95,11 +106,10 @@ public final class MembershipFactory implements AdminRealmResourceProviderFactor
   @Provider
   public static final class Resource {
     private final KeycloakSession session;
-    private final RealmModel realm;
 
-    Resource(KeycloakSession session, RealmModel realm) {
+    // Quarkus also discovers @Provider constructors. Only the session is a CDI bean.
+    Resource(KeycloakSession session) {
       this.session = session;
-      this.realm = realm;
     }
 
     @PUT
@@ -112,6 +122,7 @@ public final class MembershipFactory implements AdminRealmResourceProviderFactor
           || intent.authority() == null
           || intent.revision() == null
           || !intent.revision().matches("[1-9][0-9]{0,17}")) throw new BadRequestException();
+      var realm = session.getContext().getRealm();
       var em = session.getProvider(JpaConnectionProvider.class).getEntityManager();
       var row = em.find(UserEntity.class, subject, LockModeType.PESSIMISTIC_WRITE);
       if (row == null || !realm.getId().equals(row.getRealmId()))
@@ -124,16 +135,15 @@ public final class MembershipFactory implements AdminRealmResourceProviderFactor
       var versions = user.getAttributeStream(REVISION).toList();
       var proofs = user.getAttributeStream(RECEIPT).toList();
       if (versions.size() > 1) throw new ClientErrorException(409);
-      long previous = versions.isEmpty() ? 0 : Long.parseLong(versions.get(0));
       var result =
           decide(
               subject,
               row.isEnabled(),
-              previous,
+              versions.isEmpty() ? "" : versions.get(0),
               proofs.size() == 1 ? proofs.get(0) : null,
               intent);
       user.setEnabled(result.enabled());
-      user.setSingleAttribute(REVISION, intent.revision());
+      user.setSingleAttribute(REVISION, intent.marker());
       if (result.proof() == null) user.removeAttribute(RECEIPT);
       else user.setSingleAttribute(RECEIPT, result.proof());
       session.getProvider(UserCache.class).evict(realm, user);

@@ -649,6 +649,9 @@ export class TenantAdministrationController {
         if (Number(previous.version) !== expectedVersion) {
           throw new ConflictException("The membership changed; reload before saving");
         }
+        const offboarded = state === "SUSPENDED" && previous.state === "ACTIVE" && previous.oidc_subject
+          ? await offboardFinalIdentity(client, previous.oidc_subject, id, this.accounts)
+          : false;
         const updated = (await client.query<MemberRow>(
           `UPDATE tenant_memberships
               SET role=$3,state=$4,version=version+1,updated_by=$5,updated_at=now(),
@@ -659,9 +662,7 @@ export class TenantAdministrationController {
               (SELECT display_name FROM users WHERE id=user_id) AS display_name`,
           [request.principal.tenantId, id, role, state, livePrincipal.userId, body.whatsappNumbers !== undefined, whatsappNumbers ?? []],
         )).rows[0]!;
-        const offboarded = state === "SUSPENDED" && previous.state === "ACTIVE" && previous.oidc_subject
-          ? await enqueueFinalOffboarding(client, previous.oidc_subject, previous.user_id, this.accounts)
-          : false;
+        if (offboarded) await enqueueIdentityOffboarding(client, previous.oidc_subject!, previous.user_id, this.accounts);
         await appendAudit(client, livePrincipal, {
           action: "team.membership_updated",
           targetType: "tenant_membership",
@@ -708,10 +709,11 @@ export class TenantAdministrationController {
         if (Number(previous.version) !== expectedVersion) {
           throw new ConflictException("The membership changed; reload before removing it");
         }
-        await client.query("DELETE FROM tenant_memberships WHERE tenant_id=$1 AND id=$2", [request.principal.tenantId, id]);
         const offboarded = previous.state === "ACTIVE" && previous.oidc_subject
-          ? await enqueueFinalOffboarding(client, previous.oidc_subject, previous.user_id, this.accounts)
+          ? await offboardFinalIdentity(client, previous.oidc_subject, id, this.accounts)
           : false;
+        await client.query("DELETE FROM tenant_memberships WHERE tenant_id=$1 AND id=$2", [request.principal.tenantId, id]);
+        if (offboarded) await enqueueIdentityOffboarding(client, previous.oidc_subject!, previous.user_id, this.accounts);
         await appendAudit(client, livePrincipal, {
           action: "team.membership_removed",
           targetType: "tenant_membership",
@@ -762,7 +764,6 @@ export class TenantAdministrationController {
       });
       if (!result) throw new GoneException("Invitation is invalid or expired");
       this.nativeMembership?.wake(result.tenant_id);
-      this.offboarding?.wake();
       return result;
     } catch (error) {
       const code = postgresCode(error);
@@ -917,22 +918,28 @@ async function lockIdentityMembershipWrites(client: PoolClient, subject: string)
   await client.query("SELECT app.lock_identity_membership_writes($1)", [subject]);
 }
 
-async function enqueueFinalOffboarding(client: PoolClient, subject: string, userId: string, accounts: IdentityAccountsService | undefined) {
+async function offboardFinalIdentity(client: PoolClient, subject: string, membershipId: string, accounts: IdentityAccountsService | undefined) {
   if (!accounts?.enabled) return false;
-  // The mutation is visible here, under the identity lock. Sign-in discovery
-  // sees other workspaces even though the caller's membership rows are scoped.
-  const { rows } = await client.query<{ active: boolean }>(
-    "SELECT EXISTS (SELECT 1 FROM app.resolve_oidc_memberships($1)) AS active", [subject]);
-  if (typeof rows[0]?.active !== "boolean") throw new Error("Membership check unavailable");
-  if (rows[0].active) return false;
-  await client.query(
-    `INSERT INTO identity_offboarding_jobs (subject,user_id,max_attempts,logout_required)
-     VALUES ($1,$2,$3,true)
-     ON CONFLICT (subject) DO UPDATE SET
-       state='PENDING', revision=identity_offboarding_jobs.revision+1, logout_required=true, restore_requested=false,
-       attempts=0, max_attempts=excluded.max_attempts, available_at=now(),
-       lease_until=NULL, claim_token=NULL, completed_at=NULL, last_error_code=NULL, updated_at=now()`, [subject, userId, IDENTITY_OFFBOARDING_MAX_ATTEMPTS]);
+  const otherActive = (await client.query<{ active: boolean }>(`SELECT EXISTS (
+       SELECT 1 FROM tenant_memberships membership JOIN users person ON person.id=membership.user_id
+       WHERE person.oidc_subject=$1 AND membership.state='ACTIVE' AND membership.id<>$2
+     ) AS active`, [subject, membershipId])).rows[0]?.active === true;
+  if (otherActive) return false;
   return true;
+}
+
+async function enqueueIdentityOffboarding(client: PoolClient, subject: string, userId: string, accounts: IdentityAccountsService | undefined) {
+  if (!accounts?.enabled) return;
+  await client.query(
+    `INSERT INTO identity_offboarding_jobs (subject,user_id,max_attempts) VALUES ($1,$2,$3)
+     ON CONFLICT (subject) DO UPDATE SET user_id=excluded.user_id,
+       state=CASE WHEN identity_offboarding_jobs.state IN ('SUCCEEDED','FAILED_TERMINAL') THEN 'PENDING' ELSE identity_offboarding_jobs.state END,
+       attempts=CASE WHEN identity_offboarding_jobs.state IN ('SUCCEEDED','FAILED_TERMINAL') THEN 0 ELSE identity_offboarding_jobs.attempts END,
+       max_attempts=CASE WHEN identity_offboarding_jobs.state IN ('SUCCEEDED','FAILED_TERMINAL') THEN excluded.max_attempts ELSE identity_offboarding_jobs.max_attempts END,
+       available_at=CASE WHEN identity_offboarding_jobs.state IN ('SUCCEEDED','FAILED_TERMINAL') THEN now() ELSE identity_offboarding_jobs.available_at END,
+       completed_at=CASE WHEN identity_offboarding_jobs.state IN ('SUCCEEDED','FAILED_TERMINAL') THEN NULL ELSE identity_offboarding_jobs.completed_at END,
+       last_error_code=CASE WHEN identity_offboarding_jobs.state IN ('SUCCEEDED','FAILED_TERMINAL') THEN NULL ELSE identity_offboarding_jobs.last_error_code END,
+       updated_at=now()`, [subject, userId, IDENTITY_OFFBOARDING_MAX_ATTEMPTS]);
 }
 
 async function activeActorPrincipal(

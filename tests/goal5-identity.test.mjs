@@ -105,15 +105,20 @@ test("final offboarding disables the identity before revoking all sessions", asy
   const service = new IdentityAccountsService();
   service.admin = async (method, path, body) => {
     calls.push({ method, path, body });
-    if (path.startsWith("/wasalx-membership/")) return new Response(null, { status: 404 });
+    if (method === "GET")
+      return Response.json({
+        id: "subject",
+        username: "person@example.test",
+        enabled: true,
+      });
     if (method === "PUT") return new Response(null, { status: 204 });
     return new Response(null, { status: 204 });
   };
-  await service.offboard("subject", { active: false, revision: "1", authority: "synthetic" });
+  await service.offboard("subject");
   assert.deepEqual(
     calls.map(({ method, path }) => [method, path]),
     [
-      ["PUT", "/wasalx-membership/subject"],
+      ["GET", "/users/subject"],
       ["PUT", "/users/subject"],
       ["POST", "/users/subject/logout"],
     ],
@@ -187,7 +192,8 @@ test("membership removal only offboards after the last active workspace is gone"
         )
           return { rows: [] };
         if (
-          sql.includes("app.resolve_oidc_memberships")
+          sql.includes("SELECT EXISTS") &&
+          sql.includes("person.oidc_subject")
         )
           return { rows: [{ active: stillActive }] };
         if (sql.startsWith("SELECT privileged_reauth_minutes"))
@@ -270,7 +276,7 @@ test("membership deletion is committed before remote offboarding runs", async ()
         sql.includes("lock_identity_membership_writes")
       )
         return { rows: [] };
-      if (sql.includes("app.resolve_oidc_memberships"))
+      if (sql.includes("SELECT EXISTS") && sql.includes("person.oidc_subject"))
         return { rows: [{ active: false }] };
       if (sql.startsWith("SELECT privileged_reauth_minutes"))
         return { rows: [{ privileged_reauth_minutes: 15 }] };
@@ -336,7 +342,7 @@ test("a failed membership transaction cannot trigger remote offboarding", async 
         sql.includes("lock_identity_membership_writes")
       )
         return { rows: [] };
-      if (sql.includes("app.resolve_oidc_memberships"))
+      if (sql.includes("SELECT EXISTS") && sql.includes("person.oidc_subject"))
         return { rows: [{ active: false }] };
       if (sql.startsWith("SELECT privileged_reauth_minutes"))
         return { rows: [{ privileged_reauth_minutes: 15 }] };
@@ -374,7 +380,7 @@ test("offboarding worker retries remote failures", async () => {
         claim_token: "claim-1",
       },
     ],
-    withIdentityOffboarding: async (_, __, apply) => apply({ active: false }),
+    hasActiveMembership: async () => false,
     completeIdentityOffboarding: async () => {
       throw new Error("unexpected");
     },
@@ -432,7 +438,7 @@ test("offboarding worker stops retrying after the terminal ceiling", async () =>
       state = "PROCESSING";
       return [{ ...job, claim_token: `claim-${job.attempts}` }];
     },
-    withIdentityOffboarding: async (_, __, apply) => apply({ active: false }),
+    hasActiveMembership: async () => false,
     completeIdentityOffboarding: async () => {
       state = "SUCCEEDED";
     },
@@ -487,7 +493,7 @@ test("offboarding worker retries a transient failure and completes success", asy
       state = "PROCESSING";
       return [{ ...job, claim_token: `claim-${job.attempts}` }];
     },
-    withIdentityOffboarding: async (_, __, apply) => apply({ active: false }),
+    hasActiveMembership: async () => false,
     completeIdentityOffboarding: async () => {
       state = "SUCCEEDED";
     },
@@ -521,7 +527,7 @@ test("a stale completion after lease expiry cannot finish a reclaimed job", asyn
         ? [{ subject: "target-subject", claim_token: "stale-claim" }]
         : [{ subject: "target-subject", claim_token: "current-claim" }];
     },
-    withIdentityOffboarding: async (_, __, apply) => apply({ active: false }),
+    hasActiveMembership: async () => false,
     completeIdentityOffboarding: async (subject, claimToken) => {
       completions.push({ subject, claimToken });
       return claimToken === "current-claim";
@@ -548,7 +554,7 @@ test("a stale failure after lease expiry cannot schedule a reclaimed job", async
     claimIdentityOffboarding: async () => [
       { subject: "target-subject", claim_token: "expired-claim" },
     ],
-    withIdentityOffboarding: async (_, __, apply) => apply({ active: false }),
+    hasActiveMembership: async () => false,
     completeIdentityOffboarding: async () => {
       throw new Error("unexpected");
     },
@@ -579,7 +585,7 @@ test("current claim token is required for success and failure transitions", asyn
     claimIdentityOffboarding: async () => [
       { subject: "target-subject", claim_token: "success-claim" },
     ],
-    withIdentityOffboarding: async (_, __, apply) => apply({ active: false }),
+    hasActiveMembership: async () => false,
     completeIdentityOffboarding: async (subject, claimToken) => {
       calls.push(["complete", subject, claimToken]);
       return true;
@@ -596,7 +602,7 @@ test("current claim token is required for success and failure transitions", asyn
     claimIdentityOffboarding: async () => [
       { subject: "target-subject", claim_token: "failure-claim" },
     ],
-    withIdentityOffboarding: async (_, __, apply) => apply({ active: false }),
+    hasActiveMembership: async () => false,
     completeIdentityOffboarding: async () => {
       throw new Error("unexpected");
     },

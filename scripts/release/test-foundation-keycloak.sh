@@ -159,7 +159,9 @@ phase="released image realm bootstrap"
 start_keycloak "$previous" keycloak --import-realm
 bootstrap_realms reconcile
 authenticate_cli
-probe_id=$(kcadm create users -r wasalx -s username=ci-upgrade-probe -s enabled=true -i)
+probe_id=$(kcadm create users -r wasalx -s username=ci-upgrade-probe -s enabled=true \
+  -s email=upgrade-probe@example.invalid -s firstName=Upgrade -s lastName=Probe \
+  -s 'requiredActions=["CONFIGURE_TOTP"]' -i)
 [[ $probe_id =~ ^[0-9a-f-]{36}$ ]]
 docker stop "$keycloak" >/dev/null
 docker rm --volumes "$keycloak" >/dev/null
@@ -176,6 +178,7 @@ kcadm get "users/$probe_id" -r wasalx | jq -e --arg id "$probe_id" '.id == $id a
 phase="conditional membership disable and recovery"
 docker run --rm --pull never --network "container:$keycloak" --read-only --user 1000:1000 \
   --cap-drop ALL --security-opt no-new-privileges --entrypoint node \
+  --env KEYCLOAK_ADMIN=example-admin --env "KEYCLOAK_ADMIN_PASSWORD=$admin_password" \
   --env "PROBE_ID=$probe_id" --env "PROVISIONER_SECRET=$provisioner_secret" \
   --mount "type=bind,source=$realm_dir,target=/bootstrap,readonly" \
   "$bootstrap" /bootstrap/test-membership.mjs
