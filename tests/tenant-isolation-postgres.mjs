@@ -2,6 +2,7 @@ import { verifyMessagingProviderIdentity } from "./messaging-provider-identity-p
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Client } from "pg";
+import { verifyCanonicalAutomation } from "./canonical-automation-postgres.mjs";
 import { verifySmsDelivery } from "./sms-delivery-postgres.mjs";
 import { verifySmsSuppression } from "./sms-suppression-postgres.mjs";
 import { verifyCanonicalHandoff } from "./canonical-zammad-handoff-postgres.mjs";
@@ -198,6 +199,12 @@ export async function verifyTenantIsolation({
       worker,
       workerConfig,
       tenantId: first.tenantId,
+      otherTenantId: second.tenantId,
+    });
+    await verifyCanonicalAutomation({
+      admin,
+      worker,
+      workerConfig,
       otherTenantId: second.tenantId,
     });
     await verifyTikTokReply(admin, workerConfig, second.tenantId);
