@@ -6,16 +6,17 @@ import {
   randomUUID,
   timingSafeEqual,
 } from "node:crypto";
-import { constants as fsConstants } from "node:fs";
+import { constants as fsConstants, renameSync } from "node:fs";
 import { createServer } from "node:http";
 import {
-  chmod,
   lstat,
   mkdir,
   open,
   readFile,
   rename,
+  unlink,
 } from "node:fs/promises";
+import { pathToFileURL } from "node:url";
 import { basename, dirname, isAbsolute, join } from "node:path";
 
 if (process.env.NODE_ENV === "production") throw new Error("The development secret sidecar cannot run in production");
@@ -30,7 +31,7 @@ const STORE_CIPHER = "aes-256-gcm";
 const STORE_AAD = Buffer.from("wasalx-development-secret-store:v1", "utf8");
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
-main().catch(() => {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main().catch(() => {
   // Never print the error object: filesystem and crypto errors can contain
   // paths or values that should not be copied into container logs.
   process.stderr.write("Development secret sidecar failed to initialize its encrypted store.\n");
@@ -38,41 +39,63 @@ main().catch(() => {
 });
 
 async function main() {
-  const legacyToken = process.env.DEV_SECRET_SIDECAR_TOKEN;
-  const readToken = process.env.DEV_SECRET_SIDECAR_READ_TOKEN ?? legacyToken;
-  const writeToken = process.env.DEV_SECRET_SIDECAR_WRITE_TOKEN ?? legacyToken;
-  if (!readToken) throw new Error("DEV_SECRET_SIDECAR_READ_TOKEN is required");
-  if (!writeToken) throw new Error("DEV_SECRET_SIDECAR_WRITE_TOKEN is required");
-
-  const storePath = parseStorePath(process.env.DEV_SECRET_STORE_PATH);
-  const encodedEncryptionKey = process.env.DEV_SECRET_STORE_ENCRYPTION_KEY;
-  if (encodedEncryptionKey === readToken || encodedEncryptionKey === writeToken) {
-    throw new Error("The store-encryption key must be distinct from sidecar bearer credentials");
-  }
-  const encryptionKey = parseEncryptionKey(encodedEncryptionKey);
-  const responseLoss = responseLossConfiguration(process.env);
-  const seed = parseStore(process.env.DEV_SECRET_STORE_JSON ?? "{}");
-  let store = await loadOrCreateStore(storePath, encryptionKey, seed);
-  let mutationTail = Promise.resolve();
   const port = Number(process.env.PORT ?? 8082);
   const host = parseHost(process.env.HOST);
 
   if (!Number.isInteger(port) || port < 0 || port > 65_535) throw new Error("PORT must be a valid TCP port");
 
-  const mutate = (operation, afterPersist) => {
+  const server = createServer(await developmentHandler(process.env));
+
+  server.listen(port, host, () => {
+    const address = server.address();
+    const listeningPort = typeof address === "object" && address ? address.port : port;
+    process.stdout.write(`Development secret sidecar listening on ${listeningPort}\n`);
+  });
+}
+
+export async function developmentHandler(environment, { now = Date.now, sync = syncDirectory } = {}) {
+  const legacyToken = environment.DEV_SECRET_SIDECAR_TOKEN;
+  const readToken = environment.DEV_SECRET_SIDECAR_READ_TOKEN ?? legacyToken;
+  const writeToken = environment.DEV_SECRET_SIDECAR_WRITE_TOKEN ?? legacyToken;
+  if (!readToken) throw new Error("DEV_SECRET_SIDECAR_READ_TOKEN is required");
+  if (!writeToken) throw new Error("DEV_SECRET_SIDECAR_WRITE_TOKEN is required");
+
+  const storePath = parseStorePath(environment.DEV_SECRET_STORE_PATH);
+  const encodedEncryptionKey = environment.DEV_SECRET_STORE_ENCRYPTION_KEY;
+  if (encodedEncryptionKey === readToken || encodedEncryptionKey === writeToken) {
+    throw new Error("The store-encryption key must be distinct from sidecar bearer credentials");
+  }
+  const encryptionKey = parseEncryptionKey(encodedEncryptionKey);
+  const responseLoss = responseLossConfiguration(environment);
+  const seed = parseStore(environment.DEV_SECRET_STORE_JSON ?? "{}");
+  let store = await loadOrCreateStore(storePath, encryptionKey, seed);
+  let mutationTail = Promise.resolve();
+  // A prior process may have renamed the file without syncing its directory.
+  // Require durable recovery before serving even an already-absent delete.
+  let needsSync = true;
+  const flush = async () => {
+    await sync(dirname(storePath));
+    needsSync = false;
+  };
+  await flush();
+
+  const mutate = (operation, afterPersist, beforeRename) => {
     const pending = mutationTail.then(async () => {
+      if (needsSync) await flush();
       const draft = cloneStore(store);
       const changed = await operation(draft);
       if (!changed) return;
-      await persistStore(storePath, encryptionKey, draft);
+      await persistStore(storePath, encryptionKey, draft, beforeRename);
       store = draft;
+      needsSync = true;
+      await flush();
       return afterPersist ? afterPersist() : undefined;
     });
     mutationTail = pending.catch(() => undefined);
     return pending;
   };
 
-  const server = createServer(async (request, response) => {
+  return async (request, response) => {
     if (request.method === "GET" && request.url === "/health") return json(response, 200, { status: "ok" });
     if (request.method !== "POST" || !isSecretRoute(request.url)) return json(response, 404, { error: "not_found" });
     const requiredToken = request.url === "/v1/resolve" ? readToken : writeToken;
@@ -80,15 +103,35 @@ async function main() {
 
     try {
       const body = await readJson(request);
-      if (!isSecretReference(body.reference)) return json(response, 400, { error: "invalid_reference" });
+      if (!isSecretReference(body?.reference)) return json(response, 400, { error: "invalid_reference" });
 
       if (request.url === "/v1/resolve") {
         // A resolve begun while a write is being committed observes the durable
         // result, never an in-memory value that has not reached disk.
         await mutationTail;
+        if (needsSync) throw new SecretStoreError();
         const secret = store.get(body.reference);
         if (!secret) return json(response, 404, { error: "secret_not_found" });
         return json(response, 200, secret);
+      }
+
+      if (request.url === "/v1/store-staged") {
+        if (!isSafeSecret(body.value)) return json(response, 400, { error: "invalid_secret" });
+        const deadline = typeof body.writeBefore === "string" ? Date.parse(body.writeBefore) : NaN;
+        if (!Number.isFinite(deadline) || new Date(deadline).toISOString() !== body.writeBefore) {
+          return json(response, 400, { error: "invalid_write_before" });
+        }
+        const checkDeadline = () => {
+          if (now() >= deadline) throw new StageRejectedError();
+        };
+        checkDeadline();
+        await mutate(draft => {
+          checkDeadline();
+          if (draft.has(body.reference)) throw new StageRejectedError();
+          draft.set(body.reference, body.value);
+          return true;
+        }, undefined, checkDeadline);
+        return empty(response, 204);
       }
 
       if (request.url === "/v1/store") {
@@ -108,18 +151,13 @@ async function main() {
       await mutate(draft => draft.delete(body.reference));
       return empty(response, 204);
     } catch (error) {
+      if (error instanceof StageRejectedError) return json(response, 409, { error: "stage_rejected" });
       if (error instanceof ResponseLossConsumedError) return json(response, 409, { error: "simulated_store_claim_consumed" });
       if (error instanceof RequestTooLargeError) return json(response, 413, { error: "payload_too_large" });
       if (error instanceof InvalidRequestError) return json(response, 400, { error: "invalid_json" });
       return json(response, 503, { error: "secret_store_unavailable" });
     }
-  });
-
-  server.listen(port, host, () => {
-    const address = server.address();
-    const listeningPort = typeof address === "object" && address ? address.port : port;
-    process.stdout.write(`Development secret sidecar listening on ${listeningPort}\n`);
-  });
+  };
 }
 
 function parseHost(value) {
@@ -191,7 +229,7 @@ function decodeCanonicalBase64(value, expectedLength) {
   return decoded;
 }
 
-async function persistStore(path, key, value) {
+async function persistStore(path, key, value, beforeRename) {
   const directory = dirname(path);
   await mkdir(directory, { recursive: true, mode: 0o700 });
 
@@ -209,18 +247,24 @@ async function persistStore(path, key, value) {
     ciphertext: ciphertext.toString("base64"),
   });
   const temporaryPath = join(directory, `.${basename(path)}.${process.pid}.${randomUUID()}.tmp`);
-  let handle;
+  let handle = await open(temporaryPath, "wx", 0o600);
   try {
-    handle = await open(temporaryPath, "wx", 0o600);
+    await handle.chmod(0o600);
     await handle.writeFile(envelope, { encoding: "utf8" });
     await handle.sync();
     await handle.close();
     handle = undefined;
-    await rename(temporaryPath, path);
-    await chmod(path, 0o600);
-    await syncDirectory(directory);
-  } catch {
+    if (beforeRename) {
+      // No async filesystem queue between the final check and publication.
+      beforeRename();
+      renameSync(temporaryPath, path);
+    } else {
+      await rename(temporaryPath, path);
+    }
+  } catch (error) {
     if (handle) await handle.close().catch(() => undefined);
+    await unlink(temporaryPath);
+    if (error instanceof StageRejectedError) throw error;
     throw new SecretStoreError();
   }
 }
@@ -264,7 +308,7 @@ function parseStore(value) {
 }
 
 function isSecretRoute(url) {
-  return url === "/v1/resolve" || url === "/v1/store" || url === "/v1/delete";
+  return url === "/v1/resolve" || url === "/v1/store" || url === "/v1/store-staged" || url === "/v1/delete";
 }
 
 function isSecretReference(value) {
@@ -327,6 +371,7 @@ async function readJson(request) {
   }
 }
 
+class StageRejectedError extends Error {}
 class RequestTooLargeError extends Error {}
 class InvalidRequestError extends Error {}
 class SecretStoreError extends Error {}
