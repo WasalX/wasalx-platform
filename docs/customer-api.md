@@ -25,8 +25,9 @@ Every new note is written to the append-only audit log with the API-key actor an
 
 - Database triggers queue an event in the same transaction as the change, so an event is neither lost nor sent for a change that was rolled back. Payloads hold IDs, ticket numbers and states, never message text or phone numbers.
 - Requests follow [Standard Webhooks](https://www.standardwebhooks.com/) (`webhook-id`, `webhook-timestamp`, `webhook-signature`). Signing secrets are kept in the secret store. A replaced secret keeps signing beside the new one for 24 hours.
-- An event can arrive more than once or out of order. A failed event is tried 8 times over about two days, then marked failed. Anyone who manages webhooks can send it again while it is in the log.
-- After 3 failed tries in a row, owners and admins get a [staff alert](notifications.md). It closes when a try succeeds, or when the webhook is turned off, deleted or given a new address.
+- An event can arrive more than once or out of order. After 8 unsuccessful attempts an event becomes a dead letter. Managers can resend it individually or replay up to 100 dead letters at once (25 by default) during the 30-day log window. Replay preserves the event ID and requires an active webhook whose circuit is not open.
+- After 10 consecutive failures (configurable from 3 to 100), the circuit opens and holds queued events. After the cooldown (default 300 seconds, range 30–86,400), one due event tests recovery. Success resumes delivery, failure restarts the cooldown. Managers can reset the circuit early. Counters track successful and failed attempts since telemetry began, while the dead letter count reflects the current log.
+- After 3 failed tries in a row, owners and admins get a [staff alert](notifications.md). It closes when a try succeeds, the circuit is reset, or when the webhook is turned off, deleted or given a new address.
 - An address must be `https` on port 443. Before each request the worker resolves the name, refuses it if any answer is a private, loopback, link-local or shared address, connects to the address it checked, and does not follow redirects.
 
 ## Operations

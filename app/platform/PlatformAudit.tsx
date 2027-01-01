@@ -83,6 +83,8 @@ const NAMED_ACTIONS = new Set([
   "workspace.grace_period_started",
   "workspace.deletion_started",
   "workspace.data_deleted",
+  "workspace.storage_removal_blocked",
+  "workspace.turned_off",
   "workspace.closed",
   "billing.settings_updated",
   "billing.plan_created",

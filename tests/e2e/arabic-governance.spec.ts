@@ -1,3 +1,4 @@
+import { registerDeveloperJourneys } from "./developer.fixture";
 import { openSettingsSection } from "./tenant-view-ready";
 import { expect, test } from "@playwright/test";
 import { arabicMessages } from "../../lib/i18n/messages/ar/index.ts";
@@ -34,6 +35,7 @@ import {
 } from "./workspace-access.fixture";
 
 installArabicHooks();
+if (role === "tenant_admin") registerDeveloperJourneys("ar");
 if (role === "tenant_admin") registerStoredAlertJourney("ar", open);
 // Owner shards have no spare time (#527); an administrator sees the same Home.
 if (role === "tenant_admin") registerHelpDeskHealthJourney("ar", open);

@@ -497,7 +497,7 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
               <div className={styles.toolbar}>
                 <label><MarketingIcon name="search" /><span className="wx-visually-hidden">{t("platform.tenants.searchLabel")}</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("platform.tenants.searchPlaceholder")} /></label>
                 <select aria-label={t("platform.tenants.filterLabel")} value={stateFilter} onChange={(event) => setStateFilter(event.target.value)}>
-                  <option value="">{t("platform.states.all")}</option><option value="ACTIVE">{t("platform.states.active")}</option><option value="PROVISIONING">{t("platform.states.provisioning")}</option><option value="PENDING">{t("platform.states.pending")}</option><option value="RUNNING">{t("platform.states.running")}</option><option value="FAILED_RETRYABLE">{t("platform.states.failed_retryable")}</option><option value="FAILED">{t("platform.states.failed")}</option><option value="SUSPEND_PENDING">{t("platform.states.suspend_pending")}</option><option value="SUSPENDING">{t("platform.states.suspending")}</option><option value="SUSPENDED">{t("platform.states.suspended")}</option><option value="RESUME_PENDING">{t("platform.states.resume_pending")}</option><option value="RESUMING">{t("platform.states.resuming")}</option><option value="DELETING">{t("operator.closing.closed")}</option>
+                  <option value="">{t("platform.states.all")}</option><option value="ACTIVE">{t("platform.states.active")}</option><option value="PROVISIONING">{t("platform.states.provisioning")}</option><option value="PENDING">{t("platform.states.pending")}</option><option value="RUNNING">{t("platform.states.running")}</option><option value="FAILED_RETRYABLE">{t("platform.states.failed_retryable")}</option><option value="FAILED">{t("platform.states.failed")}</option><option value="SUSPEND_PENDING">{t("platform.states.suspend_pending")}</option><option value="SUSPENDING">{t("platform.states.suspending")}</option><option value="SUSPENDED">{t("platform.states.suspended")}</option><option value="RESUME_PENDING">{t("platform.states.resume_pending")}</option><option value="RESUMING">{t("platform.states.resuming")}</option><option value="DELETING">{t("platform.states.deleting")}</option>
                 </select>
               </div>
               {query.trim() || stateFilter ? <p className={styles.count} role="status">{t(visibleTenants.length === 1 ? "platform.tenants.count.one" : "platform.tenants.count", { count: formatNumber(visibleTenants.length, locale) })}</p> : null}
@@ -527,6 +527,7 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
               tenant={workspace}
               disabled={loadingTenants || busy}
               busy={busy}
+              mayResume={closing.closure === null || closing.closure?.can_cancel === true || closing.closure?.state === "DELETING"}
               can={can}
               loadingUsage={loadingUsage === workspace.tenant_id}
               operator={operator}
@@ -974,7 +975,7 @@ function MoveReview({ tenants, disabled, review }: { tenants: TenantOperation[];
   </section>;
 }
 
-function WorkspaceView({ tenant, operator, can, disabled, busy, loadingUsage, inspectUsage, open, retry }: { tenant: TenantOperation; operator: { csrfToken: string }; can: (permission: PlatformPermission) => boolean; disabled: boolean; busy: boolean; loadingUsage: boolean; inspectUsage: () => void; open: (kind: "meta-routing" | "meta-transition" | "support" | "suspend" | "resume") => void; retry: () => void }) {
+function WorkspaceView({ tenant, mayResume, operator, can, disabled, busy, loadingUsage, inspectUsage, open, retry }: { tenant: TenantOperation; mayResume: boolean; operator: { csrfToken: string }; can: (permission: PlatformPermission) => boolean; disabled: boolean; busy: boolean; loadingUsage: boolean; inspectUsage: () => void; open: (kind: "meta-routing" | "meta-transition" | "support" | "suspend" | "resume") => void; retry: () => void }) {
   const { locale, t } = useI18n();
   const renderedAt = useRelativeClock();
   const allowedActions = new Set(tenant.allowed_actions ?? []);
@@ -992,7 +993,7 @@ function WorkspaceView({ tenant, operator, can, disabled, busy, loadingUsage, in
         <section className={styles.panel} aria-labelledby="platform-health-title">
           <div className={styles.panelHeader}><h2 id="platform-health-title">{t("operator.workspace.health")}</h2><WorkspaceStatus tenant={tenant} /></div>
           <dl className={styles.facts}>
-            <div><dt>{t("platform.tenants.columns.lifecycle")}</dt><dd>{tenant.tenant_state === "DELETING" ? t("operator.closing.closed") : stateLabel(state, t)}</dd></div>
+            <div><dt>{t("platform.tenants.columns.lifecycle")}</dt><dd>{tenant.tenant_state === "DELETING" ? removalLabel(tenant, t) : stateLabel(state, t)}</dd></div>
             <div><dt>{t("platform.states.zammad")}</dt><dd>{tenant.zammad_state ? stateLabel(tenant.zammad_state, t) : t("platform.zammad.notReady")}{tenant.zammad_version ? <> <bdi dir="ltr">{tenant.zammad_version}</bdi></> : null}</dd></div>
             <div><dt>{t("operator.workspace.created")}</dt><dd>{formatDateTime(tenant.created_at, locale, { dateStyle: "medium" })}</dd></div>
             <div><dt>{t("platform.tenants.columns.updated")}</dt><dd><time dateTime={tenant.updated_at}>{formatRelativeTime(tenant.updated_at, locale, renderedAt)}</time></dd></div>
@@ -1017,17 +1018,20 @@ function WorkspaceView({ tenant, operator, can, disabled, busy, loadingUsage, in
         {can("reviews:manage") ? <button type="button" className={styles.secondaryButton} disabled={disabled} onClick={() => open("meta-routing")}>{t("platform.metaRouting.open")}</button> : null}
         {can("reviews:manage") ? <button type="button" className={styles.secondaryButton} disabled={disabled} onClick={() => open("meta-transition")}>{t("platform.metaTransition.open")}</button> : null}
         {can("workspaces:manage") && allowedActions.has("SUSPEND") ? <button type="button" className={`${styles.secondaryButton} ${styles.dangerAction}`} disabled={disabled} onClick={() => open("suspend")}>{t("platform.actions.suspendShort")}</button> : null}
-        {can("workspaces:manage") && allowedActions.has("RESUME") ? <button type="button" className={styles.secondaryButton} disabled={disabled} onClick={() => open("resume")}>{t("platform.actions.reactivate")}</button> : null}
+        {can("workspaces:manage") && mayResume && allowedActions.has("RESUME") ? <button type="button" className={styles.secondaryButton} disabled={disabled} onClick={() => open("resume")}>{t("platform.actions.reactivate")}</button> : null}
       </section>
     </div>
   </>;
 }
 
+function removalLabel(tenant: TenantOperation, t: Translator) {
+  return t(tenant.status === "REMOVED" ? "operator.closing.closed" : "platform.states.deleting");
+}
+
 /** One plain answer for lists; the workspace page shows the exact state beside it. */
 function WorkspaceStatus({ tenant }: { tenant: TenantOperation }) {
   const { t } = useI18n();
-  // A workspace ends in this state only after it was closed.
-  if (tenant.tenant_state === "DELETING" && !tenant.status?.includes("FAILED")) return <Status value="DISABLED" label={t("operator.closing.closed")} />;
+  if (tenant.tenant_state === "DELETING" && !tenant.status?.includes("FAILED")) return <Status value="DISABLED" label={removalLabel(tenant, t)} />;
   const state = (tenant.status ?? tenant.tenant_state).toUpperCase();
   if (state.includes("FAILED") || (state === "COMPLETE" && tenant.zammad_state && tenant.zammad_state !== "WORKING"))
     return <Status value="NEEDS_ATTENTION" label={t("operator.workspace.attention")} />;
