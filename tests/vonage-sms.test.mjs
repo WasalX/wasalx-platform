@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import test from "node:test";
+import { createVonageSmsAdapter } from "../services/connector-worker/dist/packages/connectors/src/sms/vonage-adapter.js";
+import { MessagingAdapterRegistry } from "../services/connector-worker/dist/packages/connectors/src/messaging-adapter-registry.js";
 import {
   createVonageWebhookDecoder,
   decodeVonageSubmission,
@@ -384,4 +386,394 @@ test("failure on any part is terminal and receipts bind the provisioned address,
     { status: "DELIVERED" },
   ])
     assert.equal(receive({ ...dlr, ...overrides }), undefined);
+});
+
+const scope = { tenantId: "tenant-a", connectionId: "sms-a" };
+function config({ tenantId, connectionId }) {
+  const prefix = `secret://${tenantId}/connections/${connectionId}/vonage/`;
+  return {
+    tenantId,
+    connectionId,
+    sender,
+    signedWebhooks: binding.signedWebhooks,
+    webhookPath: binding.webhookPath,
+    apiKeyRef: prefix + "key",
+    apiSecretRef: prefix + "password",
+    signatureSecretRef: prefix + "signature",
+  };
+}
+const outbound = {
+  id: stored.messageId,
+  conversationId: "conversation",
+  provider: vonageProvider,
+  direction: "OUTBOUND",
+  externalId: "pending",
+  sender: { type: "PHONE", value: sender },
+  recipients: [{ type: "PHONE", value: customer }],
+  sentAt: new Date(now).toISOString(),
+  type: "TEXT",
+  text: "مرحبا ".repeat(20),
+};
+const resolve = async (input) => ({
+  ...input,
+  apiKey: binding.apiKey,
+  signatureSecret: binding.signatureSecret,
+});
+function adapter(deps = {}, options = {}) {
+  const registry = new MessagingAdapterRegistry();
+  registry.registerCanonicalAdapter(
+    createVonageSmsAdapter(
+      { ...config(scope), ...options },
+      {
+        now: () => new Date(now),
+        resolveSigningKey: resolve,
+        authorizeSend: async () => false,
+        send: assert.fail,
+        persistWebhook: assert.fail,
+        recordSubmission: assert.fail,
+        ...deps,
+      },
+    ),
+  );
+  return registry.require(vonageProvider, "SMS");
+}
+const webhook = (fields) => [envelope(signed(fields)), headers];
+
+test("registry binds Vonage signing and Basic credentials to one connection", async () => {
+  const a = adapter();
+  assert.equal(a.capabilities.text, true);
+  assert.equal(a.capabilities.deliveryReceipts, true);
+  assert.equal(a.capabilities.media, false);
+  for (const change of [
+    { sender: "local" },
+    { tenantId: "other" },
+    { connectionId: "other" },
+    { apiSecretRef: apiSecret },
+    { signatureSecretRef: config(scope).apiKeyRef },
+    { apiKeyRef: config(scope).apiKeyRef + "/../other" },
+    { apiSecretRef: "raw" },
+    { signatureSecret: "raw" },
+    { signedWebhooks: "MD5" },
+    { additionalOptOutKeywords: [" "] },
+  ])
+    assert.throws(() => adapter({}, change), TypeError);
+  for (const method of [
+    "persistWebhook",
+    "resolveSigningKey",
+    "recordSubmission",
+    "authorizeSend",
+    "send",
+    "now",
+  ])
+    assert.throws(() => adapter({ [method]: undefined }), TypeError);
+
+  const valid = webhook(inbound);
+  const invalid = { code: "VONAGE_INVALID_WEBHOOK" };
+  for (const change of [
+    { tenantId: "other" },
+    { connectionId: "other" },
+    { sender: customer },
+    { signatureSecretRef: apiSecret },
+    { apiKeyRef: apiSecret },
+    { apiKey: "abcd9999" },
+    { signatureSecret: "other" },
+  ]) {
+    const other = adapter({
+      resolveSigningKey: async (input) => ({
+        ...(await resolve(input)),
+        ...change,
+      }),
+    });
+    assert.equal(await other.verifyWebhook(...valid), false);
+    await assert.rejects(other.normalizeWebhookEvents(...valid), invalid);
+  }
+  for (const change of [
+    { to: customer.slice(1) },
+    { "api-key": "abcd9999" },
+    { timestamp: String(now / 1000 - 301) },
+  ]) {
+    const args = webhook({ ...inbound, ...change });
+    assert.equal(await a.verifyWebhook(...args), false);
+    await assert.rejects(a.normalizeWebhookEvents(...args), invalid);
+  }
+  const unavailable = adapter({
+    resolveSigningKey: async () => {
+      throw new Error(binding.signatureSecret);
+    },
+  });
+  await assert.rejects(unavailable.verifyWebhook(...valid), {
+    code: "SMS_KEY_UNAVAILABLE",
+    message: "SMS signing key unavailable",
+  });
+});
+
+test("probes are read-only and atomic STOP storage rolls back for retry, deduping by tenant and connection", async () => {
+  const committed = new Map();
+  let rollback = true;
+  const persistWebhook = async (
+    { tenantId, connectionId, event },
+    normalize,
+  ) => {
+    const key = [tenantId, connectionId, event.nonce].join("/");
+    if (committed.has(key)) return false;
+    const events = normalize();
+    if (rollback) throw new Error(binding.signatureSecret);
+    committed.set(key, { events, until: event.replayUntilMs });
+    return true;
+  };
+  const a = adapter({ persistWebhook });
+  const text = " إِلْغَاء الاشتراك ";
+  const args = webhook({ ...inbound, text });
+  assert.equal(await a.verifyWebhook(...args), true);
+  assert.equal(await a.verifyWebhook(...args), true);
+  assert.equal(committed.size, 0);
+  await assert.rejects(a.normalizeWebhookEvents(...args), {
+    code: "SMS_STORAGE_UNAVAILABLE",
+    retryable: true,
+    message: "SMS webhook storage unavailable",
+  });
+  rollback = false;
+  const expected = [
+    {
+      type: "MESSAGE",
+      message: {
+        id: inbound.messageId,
+        externalId: inbound.messageId,
+        conversationId: customer,
+        provider: vonageProvider,
+        direction: "INBOUND",
+        type: "TEXT",
+        text,
+        sender: { type: "PHONE", value: customer },
+        recipients: [{ type: "PHONE", value: sender }],
+        sentAt: outbound.sentAt,
+        metadata: { smsOptOut: true, smsProviderHandled: false },
+      },
+    },
+  ];
+  const receiveOnce = () => a.normalizeWebhookEvents(...args);
+  assert.deepEqual(await Promise.all([receiveOnce(), receiveOnce()]), [
+    expected,
+    [],
+  ]);
+  assert.deepEqual(committed.get("tenant-a/sms-a/fixture-1"), {
+    events: expected,
+    until: now + 300000,
+  });
+  for (const change of [{ tenantId: "tenant-b" }, { connectionId: "sms-b" }]) {
+    const other = adapter({ persistWebhook }, config({ ...scope, ...change }));
+    assert.deepEqual(await other.normalizeWebhookEvents(...args), expected);
+  }
+  assert.equal(committed.size, 3);
+});
+
+test("shared guard rejects invalid SMS before suppression and rechecks on every attempt", async () => {
+  const calls = [];
+  let allowed = true;
+  const a = adapter({
+    authorizeSend: async (input) => {
+      calls.push(input);
+      return allowed;
+    },
+    send: async (input) => {
+      calls.push(input);
+      return result(first, second);
+    },
+    recordSubmission: async (input) => {
+      calls.push(input);
+    },
+  });
+  for (const change of [
+    { sender: outbound.recipients[0] },
+    { direction: "INBOUND" },
+    { recipients: [...outbound.recipients, outbound.sender] },
+    { recipients: [{ type: "PHONE", value: "local" }] },
+    { provider: "other" },
+    { metadata: { smsOptOut: true } },
+    { metadata: { smsProviderHandled: true } },
+    { text: "x".repeat(3201) },
+  ])
+    await assert.rejects(a.sendCanonicalMessage({ ...outbound, ...change }), {
+      code: "SMS_INVALID_MESSAGE",
+    });
+  assert.deepEqual(calls, []);
+  assert.deepEqual(await a.sendCanonicalMessage(outbound), {
+    ...outbound,
+    externalId: "part-1",
+  });
+  for (allowed of [false, "true", undefined])
+    await assert.rejects(a.sendCanonicalMessage(outbound), {
+      code: "SMS_SEND_BLOCKED",
+    });
+  const gate = { ...scope, recipient: customer };
+  const { idempotencyKey } = calls[1];
+  assert.match(idempotencyKey, /^[a-f0-9]{64}$/u);
+  const { apiKeyRef, apiSecretRef } = config(scope);
+  assert.deepEqual(calls[1].auth, {
+    scheme: "BASIC",
+    username: apiKeyRef,
+    password: apiSecretRef,
+  });
+  assert.equal(calls[1].retries, 0);
+  assert.deepEqual(calls, [
+    gate,
+    {
+      ...scope,
+      idempotencyKey,
+      ...encodeVonageSms(
+        sender,
+        customer,
+        outbound.text,
+        apiSecretRef,
+        apiKeyRef,
+      ),
+    },
+    { ...scope, messageId: outbound.id, sender, submission },
+    gate,
+    gate,
+    gate,
+  ]);
+  const unavailable = adapter({
+    authorizeSend: async () => {
+      throw new Error(binding.signatureSecret);
+    },
+  });
+  await assert.rejects(unavailable.sendCanonicalMessage(outbound), {
+    code: "SMS_AUTHORIZATION_UNAVAILABLE",
+    retryable: false,
+  });
+});
+
+test("uncertain or partial sends retain every provable ID for reconciliation and never retry", async () => {
+  for (const [response, outcome, ids] of [
+    [result(failure), "REJECTED", []],
+    [result(first, failure, second), "PARTIAL", submission.partIds],
+    [{ ...result(first, second), attempts: 2 }, "UNKNOWN", submission.partIds],
+    [
+      { ...result(first, second), state: "OUTCOME_UNKNOWN" },
+      "UNKNOWN",
+      submission.partIds,
+    ],
+    [
+      { ...result(first, second), status: undefined },
+      "UNKNOWN",
+      submission.partIds,
+    ],
+    [result(first, { ...second, to: sender.slice(1) }), "UNKNOWN", ["part-1"]],
+    [null, "UNKNOWN", []],
+  ]) {
+    let attempts = 0;
+    const writes = [];
+    const a = adapter({
+      authorizeSend: async () => true,
+      send: async () => {
+        attempts++;
+        if (!response) throw new Error(binding.signatureSecret);
+        return response;
+      },
+      recordSubmission: async (input) => {
+        writes.push(input);
+      },
+    });
+    const rejected = outcome === "REJECTED";
+    await assert.rejects(a.sendCanonicalMessage(outbound), {
+      code: rejected ? "VONAGE_REJECTED" : "OUTCOME_UNKNOWN",
+      message: rejected
+        ? "Vonage rejected SMS"
+        : "SMS delivery outcome unknown",
+      outcomeKnown: rejected,
+      retryable: false,
+    });
+    assert.equal(attempts, 1);
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].submission.outcome, outcome);
+    assert.deepEqual(writes[0].submission.partIds, ids);
+    assert.equal(JSON.stringify(writes).includes(failure["error-text"]), false);
+  }
+  const lost = adapter({
+    authorizeSend: async () => true,
+    send: async () => result(first),
+    recordSubmission: async () => {
+      throw new Error(binding.signatureSecret);
+    },
+  });
+  await assert.rejects(lost.sendCanonicalMessage(outbound), {
+    code: "OUTCOME_UNKNOWN",
+    outcomeKnown: false,
+    retryable: false,
+  });
+});
+
+test("locked receipt transitions bind scope, sender, recipient and part before aggregating out of order", async () => {
+  let delivery;
+  const seen = new Set();
+  const a = adapter({
+    persistWebhook: async ({ event }, normalize) => {
+      if (seen.has(event.nonce)) return false;
+      const events = normalize(delivery);
+      if (event.status === "delivered")
+        delivery.deliveredPartIds = [
+          ...delivery.deliveredPartIds,
+          event.externalId,
+        ];
+      if (events[0]?.receipt.status === "FAILED") delivery.failed = true;
+      seen.add(event.nonce);
+      return true;
+    },
+  });
+  const receipt = (nonce, change = {}) =>
+    a.normalizeWebhookEvents(...webhook({ ...dlr, nonce, ...change }));
+  const invalid = { code: "VONAGE_INVALID_WEBHOOK" };
+  await assert.rejects(receipt("a"), {
+    code: "SMS_STORAGE_UNAVAILABLE",
+    retryable: true,
+  });
+  for (const change of [
+    { submission: { ...submission, partIds: ["part-1", "part-1"] } },
+    { deliveredPartIds: ["other"] },
+    { tenantId: "unbound" },
+    { connectionId: "unbound" },
+    { sender: customer },
+    { messageId: " " },
+  ]) {
+    delivery = { ...scope, ...stored, ...change };
+    await assert.rejects(receipt("a"), invalid);
+  }
+  delivery = { ...scope, ...stored };
+  for (const change of [{ msisdn: sender.slice(1) }, { messageId: "unknown" }])
+    await assert.rejects(receipt("a", change), invalid);
+  assert.equal(seen.size, 0);
+  const part2 = { messageId: "part-2" };
+  assert.deepEqual(await receipt("a", part2), []);
+  assert.deepEqual(await receipt("a", part2), []);
+  assert.deepEqual(await receipt("b", part2), []);
+  assert.deepEqual(await receipt("c", { status: "buffered" }), []);
+  const terminal = {
+    messageId: outbound.id,
+    provider: vonageProvider,
+    externalMessageId: "part-1",
+    receivedAt: outbound.sentAt,
+  };
+  assert.deepEqual(await receipt("d"), [
+    { type: "RECEIPT", receipt: { ...terminal, status: "DELIVERED" } },
+  ]);
+  assert.deepEqual(await receipt("e", { status: "failed" }), []);
+  delivery = { ...scope, ...stored };
+  assert.deepEqual(
+    await receipt("f", { ...part2, status: "failed", "err-code": "4" }),
+    [
+      {
+        type: "RECEIPT",
+        receipt: { ...terminal, status: "FAILED", errorCode: "4" },
+      },
+    ],
+  );
+  assert.deepEqual(await receipt("g"), []);
+  assert.deepEqual(await receipt("h", part2), []);
+  delivery = {
+    ...scope,
+    ...stored,
+    submission: decodeVonageSubmission(customer, result(first, failure)),
+  };
+  assert.deepEqual(await receipt("i"), []);
 });

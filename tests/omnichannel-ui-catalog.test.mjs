@@ -18,6 +18,7 @@ import {
   conversationListInput,
   filterConversationsByChannel,
   formatConversationFilters,
+  legacyConversationFilters,
   parseConversationFilters,
 } from "../lib/conversation-list.ts";
 import { parseConversation } from "../lib/conversations-contract.ts";
@@ -125,6 +126,20 @@ test("legacy and explicit channel metadata drive both badges and filters", () =>
     assert.equal(channelBadgeFor(channel).icon, icon);
     assert.ok(availableInboxChannels(items).includes(channel));
   }
+  const observed = availableInboxChannels([{ kind: "other", channel: "X" }]);
+  assert.ok(availableInboxChannels([], "WHATSAPP", observed).includes("X"));
+  const unknown = {
+    kind: "other",
+    channel: "NEW_CHANNEL",
+    provider: "meta",
+    connection_id: "legacy",
+  };
+  assert.equal(resolveConversationChannel(unknown), "OTHER");
+  assert.deepEqual(filterConversationsByChannel([unknown], "OTHER"), [unknown]);
+  assert.equal(
+    resolveConversationChannel({ ...unknown, channel: "TELEGRAM" }),
+    "TELEGRAM",
+  );
   const telegram = parseConversationFilters("channel-telegram.unassigned");
   assert.equal(activeFilterCount(telegram), 2);
   assert.equal(
@@ -141,11 +156,25 @@ test("legacy and explicit channel metadata drive both badges and filters", () =>
   assert.deepEqual(conversationListInput(telegram, "", 50, "next"), {
     view: "all",
     limit: 50,
+    channel: "TELEGRAM",
     unassigned: true,
     cursor: "next",
   });
+  assert.deepEqual(
+    conversationListInput(legacyConversationFilters(telegram), "", 50, "next"),
+    {
+      view: "all",
+      limit: 50,
+      unassigned: true,
+      cursor: "next",
+    },
+  );
   assert.equal(
-    conversationListInput({ ...telegram, channel: "EMAIL" }, "", 50).kind,
+    conversationListInput(
+      legacyConversationFilters({ ...telegram, channel: "EMAIL" }),
+      "",
+      50,
+    ).kind,
     "email",
   );
   assert.deepEqual(
@@ -199,6 +228,7 @@ test("preview channels stay gated while matching Inbox rows and shared filters",
     assert.ok(availableInboxChannels([], channel).includes(channel));
     const filters = parseConversationFilters(`channel-${provider}`);
     assert.equal(filters.channel, channel);
+    assert.equal(conversationListInput(filters, "", 50).channel, channel);
     assert.equal(formatConversationFilters(filters), `channel-${channel}`);
     assert.deepEqual(filterConversationsByChannel(items, filters.channel), [
       match,
@@ -257,6 +287,7 @@ test("native and historical web chat and SMS identities share one Inbox filter p
   for (const token of ["WEBCHAT", "webchat", "web-chat", "WEB_CHAT"]) {
     const filters = parseConversationFilters(`channel-${token}.closed`);
     assert.equal(filters.channel, "WEB_CHAT");
+    assert.equal(conversationListInput(filters, "", 50).channel, "WEB_CHAT");
     assert.equal(formatConversationFilters(filters), "channel-WEB_CHAT.closed");
   }
 });

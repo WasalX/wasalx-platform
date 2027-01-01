@@ -37,7 +37,11 @@ import {
 } from "./support/slice-six-mailbox.fixture.mjs";
 import { assertWorkspacePicker } from "./support/workspace-picker.fixture.mjs";
 import { withFixtureTenant } from "./meta-routing-fixture.mjs";
-import { channelBadgeFor, channelText } from "../lib/channels-catalog.ts";
+import {
+  channelBadgeFor,
+  channelText,
+  resolveConversationChannel,
+} from "../lib/channels-catalog.ts";
 import { testTls } from "./helpers/meta-simulation-fixture.mjs";
 import { conversationFromTicket } from "../lib/conversation-list.ts";
 import { getMessages } from "../lib/i18n/messages/index.ts";
@@ -3649,12 +3653,18 @@ async function assertSignedOwnerPhone(
           switch (operation) {
             case "CHECK":
               return { allowed: true };
-            case "CONVERSATION_LIST":
+            case "CONVERSATION_LIST": {
+              const matches = items.filter(
+                (item) =>
+                  !input.channel ||
+                  resolveConversationChannel(item) === input.channel,
+              );
               return {
-                items,
+                items: matches,
                 next_cursor: null,
-                counts: { all: items.length, waiting: 0, mine: 0 },
+                counts: { all: matches.length, waiting: 0, mine: 0 },
               };
+            }
             case "WAITING_SUMMARY":
               return { teams: [], longest: [] };
             case "CONVERSATION_START_OPTIONS":
@@ -3784,40 +3794,26 @@ async function assertSignedOwnerPhone(
     );
   }
 
-  // The fixture portal always shows its sample label here, so only a signed workspace proves this tag.
+  const openChannels = async (page, locale) => {
+    await page.goto(origin + "/app?view=connections");
+    await expect(page.locator("html")).toHaveAttribute("lang", locale);
+    await expect(page.locator("html")).toHaveAttribute(
+      "dir",
+      textDirection(locale),
+    );
+    return waitForTenantView(page, "connections");
+  };
+
   for (const [locale, label] of [
     ["en", "Help desk not checked recently · 6 hours ago"],
     ["ar", "لم يُفحص نظام الدعم مؤخرًا · قبل ٦ ساعات"],
   ]) {
+    // Clicking catalog filters scrolls past the title. Check its status in a fresh phone session.
     await t.test(
-      `${locale}: channel previews and an old help desk check stay neutral`,
+      `${locale} 390px: channel previews have no actions and respect catalog filters`,
       () =>
-        openPhone(locale, async (page, copy) => {
-          const zammad = {
-            state: "WORKING",
-            last_healthy_at: "2026-11-28T17:30:00.000Z",
-            check_interval_seconds: 600,
-            stale_after_seconds: 1_800,
-            stale: true,
-          };
-          await page.route("**/api/dashboard", async (route) => {
-            const response = await route.fetch();
-            const body = await response.json();
-            body.data.health = { ...body.data.health, status: "operational" };
-            body.data.health.zammad = zammad;
-            await route.fulfill({ response, json: body });
-          });
-          const refresh = () =>
-            page.evaluate(() =>
-              document.dispatchEvent(new Event("visibilitychange")),
-            );
-          await page.goto(origin + "/app?view=connections");
-          await expect(page.locator("html")).toHaveAttribute("lang", locale);
-          await expect(page.locator("html")).toHaveAttribute(
-            "dir",
-            textDirection(locale),
-          );
-          const workspace = await waitForTenantView(page, "connections");
+        openPhone(locale, async (page) => {
+          const workspace = await openChannels(page, locale);
           for (const { channel } of previews) {
             const { provider, nameKey } = channelBadgeFor(channel);
             const preview = workspace.locator(
@@ -3848,6 +3844,33 @@ async function assertSignedOwnerPhone(
               ).toHaveCount(0);
             }
           }
+        }),
+    );
+
+    // The fixture portal always shows its sample label here, so only a signed workspace proves this tag.
+    await t.test(
+      `${locale}: an old help desk check is neutral beside the title`,
+      () =>
+        openPhone(locale, async (page, copy) => {
+          const zammad = {
+            state: "WORKING",
+            last_healthy_at: "2026-11-28T17:30:00.000Z",
+            check_interval_seconds: 600,
+            stale_after_seconds: 1_800,
+            stale: true,
+          };
+          await page.route("**/api/dashboard", async (route) => {
+            const response = await route.fetch();
+            const body = await response.json();
+            body.data.health = { ...body.data.health, status: "operational" };
+            body.data.health.zammad = zammad;
+            await route.fulfill({ response, json: body });
+          });
+          const refresh = () =>
+            page.evaluate(() =>
+              document.dispatchEvent(new Event("visibilitychange")),
+            );
+          await openChannels(page, locale);
           await refresh();
           const tag = page
             .getByRole("main")

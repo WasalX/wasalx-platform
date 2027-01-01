@@ -504,7 +504,7 @@ registerGroupNoteJourneys("en", role, expectPathFailure);
 registerGroupCaptures("en", role, open);
 registerQuickJumpJourneys("en", role, open);
 registerUrlStateJourneys("en", role, open);
-registerInboxUrlStateJourneys("en", role, open);
+registerInboxUrlStateJourneys("en", role, open, expectPathFailure);
 registerSearchPageJourneys("en", role, open);
 registerDialogFocusJourneys("en", role, open, expectPathFailure);
 registerDetailNotFoundJourneys("en", role, open, expectPathFailure);

@@ -93,7 +93,7 @@ const mappedMessage = z.strictObject({
   text: z.string(),
 });
 
-const settings = z.strictObject({
+export const vonageWebhookSettings = z.strictObject({
   signedWebhooks: z.literal("HMAC_SHA256"),
   signatureSecret: z
     .string()
@@ -109,16 +109,18 @@ const settings = z.strictObject({
 /** Create per connection with resolved credentials. The runtime must atomically
  * claim nonce and persist the event in that tenant/connection scope. Verification
  * probes must never consume a nonce. */
-export function createVonageWebhookDecoder(config: z.input<typeof settings>) {
-  const binding = settings.safeParse(config).data;
+export function createVonageWebhookDecoder(
+  config: z.input<typeof vonageWebhookSettings>,
+) {
+  const binding = vonageWebhookSettings.safeParse(config).data;
   if (!binding) throw new TypeError("Invalid Vonage SMS binding");
   const classify = createSmsOptOutClassifier(binding.additionalOptOutKeywords);
   return (payload: unknown, headers: Headers, nowMs: number) =>
     decodeVonageWebhook(binding, payload, headers, nowMs, classify);
 }
 
-function decodeVonageWebhook(
-  binding: z.infer<typeof settings>,
+export function decodeVonageWebhook(
+  binding: z.infer<typeof vonageWebhookSettings>,
   payload: unknown,
   headers: Headers,
   nowMs: number,
@@ -188,7 +190,10 @@ function decodeVonageWebhook(
   };
 }
 
+export type VonageWebhookEvent = NonNullable<
+  ReturnType<typeof decodeVonageWebhook>
+>;
 export type VonagePartReceipt = Extract<
-  ReturnType<typeof decodeVonageWebhook>,
+  VonageWebhookEvent,
   { type: "PART_RECEIPT" }
 >;

@@ -16,6 +16,7 @@ import {
   dmConversation,
   mentionConversation,
   signing,
+  subscribedEventTypes,
   xId,
 } from "./activity.js";
 
@@ -41,9 +42,10 @@ const binding = z.strictObject({
 const config = binding.extend({
   signing,
   access: z.discriminatedUnion("mode", [
-    z.strictObject({ mode: z.literal("simulation") }),
+    z.strictObject({ mode: z.literal("simulation"), subscribedEventTypes }),
     z.strictObject({
       mode: z.literal("approved"),
+      subscribedEventTypes,
       meteredApproved: z.literal(true),
       subscriptionVerified: z.literal(true),
       scopes: z.array(z.string().min(1).max(128)).max(128),
@@ -243,7 +245,9 @@ export function validateXConfig(input: unknown) {
   if (
     access.mode === "approved" &&
     (!access.scopes.includes("tweet.read") ||
-      !access.scopes.includes("users.read"))
+      !access.scopes.includes("users.read") ||
+      (access.subscribedEventTypes?.includes("dm.received") &&
+        !access.scopes.includes("dm.read")))
   )
     throw denied();
   return validated.data;
@@ -260,6 +264,9 @@ export function xChannelCapabilities(input: XConfig) {
 function projectCapabilities(access: XConfig["access"]) {
   const simulation = access.mode === "simulation";
   const has = (scope: string) => simulation || access.scopes.includes(scope);
+  const events = access.subscribedEventTypes;
+  const publicComments =
+    !events || events.some((type) => type !== "dm.received");
   return Object.freeze(
     ChannelCapabilitiesSchema.parse({
       text: true,
@@ -270,9 +277,9 @@ function projectCapabilities(access: XConfig["access"]) {
       flows: false,
       reactions: false,
       groups: false,
-      direct: has("dm.read"),
-      publicComments: true,
-      publicCommentReplies: !simulation && has("tweet.write"),
+      direct: has("dm.read") && (!events || events.includes("dm.received")),
+      publicComments,
+      publicCommentReplies: publicComments && !simulation && has("tweet.write"),
       customerServiceWindowSeconds: null,
       authModes: ["OAUTH2"],
     }),
@@ -310,6 +317,7 @@ export class XAdapter implements CanonicalMessagingAdapter {
       accountId,
       this.capabilities.direct,
       access.mode === "simulation",
+      access.subscribedEventTypes,
     );
   }
 
@@ -328,6 +336,12 @@ export class XAdapter implements CanonicalMessagingAdapter {
     )
       throw denied();
     const { target, scopes } = access;
+    if (
+      target.route.kind === "mention"
+        ? !this.capabilities.publicCommentReplies
+        : !this.capabilities.direct
+    )
+      throw denied();
     const request = outbound(parsed.data, accountId, target, scopes);
     // Bound the complete operation, including response reads and transports that ignore abort.
     const controller = new AbortController();
