@@ -1,10 +1,13 @@
 import { z } from "zod";
+import { BoundedBodyError } from "../../lib/bounded-json";
+import type { ChannelSetup } from "../../lib/channels-catalog";
 import { normalizeUiErrorCode } from "../../lib/ui-error";
 import { ChannelCapabilitiesSchema } from "../../packages/core/src/messaging-contract";
 import {
-  ReserveMessagingConnection,
+  type MessagingStageReceipt,
   StageMessagingConnection,
 } from "../../packages/core/src/messaging-providers";
+import { stageMessagingConnection } from "./messaging-stage-client";
 
 const provider = z.enum(["x", "tiktok"]);
 export type Provider = z.infer<typeof provider>;
@@ -12,12 +15,6 @@ export type XTikTokStageInput = Pick<
   z.input<typeof StageMessagingConnection>,
   "name"
 > & { provider: Provider };
-
-// These are the only values the staging client returns. Neither grants access.
-export const receipt = z.strictObject({
-  connectionId: ReserveMessagingConnection.shape.connectionId,
-  version: ReserveMessagingConnection.shape.expectedVersion,
-});
 
 export const nameLimit = StageMessagingConnection.shape.name.maxLength;
 
@@ -37,8 +34,8 @@ export function stageInput(
 }
 
 const scope = {
-  workspaceKey: z.string().min(1),
-  revision: z.string().min(1),
+  workspaceKey: z.string().regex(/\S/),
+  revision: z.string().regex(/\S/),
 };
 const counter = z.int().min(0).max(999_999_999_999);
 const rate = z.strictObject({
@@ -121,7 +118,10 @@ export type XTikTokSetupProps = {
   workspaceKey: string;
   provider: Provider;
   access?: XTikTokAccess;
-  onStage?: (input: XTikTokStageInput) => Promise<z.output<typeof receipt>>;
+  staging?: boolean;
+  onStage?: (
+    input: XTikTokStageInput,
+  ) => Promise<z.output<typeof MessagingStageReceipt>>;
   onAuthorize?: () => Promise<void>;
   onRefresh?: () => Promise<void>;
 };
@@ -140,6 +140,8 @@ export function currentAccess({
 }
 
 export function writeFailure(error: unknown) {
+  // A truncated 201 can raise a local 400 while reading the receipt.
+  if (error instanceof BoundedBodyError) return "uncertain";
   const code = normalizeUiErrorCode(error);
   switch (code) {
     case "REAUTHENTICATION_REQUIRED":
@@ -156,4 +158,84 @@ export function writeFailure(error: unknown) {
     default:
       return "uncertain";
   }
+}
+
+type RenderContext = Parameters<ChannelSetup["render"]>[0];
+type StageState =
+  "available" | "saving" | "pending" | "stale" | "mfa" | "uncertain";
+
+// The catalog unmounts a collapsed editor. Keep its write lock with the
+// authorized renderer, without retaining a display name or a receipt.
+export function createXTikTokStage(
+  authority: ChannelSetup["authority"],
+  mutationHeaders: Record<string, string>,
+) {
+  const parsed = z.object({ ...scope, provider }).safeParse(authority);
+  if (authority?.authorized !== true || !parsed.success) return null;
+  const binding = parsed.data;
+  function matches(context: RenderContext) {
+    return (
+      authority?.authorized === true &&
+      authority.workspaceKey === binding.workspaceKey &&
+      authority.provider === binding.provider &&
+      authority.revision === binding.revision &&
+      context.workspaceKey === binding.workspaceKey &&
+      context.provider === binding.provider &&
+      context.revision === binding.revision &&
+      typeof context.onChanged === "function"
+    );
+  }
+
+  let state: StageState = "available";
+  let refreshed = false;
+  let current:
+    { context: RenderContext; update: (state: StageState) => void } | undefined;
+  function publish(next: StageState) {
+    state = next;
+    if (!current || !matches(current.context)) return;
+    current.update(state);
+    if (state === "pending" && !refreshed) {
+      refreshed = true;
+      current.context.onChanged();
+    }
+  }
+
+  return {
+    binding,
+    matches,
+    read: () => state,
+    mount(context: RenderContext, update: (state: StageState) => void) {
+      const editor = { context, update };
+      current = editor;
+      // A response received while collapsed may refresh only a matching remount.
+      publish(state);
+      return () => {
+        if (current === editor) current = undefined;
+      };
+    },
+    async stage(input: XTikTokStageInput) {
+      if (
+        !current ||
+        !matches(current.context) ||
+        state !== "available" ||
+        input.provider !== binding.provider
+      )
+        throw Object.assign(new Error("Setup unavailable"), { status: 409 });
+      publish("saving");
+      let result;
+      try {
+        result = await stageMessagingConnection(input, mutationHeaders);
+      } catch (error) {
+        const failure = writeFailure(error);
+        publish(
+          failure === "stale" || failure === "mfa" || failure === "uncertain"
+            ? failure
+            : "available",
+        );
+        throw error;
+      }
+      publish("pending");
+      return result;
+    },
+  };
 }

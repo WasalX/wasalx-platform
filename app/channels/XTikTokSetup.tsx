@@ -1,21 +1,26 @@
 "use client";
 
 import { useId, useLayoutEffect, useRef, useState } from "react";
-import { CAPABILITY_ICONS, channelText } from "../../lib/channels-catalog";
+import {
+  CAPABILITY_ICONS,
+  channelText,
+  type ChannelSetup,
+} from "../../lib/channels-catalog";
 import { formatDateTime, formatNumber } from "../../lib/i18n/format";
 import { arabicXTikTokSetup } from "../../lib/i18n/messages/ar/x-tiktok-setup";
 import { englishXTikTokSetup } from "../../lib/i18n/messages/en/x-tiktok-setup";
 import { interpolateMessage } from "../../lib/i18n/translate";
 import { uiErrorMessage } from "../../lib/ui-error";
+import { MessagingStageReceipt } from "../../packages/core/src/messaging-providers";
 import { EditorField, EditorForm } from "../EditorForm";
 import { focusResult, usePreserveSectionFocus } from "../ModalDialog";
 import { useI18n } from "../I18nProvider";
 import { SectionHead, Tag } from "../design-system/kit";
 import { Button, StatusBadge } from "../design-system/primitives";
 import {
+  createXTikTokStage,
   currentAccess,
   nameLimit,
-  receipt,
   stageInput,
   tiktokReasons,
   writeFailure,
@@ -104,6 +109,47 @@ function Diagnostics({ access }: { access: Health }) {
   );
 }
 
+/** Create once per server authority revision, outside the collapsible editor. */
+export function createXTikTokRenderer(
+  authority: ChannelSetup["authority"],
+  mutationHeaders: Record<string, string>,
+): ChannelSetup["render"] {
+  const session = createXTikTokStage(authority, mutationHeaders);
+  return function renderXTikTok(context) {
+    return session?.matches(context) ? (
+      <CatalogSetup
+        key={JSON.stringify(session.binding)}
+        session={session}
+        context={context}
+      />
+    ) : null;
+  };
+}
+
+function CatalogSetup({
+  session,
+  context,
+}: {
+  session: NonNullable<ReturnType<typeof createXTikTokStage>>;
+  context: Parameters<ChannelSetup["render"]>[0];
+}) {
+  const [state, setState] = useState(session.read);
+  useLayoutEffect(() => session.mount(context, setState), [session, context]);
+  const { workspaceKey, provider } = session.binding;
+  return (
+    <XTikTokSetup
+      workspaceKey={workspaceKey}
+      provider={provider}
+      access={{
+        ...session.binding,
+        phase: state === "saving" ? "available" : state,
+      }}
+      staging={state === "saving"}
+      onStage={session.stage}
+    />
+  );
+}
+
 export function XTikTokSetup(props: XTikTokSetupProps) {
   const access = currentAccess(props);
   const shell = useRef<HTMLElement>(null);
@@ -129,6 +175,7 @@ function Setup({
   access,
   snapshot,
   heading,
+  staging,
   onStage,
   onAuthorize,
   onRefresh,
@@ -140,7 +187,8 @@ function Setup({
   const { t, locale } = useI18n();
   const feedback = useRef<HTMLDivElement>(null);
   const locked = useRef(false);
-  const [busy, setBusy] = useState(false);
+  const [working, setWorking] = useState(false);
+  const busy = working || staging === true;
   const [refreshFailed, setRefreshFailed] = useState(false);
   const [result, setResult] = useState<Result>();
   const [name, setName] = useState("");
@@ -189,14 +237,17 @@ function Setup({
   }, [result]);
 
   async function submit() {
-    if (locked.current || !(stage || authorize) || (stage && !input)) return;
+    if (busy || locked.current || !(stage || authorize) || (stage && !input))
+      return;
     locked.current = true;
-    setBusy(true);
+    setWorking(true);
     try {
       if (stage && input) {
         const response = await onStage(input);
         setResult(
-          receipt.safeParse(response).success ? "pending" : "uncertain",
+          MessagingStageReceipt.safeParse(response).success
+            ? "pending"
+            : "uncertain",
         );
       } else if (authorize) {
         await onAuthorize();
@@ -208,13 +259,13 @@ function Setup({
       locked.current =
         failure === "mfa" || failure === "stale" || failure === "uncertain";
     } finally {
-      setBusy(false);
+      setWorking(false);
     }
   }
 
   async function check() {
     if (busy || !refresh) return;
-    setBusy(true);
+    setWorking(true);
     try {
       await onRefresh();
       setRefreshFailed(false);
@@ -225,7 +276,7 @@ function Setup({
         setResult(failure);
       } else setRefreshFailed(true);
     } finally {
-      setBusy(false);
+      setWorking(false);
     }
   }
 
