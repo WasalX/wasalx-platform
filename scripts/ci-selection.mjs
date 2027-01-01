@@ -43,8 +43,6 @@ const postgresCoreScenarios = [
   "nativeRouting",
   "nativeMembership",
 ];
-const messagingPrivacyPath =
-  /^(?:services|packages|tests)\/.*(?:privacy|retention|deletion|omnichannel)/iu;
 const postgresScenarioHints = [
   [/routing/iu, ["nativeRouting", "clientRouting"]],
   [/membership/iu, ["nativeMembership"]],
@@ -53,7 +51,6 @@ const postgresScenarioHints = [
   [/developer/iu, ["developerAccess"]],
   [/product.?release/iu, ["productReleases"]],
   [/privacy|retention|deletion/iu, ["privacyTargetLookup", "metaDeletion"]],
-  [messagingPrivacyPath, ["omnichannelMessagingPrivacy"]],
 ];
 const moduleExtensions = [
   "",
@@ -758,11 +755,10 @@ function reach(seeds, { dependencies, directories, owned, tests }, built) {
   return reached;
 }
 
-const full = (reason, postgresScenarios = []) => ({
+const full = (reason) => ({
   full: true,
   checks: true,
   lanes: {},
-  ...(postgresScenarios.length > 0 && { integration: true, postgresScenarios }),
   reason,
 });
 
@@ -814,9 +810,25 @@ export function postgresScenarioSelection(changes = []) {
     typeof entry === "string" ? entry : entry?.file,
   );
   const relevant = files.filter((file) => typeof file === "string");
-  const messaging = relevant.some((file) => messagingPrivacyPath.test(file));
+  const scenarios = affectedDatabaseScenarios(relevant);
+  // Keep directly edited scenarios even when migrations select the core set.
+  if (relevant.includes("tests/workspace-closure-postgres.mjs"))
+    scenarios.push("workspaceClosure");
+  return scenarios;
+}
+
+function affectedDatabaseScenarios(relevant) {
+  const privacyPath =
+    /^(?:services|packages|tests)\/.*(?:privacy|retention|deletion|omnichannel)/iu;
+  const messagingPrivacy = relevant.some((file) => privacyPath.test(file));
+  const scenarios = databaseScenarioHints(relevant, messagingPrivacy);
+  if (messagingPrivacy) scenarios.push("omnichannelMessagingPrivacy");
+  return scenarios;
+}
+
+function databaseScenarioHints(relevant, messagingPrivacy) {
   if (
-    !messaging &&
+    !messagingPrivacy &&
     !relevant.some(
       (file) =>
         postgresMigrationPath.test(file) ||
@@ -827,9 +839,8 @@ export function postgresScenarioSelection(changes = []) {
     return [];
   // Migration files and shared database/RLS primitives can affect every
   // tenant boundary. Run a small, deterministic core set in that case.
-  const core = [...postgresCoreScenarios];
-  if (messaging) core.push("omnichannelMessagingPrivacy");
-  if (relevant.some((file) => postgresMigrationPath.test(file))) return core;
+  if (relevant.some((file) => postgresMigrationPath.test(file)))
+    return [...postgresCoreScenarios];
   const selected = new Set();
   for (const file of relevant) {
     let matched = false;
@@ -840,9 +851,9 @@ export function postgresScenarioSelection(changes = []) {
     }
     // An unrecognised control-api database edit is unsafe to narrow. The core
     // set remains the fail-closed fallback for new repository/RLS surfaces.
-    if (!matched) return core;
+    if (!matched) return [...postgresCoreScenarios];
   }
-  return selected.size ? [...selected].sort() : core;
+  return selected.size ? [...selected].sort() : [...postgresCoreScenarios];
 }
 
 export function shouldRunDevInstall(changes = [], full = false) {
@@ -1118,8 +1129,15 @@ export function createSelectionPlanner(tracked, cwd) {
     return inputs.get(key);
   };
   const plan = (changes) => {
+    // Full PR checks don't include the scheduled PostgreSQL shards. Keep
+    // affected scenarios even when a new migration or sidecar forces full CI.
     const postgresScenarios = postgresScenarioSelection(changes);
-    const fallback = (reason) => full(reason, postgresScenarios);
+    const fullPlan = (reason) => ({
+      ...full(reason),
+      ...(postgresScenarios.length
+        ? { integration: true, postgresScenarios }
+        : {}),
+    });
     for (const { status, file } of changes) {
       const graphed =
         status === "M" ||
@@ -1130,20 +1148,14 @@ export function createSelectionPlanner(tracked, cwd) {
           postgresMigrationPath.test(file) ||
           controlApiDatabasePath.test(file));
       if (fullInput.test(file) || (!graphed && !dedicatedLane)) {
-        return fallback(`shared or structural input changed (${file})`);
+        return fullPlan(`shared or structural input changed (${file})`);
       }
     }
     const deleted = changes
       .filter(({ status }) => status === "D")
       .map(({ file }) => file)
       .sort();
-    let inputs;
-    try {
-      inputs = load(deleted);
-    } catch (error) {
-      return fallback(`selection unavailable (${error.code ?? error.message})`);
-    }
-    const { jobInputs, checkInputs } = inputs;
+    const { jobInputs, checkInputs } = load(deleted);
     const files = changes.map(({ file }) => file);
     const selects = (inputs) => files.some((file) => inputs.has(file));
     const unmapped = files.find(
@@ -1155,7 +1167,7 @@ export function createSelectionPlanner(tracked, cwd) {
         !checkInputs.has(file) &&
         !jobInputs.some(([, inputs]) => inputs.has(file)),
     );
-    if (unmapped) return fallback(`unmapped input (${unmapped})`);
+    if (unmapped) return fullPlan(`unmapped input (${unmapped})`);
     return {
       full: false,
       // The checks matrix guards path names, so every added or deleted path runs it.

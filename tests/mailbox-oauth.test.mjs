@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
+import { getSharedOutboundHttpPool } from "@wasalx/core/http-pool";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
+import { MockAgent } from "undici";
 import {
   beginMailboxOAuth,
   completeMailboxOAuth,
@@ -527,6 +529,97 @@ function refreshFlow(
       refreshMailboxOAuth({ ...scope, extra: "private" }, expected, deps),
   };
 }
+
+// Exercise native fetch below the injected fixture, including its 421 retry.
+// The unguarded fallback also goes through the mock, never a live provider.
+function nativeDispatches(t, deps, misdirected) {
+  const agent = new MockAgent();
+  agent.disableNetConnect();
+  t.after(() => agent.close());
+  const pool = getSharedOutboundHttpPool("mailbox-oauth");
+  const methods = [];
+  t.mock.method(pool, "dispatch", (options, handler) => {
+    methods.push(options.method);
+    return agent.dispatch(options, handler);
+  });
+  const fixture = deps.fetch;
+  const origin = "https://mailbox.invalid";
+  const endpoint = agent.get(origin);
+  deps.fetch = async (url, init) => {
+    const { pathname } = new URL(url);
+    const match = { method: init.method, path: pathname };
+    if (misdirected || init.method === "GET")
+      endpoint.intercept(match).reply(421, "private provider details");
+    // A replay would return valid credentials. Safe key reads may retry.
+    const response = await fixture(url, init);
+    endpoint.intercept(match).reply(200, await response.text(), {
+      headers: { "content-type": "application/json" },
+    });
+    return fetch(origin + pathname, { dispatcher: pool, ...init });
+  };
+  return methods;
+}
+
+for (const scope of [google, microsoft]) {
+  for (const status of [200, 421]) {
+    test(`${scope.provider} dispatches the code once on HTTP ${status}`, async (t) => {
+      const flow = await start(scope);
+      const methods = nativeDispatches(t, flow.deps, status === 421);
+      const outcome = await flow.complete();
+      assert.equal(await flow.complete(), "invalid_state");
+      if (status === 421) {
+        assert.deepEqual(methods, ["POST"]);
+        assert.equal(outcome, "exchange_failed");
+        assert.deepEqual(flow.grants, []);
+      } else {
+        assert.deepEqual(methods, ["POST", "GET", "GET"]);
+        assert.equal(outcome, "authorized");
+        assert.equal(flow.grants.length, 1);
+        assert.equal(flow.grants[0].grant.refreshToken, "synthetic-refresh");
+      }
+    });
+
+    test(`${scope.provider} dispatches the refresh token once on HTTP ${status}`, async (t) => {
+      const flow = refreshFlow(scope, () =>
+        Response.json({ ...refreshed, refresh_token: "synthetic-rotated" }),
+      );
+      const methods = nativeDispatches(t, flow.deps, status === 421);
+      const outcome = await flow.run();
+      assert.deepEqual(methods, ["POST"]);
+      if (status === 421) {
+        assert.equal(outcome, "exchange_failed");
+        assert.deepEqual(flow.commits, []);
+        assert.equal(flow.stored.generation, version.generation);
+      } else {
+        assert.equal(outcome, "refreshed");
+        assert.equal(flow.commits.length, 1);
+        assert.equal(
+          flow.commits[0].change.grant.refreshToken,
+          "synthetic-rotated",
+        );
+      }
+    });
+  }
+}
+
+test("a late rotated grant is cancelled without replay, replacement or revocation", async (t) => {
+  const deadline = new AbortController();
+  t.mock.method(AbortSignal, "timeout", () => deadline.signal);
+  const response = Response.json({
+    ...refreshed,
+    refresh_token: "synthetic-rotated",
+  });
+  const cancel = t.mock.method(response.body, "cancel");
+  const flow = refreshFlow(microsoft, () => {
+    deadline.abort(new Error("private provider details"));
+    return response;
+  });
+  assert.equal(await flow.run(), "exchange_failed");
+  assert.equal(flow.calls.length, 1);
+  assert.equal(flow.calls[0].init.signal, deadline.signal);
+  assert.equal(cancel.mock.callCount(), 1);
+  assert.deepEqual(flow.commits, []);
+});
 
 for (const scope of [google, microsoft]) {
   test(

@@ -17,43 +17,24 @@ import {
   type ReplyReservation,
 } from "./reply.js";
 import { identifier, instant, readMessage } from "./webhook.js";
+import {
+  approval,
+  region,
+  regionAllowed,
+  workerGrant,
+} from "./authorization.js";
 
-const permissions = [
-  "message.list.manage",
-  "message.list.read",
-  "message.list.send",
-  "user.account.type",
-];
-const secret = z
-  .string()
-  .min(1)
-  .max(4096)
-  .regex(/^[\x21-\x7e]+$/u)
-  .refine((value) => !value.toLowerCase().startsWith("secret://"));
 const account = binding
   .extend({
-    appSecret: secret,
-    accessToken: secret,
+    ...approval.shape,
+    ...region.shape,
+    ...workerGrant.shape,
     expiresAtMs: instant,
-    scope: z
-      .string()
-      .max(4096)
-      .refine((s) => permissions.every((p) => s.split(",").includes(p))),
-    businessMessagingApproved: z.literal(true),
-    privacyReviewPassed: z.literal(true),
-    hasAdvancedAccess: z.literal(true),
-    ownerOver18: z.literal(true),
-    signupRegion: z.enum(["US", "REST_OF_WORLD"]),
-    usReviewPassed: z.boolean().optional(),
-    usdsAddendumSigned: z.boolean().optional(),
     maxSkewSeconds: z.int().positive().max(300).default(300),
     timeoutMs: z.int().positive().max(30000).default(15000),
   })
   .strict()
-  .refine(
-    (a) =>
-      a.signupRegion !== "US" || (a.usReviewPassed && a.usdsAddendumSigned),
-  );
+  .refine(regionAllowed);
 const success = z.object({
   message: z.object({ message_id: identifier }),
 });
@@ -62,12 +43,15 @@ type ReserveReply = (
   signal: AbortSignal,
 ) => Promise<ReplyReservation | null>;
 const callable = (value: unknown) => typeof value === "function";
-const configSchema = z.strictObject({
-  account,
+export const workerOptions = z.strictObject({
+  signal: z.instanceof(AbortSignal).optional(),
   inboundMedia: inboundMedia.optional(),
   reserveReply: z.custom<ReserveReply>(callable),
-  transport: z.custom<typeof fetch>(callable),
   now: z.custom<() => number>(callable).optional(),
+});
+const configSchema = workerOptions.extend({
+  account,
+  transport: z.custom<typeof fetch>(callable),
 });
 export type TikTokConfig = z.input<typeof configSchema>;
 export function validateTikTokConfig(input: unknown) {
@@ -91,6 +75,7 @@ export class TikTokAdapter implements CanonicalMessagingAdapter {
   readonly #inboundMedia: TikTokConfig["inboundMedia"];
   readonly #reserve: TikTokConfig["reserveReply"];
   readonly #transport: typeof fetch;
+  readonly #signal?: AbortSignal;
   readonly #now: () => number;
 
   constructor(input: TikTokConfig) {
@@ -99,10 +84,12 @@ export class TikTokAdapter implements CanonicalMessagingAdapter {
     this.#inboundMedia = config.inboundMedia;
     this.#reserve = config.reserveReply;
     this.#transport = config.transport;
+    this.#signal = config.signal;
     this.#now = config.now ?? Date.now;
   }
 
   #time() {
+    this.#signal?.throwIfAborted();
     const now = instant.parse(this.#now());
     if (now >= this.#account.expiresAtMs)
       throw new Error("TikTok authorization expired");
@@ -137,6 +124,7 @@ export class TikTokAdapter implements CanonicalMessagingAdapter {
       return await withMessageApi(
         this.#account,
         this.#transport,
+        this.#signal,
         () => this.#time(),
         (api) => ingestMedia(api, config, this.#account, message),
       );
@@ -157,6 +145,7 @@ export class TikTokAdapter implements CanonicalMessagingAdapter {
       return await withMessageApi(
         this.#account,
         this.#transport,
+        this.#signal,
         () => this.#time(),
         async (api) => {
           const m = CanonicalMessageSchema.parse(input);
@@ -189,15 +178,20 @@ export class TikTokAdapter implements CanonicalMessagingAdapter {
                   },
                 }
               : body;
-          checkReply();
-          attempted = true;
           const data = success.parse(
-            await api.request("send/", {
-              business_id: businessId,
-              recipient_type: "CONVERSATION",
-              recipient: m.conversationId,
-              ...content,
-            }),
+            await api.request(
+              "send/",
+              {
+                business_id: businessId,
+                recipient_type: "CONVERSATION",
+                recipient: m.conversationId,
+                ...content,
+              },
+              () => {
+                checkReply();
+                attempted = true;
+              },
+            ),
           );
           return { ...m, externalId: data.message.message_id };
         },
