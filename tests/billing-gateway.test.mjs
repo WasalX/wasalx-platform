@@ -43,6 +43,9 @@ test("payment gateway contract double signs and verifies synthetic webhook paylo
   assert.equal(session.provider, "TEST");
   assert.equal(session.state, "PENDING");
   const event = {
+    tenantId: input.tenantId,
+    provider: gateway.provider,
+    providerSessionId: session.providerSessionId,
     eventId: "event-1",
     kind: "PAYMENT_SETTLED",
     providerPaymentId: "payment-1",
