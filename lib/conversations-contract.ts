@@ -37,6 +37,9 @@ export type Conversation = {
   connection_id: string | null;
   connection_name: string | null;
   delivery_failed: boolean;
+  /** Optional omnichannel metadata; legacy WhatsApp/Email rows omit these and derive cleanly from kind. */
+  channel?: string | null;
+  provider?: string | null;
 };
 export type ConversationPage = {
   items: Conversation[];
@@ -64,6 +67,7 @@ const UUID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/iu;
 const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/u;
 const KINDS = ["private", "group", "email", "other"];
 const SENDERS = ["customer", "agent", "bot", "system"];
+export const CHANNEL_TOKEN = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/u;
 
 type Row = Record<string, unknown>;
 function record(value: unknown): Row {
@@ -114,6 +118,8 @@ export function parseConversation(value: unknown): Conversation {
     ),
   );
   check(Array.isArray(row.tags) && row.tags.every(text));
+  for (const value of [row.channel, row.provider])
+    check(value == null || (text(value) && CHANNEL_TOKEN.test(value)));
   return row as Conversation;
 }
 
