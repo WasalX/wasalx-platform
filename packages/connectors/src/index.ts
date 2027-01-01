@@ -18,3 +18,4 @@ export {
   verifyTelegramWebhookSecret,
 } from "./telegram/index.js";
 export type { TelegramConfig } from "./telegram/index.js";
+export * from "./web-chat/index.js";
