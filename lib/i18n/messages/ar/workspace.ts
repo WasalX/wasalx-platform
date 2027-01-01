@@ -31,7 +31,6 @@ import { arabicEmailSetupMessages } from "./email-setup.ts";
 import { arabicSecurityMessages } from "./security.ts";
 import { arabicEventRulesMessages } from "./event-rules.ts";
 import { arabicConversationSetupMessages } from "./conversation-setup.ts";
-import { arabicOperatorToolsMessages } from "./operator-tools.ts";
 import { arabicQuickRepliesMessages } from "./quick-replies.ts";
 import { arabicAccountMessages } from "./account.ts";
 import { arabicReleasesMessages } from "./releases.ts";
@@ -73,7 +72,6 @@ export const arabicWorkspaceMessages = {
   ...arabicSecurityMessages,
   ...arabicEventRulesMessages,
   ...arabicConversationSetupMessages,
-  ...arabicOperatorToolsMessages,
   ...arabicQuickRepliesMessages,
   ...arabicAccountMessages,
   ...arabicBillingMessages,

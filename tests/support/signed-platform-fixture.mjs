@@ -338,6 +338,7 @@ export async function withSignedPlatformFixture(run) {
     };
     await run({
       resources,
+      controlOrigin,
       portalOrigin,
       browserExecutable,
       connectorWorkerUrl,
@@ -472,6 +473,7 @@ export async function assertSignedSliceFiveJourneys(t, resources, origin) {
           "(SELECT to_jsonb(p) FROM retention_policies p WHERE tenant_id=$1) AS policy, " +
           "(SELECT jsonb_agg(to_jsonb(h) ORDER BY id) FROM privacy_legal_holds h WHERE tenant_id=$1) AS holds, " +
           "(SELECT count(*) FROM privacy_requests WHERE tenant_id=$1) AS requests, " +
+          "(SELECT count(*) FROM privacy_request_extensions WHERE tenant_id=$1) AS extensions, " +
           "(SELECT count(*) FROM privacy_jobs WHERE tenant_id=$1) AS jobs, " +
           "(SELECT count(*) FROM bot_flow_operations WHERE tenant_id=$1) AS receipts, " +
           "(SELECT count(*) FROM audit_events WHERE tenant_id=$1 AND (action LIKE 'privacy.%' OR action='audit.exported')) AS audit",
@@ -571,7 +573,14 @@ export async function assertSignedSliceFiveJourneys(t, resources, origin) {
               ],
               ...(role === "tenant_admin"
                 ? []
-                : [["POST", "/requests", { ...scope, requestType: "EXPORT" }]]),
+                : [
+                    ["POST", "/requests", { ...scope, requestType: "EXPORT" }],
+                    [
+                      "POST",
+                      "/requests/" + itemId + "/extend",
+                      { extensionDays: 7, reason: "Synthetic denied extension" },
+                    ],
+                  ]),
             ];
             for (const [method, path, data] of mutations) {
               const response = await tenantContext.request.fetch(
@@ -1069,6 +1078,16 @@ class IdentityServer {
     });
     return instance;
   }
+  signAccessToken(subject, audience, claims) {
+    return new SignJWT(claims)
+      .setProtectedHeader({ alg: "RS256", kid: this.jwk.kid })
+      .setIssuer(this.origin)
+      .setAudience(audience)
+      .setSubject(subject)
+      .setIssuedAt()
+      .setExpirationTime("10m")
+      .sign(this.privateKey);
+  }
   async handle(request, response) {
     const url = new URL(request.url, this.origin);
     if (url.pathname === "/health")
@@ -1201,18 +1220,13 @@ class IdentityServer {
           ? { platform_role: "platform_operator" }
           : {}),
       };
-      const accessToken = await new SignJWT(accessClaims)
-        .setProtectedHeader({ alg: "RS256", kid: "platform-invitation-test" })
-        .setIssuer(this.origin)
-        .setAudience(
-          record.clientId === "wasalx-platform-portal"
-            ? "wasalx-platform-api"
-            : "wasalx-control-api",
-        )
-        .setSubject(identity.subject)
-        .setIssuedAt()
-        .setExpirationTime("10m")
-        .sign(this.privateKey);
+      const accessToken = await this.signAccessToken(
+        identity.subject,
+        record.clientId === "wasalx-platform-portal"
+          ? "wasalx-platform-api"
+          : "wasalx-control-api",
+        accessClaims,
+      );
       const idToken = await new SignJWT({
         sid: record.sid,
         nonce: record.nonce,

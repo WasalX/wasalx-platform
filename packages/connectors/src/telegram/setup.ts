@@ -23,21 +23,39 @@ const installation = z.strictObject({
   botId,
   secretReference: z.string().max(512),
 });
+export {
+  installation as TelegramInstallationSchema,
+  credential as TelegramCredentialSchema,
+};
 export type TelegramInstallation = z.infer<typeof installation>;
 const claimRequest = scopeSchema.extend(installation.shape).extend({
   operation: z.enum(["register", "health", "revoke"]),
 });
 const routeToken = z.string().regex(/^[A-Za-z0-9_-]{32,256}$/u);
-const claimSchema = claimRequest.extend({
-  routeToken,
-  previousRouteTokenHash: z
-    .string()
-    .regex(/^[a-f0-9]{64}$/u)
-    .optional(),
-});
+const routeTokenHash = z.string().regex(/^[a-f0-9]{64}$/u);
+const claimSchema = z.discriminatedUnion("operation", [
+  claimRequest.extend({
+    operation: z.literal("register"),
+    routeToken,
+    previousRouteTokenHash: routeTokenHash.optional(),
+  }),
+  claimRequest.extend({
+    operation: z.enum(["health", "revoke"]),
+    routeTokenHash,
+  }),
+]);
 type ClaimRequest = z.infer<typeof claimRequest>;
 type Claim = z.infer<typeof claimSchema>;
 type Transport = Pick<TelegramConfig, "fetchImpl" | "resolveDns" | "timeoutMs">;
+
+export type TelegramStageDependencies = Transport & {
+  /** Bind to the authorized reservation and recheck ownership after getMe.
+   * The server owns reference allocation, cleanup and subsequent adoption. */
+  stageCredentials(
+    owner: Readonly<Scope & { botId: string }>,
+    material: { readonly primary: Readonly<z.infer<typeof credential>> },
+  ): Promise<{ stageId: string }>;
+};
 
 export type TelegramSetupDependencies = Transport & {
   /** Server configuration only. No URL or route token is accepted from the installer. */
@@ -62,8 +80,9 @@ export type TelegramSetupDependencies = Transport & {
   };
   /**
    * Shared connection lifecycle must serialize by global Telegram bot ID, verify
-   * the authorized revision and hold its claim until work finishes. Supply the
-   * issued route and, only for rotation, the current owned route's token hash.
+   * the authorized revision and hold its claim until work finishes. Supply only
+   * the digest for health/revoke. Registration needs the one-time issued token
+   * and, only for rotation, the previous owned route's digest.
    * Retain both revisions for reconciliation on an uncertain mutation outcome.
    */
   withBotClaim(
@@ -186,9 +205,26 @@ class SetupClient extends TelegramAdapter {
   }
 }
 
-function diagnostics(info: z.infer<typeof webhookInfo>, expected: string) {
-  const route =
-    info.url === expected ? "MATCH" : info.url === "" ? "UNSET" : "OTHER";
+function routeStatus(url: string, prefix: string, claim: Claim) {
+  if (url === "") return "UNSET";
+  // Compare the exact configured origin and path before hashing. URL parsing
+  // would normalize alternate paths that must never authorize a mutation.
+  if (!url.startsWith(prefix)) return "OTHER";
+  const observed = routeToken.safeParse(url.slice(prefix.length));
+  if (!observed.success) return "OTHER";
+  const digest = createHash("sha256").update(observed.data).digest("hex");
+  const owned =
+    claim.operation === "register"
+      ? observed.data === claim.routeToken ||
+        digest === claim.previousRouteTokenHash
+      : digest === claim.routeTokenHash;
+  return owned ? "MATCH" : "OTHER";
+}
+
+function diagnostics(
+  info: z.infer<typeof webhookInfo>,
+  route: ReturnType<typeof routeStatus>,
+) {
   return {
     route,
     pendingUpdates: info.pending_update_count,
@@ -201,33 +237,72 @@ function diagnostics(info: z.infer<typeof webhookInfo>, expected: string) {
   } as const;
 }
 
-function ownedPreviousRoute(url: string, prefix: string, claim: Claim) {
-  if (!claim.previousRouteTokenHash || !url.startsWith(prefix)) return false;
-  const previous = routeToken.safeParse(url.slice(prefix.length));
-  return (
-    previous.success &&
-    createHash("sha256").update(previous.data).digest("hex") ===
-      claim.previousRouteTokenHash
-  );
+async function verifiedBot(
+  transport: Transport,
+  context: Scope,
+  botToken: string,
+) {
+  const scope = validate(scopeSchema, context, "INVALID_SCOPE");
+  const value = {
+    accessToken: validate(token, botToken, "INVALID_TOKEN"),
+    hmacKey: randomBytes(32).toString("base64url"),
+  };
+  const client = new SetupClient(scope, value, transport);
+  const id = await client.verifyIdentity().catch(() => {
+    throw new SetupError("IDENTITY_UNVERIFIED");
+  });
+  return { scope, value, id };
+}
+
+// Keep plain data properties for the credential writer, outside JSON, spread
+// and ordinary diagnostic output. Only named server-side reads see the values.
+function serverOnly<T extends object>(value: T): Readonly<T> {
+  for (const key of Object.keys(value))
+    Object.defineProperty(value, key, { enumerable: false });
+  return Object.freeze(value);
+}
+
+/** Server-only handoff for a reserved messaging connection. */
+export async function stageTelegramBot(
+  deps: TelegramStageDependencies,
+  context: Scope,
+  botToken: string,
+) {
+  const { scope, value, id } = await verifiedBot(deps, context, botToken);
+  try {
+    const receipt = await deps.stageCredentials(
+      serverOnly({ ...scope, botId: id }),
+      Object.freeze({ primary: serverOnly(value) }),
+    );
+    // Require exactly one own data property, including non-enumerable keys.
+    if (
+      Object.getPrototypeOf(receipt) !== Object.prototype ||
+      Reflect.ownKeys(receipt).length !== 1
+    )
+      throw new SetupError("STAGING_UNCONFIRMED", false);
+    const stageId = z
+      .uuidv4()
+      .parse(Object.getOwnPropertyDescriptor(receipt, "stageId")?.value);
+    return serverOnly({ stageId, botId: id });
+  } catch {
+    // A lost or invalid receipt may follow a committed write. Never replay it.
+    throw new SetupError("STAGING_UNCONFIRMED", false);
+  }
 }
 
 /** Provider operations only. The shared lifecycle owns activation, retirement and cleanup. */
 export class TelegramBotSetup {
-  private readonly origin: URL;
+  private readonly bot: ClaimedBot;
   constructor(private readonly deps: TelegramSetupDependencies) {
-    this.origin = publicOrigin(deps.webhookOrigin);
+    this.bot = new ClaimedBot(deps);
   }
 
   async stage(context: Scope, botToken: string): Promise<TelegramInstallation> {
-    const scope = validate(scopeSchema, context, "INVALID_SCOPE");
-    const value = {
-      accessToken: validate(token, botToken, "INVALID_TOKEN"),
-      hmacKey: randomBytes(32).toString("base64url"),
-    };
-    const client = new SetupClient(scope, value, this.deps);
-    const id = await client.verifyIdentity().catch(() => {
-      throw new SetupError("IDENTITY_UNVERIFIED");
-    });
+    const { scope, value, id } = await verifiedBot(
+      this.deps,
+      context,
+      botToken,
+    );
     const secretReference = referencePrefix(scope) + randomUUID();
     const candidate = Object.freeze({ ...scope, botId: id, secretReference });
     try {
@@ -254,20 +329,39 @@ export class TelegramBotSetup {
   }
 
   async register(scope: Scope, staged: TelegramInstallation) {
-    await this.run(scope, staged, "register");
+    await this.bot.run(scope, staged, "register");
     return { registered: true } as const;
   }
 
   async health(scope: Scope, staged: TelegramInstallation) {
-    return this.run(scope, staged, "health");
+    return this.bot.run(scope, staged, "health");
   }
 
   async revoke(scope: Scope, staged: TelegramInstallation) {
-    await this.run(scope, staged, "revoke");
+    await this.bot.run(scope, staged, "revoke");
     return { revoked: true } as const;
   }
+}
 
-  private async run(
+/** Runtime probes use the same claim and transport without provisioning privileges. */
+type HealthDependencies = Transport &
+  Pick<TelegramSetupDependencies, "webhookOrigin" | "secrets" | "withBotClaim">;
+
+export function telegramBotHealth(
+  deps: HealthDependencies,
+  scope: Scope,
+  staged: TelegramInstallation,
+) {
+  return new ClaimedBot(deps).run(scope, staged, "health");
+}
+
+class ClaimedBot {
+  private readonly origin: URL;
+  constructor(private readonly deps: HealthDependencies) {
+    this.origin = publicOrigin(deps.webhookOrigin);
+  }
+
+  async run(
     context: Scope,
     input: TelegramInstallation,
     operation: ClaimRequest["operation"],
@@ -290,6 +384,9 @@ export class TelegramBotSetup {
         const claim = validate(claimSchema, raw, "CLAIM_REQUIRED");
         if (
           !accepting ||
+          // The issuer hides the one-time token from enumeration, including
+          // strict schemas' unknown-key checks.
+          (claim.operation !== "register" && "routeToken" in raw) ||
           Object.entries(request).some(
             ([key, value]) => claim[key as keyof ClaimRequest] !== value,
           )
@@ -309,22 +406,14 @@ export class TelegramBotSetup {
         if ((await client.verifyIdentity()) !== staged.botId)
           throw new SetupError("INVALID_IDENTITY");
         const base = this.origin.origin + "/webhooks/channels/telegram/";
-        const expected = base + claim.routeToken;
         const info = await client.info();
-        const status = diagnostics(info, expected);
-        if (
-          operation !== "health" &&
-          status.route === "OTHER" &&
-          !(
-            operation === "register" &&
-            ownedPreviousRoute(info.url, base, claim)
-          )
-        )
+        const status = diagnostics(info, routeStatus(info.url, base, claim));
+        if (claim.operation !== "health" && status.route === "OTHER")
           throw new SetupError("WEBHOOK_CONFLICT");
-        if (operation === "register") {
+        if (claim.operation === "register") {
           mutating = true;
-          await client.register(expected);
-        } else if (operation === "revoke" && status.route === "MATCH") {
+          await client.register(base + claim.routeToken);
+        } else if (claim.operation === "revoke" && status.route === "MATCH") {
           mutating = true;
           await client.revoke();
         }

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { mockPoolDispatcher } from "./helpers/x-mock-dispatcher.mjs";
 import { createTikTokBusinessOAuth } from "../services/connector-worker/dist/packages/connectors/src/tiktok/oauth.js";
 
 const context = {
@@ -227,6 +228,53 @@ test("renewal rotates credentials for the same account and accepts Advanced Acce
   assert.deepEqual(f.issued, []);
 });
 
+for (const status of [200, 421]) {
+  for (const purpose of ["exchange", "refresh"]) {
+    test(`native fetch dispatches TikTok OAuth ${purpose} once on HTTP ${status}`, async (t) => {
+      const f = fixture();
+      f.options.fetchImpl = undefined;
+      const { calls, reply } = mockPoolDispatcher(
+        t,
+        "tiktok",
+        new URL(api).origin,
+      );
+      const refresh = purpose === "refresh";
+      if (refresh) f.app.businessId = f.token.open_id;
+      const token = new URL(
+        refresh ? "tt_user/oauth2/refresh_token/" : "tt_user/oauth2/token/",
+        api,
+      ).pathname;
+      const info = new URL("tt_user/token_info/get/", api).pathname;
+      const profile =
+        new URL("business/get/", api).pathname +
+        "?" +
+        new URLSearchParams({
+          business_id: f.token.open_id,
+          fields: '["has_advanced_access"]',
+        });
+      reply(token, status, { code: 0, data: f.token });
+      reply(info, 200, { code: 0, data: f.info });
+      reply(profile, 200, { code: 0, data: f.profile }, "GET");
+      const result = refresh ? f.client().refresh(context) : f.exchange();
+      if (status === 421) {
+        await assert.rejects(result, {
+          message: `TikTok OAuth ${purpose} failed`,
+        });
+        assert.deepEqual(calls, [["POST", token]]);
+        assert.equal(f.grants.length, 0);
+      } else {
+        assert.deepEqual(await result, { businessId: f.token.open_id });
+        assert.deepEqual(calls, [
+          ["POST", token],
+          ["POST", info],
+          ["GET", profile],
+        ]);
+        assert.equal(f.grants.length, 1);
+      }
+    });
+  }
+}
+
 test("reject missing or untrusted API destinations before accessing credentials", () => {
   for (const base of [
     undefined,
@@ -251,6 +299,7 @@ test("reject missing or untrusted API destinations before accessing credentials"
 
 test("deny unapproved apps, incorrect actor bindings and unsafe or inconsistent dashboard links before state issuance", async () => {
   for (const change of [
+    { approved: undefined },
     { approved: false },
     { approved: "true" },
     { tenantId: "other" },

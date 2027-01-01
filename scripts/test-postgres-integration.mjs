@@ -1,3 +1,4 @@
+import { verifyWorkspaceStorageRetry } from "../tests/workspace-storage-retry-postgres.mjs";
 import { verifyTenantForeignKeys } from "../tests/support/tenant-foreign-keys.mjs";
 import { verifyQualificationFixtures } from "../tests/qualification-fixtures-postgres.mjs";
 import {verifyOwnerInvitation} from "../tests/owner-invitation-postgres.mjs";
@@ -81,11 +82,13 @@ import {verifyMetaTemplatePreparation} from "../tests/meta-template-preparation-
 import { verifyMessageTemplates } from "../tests/message-templates-postgres.mjs";
 import { verifyNotifications } from "../tests/notifications-postgres.mjs";
 import { verifyBilling } from "../tests/billing-postgres.mjs";
+import { verifyDunningUpgrade } from "../tests/billing-dunning-postgres.mjs";
 import { verifyBillingZatca } from "../tests/billing-zatca-postgres.mjs";
 import { verifyTenantIsolation } from "../tests/tenant-isolation-postgres.mjs";
 import { verifyDatabaseScale } from "../tests/database-scale-postgres.mjs";
 import { verifyListPaging } from "../tests/list-paging-postgres.mjs";
 import { verifyDeliveryClaimScale } from "../tests/delivery-claim-scale-postgres.mjs";
+import { rehearseDeliveryCapabilityUpgrade, verifyDeliveryCapabilities } from "../tests/delivery-capabilities-postgres.mjs";
 import { verifyDueWorkDiscovery } from "../tests/due-work-discovery-postgres.mjs";
 import { verifyInboundClaimOrder } from "../tests/inbound-claim-order-postgres.mjs";
 import { verifyPrivacyTargetLookup } from "../tests/privacy-target-lookup-postgres.mjs";
@@ -95,6 +98,7 @@ import { verifyMetaPricingReceipts } from "../tests/meta-pricing-postgres.mjs";
 import { verifyGroupWorkspaceReceipts } from "../tests/group-workspace-receipts-postgres.mjs";
 import { verifyGroupDesignation } from "../tests/group-designation-postgres.mjs";
 import { verifyNativeMembership } from "../tests/native-membership-postgres.mjs";
+import { verifyMessagingRevisionPublication } from "../tests/messaging-revision-publication-postgres.mjs";
 import { verifyNativeRouting } from "../tests/native-routing-postgres.mjs";
 import {verifyWahaRenewal} from '../tests/waha-renewal-postgres.mjs';
 import {verifyNotionOAuthRecovery,verifyRoutingReconnect} from '../tests/routing-reconnect-postgres.mjs';
@@ -103,6 +107,8 @@ import { verifySupportOversight } from "../tests/support-oversight-postgres.mjs"
 import { verifyOperatorUuidReplays } from "../tests/operator-uuid-replay-postgres.mjs";
 import { verifyPlatformSettings } from "../tests/platform-settings-postgres.mjs";
 import { verifyPlatformStatus } from "../tests/platform-status-postgres.mjs";
+import { verifyWebChatSessions } from "../tests/web-chat-session-postgres.mjs";
+import { verifyMessagingProvisioning } from "../tests/messaging-provisioning-postgres.mjs";
 import { verifyOmnichannelMessagingPrivacy } from "../tests/omnichannel-messaging-privacy-postgres.mjs";
 import { verifyClientRoutingPostgres } from "../tests/client-routing-postgres.mjs";
 import { verifyDeveloperAccess } from "../tests/developer-access-postgres.mjs";
@@ -620,8 +626,18 @@ try{
       await writeFile(resolve(protectedPrefix, file), await readFile(new URL(file, controlMigrationsUrl)));
     }
     await migrate(protectedPrefix);
+    await verifyDunningUpgrade(admin, await readFile(
+      new URL("20270101043551_billing_dunning_progress.sql", controlMigrationsUrl), "utf8"));
+    const capabilityMigration = "20270101024400_delivery_channel_capabilities.sql";
+    // The later-dated access preparation must run atomically with 0296.
+    const preparation = "20270101030953_prepare_access_request_states.sql";
+    for (const file of migrationFiles.filter(file => (file >= lifecycle && file < capabilityMigration) || file === preparation)) {
+      await writeFile(resolve(protectedPrefix, file), await readFile(new URL(file, controlMigrationsUrl)));
+    }
     await verifyAccessRequestUpgrade(admin, await readFile(new URL(lifecycle, controlMigrationsUrl), "utf8"),
-      () => migrate(controlMigrationsPath));
+      () => migrate(protectedPrefix));
+    await rehearseDeliveryCapabilityUpgrade(admin, await readFile(new URL(capabilityMigration, controlMigrationsUrl), "utf8"));
+    await migrate(controlMigrationsPath);
     await verifyHealthUpgrade(appUrl);
     assert.deepEqual(
       (await admin.query("SELECT * FROM public.platform_metering_operator_requests WHERE id = $1", [legacyReceipt.id])).rows,
@@ -758,6 +774,7 @@ try{
     app.valid_group_mentions(ARRAY['12025550112@invalid']::text[]) AS invalid`);
   assert.deepEqual(mentionValidation.rows,[{valid:true,lid:true,duplicate:false,invalid:false}]);
   await verifyTenantForeignKeys(admin);
+  await verifyWorkspaceStorageRetry(admin, provisioningRelease);
   const validatedTenantForeignKeys=await admin.query(`SELECT conname,convalidated FROM pg_constraint WHERE conname=ANY($1::text[]) ORDER BY conname`,[tenantForeignKeys]);
   assert.equal(validatedTenantForeignKeys.rowCount,27);
   assert.ok(validatedTenantForeignKeys.rows.every(row=>row.convalidated));
@@ -916,6 +933,7 @@ try{
     false,
     "wasalx_app cannot update notice acknowledgements directly",
   );
+  await verifyDeliveryCapabilities(app);
   const tenantNoticeId="18000000-0000-4000-8000-000000000001";
   const otherTenantNoticeId="18000000-0000-4000-8000-000000000002";
   const globalNoticeId="18000000-0000-4000-8000-000000000003";
@@ -3445,6 +3463,22 @@ try{
       {extensionDays:5,reason:"Active tenant member extension proof"},
     );
     assert.equal(memberExtended.id,created.id);assert.equal(memberExtended.extension_days,5);
+    const extensionReplay=await privacyControl.extendRequest(request,created.id,"postgres-extension-member",
+      {extensionDays:5,reason:"Active tenant member extension proof"});
+    assert.equal(extensionReplay.duplicate,true);
+    const memberDetail=await privacyControl.requestDetail(request,created.id);
+    assert.equal(memberDetail.extensions.length,1);
+    assert.equal(memberDetail.extensions[0].reason,"Active tenant member extension proof");
+    assert.equal(new Date(memberDetail.extensions[0].extended_due_at).toISOString(),new Date(memberDetail.due_at).toISOString());
+    const auditorDetail=await privacyControl.requestDetail({...request,principal:{...request.principal,role:"auditor"}},created.id);
+    assert.deepEqual(auditorDetail.extensions,[{...memberDetail.extensions[0],reason:null}]);
+    const extensionAudit=await tenant(botPrincipal.tenantId,()=>app.query(
+      "SELECT previous_value,new_value FROM audit_events WHERE action='privacy.request_deadline_extended' AND target_id=$1",
+      [created.id],
+    ));
+    assert.equal(extensionAudit.rowCount,1);
+    assert.deepEqual(extensionAudit.rows[0].new_value,{due_at:new Date(memberDetail.due_at).toISOString(),extension_days:5});
+    assert.doesNotMatch(JSON.stringify(extensionAudit.rows),/Active tenant member extension proof/u);
     await tenant(botPrincipal.tenantId,()=>app.query(
       `INSERT INTO privacy_request_extensions
         (tenant_id,request_id,previous_due_at,extended_due_at,extension_days,reason,operation_key,extended_by,extended_by_operator)
@@ -6397,7 +6431,7 @@ if (shouldRun("platformOperatorAudit")) {
   console.log(JSON.stringify({ platformOperatorAudit: result }));
 }
 if (shouldRun("auditChains")) {
-  const result = await runRegisteredScenario("auditChains", () => verifyAuditChains(adminUrl, appUrl));
+  const result = await runRegisteredScenario("auditChains", () => verifyAuditChains(adminUrl, appUrl, connectorWorkerConfig));
   console.log(JSON.stringify({ auditChains: result }));
 }
 if (!workerMode) {
@@ -6517,9 +6551,12 @@ if (shouldRun("workspaceClosure")) {
       PLATFORM_OPERATIONS_DATABASE_URL:platformOperationsUrl.toString(),
     })],
     ["platformStatus",()=>verifyPlatformStatus(adminUrl,appUrl)],
+    ["webChatSessions",()=>verifyWebChatSessions(adminUrl,appUrl,connectorWorkerConfig)],
+    ["messagingProvisioning",()=>verifyMessagingProvisioning(adminUrl,appUrl,cleanupUrl.toString())],
     ["omnichannelMessagingPrivacy",()=>verifyOmnichannelMessagingPrivacy(adminUrl,appUrl)],
     ["productReleases",()=>verifyProductReleases(adminUrl,appUrl,platformOperationsUrl.toString())],
     ["qualificationFixtures", () => verifyQualificationFixtures(adminUrl, appUrl)],
+    ["messagingRevisionPublication",()=>verifyMessagingRevisionPublication(adminUrl)],
     ["accessRequests",()=>verifyAccessRequests(adminUrl,appUrl,platformOperationsUrl.toString())],
     ["metaDeletion",()=>verifyMetaDeletionPostgres(adminUrl,appUrl,connectorWorkerConfig,platformOperationsUrl.toString(),cleanupUrl.toString())],
     ["metaPricingObservations",()=>verifyMetaPricingReceipts(adminUrl,connectorWorkerConfig,appUrl)],

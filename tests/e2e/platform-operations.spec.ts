@@ -1,4 +1,5 @@
 import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
+import type { PlatformSetting } from "@wasalx/core/platform-settings";
 import {
   expect,
   test,
@@ -11,6 +12,7 @@ import type {
   PlatformOverview,
   PlatformSupportQueue,
   TenantOperation,
+  WorkspaceClosure,
 } from "../../app/platform/platform-types";
 import { formatDuration, formatNativeDateValue, formatNumber } from "../../lib/i18n/format";
 import { getMessages } from "../../lib/i18n/messages/index";
@@ -131,6 +133,66 @@ test("health reads the signed queue matrix and recovers from an unavailable snap
   await expect(health.locator("p [data-hue=coral]")).toHaveText([
     t("platform.states.failed"), t("platform.states.failed_retryable"),
   ]);
+});
+
+test("registry refreshes a conflicted setting before the next save", async ({ page }) => {
+  const path = `${api}/settings/registry`;
+  const key = "notification_defaults" as const;
+  const current = await page.evaluate(async ({ path, key }) => {
+    const response = await fetch(path);
+    if (!response.ok) throw new Error(`Registry read failed (${response.status})`);
+    const { items } = await response.json() as { items: PlatformSetting[] };
+    const setting = items.find((item) => item.key === key);
+    if (setting?.key !== key) throw new Error("Missing registry setting");
+    return setting;
+  }, { path, key });
+  expect(current).toMatchObject({ key, version: expect.any(Number) });
+  // Only the initial display is out of sync. Both writes and the refresh use the signed operator API.
+  const mismatch = current.version + 1;
+  await page.route(`**${path}`, (route) => route.fulfill({
+    json: { items: [{ ...current, version: mismatch }] },
+  }), { times: 1 });
+  // The paused fixture clock holds React's Suspense timer for the lazy Settings screen.
+  await page.clock.resume();
+  await openPlatformPlace(page, "settings");
+  const registry = page.getByRole("region", { name: t("platformSettings.registry.title"), exact: true });
+  await expect(registry).toBeVisible();
+  await registry.getByRole("button", {
+    name: t("platformSettings.actionFor", {
+      action: t("platformSettings.change"),
+      name: t("platformSettings.registry.notification_defaults.title"),
+    }),
+    exact: true,
+  }).click();
+  const email = registry.getByRole("checkbox", { name: t("platformSettings.registry.field.email") });
+  const save = registry.getByRole("button", { name: t("platformSettings.save"), exact: true });
+  await email.click();
+  const submit = async () => {
+    const response = page.waitForResponse((result) =>
+      new URL(result.url()).pathname === `${path}/${key}` && result.request().method() === "PUT",
+    );
+    await save.click();
+    return response;
+  };
+  const refresh = page.waitForResponse((result) =>
+    new URL(result.url()).pathname === path && result.request().method() === "GET",
+  );
+  const conflict = await submit();
+  expect(conflict.status()).toBe(409);
+  expect(conflict.request().postDataJSON()).toEqual({
+    expectedVersion: mismatch, value: { ...current.value, email: !current.value.email },
+  });
+  await expect(registry.getByRole("alert")).toHaveText(t("platformSettings.changed"));
+  const refreshed = await refresh;
+  expect(refreshed.status()).toBe(200);
+  expect((await refreshed.json()).items).toContainEqual(current);
+  await expect(email).toBeChecked({ checked: current.value.email });
+  // A no-op save verifies the current version without changing other operator journeys.
+  const saved = await submit();
+  expect(saved.status()).toBe(200);
+  expect(saved.request().postDataJSON()).toEqual({ expectedVersion: current.version, value: current.value });
+  await expect(registry.getByRole("status")).toHaveText(t("platformSettings.saved"));
+  await expect(email).toHaveCount(0);
 });
 
 test("tenant search retries a failed cursor and reaches workspace 201 without duplicates", async ({
@@ -443,6 +505,61 @@ test("workspace creation asks for a sign-in ID only when accounts cannot be crea
   expect(owners).toEqual([owner, { ...owner, oidcSubject: "fixture-owner-id" }]);
 });
 
+test("storage retry is available only when ready and targets one closure version", async ({ page }) => {
+  const path = `${api}/tenants/${process.env.WASALX_E2E_PLATFORM_TENANT_ID}/closure`;
+  let ready = false;
+  const blocked: WorkspaceClosure = {
+    id: "73000000-0000-4000-8000-000000002223",
+    state: "STORAGE_REMOVAL_BLOCKED",
+    attention: "STORAGE_REMOVAL_BLOCKED",
+    storage_removal: false,
+    grace_days: 7,
+    reason: "Contract ended",
+    created_at: createdAt,
+    version: "5",
+    can_retry: false,
+    can_cancel: false,
+  };
+  await page.route(`**${path}`, (route) =>
+    route.fulfill({ json: { closure: { ...blocked, storage_removal_ready: ready, can_retry: ready } } }),
+  );
+  const writes: unknown[] = [];
+  await page.route(`**${path}/retry`, (route) => {
+    writes.push([route.request().method(), route.request().postDataJSON()]);
+    return route.fulfill({ json: { closure: {
+      ...blocked, state: "REMOVING", attention: null, version: 6, storage_removal: true,
+    } } });
+  });
+  const openClosure = async () => {
+    const read = page.waitForResponse((response) =>
+      new URL(response.url()).pathname === path && response.request().method() === "GET",
+    );
+    await openPlatformWorkspace(page, tenantName!);
+    expect((await read).status()).toBe(200);
+  };
+  // The closure GET can finish while React's lazy progress panel is still waiting on its Suspense timer.
+  await page.clock.resume();
+  await openClosure();
+  const panel = page.getByRole("region", { name: t("operator.closing.title"), exact: true });
+  await expect(panel.getByRole("alert")).toHaveText(t("operator.closing.attention.STORAGE_REMOVAL_BLOCKED"));
+  await expect(panel.getByRole("button")).toHaveCount(0);
+  await expect(panel.locator('[data-progress="done"]')).toHaveCount(4);
+  await expect(panel.locator('[data-progress="failed"]')).toContainText(t("operator.closing.step.REMOVING"));
+
+  await openPlatformPlace(page, "tenants");
+  await expect(panel).toHaveCount(0);
+  ready = true;
+  await openClosure();
+  await expect(panel.getByRole("alert")).toHaveText(t("operator.closing.storageReady"));
+  expect(writes).toEqual([]);
+  const retry = panel.getByRole("button", { name: t("operator.closing.retryStorage"), exact: true });
+  await retry.click();
+  await expect(panel.locator('[data-progress="current"]')).toContainText(t("operator.closing.step.REMOVING"));
+  await expect(panel.getByRole("alert")).toHaveCount(0);
+  await expect(retry).toHaveCount(0);
+  expect(writes).toEqual([["POST", { expectedVersion: 5 }]]);
+});
+
 test("a workspace shows its first owner's invitation and sends it again once per request", async ({
   page,
 }) => {
@@ -727,7 +844,7 @@ test("a support cancellation conflict reloads the open request", async ({
     await expect(page.getByRole("cell", { name: tenantName!, exact: true })).toBeVisible();
     await openPlatformPlace(page, "support");
     await page.getByRole("button", {
-      name: t("platform.support.inspectLabel", { tenant: tenantName! }),
+      name: t("platform.support.inspectLabel", { tenant: tenantName!, code: "00000098" }),
       exact: true,
     }).click();
     await expect(drawer.getByText(t("platform.states.pending"), { exact: true })).toBeVisible();
@@ -746,7 +863,7 @@ test("a support cancellation conflict reloads the open request", async ({
     const queue = page.locator("#support");
     await expect(queue.getByText(t("platform.states.cancelled"), { exact: true })).toBeVisible();
     await expect(queue.getByRole("button", {
-      name: t("operator.support.cancelLabel", { tenant: tenantName! }),
+      name: t("operator.support.cancelLabel", { tenant: tenantName!, code: "00000098" }),
       exact: true,
     })).toHaveCount(0);
   }
@@ -773,7 +890,7 @@ test("the support Review button keeps its label while the request loads", async 
   await openPlatformPlace(page, "support");
   const label = tenantName!;
   const review = page.getByRole("button", {
-    name: t("platform.support.inspectLabel", { tenant: tenantName! }),
+    name: t("platform.support.inspectLabel", { tenant: tenantName!, code: "00000097" }),
     exact: true,
   });
   await expectNameStartsWithLabel(review, label);

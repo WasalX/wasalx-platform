@@ -26,15 +26,22 @@ async function handle(request: Request, context: RouteContext) {
       return Response.json({ error: "Not found" }, { status: 404, headers });
     const body =
       method === "GET" ? undefined : await readOptionalJsonObject(request);
+    const params = new URL(request.url).searchParams;
+    const query = listQuery(params);
+    if (method === "GET" && path.endsWith("/deliveries") && params.has("state")) {
+      if (params.getAll("state").length !== 1)
+        return Response.json({ error: "Invalid state" }, { status: 400, headers });
+      query.state = params.get("state")!;
+    }
     const result = await developerRequest(
       method,
       path,
-      listQuery(new URL(request.url).searchParams),
+      query,
       body,
     );
     return method === "GET"
       ? listPageResponse(result as ListPage<unknown>)
-      : Response.json(result, { headers });
+      : Response.json(result, { headers, status: path.endsWith("/replay") ? 202 : 200 });
   } catch (error) {
     return authErrorResponse(error, { request, headers });
   }

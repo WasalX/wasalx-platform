@@ -1,15 +1,15 @@
+import { providerCapabilities } from "../../../core/src/messaging-providers.js";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { verifyHmac } from "../../../core/src/security.js";
 import { isOwnedSecretReference } from "../../../core/src/secret-reference.js";
 import {
   CanonicalMessagingEventsSchema,
-  ChannelCapabilitiesSchema,
   type CanonicalMessagingAdapter,
 } from "../../../core/src/messaging-contract.js";
 import { normalize } from "./webhooks.js";
 import { send } from "./send.js";
-import { DAY, WEEK, account, fail } from "./protocol.js";
+import { account, fail } from "./protocol.js";
 
 type Account = { tenantId: string; connectionId: string; accountId: string };
 export type MetaSocialBinding = Account & {
@@ -31,11 +31,14 @@ export type MetaSocialSendScope = MetaSocialBinding & {
   humanAgentRequested: boolean;
   requestHash: string;
 };
-type Runtime = {
+type SecretField = "accessToken" | "appSecret" | "verifyToken";
+export type Runtime = {
+  signal?: AbortSignal;
   resolveSecret: (
     reference: string,
     binding: MetaSocialBinding,
-  ) => Promise<{ appSecret: string; verifyToken: string; accessToken: string }>;
+    field: SecretField,
+  ) => Promise<Partial<Record<SecretField, string>>>;
   /**
    * Atomically authorize the bound peer/comment, dedupe messageId + verify
    * requestHash, and reserve private replies once per account/comment.
@@ -76,43 +79,28 @@ export function socialProvider<T extends Settings>(
     if (!isOwnedSecretReference(data.secretRef, owner)) fail("CONFIG");
     return data;
   }
-  const capabilities = Object.freeze(
-    ChannelCapabilitiesSchema.parse({
-      text: true,
-      media: true,
-      location: false,
-      choices: ig ? "NONE" : "BUTTONS",
-      templates: false,
-      flows: false,
-      reactions: ig,
-      groups: false,
-      direct: true,
-      customerServiceWindowSeconds: DAY,
-      storyReplies: ig,
-      publicComments: ig,
-      publicCommentReplies: ig,
-      privateReplyFromCommentWindowSeconds: ig ? WEEK : null,
-      readReceipts: true,
-      deliveryReceipts: !ig,
-      userInitiatedOnly: true,
-      messageTags: !ig,
-      authModes: ig ? ["INSTAGRAM_LOGIN", "PAGE_OAUTH"] : ["PAGE_OAUTH"],
-    }),
-  );
-  Object.freeze(capabilities.authModes);
+  const capabilities = providerCapabilities[provider];
   function create(options: T & Runtime) {
-    const { resolveSecret, authorizeAndSend, now, fetchImpl, ...input } =
-      options;
+    const {
+      resolveSecret,
+      authorizeAndSend,
+      now,
+      fetchImpl,
+      signal,
+      ...input
+    } = options;
     if (typeof resolveSecret !== "function") fail("CONFIG");
     if (typeof authorizeAndSend !== "function") fail("CONFIG");
-    const runtime = { resolveSecret, authorizeAndSend, now, fetchImpl };
+    const runtime = { resolveSecret, authorizeAndSend, now, fetchImpl, signal };
     const config = { ...validate(input), provider, ...runtime };
     const { tenantId, connectionId, accountId, secretRef } = config;
     const scope = { tenantId, connectionId, provider, accountId };
     const binding = Object.freeze(scope);
-    async function secret(field: "accessToken" | "appSecret" | "verifyToken") {
+    async function secret(field: SecretField) {
       try {
-        const value = (await resolveSecret(secretRef, binding))[field];
+        signal?.throwIfAborted();
+        const value = (await resolveSecret(secretRef, binding, field))[field];
+        signal?.throwIfAborted();
         return z.string().regex(/^\S+$/u).parse(value);
       } catch {
         return fail("CREDENTIAL");

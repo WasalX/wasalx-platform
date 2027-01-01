@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { CanonicalMessage } from "../../../core/src/messaging-contract.js";
 import { buttonId, identifier, instant, localId, mediaId } from "./webhook.js";
 
-export const windowSeconds = 48 * 60 * 60;
+import { tiktokReplySeconds as windowSeconds } from "../../../core/src/messaging-providers.js";
 const nonBlank = (limit: number) => z.string().max(limit).regex(/\S/u);
 const card = (type: "QA_BUTTON_CARD" | "QA_LINK_CARD", limit: number) =>
   z.strictObject({
@@ -87,6 +87,8 @@ export function replyContent(m: CanonicalMessage, businessId: string) {
 
 export const binding = z.object({
   revisionId: identifier,
+  version: z.int().positive().optional(),
+  routeId: identifier.optional(),
   tenantId: identifier,
   connectionId: identifier,
   appId: identifier,

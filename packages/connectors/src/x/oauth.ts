@@ -1,8 +1,9 @@
+import { xOAuthScopes as scopes } from "../../../core/src/x-access.js";
 import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
 import {
   cancelResponseBody,
-  fetchWithPool,
+  fetchOnceWithPool,
   getSharedOutboundHttpPool,
   readBoundedBytes,
   UTF8_FATAL_DECODER,
@@ -24,25 +25,6 @@ const nonce = z.string().regex(/^[\w-]{43}$/u);
 const digest = z.string().regex(/^[0-9a-f]{64}$/u);
 const connection = z.strictObject({ tenantId: id, connectionId: id });
 const actor = connection.extend({ userId: id });
-const scope = z.enum([
-  "users.read",
-  "tweet.read",
-  "tweet.write",
-  "dm.read",
-  "dm.write",
-  "media",
-  "offline.access",
-]);
-const scopes = z
-  .array(scope)
-  .max(scope.options.length)
-  .refine(
-    (values) =>
-      new Set(values).size === values.length &&
-      values.includes("users.read") &&
-      values.includes("tweet.read") &&
-      (!values.includes("dm.write") || values.includes("dm.read")),
-  );
 const grant = connection.extend({
   revision: id,
   clientId: z.string().regex(/^[\w-]{1,256}={0,2}$/u),
@@ -63,14 +45,15 @@ const transaction = key.extend({
   configHash: digest,
   expiresAt: z.number().int().positive(),
 });
-const refreshClaim = grant.extend({
-  accountId,
+export const xOAuthBoundGrant = grant.extend({ accountId });
+export const xOAuthAccessToken = opaque.regex(/^[A-Za-z0-9._~+/-]+=*$/u);
+const refreshClaim = xOAuthBoundGrant.extend({
   claimId: id,
   refreshToken: resolvedSecret,
 });
 const tokens = z.object({
   token_type: z.string().regex(/^bearer$/iu),
-  access_token: opaque.regex(/^[A-Za-z0-9._~+/-]+=*$/u),
+  access_token: xOAuthAccessToken,
   expires_in: z.number().int().positive(),
   refresh_token: resolvedSecret.optional(),
   scope: z
@@ -91,7 +74,7 @@ type Connection = z.infer<typeof connection>;
 type Actor = z.infer<typeof actor>;
 type App = z.infer<typeof app>;
 type Proof = { callback: z.infer<typeof key> } | { claimId: string };
-type BoundGrant = z.infer<typeof grant> & { accountId: string };
+type BoundGrant = z.infer<typeof xOAuthBoundGrant>;
 type Credentials = BoundGrant & {
   accessToken: string;
   refreshToken?: string;
@@ -154,6 +137,17 @@ function sameScopes(left: App["scopes"], right: App["scopes"]) {
   );
 }
 
+export function sameXGrant(expected: App, current: BoundGrant) {
+  return (
+    sameConnection(expected, current) &&
+    current.accountId === expected.accountId &&
+    current.clientId === expected.clientId &&
+    current.mode === expected.mode &&
+    current.revision === expected.revision &&
+    sameScopes(expected.scopes, current.scopes)
+  );
+}
+
 function configHash(app: App, redirectUri: string) {
   return hash(
     JSON.stringify([
@@ -167,18 +161,13 @@ function configHash(app: App, redirectUri: string) {
   );
 }
 
-export function createXOAuth({
-  store,
-  redirectUri,
-  fetchImpl,
-  now = Date.now,
-}: {
-  store: XOAuthStore;
-  /** Exact registered URI from trusted deployment config. Never from a request or tenant. */
-  redirectUri: string;
-  fetchImpl?: typeof fetch;
-  now?: () => number;
-}) {
+export {
+  grant as xOAuthGrant,
+  configHash as xOAuthConfigHash,
+  sameScopes as sameXOAuthScopes,
+};
+
+export function validateXOAuthRedirect(redirectUri: string) {
   const url =
     typeof redirectUri === "string" && redirectUri.length <= 2048
       ? URL.parse(redirectUri)
@@ -193,6 +182,21 @@ export function createXOAuth({
   ) {
     throw new Error("X OAuth redirect configuration invalid");
   }
+}
+
+export function createXOAuth({
+  store,
+  redirectUri,
+  fetchImpl,
+  now = Date.now,
+}: {
+  store: XOAuthStore;
+  /** Exact registered URI from trusted deployment config. Never from a request or tenant. */
+  redirectUri: string;
+  fetchImpl?: typeof fetch;
+  now?: () => number;
+}) {
+  validateXOAuthRedirect(redirectUri);
 
   async function load(binding: Connection) {
     const expected = {
@@ -215,11 +219,10 @@ export function createXOAuth({
   ) {
     let response;
     try {
-      response = await fetchWithPool(
+      response = await fetchOnceWithPool(
         endpoint,
         {
           ...init,
-          redirect: "error",
           signal: AbortSignal.timeout(10_000),
         },
         getSharedOutboundHttpPool("x"),
@@ -389,14 +392,7 @@ export function createXOAuth({
         await persisted(() => store.claimRefresh(expected)),
         "X OAuth refresh unavailable",
       );
-      if (
-        !sameConnection(client, claim) ||
-        claim.accountId !== client.accountId ||
-        claim.clientId !== client.clientId ||
-        claim.mode !== client.mode ||
-        claim.revision !== client.revision ||
-        !sameScopes(client.scopes, claim.scopes)
-      ) {
+      if (!sameXGrant(client, claim)) {
         throw new Error("X OAuth refresh mismatch");
       }
       return exchange(

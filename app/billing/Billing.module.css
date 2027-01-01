@@ -108,6 +108,8 @@
 
 .meters {
   display: grid;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
   gap: var(--wx-space-3);
   margin: 0;
   padding: 0;
@@ -123,11 +125,21 @@
 .meterLabel {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
   gap: var(--wx-space-1) var(--wx-space-3);
 }
 
+.meterHead {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--wx-space-2);
+  min-inline-size: 0;
+}
+
 .meterLabel b {
+  font-variant-numeric: tabular-nums;
   font-weight: var(--wx-weight-medium);
 }
 
@@ -145,13 +157,13 @@
   background: var(--wx-color-accent-solid);
 }
 
-.meters [data-reached] .bar i {
-  background: var(--wx-hue-coral-solid);
+.meters [data-threshold="WARNING"] .bar i {
+  background: var(--wx-hue-amber-solid);
 }
 
-.meters small {
-  color: var(--wx-color-danger);
-  font-size: var(--wx-font-size-2);
+.meters [data-threshold="REACHED"] .bar i,
+.meters [data-threshold="BLOCKED"] .bar i {
+  background: var(--wx-hue-coral-solid);
 }
 
 .multiline {
@@ -334,6 +346,7 @@
 
 .limits {
   display: grid;
+  overflow-wrap: anywhere;
   gap: var(--wx-space-1);
   margin: 0;
   padding: 0;
