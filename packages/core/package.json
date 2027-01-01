@@ -296,6 +296,10 @@
       "types": "./dist/messaging-contract.d.ts",
       "default": "./dist/messaging-contract.js"
     },
+    "./messaging-providers": {
+      "types": "./dist/messaging-providers.d.ts",
+      "default": "./dist/messaging-providers.js"
+    },
     "./sms": {
       "types": "./dist/sms.d.ts",
       "default": "./dist/sms.js"

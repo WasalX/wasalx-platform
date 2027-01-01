@@ -7,13 +7,13 @@ import {
   UTF8_FATAL_DECODER,
 } from "../../../core/src/http-pool.js";
 import {
-  ChannelCapabilitiesSchema,
   CanonicalMessageSchema,
   type CanonicalMessagingAdapter,
   type CanonicalMessage,
   type CanonicalMessagingEvent,
   type ChannelCapabilities,
 } from "../../../core/src/messaging-contract.js";
+import { providerCapabilities } from "../../../core/src/messaging-providers.js";
 import {
   ProviderError,
   type ConnectionState,
@@ -48,24 +48,8 @@ const DEFAULT_TIMEOUT_MS = 15_000;
 const MAX_RESPONSE_BYTES = 2_000_000;
 const MAX_TOKEN_LENGTH = 4_096;
 
-export const TELEGRAM_CHANNEL_CAPABILITIES: ChannelCapabilities = Object.freeze(
-  ChannelCapabilitiesSchema.parse({
-    text: true,
-    media: true,
-    location: true,
-    choices: "BUTTONS",
-    templates: false,
-    flows: false,
-    reactions: false,
-    groups: true,
-    direct: true,
-    threads: true,
-    edits: true,
-    authModes: ["BOT_TOKEN"],
-    userInitiatedOnly: true,
-    customerServiceWindowSeconds: null,
-  }),
-);
+export const TELEGRAM_CHANNEL_CAPABILITIES: ChannelCapabilities =
+  providerCapabilities.telegram;
 
 export type TelegramConfig = {
   /** Trusted scope for this registry instance. Omit only for legacy connections. */
