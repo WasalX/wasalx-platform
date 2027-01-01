@@ -500,6 +500,51 @@
     "reason": "Canonical Notion OAuth or API URL required by the connector."
   },
   {
+    "path": "services/control-api/src/mailbox-oauth.ts",
+    "literal": "https://mail.google.com/",
+    "reason": "Google requires this exact scope identifier for Gmail IMAP and SMTP XOAUTH2."
+  },
+  {
+    "path": "services/control-api/src/mailbox-oauth.ts",
+    "literal": "https://outlook.office.com/IMAP.AccessAsUser.All",
+    "reason": "Exchange Online delegated IMAP scope required for native mailbox retrieval."
+  },
+  {
+    "path": "services/control-api/src/mailbox-oauth.ts",
+    "literal": "https://outlook.office.com/SMTP.Send",
+    "reason": "Exchange Online delegated SMTP AUTH scope required for native mailbox sending."
+  },
+  {
+    "path": "services/control-api/src/mailbox-oauth.ts",
+    "literal": "https://accounts.google.com",
+    "reason": "Pins the Google OpenID Connect issuer for signed Workspace ID tokens."
+  },
+  {
+    "path": "services/control-api/src/mailbox-oauth.ts",
+    "literal": "https://accounts.google.com/o/oauth2/v2/auth",
+    "reason": "Restricts Workspace consent redirects to Google's OAuth authorization endpoint."
+  },
+  {
+    "path": "services/control-api/src/mailbox-oauth.ts",
+    "literal": "https://oauth2.googleapis.com/token",
+    "reason": "Restricts Workspace code, PKCE verifier and client secret submission to Google's token endpoint."
+  },
+  {
+    "path": "services/control-api/src/mailbox-oauth.ts",
+    "literal": "https://www.googleapis.com/oauth2/v3/certs",
+    "reason": "Pins Google's published signing key set for Workspace ID token verification."
+  },
+  {
+    "path": "services/control-api/src/mailbox-oauth.ts",
+    "literal": "https://login.microsoftonline.com/",
+    "reason": "Pins the Microsoft Entra authority for tenant GUID specific v2 endpoints and the signing key issuer template."
+  },
+  {
+    "path": "services/control-api/src/mailbox-oauth.ts",
+    "literal": "https://www.googleapis.com/auth/userinfo.email",
+    "reason": "Google returns this canonical scope identifier for the requested OpenID Connect email permission."
+  },
+  {
     "path": "services/control-api/src/meta-groups.client.ts",
     "literal": "https://developers.facebook.com/documentation/business-messaging/whatsapp/groups/",
     "reason": "Canonical Graph API origin or provider documentation for this client."
