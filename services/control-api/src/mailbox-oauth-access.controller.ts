@@ -21,6 +21,7 @@ import {
 import { approvedMailboxOAuthTargets } from "./mailbox-oauth-target.js";
 import { mailboxOAuthOpaque, refreshMailboxOAuth } from "./mailbox-oauth.js";
 import {
+  MAILBOX_OAUTH_SCOPE,
   ServiceAuthService,
   type ZammadServiceRequest,
 } from "./service-auth.service.js";
@@ -64,7 +65,7 @@ export class MailboxOAuthAccessController {
     // only the actual bytes whose digest was authenticated, never a second DTO.
     const claims = await this.auth.verify(
       authorization,
-      "zammad:mailbox-oauth",
+      MAILBOX_OAUTH_SCOPE,
       request,
     );
     const expiresAt = Number(claims.expiresAt) * 1000;

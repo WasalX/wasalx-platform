@@ -7,6 +7,7 @@ import { recordAuthorizationAnomaly } from "@wasalx/observability";
 import { DatabaseService } from "./database.service.js";
 import { ZammadServiceSecretService } from "./zammad-service-secret.service.js";
 
+export const MAILBOX_OAUTH_SCOPE = "zammad:mailbox-oauth";
 export type ZammadClaims={tenantId:string;instanceId:string;subject:string;userId?:string;groupIds:string[];groupAdmin:boolean;membershipRevision?:number;expiresAt?:number};
 export type ZammadServiceRequest={id?:string|number;ip?:string;method?:string;url?:string;rawBody?:Uint8Array;headers?:Record<string,string|string[]|undefined>};
 @Injectable()
@@ -28,7 +29,11 @@ export class ServiceAuthService{
       );
       const instance=instances[0];
       if(!instance||instance.id!==instanceId||instance.tenant_id!==tenantId)throw new Error("instance");
-      const secret=await this.secrets.resolveSigningSecret(instance.service_secret_reference,{tenantId,instanceId});
+      // The route's required scope decides freshness before any token claims are trusted.
+      const owner={tenantId,instanceId};
+      const secret=scope===MAILBOX_OAUTH_SCOPE
+        ? (await this.secrets.resolveCredentials(instance.service_secret_reference,owner)).jwtSecret
+        : await this.secrets.resolveSigningSecret(instance.service_secret_reference,owner);
       const secretBytes=new TextEncoder().encode(secret);
       try{
         const {payload}=await jwtVerify(token,secretBytes,{issuer:"wasalx-zammad",audience:"wasalx-control",algorithms:["HS256"],clockTolerance:5});

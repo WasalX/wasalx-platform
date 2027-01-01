@@ -12,7 +12,10 @@ import {
   managedTeamVersion,
   type NativeMailboxLookupId,
 } from "./mailbox-oauth-target.js";
-import { isMailboxOAuthAddress, type MailboxOAuthScope } from "./mailbox-oauth.js";
+import {
+  isMailboxOAuthAddress,
+  type MailboxOAuthScope,
+} from "./mailbox-oauth.js";
 import { can, type TenantRole } from "./rbac.js";
 import type { ZammadClaims } from "./service-auth.service.js";
 import type { ZammadServiceSecretService } from "./zammad-service-secret.service.js";

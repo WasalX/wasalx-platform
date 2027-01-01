@@ -340,9 +340,15 @@ export function mailboxOAuthGrants(options: Options): Store {
         const claimId = claimDigest(binding);
         const identity = [...slot, grantId, generation, binding, claimId];
         const expires = grant ? new Date(grant.expiresAt) : null;
+        // A policy shortened during provider I/O must cap this write through COMMIT.
         const result = await client.query(
-          `UPDATE mailbox_oauth_grants SET generation=generation+1,sealed_grant=$8,expires_at=$9,
-             claim_digest=NULL,updated_at=clock_timestamp(),retain_until=clock_timestamp()+make_interval(days=>$10)
+          `WITH policy AS (
+             SELECT connection_operation_days FROM retention_policies WHERE tenant_id=$1 FOR SHARE NOWAIT
+           )
+           UPDATE mailbox_oauth_grants SET generation=generation+1,sealed_grant=$8,expires_at=$9,
+             claim_digest=NULL,updated_at=clock_timestamp(),
+             retain_until=clock_timestamp()+make_interval(days=>LEAST($10,policy.connection_operation_days))
+           FROM policy
            WHERE tenant_id=$1 AND instance_id=$2 AND mailbox_id=$3 AND grant_id=$4 AND generation=$5
              AND binding_digest=$6 AND claim_digest=$7 AND ${liveClaim} AND retain_until>clock_timestamp()
              AND ($9::timestamptz IS NULL OR ($9>clock_timestamp() AND $9<=clock_timestamp()+interval '1 day'))`,

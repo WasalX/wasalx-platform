@@ -5,6 +5,7 @@ import { SignJWT } from "jose";
 import { MailboxOAuthAccessController } from "../services/control-api/dist/mailbox-oauth-access.controller.js";
 import { mailboxOAuthGrants } from "../services/control-api/dist/mailbox-oauth-grants.js";
 import { ServiceAuthService } from "../services/control-api/dist/service-auth.service.js";
+import { ZammadServiceSecretService } from "../services/control-api/dist/zammad-service-secret.service.js";
 
 const now = Date.UTC(2026, 11, 1);
 const tenantId = "10000000-0000-4000-8000-000000000001";
@@ -13,7 +14,7 @@ const instanceId = "30000000-0000-4000-8000-000000000001";
 const revision = "40000000-0000-4000-8000-000000000001";
 const portal = "https://portal.example.test";
 const path = "/internal/v1/zammad/mailbox-oauth/access";
-const key = "synthetic-signing-key".repeat(2);
+const reference = `secret://tenants/${tenantId}/zammad/service`;
 const binding = {
   tenant_id: tenantId,
   instance_id: instanceId,
@@ -29,12 +30,20 @@ const unauthorized = { status: 401 };
 
 async function fixture(t) {
   t.mock.timers.enable({ apis: ["Date"], now });
-  const original = process.env.PUBLIC_PORTAL_BASE_URL;
-  process.env.PUBLIC_PORTAL_BASE_URL = portal;
-  t.after(() => {
-    if (original === undefined) delete process.env.PUBLIC_PORTAL_BASE_URL;
-    else process.env.PUBLIC_PORTAL_BASE_URL = original;
-  });
+  for (const [name, value] of Object.entries({
+    PUBLIC_PORTAL_BASE_URL: portal,
+    SECRET_SIDECAR_URL: "https://sidecar.example.test",
+    SECRET_SIDECAR_TOKEN: "synthetic-sidecar",
+  })) {
+    const original = process.env[name];
+    process.env[name] = value;
+    t.after(() => {
+      if (original === undefined) delete process.env[name];
+      else process.env[name] = original;
+    });
+  }
+  const nativeSecrets = new ZammadServiceSecretService();
+  t.after(() => nativeSecrets.onModuleDestroy());
   const actor = { user_id: actorId, native_user_id: "3", revision: 7 };
   const team = {
     id: "17",
@@ -69,7 +78,7 @@ async function fixture(t) {
   };
   const slot = {
     base_url: "https://native.example.test",
-    service_secret_reference: "synthetic-ref",
+    service_secret_reference: reference,
     actor_id: actorId,
     role: "tenant_owner",
     native_user_id: "3",
@@ -79,6 +88,9 @@ async function fixture(t) {
     retain_until: new Date(now + 86400000),
   };
   const f = {
+    key: "synthetic-signing-key".repeat(2),
+    cachedKey: () =>
+      nativeSecrets.resolveSigningSecret(reference, { tenantId, instanceId }),
     slot,
     actor,
     team,
@@ -113,13 +125,6 @@ async function fixture(t) {
       return "synthetic-client-secret";
     },
   };
-  const nativeSecrets = {
-    resolveSigningSecret: async () => key,
-    resolveCredentials: async () => {
-      f.onCredentials?.();
-      return { apiToken: "synthetic-api", jwtSecret: key };
-    },
-  };
   const database = {
     rows: async (tenant, sql, args) => {
       assert.equal(tenant, tenantId);
@@ -128,7 +133,7 @@ async function fixture(t) {
           {
             id: instanceId,
             tenant_id: tenantId,
-            service_secret_reference: "synthetic-ref",
+            service_secret_reference: reference,
           },
         ];
       assert.deepEqual(args.slice(0, 2), [tenantId, instanceId]);
@@ -153,7 +158,7 @@ async function fixture(t) {
                   role: slot.role,
                   native_user_id: "3",
                   version: "2",
-                  membership_id: "member",
+                  membership_id: actorId,
                 },
               ],
             };
@@ -164,6 +169,8 @@ async function fixture(t) {
             f.onAudit?.(v[3]);
             return { rowCount: 1 };
           }
+          if (sql.includes("UPDATE mailbox_oauth_slots"))
+            return { rowCount: Number(v[3] === revision) };
           if (sql.includes("INSERT INTO mailbox_oauth_grants")) {
             slot.grant_id = v[4];
             f.digest = v[5];
@@ -230,9 +237,21 @@ async function fixture(t) {
       authenticationMethods: ["mfa"],
     },
     retentionDays: 14,
+    membershipId: actorId,
+    membershipVersion: "2",
+    slotVersion: revision,
     replaces: null,
   }).saveGrant(scope, f.grant);
   t.mock.method(globalThis, "fetch", async (url, options) => {
+    if (String(url) === "https://sidecar.example.test/v1/resolve") {
+      assert.deepEqual(JSON.parse(options.body), { reference });
+      f.onCredentials?.();
+      return Response.json({
+        token: "synthetic-api-token",
+        jwt_secret: f.key,
+        instance_id: instanceId,
+      });
+    }
     if (String(url) === "https://oauth2.googleapis.com/token") {
       f.exchanges.push(Object.fromEntries(new URLSearchParams(options.body)));
       await f.onExchange?.();
@@ -252,7 +271,7 @@ async function fixture(t) {
     const timestamp = options.headers["x-wasalx-timestamp"];
     assert.equal(
       options.headers["x-wasalx-signature"],
-      createHmac("sha256", key)
+      createHmac("sha256", f.key)
         .update(
           [input.purpose, "POST", url.pathname, timestamp, options.body].join(
             "\n",
@@ -295,7 +314,7 @@ async function fixture(t) {
       ...claims,
     })
       .setProtectedHeader({ alg: "HS256", typ: "JWT" })
-      .sign(Buffer.from(key));
+      .sign(Buffer.from(f.key));
     const request = {
       method: "POST",
       url: path,
@@ -353,6 +372,19 @@ test("one signed POST yields the exact native response and cannot be replayed", 
   );
 });
 
+test("a warm service cache cannot authorize a rotated signing key", async (t) => {
+  const f = await fixture(t);
+  const old = await f.cachedKey();
+  const stale = await f.signed();
+  f.key = "rotated-synthetic-key".repeat(2);
+  assert.equal(await f.cachedKey(), old);
+  await assert.rejects(stale(), unauthorized);
+  assert.equal(f.used.size, 0);
+  assert.equal(f.slotReads, 0);
+  assert.equal(f.native.length, 0);
+  assert.equal((await f.run()).access_token, "first-access");
+});
+
 test("invalid selectors, user-supplied scope and cross-tenant requests cannot select grants", async (t) => {
   const f = await fixture(t);
   for (const change of [
@@ -391,6 +423,7 @@ test("independent sender, actor, protocol, team and approval checks fail closed"
     { actor: { ...f.actor, revision: 8 } },
     { team: { ...f.team, active: false } },
     { team: { ...f.team, can_manage: false } },
+    { team: { ...f.team, version: "v1" } },
     { team: { ...f.team, version: "c".repeat(64) } },
   ]) {
     f.proof = { ...proof, ...change };
@@ -492,8 +525,10 @@ test("late grant replacement, retention expiry and internal errors return only a
   };
   await assert.rejects(f.run(), denied);
   f.slot.retain_until = new Date(now + 60000);
-  f.onCredentials = () => {
-    throw new Error("first-refresh help@example.test");
+  f.onSlot = () => {
+    f.onCredentials = () => {
+      throw new Error("first-refresh help@example.test");
+    };
   };
   await assert.rejects(
     f.run(),
