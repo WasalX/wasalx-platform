@@ -19,9 +19,8 @@
   },
   "tenantProvisioning": {
     "package": {
-      "version": "0.5.110",
-      "sha256": "840d770b9d9b00a111065008bd8b88c08820cff958f76505fb4d6813e037a09c"
-
+      "version": "0.5.112",
+      "sha256": "8486fde52b799f85b4335df23282eefef7bb76a012d3168c7d31f8c4b80ce20f"
     },
     "configuratorImageId": "workspace-configurator",
     "zammadImageIds": {
