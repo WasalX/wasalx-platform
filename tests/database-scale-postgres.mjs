@@ -356,7 +356,7 @@ export const SCALE_CASES = [
     area: "api-reads",
     role: "app",
     tenantSize: "large",
-    noSeqScanTables: ["audit_events"],
+    noSeqScanTables: ["audit_events", "audit_target_events"],
     maxSharedBuffers: 78,
     maxRowsExamined: 132,
     smallTenantCap: { maxSharedBuffers: 19, maxRowsExamined: 10 },
@@ -368,8 +368,16 @@ export const SCALE_CASES = [
         "include",
         t.sampleAuditTargetId,
       ),
-    verifyIsolation: (rows, t) =>
-      assertIdsOwnedByTenant(rows, t.tenantNum, "id", "audit.list.byTargetId"),
+    verifyIsolation: (rows, t) => {
+      assertIdsOwnedByTenant(rows, t.tenantNum, "id", "audit.list.byTargetId");
+      assert.equal(
+        rows.length,
+        Math.min(100, Math.ceil(t.counts.auditEvents / 20)),
+      );
+      assert.ok(
+        rows.every((event) => event.target_id === t.sampleAuditTargetId),
+      );
+    },
   },
   {
     name: "audit.people",
