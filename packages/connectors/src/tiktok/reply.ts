@@ -87,6 +87,8 @@ export function replyContent(m: CanonicalMessage, businessId: string) {
 
 export const binding = z.object({
   revisionId: identifier,
+  version: z.int().positive().optional(),
+  routeId: identifier.optional(),
   tenantId: identifier,
   connectionId: identifier,
   appId: identifier,

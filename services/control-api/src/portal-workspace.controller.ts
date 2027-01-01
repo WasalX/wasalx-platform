@@ -5,6 +5,7 @@ import { MediaUploadAdmission, WORKSPACE_INLINE_MEDIA_TYPES } from "@wasalx/core
 import { readWorkspaceUpload, validateWorkspaceUpload, WORKSPACE_UPLOAD_TYPE } from "./workspace-binary.js";
 import { appendAudit, appendOperationAudit } from "./audit.js";
 import { addGroupNote, withGroupNotes } from "./group-notes.js";
+import { nativeOAuthMailbox } from "./mailbox-oauth-target.js";
 import { requireFeature } from "./feature.guard.js";
 import { DatabaseService } from "./database.service.js";
 import { Requires } from "./permission.guard.js";
@@ -86,7 +87,27 @@ export class PortalWorkspaceController {
     return false;
   }
 
-  private async run(request: AuthenticatedRequest, body: WorkspaceRequest): Promise<unknown> {
+  // Internal only. Both signed reads must be for the same applied native membership.
+  async mailboxOAuthSource(request: AuthenticatedRequest, mailboxId: string) {
+    const { principal } = request;
+    if (!can(principal.role, "ticket:read") || !can(principal.role, "ticket:write"))
+      throw new ForbiddenException("Workspace access is unavailable");
+    await this.requireMailboxWrite(principal);
+    const actor = await this.actor(principal, true);
+    const mailbox = nativeOAuthMailbox(await this.run(request, {
+      operation: "MAILBOX_SHOW", input: { mailbox_id: mailboxId },
+    }, actor), mailboxId);
+    if (!mailbox) return null;
+    const team = await this.run(request, { operation: "TEAM_SHOW", input: { team_id: mailbox.teamId } }, actor);
+    return { instanceId: actor.instance_id, membershipRevision: Number(actor.revision), ...mailbox, team };
+  }
+
+  private async requireMailboxWrite(principal: Principal) {
+    if (!can(principal.role, "settings:write")) throw new ForbiddenException("Customer email administration is unavailable");
+    await this.database.withTenant(principal.tenantId, client => requirePrivilegedAuthentication(client, principal, "changing customer email"));
+  }
+
+  private async run(request: AuthenticatedRequest, body: WorkspaceRequest, mailboxActor?: Actor): Promise<unknown> {
     if (writesWorkspace(body) && !can(request.principal.role, "ticket:write")) throw new ForbiddenException("Workspace access is unavailable");
     // A note stays here: the help desk, which sends the replies, is only asked who may open the group.
     if (body.operation === "GROUP_NOTE") return addGroupNote(this.database, request, body.input,
@@ -97,9 +118,8 @@ export class PortalWorkspaceController {
         client => requirePrivilegedAuthentication(client, request.principal, "changing support teams"));
     }
     if (body.operation.startsWith("MAILBOX_")) {
-      if (!can(request.principal.role, writesWorkspace(body) ? "settings:write" : "settings:read")) throw new ForbiddenException("Customer email administration is unavailable");
-      if (writesWorkspace(body)) await this.database.withTenant(request.principal.tenantId,
-        client => requirePrivilegedAuthentication(client, request.principal, "changing customer email"));
+      if (writesWorkspace(body)) await this.requireMailboxWrite(request.principal);
+      else if (!can(request.principal.role, "settings:read")) throw new ForbiddenException("Customer email administration is unavailable");
     }
     if (changesWorkspaceSetup(body)) {
       if (!can(request.principal.role, "settings:write")) throw new ForbiddenException("Workspace settings are unavailable");
@@ -118,7 +138,7 @@ export class PortalWorkspaceController {
         client => requirePrivilegedAuthentication(client, request.principal, "changing service access"));
       if (Object.keys(body.input).some(key => key.startsWith("configured_"))) throw new BadRequestException("Invalid workspace request");
     }
-    const actor = identity ? await this.identityActor(request.principal) : await this.serviceActor(request.principal);
+    const actor = identity ? await this.identityActor(request.principal) : mailboxActor ?? await this.serviceActor(request.principal);
     const purpose = identity ? IDENTITY_PURPOSE : PURPOSE;
     const path = identity ? IDENTITY_PATH : PATH;
     const credentials = await this.secrets.resolveCredentials(actor.service_secret_reference,
@@ -201,7 +221,7 @@ export class PortalWorkspaceController {
       }
     }
     let current: SetupActor;
-    try { current = identity ? await this.identityActor(request.principal) : await this.actor(request.principal); }
+    try { current = identity ? await this.identityActor(request.principal) : await this.actor(request.principal, !!mailboxActor); }
     catch (error) {
       if (writesWorkspace(body)) throw new ServiceUnavailableException({ code: "WORKSPACE_OUTCOME_UNKNOWN", message: "Check the operation before trying again." });
       throw error;
@@ -373,7 +393,7 @@ export class PortalWorkspaceController {
     });
   }
 
-  private async actor(principal: Principal): Promise<Actor> {
+  private async actor(principal: Principal, mailboxOAuth = false): Promise<Actor> {
     const row = (await this.database.rows<Actor>(principal.tenantId, `SELECT z.id AS instance_id,z.base_url,z.service_secret_reference,z.privacy_secret_reference,
       p.native_user_id,p.revision FROM native_membership_projections p
       JOIN tenant_memberships m ON m.tenant_id=p.tenant_id AND m.user_id=p.user_id
@@ -383,8 +403,9 @@ export class PortalWorkspaceController {
       WHERE p.tenant_id=$1 AND p.user_id=$2 AND p.oidc_subject=$3 AND u.oidc_subject=p.oidc_subject
         AND p.email=u.email AND p.member_state='ACTIVE' AND p.role=$4 AND m.role=p.role AND m.state='ACTIVE'
         AND p.role<>'auditor' AND p.sync_state='READY' AND p.revision=p.applied_revision
-        AND t.state='ACTIVE' AND z.state='WORKING' AND s.native_membership_sync_enabled`,
-    [principal.tenantId, principal.userId, principal.subject, principal.role]))[0];
+        AND t.state='ACTIVE' AND z.state='WORKING' AND s.native_membership_sync_enabled
+        ${mailboxOAuth ? "AND p.email=$5 AND (p.requested_native_user_id IS NULL OR p.requested_native_user_id=p.native_user_id)" : ""}`,
+    [principal.tenantId, principal.userId, principal.subject, principal.role, ...(mailboxOAuth ? [principal.email] : [])]))[0];
     if (!row || !/^[1-9][0-9]{0,15}$/u.test(row.native_user_id) || !Number.isSafeInteger(Number(row.revision)) || Number(row.revision) < 1)
       throw new ForbiddenException("Workspace account access is unavailable");
     return row;

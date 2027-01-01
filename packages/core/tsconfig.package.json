@@ -58,6 +58,7 @@
     "src/ticket-command-guards.ts",
     "src/direct-keep-open.ts",
     "src/direct-customer-close.ts",
+    "src/direct-rating.ts",
     "src/direct-delivery-guards.ts",
     "src/meta-signup.ts",
     "src/meta-account-transition-observation.ts",

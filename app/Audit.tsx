@@ -128,6 +128,7 @@ function friendlyAuditAction(value: unknown, t: TenantTranslator) {
     "auditLog.action.privacy.export_requested",
     "auditLog.action.privacy.export_downloaded",
     "auditLog.action.privacy.deletion_requested",
+    "auditLog.action.privacy.request_deadline_extended",
     "auditLog.action.privacy.legal_hold_created",
     "auditLog.action.privacy.legal_hold_released",
     "auditLog.action.privacy.legal_hold_expired",
