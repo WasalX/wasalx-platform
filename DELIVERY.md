@@ -31,7 +31,8 @@ Use the [alert response runbook](docs/runbooks/alert-response.md) for runtime in
 - Run `pnpm run check:changed` for affected local checks, or `pnpm run lint`, `pnpm run typecheck`, and `pnpm test` directly (see [docs/development.md](docs/development.md)).
 - [Pre-commit hooks](.pre-commit-config.yaml) check JS/TS, CSS, YAML, Python, Ruby, shell, SQL, Java, FreeMarker, and Dockerfiles.
 - The required workflow-lint job scans the four checked-in workflows with the pinned actionlint fork, ShellCheck, and Pyflakes. Embedded shell and Python findings fail the job. The fork remains pinned while upstream actionlint#657 lacks `concurrency.queue` support.
-- Service migrations must be additive and consecutively numbered against `main`, with SHA-256 and destructive flags recorded in [migration-reviewed.json](scripts/release/migration-reviewed.json).
+- Keep service migrations additive. Prefer unique UTC `YYYYMMDDHHMMSS_<slug>.sql` filenames. For legacy four-digit filenames, [number migrations consecutively](.github/check-migration-numbers.mjs) from the last legacy number for that service on `main`.
+- Record each control API migration's `file`, `sha256`, and boolean `destructive` flag exactly once. Prefer a [review sidecar](scripts/release/migration-reviews/) at `scripts/release/migration-reviews/<filename>.json` (keep the `.sql` extension, yielding `.sql.json`). The [legacy manifest](scripts/release/migration-reviewed.json) remains supported. [Review validation](packages/core/src/migration-format.mjs) rejects duplicate entries across both sources.
 
 ## Environments
 
@@ -56,7 +57,7 @@ Use the [alert response runbook](docs/runbooks/alert-response.md) for runtime in
 
 ## Deploys
 
-- Unattended DEV promotion ([scripts/dev-install/README.md](scripts/dev-install/README.md)) selects a `main` SHA with published images and a passing full `ci-gate` + `code-scanning-gate`, verifying image provenance and [migration-reviewed.json](scripts/release/migration-reviewed.json).
+- Unattended DEV promotion ([scripts/dev-install/README.md](scripts/dev-install/README.md)) selects a `main` SHA with published images and a passing full `ci-gate` + `code-scanning-gate`, verifying image provenance and [migration reviews](#source-checks).
 - [release.yml](.github/workflows/release.yml) (`workflow_dispatch`) records commit, image digests, and deploy outcomes for `dev`, `stg`, and `prod`. Production deploys require explicit owner approval, a verified restorable backup, and post-deploy health checks.
 - Before the first owner-approved production rollout, inspect the effective Traefik v3.8 static and dynamic configuration. Check enabled providers, Gateway API CRDs and routes, CRD references, deprecated `peerCertURI`, provider-specific TLS behavior, oversized BasicAuth values, and path-parameter routes. Record the applicable result on issue [#698](https://github.com/WasalX/wasalx-platform/issues/698). No production host is currently in service, so this check remains an owner-only rollout preflight.
 - If Keycloak reaches the help desk over HTTPS at a private address, set `WASALX_KEYCLOAK_PRIVATE_HTTPS_HOSTS` on Keycloak before the upgrade, or its sign-out calls are refused. See [Keycloak prerequisites](docs/runbooks/held-oneshot-prereqs.md).
