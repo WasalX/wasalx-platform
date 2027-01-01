@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 import test from "node:test";
 import { mailboxOAuthTargets } from "../services/control-api/dist/mailbox-oauth-target.js";
 import { PortalWorkspaceController } from "../services/control-api/dist/portal-workspace.controller.js";
@@ -123,10 +124,14 @@ function fixture(t, provider = google) {
       },
     },
     {
-      resolveCredentials: async () => ({
-        jwtSecret: "synthetic-signature",
-        apiToken: "synthetic-native",
-      }),
+      resolveCredentials: async (reference, binding) => {
+        assert.equal(reference, "synthetic");
+        assert.deepEqual(binding, { tenantId, instanceId });
+        return {
+          jwtSecret: "synthetic-signature",
+          apiToken: "synthetic-native",
+        };
+      },
     },
   );
   t.mock.method(globalThis, "fetch", async (url, options) => {
@@ -141,7 +146,7 @@ function fixture(t, provider = google) {
       url.href,
       "https://native.example.test/api/v1/wasalx/portal-workspace",
     );
-    f.native.push({ ...body, signed: !!options.headers["x-wasalx-signature"] });
+    f.native.push({ ...body, options });
     f.duringRead?.(body.operation);
     if (body.operation === f.deny) return Response.json({}, { status: 403 });
     return Response.json(
@@ -172,8 +177,11 @@ for (const provider of [google, microsoft])
         ["TEAM_SHOW", { team_id: teamId }],
       ],
     );
+    assertNativeRead(f.native[0].options, "MAILBOX_SHOW", {
+      mailbox_id: mailboxId,
+    });
+    assertNativeRead(f.native[1].options, "TEAM_SHOW", { team_id: teamId });
     for (const read of f.native) {
-      assert.equal(read.signed, true);
       assert.equal(read.tenant_id, tenantId);
       assert.equal(read.instance_id, instanceId);
       assert.deepEqual(read.actor, {
@@ -205,6 +213,61 @@ for (const provider of [google, microsoft])
     assert.equal(f.native.length, 4);
   });
 
+function assertNativeRead(options, operation, input) {
+  const purpose = "wasalx.portal-workspace.v1";
+  const timestamp = String(now / 1000);
+  const body = JSON.stringify({
+    purpose,
+    tenant_id: tenantId,
+    instance_id: instanceId,
+    source: { issuer: "https://identity.example.test", audience: "synthetic" },
+    actor: {
+      user_id: actorId,
+      subject: "synthetic-subject",
+      revision: 7,
+      native_user_id: "3",
+    },
+    assurance: { auth_time: now / 1000, amr: ["mfa"], acr: null },
+    operation,
+    input,
+  });
+  assert.equal(options.method, "POST");
+  assert.equal(options.redirect, "error");
+  assert.equal(options.headers.authorization, "Token token=synthetic-native");
+  assert.equal(options.body, body);
+  assert.equal(options.headers["x-wasalx-timestamp"], timestamp);
+  assert.equal(
+    options.headers["x-wasalx-signature"],
+    createHmac("sha256", "synthetic-signature")
+      .update(
+        `${purpose}\nPOST\n/api/v1/wasalx/portal-workspace\n${timestamp}\n${body}`,
+      )
+      .digest("hex"),
+  );
+}
+
+test("the internal lookup projects only authorized fields and signs exact decimal IDs", async (t) => {
+  const f = fixture(t);
+  const id = "9007199254740993";
+  const group = "9999999999999999";
+  f.mailbox.id = id;
+  f.mailbox.config.team_id = f.team.id = group;
+  f.mailbox.config.inbound = { user: "private@example.test" };
+  f.mailbox.config.input = { team_id: "123" };
+  const source = await f.workspace.mailboxOAuthSource(f.request, id);
+  assertNativeRead(f.native[0].options, "MAILBOX_SHOW", { mailbox_id: id });
+  assertNativeRead(f.native[1].options, "TEAM_SHOW", { team_id: group });
+  assert.deepEqual(source, {
+    instanceId,
+    membershipRevision: 7,
+    provider: google.provider,
+    mailboxAddress,
+    mailboxVersion: f.mailbox.version,
+    teamId: group,
+    teamVersion: f.team.version,
+  });
+});
+
 test("malformed lookups and read-only, stale or non-MFA actors never reach native or secret services", async (t) => {
   const f = fixture(t);
   for (const id of [
@@ -215,8 +278,10 @@ test("malformed lookups and read-only, stale or non-MFA actors never reach nativ
     "2/4",
     "12345678901234567",
     { mailbox_id: "42" },
-  ])
+  ]) {
     assert.equal(await mailboxOAuthTargets(f).resolveTarget(id), null);
+    assert.equal(await f.workspace.mailboxOAuthSource(f.request, id), null);
+  }
   const principal = f.request.principal;
   for (const changes of [
     ...["tenant_admin", "supervisor", "auditor", "agent"].map((role) => ({
@@ -270,9 +335,16 @@ test("never infer OAuth from read-only, password-free or unrecognized native mai
     { inbound_credential_configured: undefined },
     { version: "invalid" },
     { config: null },
-    ...["", 0, 1, "0", "17/2", "017"].map((team_id) => ({
-      config: { team_id, email: mailboxAddress },
-    })),
+    ...["", 0, 1, "0", "17/2", "017", "1".repeat(17), { id: "17" }].map(
+      (team_id) => ({
+        config: { team_id, email: mailboxAddress },
+      }),
+    ),
+    ...["", "invalid", "user@local", "a@b@c.test", "<a@example.test>"].map(
+      (email) => ({
+        config: { team_id: teamId, email },
+      }),
+    ),
   ]) {
     f.mailbox = { ...mailbox, ...patch };
     assert.equal(await f.resolve(), null);
