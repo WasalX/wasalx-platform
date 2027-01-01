@@ -17,6 +17,8 @@ import {
   BILLING_RECORD_YEARS,
   BILLING_TAX_TREATMENTS,
   billingEInvoiceProblems,
+  billingEnforcements,
+  normalizeBillingEnforcement,
   type BillingAccount,
   type BillingCatalog,
   type BillingCatalogPlan,
@@ -689,7 +691,7 @@ function PlanDialog({
           priceMinor: hundredths(form, "price"),
           interval: text(form, "interval"),
           trialDays: whole(form, "trialDays"),
-          limits: catalog.limitDefinitions.flatMap(({ key, kind }) => {
+          limits: catalog.limitDefinitions.flatMap(({ key }) => {
             const value = text(form, `limit:${key}`).trim();
             return value === ""
               ? []
@@ -699,10 +701,7 @@ function PlanDialog({
                     value: Math.round(
                       Number(value) * (isBytes(key) ? GIGABYTE : 1),
                     ),
-                    enforcement:
-                      kind === "COUNT"
-                        ? text(form, `enforcement:${key}`)
-                        : "NOTIFY",
+                    enforcement: text(form, `enforcement:${key}`),
                   },
                 ];
           }),
@@ -860,9 +859,15 @@ function PlanDialog({
         <p className={`${styles.wide} ${billingStyles.muted}`}>
           {t("operatorBilling.plan.limitsHelp")}
         </p>
-        {catalog.limitDefinitions.map(({ key, kind }) => {
+        {catalog.limitDefinitions.map((definition) => {
+          const { key, kind } = definition;
           const limit = current?.limits.find((item) => item.key === key);
-          const label = limitLabel(key, t);
+          const label = limitLabel(definition, t, locale);
+          const defaultEnforcement = limit
+            ? normalizeBillingEnforcement(limit.enforcement)
+            : kind === "COUNT"
+              ? "BLOCK"
+              : "WARN";
           return (
             <div
               className={`${styles.wide} ${billingStyles.limitRow}`}
@@ -884,21 +889,19 @@ function PlanDialog({
                   type="number"
                 />
               </label>
-              {kind === "COUNT" ? (
-                <label>
-                  {t("operatorBilling.plan.enforcement", { name: label })}
-                  <select
-                    defaultValue={limit?.enforcement ?? "BLOCK"}
-                    name={`enforcement:${key}`}
-                  >
-                    {(["BLOCK", "NOTIFY"] as const).map((value) => (
-                      <option key={value} value={value}>
-                        {t(`operatorBilling.plan.${value}`)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              ) : null}
+              <label>
+                {t("operatorBilling.plan.enforcement", { name: label })}
+                <select
+                  defaultValue={defaultEnforcement}
+                  name={`enforcement:${key}`}
+                >
+                  {billingEnforcements(kind).map((value) => (
+                    <option key={value} value={value}>
+                      {t(`billing.usage.tip.${value}`)}
+                    </option>
+                  ))}
+                </select>
+              </label>
             </div>
           );
         })}

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import dns from "node:dns/promises";
 import test from "node:test";
 import tls from "node:tls";
+import { Agent, MockAgent } from "undici";
 import {
   customHttpPresets,
   executeCustomOutbound,
@@ -19,42 +20,51 @@ function diagnostic(result, code, status = null) {
   assert.deepEqual(result, { code, status, latencyMs });
 }
 
-test("ping sends only HEAD to the origin, never follows a redirect or reads a provider payload", async () => {
-  for (const status of [200, 302, 401, 405, 503]) {
-    const calls = [];
-    const result = await pingCustomProvider(url, {
-      resolve,
-      fetch: async (target, options) => {
-        calls.push([target.href, options]);
-        return new Response("sensitive body", {
-          status,
-          headers: { location: "https://127.0.0.1", "set-cookie": "sensitive" },
-        });
-      },
-    });
+test("ping sends only HEAD to the pinned origin, never follows a redirect or reads a provider payload", async (t) => {
+  const mock = new MockAgent();
+  mock.disableNetConnect();
+  t.after(() => mock.close());
+  const origin = `https://${v4.address}`;
+  const pool = mock.get(origin);
+  const dispatch = t.mock.method(
+    Agent.prototype,
+    "dispatch",
+    pool.dispatch.bind(pool),
+  );
+  for (const status of [200, 302, 401, 405, 421, 503]) {
+    pool
+      .intercept({ method: "HEAD", path: "/" })
+      .reply(status, "sensitive body", {
+        headers: { location: "https://127.0.0.1", "set-cookie": "sensitive" },
+      });
+    const result = await pingCustomProvider(url, { resolve });
     diagnostic(
       result,
       status === 302 ? "REDIRECT_BLOCKED" : "REACHABLE",
       status,
     );
-    assert.equal(calls.length, 1);
-    const [[target, { dispatcher, signal, ...options }]] = calls;
-    assert.equal(target, "https://provider.example.test/");
+    assert.equal(dispatch.mock.callCount(), 1);
+    const [call] = dispatch.mock.calls;
+    const [{ signal, ...options }] = call.arguments;
     assert.deepEqual(options, {
+      origin,
       method: "HEAD",
-      credentials: "omit",
-      redirect: "manual",
+      path: "/",
+      headers: { host: "provider.example.test" },
+      idempotent: false,
     });
     assert.ok(signal instanceof AbortSignal);
-    assert.equal(dispatcher.destroyed, true);
+    assert.equal(call.this.destroyed, true);
+    dispatch.mock.resetCalls();
   }
 });
 
-test("ping rejects malformed origins and alternate private IP spellings before DNS or HTTP", async () => {
+test("ping rejects malformed origins and alternate private IP spellings before DNS or HTTP", async (t) => {
   let calls = 0;
   const forbidden = async () => {
     calls++;
   };
+  t.mock.method(Agent.prototype, "request", forbidden);
   for (const raw of [
     "http://provider.example.test",
     "https://provider.example.test:8443",
@@ -65,7 +75,7 @@ test("ping rejects malformed origins and alternate private IP spellings before D
     "not a URL",
   ])
     diagnostic(
-      await pingCustomProvider(raw, { resolve: forbidden, fetch: forbidden }),
+      await pingCustomProvider(raw, { resolve: forbidden }),
       "INVALID_URL",
     );
   for (const host of [
@@ -81,19 +91,18 @@ test("ping rejects malformed origins and alternate private IP spellings before D
     diagnostic(
       await pingCustomProvider("https://" + host, {
         resolve: forbidden,
-        fetch: forbidden,
       }),
       "PRIVATE_ADDRESS",
     );
   assert.equal(calls, 0);
 });
 
-test("ping refuses mixed, invalid and missing answers and redacts DNS and TLS errors", async () => {
+test("ping refuses mixed, invalid and missing answers and redacts DNS and TLS errors", async (t) => {
   let calls = 0;
-  const fetch = async () => {
+  t.mock.method(Agent.prototype, "request", async () => {
     calls++;
     throw new Error(url);
-  };
+  });
   for (const bad of [
     { address: "10.0.0.1", family: 4 },
     { address: "fe80::1", family: 6 },
@@ -101,7 +110,7 @@ test("ping refuses mixed, invalid and missing answers and redacts DNS and TLS er
     { address: "invalid", family: 4 },
   ])
     diagnostic(
-      await pingCustomProvider(url, { resolve: async () => [v4, bad], fetch }),
+      await pingCustomProvider(url, { resolve: async () => [v4, bad] }),
       "PRIVATE_ADDRESS",
     );
   for (const lookup of [
@@ -111,18 +120,54 @@ test("ping refuses mixed, invalid and missing answers and redacts DNS and TLS er
     },
   ])
     diagnostic(
-      await pingCustomProvider(url, { resolve: lookup, fetch }),
+      await pingCustomProvider(url, { resolve: lookup }),
       "DNS_FAILED",
     );
   assert.equal(calls, 0);
-  diagnostic(
-    await pingCustomProvider(url, { resolve, fetch }),
-    "CONNECTION_FAILED",
-  );
+  diagnostic(await pingCustomProvider(url, { resolve }), "CONNECTION_FAILED");
   assert.equal(calls, 1);
 });
 
-test("actual fetch and undici pass the checked pin to both Node lookup modes with the original TLS hostname", async (t) => {
+test("ping connects directly to the checked IP and verifies TLS against the provider identity", async (t) => {
+  const connections = [];
+  t.mock.method(tls, "connect", (options) => {
+    connections.push(options);
+    throw new Error("synthetic stop before any socket opens");
+  });
+  const hostname = "provider.example.test";
+  for (const [target, answers, pin, servername] of [
+    [url, [v4, v6], v4, hostname],
+    [url, [v6], v6, hostname],
+    [`https://${v4.address}/send`, [], v4, null],
+    [`https://[${v6.address}]/send`, [], v6, null],
+  ]) {
+    const lookups = [];
+    const result = await pingCustomProvider(target, {
+      resolve: async (host) => {
+        lookups.push(host);
+        return answers;
+      },
+    });
+    diagnostic(result, "CONNECTION_FAILED");
+    assert.deepEqual(lookups, answers.length ? [hostname] : []);
+    assert.equal(connections.length, 1);
+    const options = connections.pop();
+    assert.equal(options.host, pin.address);
+    assert.equal(Number(options.port), 443);
+    assert.equal(options.servername, servername);
+    assert.notEqual(options.rejectUnauthorized, false);
+    assert.equal(options.checkServerIdentity, undefined);
+    for (const all of [true, false]) {
+      const seen = [];
+      options.lookup(hostname, { all }, (...reply) => seen.push(reply));
+      assert.deepEqual(seen, [
+        all ? [null, [pin]] : [null, pin.address, pin.family],
+      ]);
+    }
+  }
+});
+
+test("sender and credential exchange retain the original TLS name and pinned lookup", async (t) => {
   const connect = tls.connect;
   const seen = [];
   let all;
@@ -140,12 +185,6 @@ test("actual fetch and undici pass the checked pin to both Node lookup modes wit
       },
     });
   });
-  for (all of [true, false]) {
-    const result = await pingCustomProvider(url, { resolve });
-    diagnostic(result, "CONNECTION_FAILED");
-  }
-  // The existing sender and credential exchange use the same Node callback.
-  all = true;
   const definition = structuredClone(customHttpPresets.genericRestWebhookChat);
   definition.outbound.url = "https://provider.example.test/send";
   const send = () =>
@@ -161,7 +200,9 @@ test("actual fetch and undici pass the checked pin to both Node lookup modes wit
       () => "synthetic",
       { resolve },
     );
-  await assert.rejects(send, { code: "OUTCOME_UNKNOWN" });
+  for (all of [true, false])
+    await assert.rejects(send, { code: "OUTCOME_UNKNOWN" });
+  all = true;
   definition.auth = {
     scheme: "OAUTH2_CLIENT_CREDENTIALS",
     tokenUrl: "https://provider.example.test/token",
@@ -173,7 +214,6 @@ test("actual fetch and undici pass the checked pin to both Node lookup modes wit
     ["provider.example.test", true, null, [v4]],
     ["provider.example.test", false, null, v4.address, 4],
     ["provider.example.test", true, null, [v4]],
-    ["provider.example.test", true, null, [v4]],
   ]);
 });
 
@@ -183,27 +223,23 @@ test("one deadline covers both DNS and HTTP, cancels pending resolution and neve
   const cancel = t.mock.method(dns.Resolver.prototype, "cancel", () => {});
   t.mock.method(dns.Resolver.prototype, "resolve4", () => lookup.promise);
   t.mock.method(dns.Resolver.prototype, "resolve6", async () => [v6.address]);
-  let requests = 0;
-  const fetch = async () => {
-    requests++;
-  };
-  const pending = pingCustomProvider(url, { fetch });
+  const started = Promise.withResolvers();
+  const requests = t.mock.method(Agent.prototype, "request", ({ signal }) => {
+    started.resolve(signal);
+    return new Promise(() => {});
+  });
+  const pending = pingCustomProvider(url);
   t.mock.timers.tick(5000);
   diagnostic(await pending, "TIMEOUT");
   assert.equal(cancel.mock.callCount(), 1);
   lookup.resolve([v4.address]);
   await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(requests, 0);
+  assert.equal(requests.mock.callCount(), 0);
 
-  const started = Promise.withResolvers();
   const slow = pingCustomProvider(url, {
     resolve: async () => {
       t.mock.timers.tick(4000);
       return [v4];
-    },
-    fetch: (_, { signal }) => {
-      started.resolve(signal);
-      return new Promise(() => {});
     },
   });
   const signal = await started.promise;

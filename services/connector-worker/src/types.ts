@@ -36,6 +36,7 @@ export type MetaCredentialContext = {
   lifecycle?: unknown;
 };
 export type DeliveryJob = {
+  ratingExpiresAt?: string;
   id: string;
   tenantId: string;
   ticketEventExecutionId?: string;

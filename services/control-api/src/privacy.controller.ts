@@ -26,6 +26,7 @@ import { requirePrivilegedAuthentication } from "./privileged-auth.js";
 import { requireOperationKey, withOperationReceipt } from "./idempotent-operation.js";
 import { PrivacyArtifactService } from "./privacy-artifact.service.js";
 import { can } from "./rbac.js";
+import { PRIVACY_EXTENSION, privacyExtensionDaysAvailable, privacyExtensionReason } from "@wasalx/core/operator-field-rules";
 import { TenantDrainService } from "./tenant-drain.service.js";
 import type { AuthenticatedRequest } from "./types.js";
 import { listCursor, listLimit, takeListPage, withListCursor, type ListPageQuery } from "./list-pagination.js";
@@ -432,7 +433,7 @@ export class PrivacyController {
                 CASE WHEN $3 THEN CASE WHEN r.scope_type IN ('ZAMMAD_TICKET','ZAMMAD_USER') THEN r.scope_display ELSE r.scope_value END ELSE NULL END AS scope_value,
                 r.disposition,r.state,r.error_code,r.safe_error,r.completed_at,r.received_at,r.due_at,
                 r.due_days,r.due_day_source,(r.state NOT IN ('SUCCEEDED','FAILED_TERMINAL') AND r.due_at<=now()) AS overdue,
-                COALESCE((SELECT jsonb_agg(jsonb_build_object('id',extension.id,'previous_due_at',extension.previous_due_at,'extended_due_at',extension.extended_due_at,'extension_days',extension.extension_days,'reason',extension.reason,'created_at',extension.created_at) ORDER BY extension.created_at) FROM privacy_request_extensions extension WHERE extension.tenant_id=r.tenant_id AND extension.request_id=r.id),'[]'::jsonb) AS extensions,
+                COALESCE((SELECT jsonb_agg(jsonb_build_object('id',extension.id,'previous_due_at',extension.previous_due_at,'extended_due_at',extension.extended_due_at,'extension_days',extension.extension_days,'reason',CASE WHEN $4 THEN extension.reason ELSE NULL END,'created_at',extension.created_at) ORDER BY extension.created_at) FROM privacy_request_extensions extension WHERE extension.tenant_id=r.tenant_id AND extension.request_id=r.id),'[]'::jsonb) AS extensions,
                 r.created_at,r.updated_at,
                 j.stage,j.attempts,j.max_attempts,j.summary,
                 a.id AS artifact_id,a.byte_size AS artifact_byte_size,a.expires_at AS artifact_expires_at
@@ -440,7 +441,7 @@ export class PrivacyController {
            JOIN privacy_jobs j ON j.tenant_id=r.tenant_id AND j.request_id=r.id
            LEFT JOIN privacy_export_artifacts a ON a.tenant_id=r.tenant_id AND a.request_id=r.id
           WHERE r.tenant_id=$1 AND r.id=$2`,
-        [request.principal.tenantId, id, reveal],
+        [request.principal.tenantId, id, reveal, can(request.principal.role, "privacy:correction")],
       )
     )[0];
     if (!row) throw new NotFoundException("Privacy request not found");
@@ -620,17 +621,19 @@ export class PrivacyController {
   ) {
     requireUuid(id, "Privacy request ID");
     const idempotencyKey = requireOperationKey(idempotencyHeader);
-    const days = boundedInteger(body.extensionDays, 1, 30, "Extension days");
-    const reason = cleanText(body.reason, 500, "Extension reason");
+    const days = boundedInteger(body?.extensionDays, PRIVACY_EXTENSION.minDays, PRIVACY_EXTENSION.maxDays, "Extension days");
+    const reason = privacyExtensionReason(body?.reason);
+    if (!reason) throw new BadRequestException("Invalid extension reason");
     const requestSha256 = stableHash({ requestId: id, extensionDays: days, reason });
     return this.database.withTenant(request.principal.tenantId, async client => {
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [`privacy:${request.principal.tenantId}`]);
       await this.requirePrivacyPrincipal(client, request, "privacy:correction", "extending a privacy request deadline");
       return withOperationReceipt(client, request.principal, "PRIVACY_REQUEST_EXTEND", idempotencyKey, requestSha256, String(request.id), async () => {
-        const current = (await client.query<{due_at:string;state:string;request_type:PrivacyRequestType}>(
-          "SELECT due_at,state,request_type FROM privacy_requests WHERE tenant_id=$1 AND id=$2 FOR UPDATE", [request.principal.tenantId,id])).rows[0];
+        const current = (await client.query<{due_at:string;state:string;due_days:number}>(
+          "SELECT due_at,state,due_days FROM privacy_requests WHERE tenant_id=$1 AND id=$2 FOR UPDATE", [request.principal.tenantId,id])).rows[0];
         if (!current) throw new NotFoundException("Privacy request not found");
-        if (["SUCCEEDED","FAILED_TERMINAL"].includes(current.state)) throw new BadRequestException("Completed privacy requests cannot be extended");
+        if (days > privacyExtensionDaysAvailable(current.state, current.due_days))
+          throw new BadRequestException("This privacy deadline cannot be extended by that many days");
         const extended = (await client.query<{due_at:string}>(
           "UPDATE privacy_requests SET due_at=due_at+make_interval(days=>$3),due_days=due_days+$3,due_day_source='EXTENSION',updated_at=now() WHERE tenant_id=$1 AND id=$2 RETURNING due_at",
           [request.principal.tenantId,id,days])).rows[0]!;
@@ -638,7 +641,7 @@ export class PrivacyController {
           `INSERT INTO privacy_request_extensions (tenant_id,request_id,previous_due_at,extended_due_at,extension_days,reason,operation_key,extended_by)
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, [request.principal.tenantId,id,current.due_at,extended.due_at,days,reason,idempotencyKey,request.principal.userId]);
         await appendAudit(client, request.principal, { action: "privacy.request_deadline_extended", targetType: "privacy_request", targetId: id,
-          requestId: String(request.id), previousValue: { due_at: current.due_at }, newValue: { due_at: extended.due_at, extension_days: days, reason } });
+          requestId: String(request.id), previousValue: { due_at: current.due_at }, newValue: { due_at: extended.due_at, extension_days: days } });
         return { id, due_at: extended.due_at, extension_days: days };
       }, "The idempotency key was already used for another privacy deadline extension");
     });

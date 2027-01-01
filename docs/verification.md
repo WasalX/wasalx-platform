@@ -133,6 +133,10 @@ The public pages journey (run once, in the `agent` job, English and Arabic, desk
 
 The [support oversight checks](../tests/support-oversight-postgres.mjs) verify the global status allowlist, audit attribution, database role separation, requester-only cancellation and phone redaction. The [signed support journey](../tests/support/slice-three-support.fixture.mjs) opens another operator’s request in English and Arabic at desktop and phone widths. It matches the visible request reference and exact detail ID, then follows that row into the active queue after approval alongside other requests for the same workspace. It checks that no workspace overview is fetched or cancellation offered, then exercises the requester’s own flow. Each subtest closes its own remaining live requests even after an assertion failure.
 
+The [signed console journey](../tests/e2e/platform-operations.spec.ts) loads the settings registry in English and Arabic, submits a mismatched version, and verifies the refreshed value before saving again.
+The [proxy tests](../tests/platform-management-proxy.test.mjs) check that only operators with `settings:manage` can read or update the registry and status records. The operator snapshot includes tenant IDs and targeted notice text, so `platform:read` alone cannot open it.
+Registry writes carry `expectedVersion` in the JSON body. Status writes omit it on creation and send it as a positive integer in the query on edits. The [registry](../tests/platform-settings-postgres.mjs) and [status](../tests/platform-status-postgres.mjs) database scenarios check the returned fields and stale-write conflicts.
+
 PostgreSQL integration verifies platform operator retries for provisioning, support access, metering and Meta routing reviews. See the [operator UUID replay fixture](../tests/operator-uuid-replay-postgres.mjs) for canonical and legacy receipts.
 
 PostgreSQL integration also checks the audit filters, people list and paging for one tenant beside another, and that the operators' log lists each operator change once, leaves out member activity and is refused to the application role. Storybook runs the operators' log in English and Arabic at 1440 and 390 px: filters, older activity, export and accessibility. [Audit log fixture](../tests/audit-log-postgres.mjs) · [Operator log](../tests/visual/design-system.spec.ts "the operators' audit log filters, pages and exports in ${locale} at ${width}px")
@@ -208,6 +212,14 @@ Both surfaces recheck eligibility before returning a link. Successful reads and 
 The [signed portal integration test](../tests/multitenant-e2e.test.mjs) uses a disposable provider stub, verifying that the original invite link returns `200` before reset, `410` after the real portal reset rotates it, and `200` for the replacement link. The [managed-group invite fixture](../tests/e2e/group-invite.fixture.ts) also registers a standalone `tenant_owner` tablet journey on owner shard 3/3 in English and Arabic to cover synchronized capability denial, concealed obtain, focus-selected manual copy, clipboard copy, reset cancellation and same-key reconciliation, recipient-page old-link `410` invalidation, and session clearing on untraced pages. [Meta Groups API reference](https://developers.facebook.com/documentation/business-messaging/whatsapp/groups/reference#get-and-reset-group-invite-link)
 
 ### Platform status and first-workspace activation
+
+In Platform → Settings, only operators with `settings:manage` can manage status.
+In English and Arabic at desktop and 390 px, check that a component update keeps
+its key, resolving an incident sends its version, and a conflict requires reloading.
+Enter maintenance times in UTC and choose the IANA display zone. Verify the audience
+before publishing and confirm it stays locked on edit. Cancelling must send no write.
+Reload to check end, auto-clear and acknowledgement settings. Global notices disappear
+from Home and `/status` at the earlier of the end time and auto-clear time.
 
 Open `/status` in English and Arabic and confirm component states, active incidents,
 maintenance windows, and global notices use the selected language. Check the same page

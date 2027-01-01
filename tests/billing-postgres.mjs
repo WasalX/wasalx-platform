@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import { ContractTestPaymentGateway } from "../packages/core/dist/billing-gateway.js";
 import { createHash, randomUUID } from "node:crypto";
 import { Client } from "pg";
+import { PlatformBillingController } from "../services/control-api/dist/billing.controller.js";
+import { BillingRepository } from "../services/control-api/dist/billing.repository.js";
+import { pollFor } from "./support/poll-for.mjs";
+import { verifyDunningBatches } from "./billing-dunning-postgres.mjs";
 
 const code = (expected) => (error) => error.code === expected;
 
@@ -154,12 +158,24 @@ export async function verifyBilling({
       command(
         "SAVE_PLAN",
         null,
-        plan("bad", {
-          limits: [{ key: "MEDIA_BYTES", value: 1, enforcement: "BLOCK" }],
+        plan("bad-enforcement", {
+          limits: [{ key: "MEDIA_BYTES", value: 1, enforcement: "INVALID" }],
         }),
       ),
-      code("22023"),
+      code("23514"),
     );
+    const operator = new PlatformBillingController(new BillingRepository({
+      isConfigured: () => true,
+      jsonFunction: async (sql, values) => (await platform.query(sql, values)).rows[0].result,
+    }));
+    for (const limitKey of ["MEDIA_BYTES", "INBOUND_MESSAGES", "OUTBOUND_MESSAGES"]) {
+      const invalid = plan("bad", { limits: [{ key: limitKey, value: 1, enforcement: "BLOCK" }] });
+      await assert.rejects(command("SAVE_PLAN", null, invalid), code("22023"));
+      await assert.rejects(operator.savePlan({id:"quota",platformOperator:{subject:actor}},randomUUID(),invalid),
+        error => error.getStatus() === 400);
+      await assert.rejects(admin.query(`INSERT INTO billing_plan_limits(plan_version_id,limit_key,limit_value,enforcement)
+        VALUES ($1,$2,1,'BLOCK')`,[(await catalogPlan(starter.targetId)).current.id,limitKey]),code("22023"));
+    }
     const growth = await command(
       "SAVE_PLAN",
       null,
@@ -509,6 +525,12 @@ export async function verifyBilling({
     await admin.query(
       "UPDATE billing_invoices SET due_at=now()-interval '1 day' WHERE id=$1",
       [invoice.id],
+    );
+    await verifyDunningBatches({ admin, adminUrl, tenant, version: starterV1.id });
+    await assert.rejects(
+      clock.query("SELECT app.advance_billing_periods(NULL)"),
+      code("22023"),
+      "NULL must not remove the batch bound",
     );
     await advance();
     assert.equal((await overview()).subscription.state, "PAST_DUE");
@@ -928,6 +950,15 @@ export async function verifyBilling({
     assert.ok((await invoices()).some(({ id }) => id === invoice.id));
 
     await verifyOperatorList({ admin, app, clock, platform, addNumber });
+    await verifyQuotaEnforcement({
+      adminUrl, app, plan, catalogPlan, members: [lifecycleUser, holder],
+      admin,
+      clock,
+      platform,
+      command,
+      overview,
+      addNumber,
+    });
 
     // No runtime role touches the tables, and each function answers one role.
     for (const client of [app, clock, platform])
@@ -938,6 +969,7 @@ export async function verifyBilling({
         "billing_payments",
         "billing_credit_notes",
         "tenant_billing_profiles",
+        "billing_quota_alert_states",
       ])
         await assert.rejects(
           client.query(`SELECT 1 FROM ${table}`),
@@ -1167,4 +1199,246 @@ async function verifyOperatorList({ admin, app, clock, platform, addNumber }) {
   assert.equal(items[0].tenant_state, "ACTIVE", "the other fields stay");
   for (const client of [app, clock])
     await assert.rejects(client.query(sql, [query]), code("42501"));
+}
+
+/** Multi-dimension OBSERVE/WARN/BLOCK enforcement, 80%/100% alerts, auto-resolve, dynamic labels, and isolation. */
+async function verifyQuotaEnforcement({ adminUrl, app, plan, catalogPlan, members, admin, clock, platform, command, overview, addNumber }) {
+  const [tenantA, tenantB, tenantObs] = [randomUUID(), randomUUID(), randomUUID()];
+  for (const [id, name] of [[tenantA, "quota-a"], [tenantB, "quota-b"], [tenantObs, "quota-obs"]])
+    await admin.query("INSERT INTO tenants(id,name,slug,state) VALUES($1,$2,$3,'ACTIVE')", [id, name, `${name}-${id.slice(0, 8)}`]);
+
+  assert.equal((await admin.query("SELECT relrowsecurity AND relforcerowsecurity AS forced FROM pg_class WHERE oid='public.billing_quota_alert_states'::regclass")).rows[0].forced, true);
+  const catalog = (await platform.query("SELECT app.operator_billing_catalog() AS result")).rows[0].result;
+  assert.equal(catalog.limitDefinitions.find((d) => d.key === "OUTBOUND_MESSAGES").labelAr, "الرسائل المرسلة");
+  assert.equal(catalog.limitDefinitions.find((d) => d.key === "MEDIA_BYTES").labelEn, "Files");
+
+  const makePlan = async (key, limits) => {
+    const saved = await command("SAVE_PLAN", null, plan(key, { priceMinor: 0, selfService: false, limits }));
+    return (await catalogPlan(saved.targetId)).current.id;
+  };
+  const starts = new Map();
+  const assignNow = async (tenantId, planVersionId, expectedRevision) => {
+    await command("SET_SUBSCRIPTION", tenantId, { planVersionId, when: "NOW", trialDays: 0, expectedRevision });
+    starts.set(tenantId, (await overview(tenantId)).subscription.periodStart);
+  };
+  const usage = async (id, key) => (await overview(id)).usage.find((row) => row.key === key);
+  const ingest = (tenantId, meterKey, quantity, suffix) =>
+    clock.query("SELECT app.ingest_usage_meter_event($1,'connector-worker','quota-test',$2,$3,$4,$5::timestamptz,$5::timestamptz+interval '1 second',NULL) AS result",
+      [tenantId, `${meterKey}-${suffix}`, meterKey, quantity, starts.get(tenantId)]);
+  const eventsFor = async (tenantId, limitKey) =>
+    (await admin.query("SELECT action,kind,dedupe_key,params FROM notification_events WHERE tenant_id=$1 AND kind IN ('billing.quota_warning','billing.quota_reached') AND dedupe_key LIKE $2 ORDER BY id", [tenantId, `${tenantId}:${limitKey}:%`])).rows;
+
+  // 1. OBSERVE: tracks usage, never alerts, never blocks.
+  await assignNow(tenantObs, await makePlan("q-obs", [{ key: "OUTBOUND_MESSAGES", value: 10, enforcement: "OBSERVE" }, { key: "NUMBERS", value: 1, enforcement: "OBSERVE" }]), 0);
+  await ingest(tenantObs, "OUTBOUND_MESSAGES", 15, "obs-1");
+  await ingest(tenantObs, "OUTBOUND_MESSAGES", 300_000_000, "obs-large");
+  assert.equal((await usage(tenantObs, "OUTBOUND_MESSAGES")).percentUsed, 3_000_000_150);
+  await addNumber(tenantObs);
+  await addNumber(tenantObs);
+  assert.deepEqual(await eventsFor(tenantObs, "OUTBOUND_MESSAGES"), []);
+  assert.deepEqual(await eventsFor(tenantObs, "NUMBERS"), []);
+
+  // 2. WARN for metered usage and BLOCK for counts: 79% -> 80% -> deduped -> 100% -> >100%.
+  const activePlan = await makePlan("q-active", [
+    { key: "INBOUND_MESSAGES", value: 100, enforcement: "WARN" }, { key: "MEDIA_BYTES", value: 100, enforcement: "WARN" },
+    { key: "OUTBOUND_MESSAGES", value: 10, enforcement: "WARN" }, { key: "NUMBERS", value: 5, enforcement: "BLOCK" },
+    { key: "ACTIVE_GROUPS", value: 1, enforcement: "BLOCK" }, { key: "TEAM_MEMBERS", value: 2, enforcement: "BLOCK" },
+  ]);
+  await assignNow(tenantA, activePlan, 0);
+  await assignNow(tenantB, activePlan, 0);
+  // Exercise a complete, closed UTC hour through the real reconciler.
+  const hour = (await admin.query(`UPDATE tenant_subscriptions SET current_period_start=date_trunc('hour',now(),'UTC')-interval '2 days'
+    WHERE tenant_id=$1 RETURNING current_period_start`, [tenantA])).rows[0].current_period_start;
+  starts.set(tenantA, hour);
+  await assert.rejects(clock.query("SELECT app.apply_billing_quota($1,'NUMBERS',0,NULL,false)", [tenantA]), code("42501"));
+
+  await ingest(tenantA, "INBOUND_MESSAGES", 79, "w-79");
+  assert.equal((await eventsFor(tenantA, "INBOUND_MESSAGES")).length, 0);
+  await ingest(tenantA, "INBOUND_MESSAGES", 1, "w-80");
+  const inboundEvents = await eventsFor(tenantA, "INBOUND_MESSAGES");
+  assert.deepEqual([inboundEvents.length, inboundEvents[0].action, inboundEvents[0].kind, inboundEvents[0].params.percent, inboundEvents[0].params.enforcement], [1, "RAISE", "billing.quota_warning", 80, "WARN"]);
+  assert.equal((await overview(tenantA)).usage.find((u) => u.key === "INBOUND_MESSAGES").thresholdState, "WARNING");
+  await ingest(tenantA, "INBOUND_MESSAGES", 10, "w-90");
+  assert.equal((await eventsFor(tenantA, "INBOUND_MESSAGES")).length, 1, "80% warning is deduped");
+  await ingest(tenantA, "INBOUND_MESSAGES", 10, "w-100");
+  await ingest(tenantA, "INBOUND_MESSAGES", 25, "w-125");
+  assert.deepEqual((await eventsFor(tenantA, "INBOUND_MESSAGES")).map((e) => [e.action, e.kind]), [["RAISE", "billing.quota_warning"], ["RAISE", "billing.quota_reached"]]);
+  assert.equal((await overview(tenantA)).usage.find((u) => u.key === "INBOUND_MESSAGES").thresholdState, "REACHED");
+
+  // 3. At and above a period limit, real source writes and retries stay available.
+  const media = (digest, size) => admin.query(`INSERT INTO media_objects(tenant_id,sha256,object_key,mime_type,byte_size,scan_state,expires_at,created_at)
+    VALUES($1,$2,$3,'image/png',$4,'STAGING',now()+interval '1 day',$5) ON CONFLICT (tenant_id,sha256) DO UPDATE SET expires_at=EXCLUDED.expires_at`,
+    [tenantA, digest.repeat(64), `${tenantA}/sha256/${digest.repeat(2)}/${digest.repeat(64)}`, size, hour]);
+  await media("a", 80);
+  await media("a", 80);
+  assert.equal((await usage(tenantA, "MEDIA_BYTES")).used, 80);
+  await ingest(tenantA, "MEDIA_BYTES", 20, "m-100");
+  await ingest(tenantA, "MEDIA_BYTES", 1, "m-101");
+  assert.equal((await media("b", 1)).rowCount,1);
+  assert.equal((await usage(tenantA,"MEDIA_BYTES")).used,102);
+  assert.equal((await ingest(tenantA, "MEDIA_BYTES", 20, "m-100")).rows[0].result.duplicate, true);
+  assert.deepEqual((await eventsFor(tenantA, "MEDIA_BYTES")).map((e) => [e.action, e.kind]), [["RAISE", "billing.quota_warning"], ["RAISE", "billing.quota_reached"]]);
+  assert.equal((await overview(tenantA)).usage.find((u) => u.key === "MEDIA_BYTES").thresholdState, "REACHED");
+
+  const connId = (await addNumber(tenantA)).rows[0].id;
+  await admin.query("SELECT set_config('app.tenant_id',$1,false)", [tenantA]);
+  const [groupId, group2Id, ruleFamilyId, ruleSetId, bindingId, inviterId, failedDeliveryId] = [randomUUID(), randomUUID(), randomUUID(), randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+  await admin.query("INSERT INTO users(id,oidc_subject,display_name,email) VALUES($1::uuid,$1::text,'Quota User',$1::text||'@example.test')", [inviterId]);
+  await admin.query("INSERT INTO tenant_memberships(tenant_id,user_id,role,state) VALUES($1,$2,'tenant_owner','ACTIVE')", [tenantA, inviterId]);
+  await admin.query("INSERT INTO whatsapp_groups(id,tenant_id,connection_id,external_group_id,display_name) VALUES($1,$3,$4,$5,'G1'),($2,$3,$4,$6,'G2')", [groupId, group2Id, tenantA, connId, `${groupId}@g.us`, `${group2Id}@g.us`]);
+  await admin.query("INSERT INTO rule_families(id,tenant_id,name,created_by) VALUES($1,$2,'quota-rules',$3)", [ruleFamilyId, tenantA, inviterId]);
+  await admin.query("INSERT INTO rule_sets(id,tenant_id,family_id,name,version,state,revision,snapshot_sha256,created_by,activated_by,activated_at) VALUES($1,$2,$3,'quota-rules',1,'ACTIVE',1,repeat('b',64),$4,$4,now())", [ruleSetId, tenantA, ruleFamilyId, inviterId]);
+  await admin.query("INSERT INTO group_bindings(id,tenant_id,whatsapp_group_id,rule_set_id,zammad_group_id,default_priority,assignment_mode,acknowledgement_template,agent_prefix,retention_days,state) VALUES($1,$2,$3,$4,'1','normal','zammad_auto','Ack','Agent',90,'ACTIVE')", [bindingId, tenantA, groupId, ruleSetId]);
+  await assert.rejects(admin.query("INSERT INTO group_bindings(tenant_id,whatsapp_group_id,rule_set_id,zammad_group_id,default_priority,assignment_mode,acknowledgement_template,agent_prefix,retention_days,state) VALUES($1,$2,$3,'2','normal','zammad_auto','Ack','Agent',90,'ACTIVE')", [tenantA, group2Id, ruleSetId]), (e) => e.code === "WX402" && e.detail === "ACTIVE_GROUPS");
+  await admin.query("INSERT INTO tenant_invitations(tenant_id,email,role,token_hash,state,expires_at,invited_by,create_idempotency_key,create_request_sha256) VALUES($1,'one@example.test','agent',$2,'PENDING',now()+interval '1 day',$3,'inv-1',$2)", [tenantA, "1".repeat(64), inviterId]);
+  await assert.rejects(admin.query("INSERT INTO tenant_invitations(tenant_id,email,role,token_hash,state,expires_at,invited_by,create_idempotency_key,create_request_sha256) VALUES($1,'two@example.test','agent',$2,'PENDING',now()+interval '1 day',$3,'inv-2',$2)", [tenantA, "2".repeat(64), inviterId]), (e) => e.code === "WX402" && e.detail === "TEAM_MEMBERS");
+  const send = (client, id, state="QUEUED", createdAt=hour) => client.query(`INSERT INTO delivery_outbox
+    (id,tenant_id,connection_id,group_binding_id,zammad_ticket_id,zammad_article_id,message_body,content_type,idempotency_key,state,delivery_origin,batch_id,batch_sequence,batch_part_count,created_at)
+    VALUES($1,$2,$3,$4,'t1',$5,'body','text/plain',$5,$6,'TICKET',NULL,0,1,COALESCE($7::timestamptz,now()))
+    ON CONFLICT (tenant_id,idempotency_key) DO NOTHING`, [id,tenantA,connId,bindingId,`out-${id}`,state,createdAt]);
+  await send(admin, failedDeliveryId, "FAILED_TERMINAL");
+  await ingest(tenantA, "OUTBOUND_MESSAGES", 8, "out-8");
+  assert.equal((await usage(tenantA, "OUTBOUND_MESSAGES")).used, 9);
+  const rival = new Client({connectionString:adminUrl});
+  const activation = new Client({connectionString:adminUrl});
+  const waitForWriter = (writer) => pollFor(async () =>
+    (await writer.query("SELECT pg_backend_pid()=ANY(pg_blocking_pids($1)) AS blocked", [admin.processID])).rows[0].blocked,
+    "outbox writer must wait for quota admission", 2000, 10);
+  const winner = randomUUID();
+  await rival.connect();
+  try {
+    await rival.query("BEGIN");
+    await rival.query("SELECT set_config('app.tenant_id',$1,true)", [tenantA]);
+    await send(rival, winner);
+    const pending = send(admin, randomUUID()).catch((error) => error);
+    await waitForWriter(rival);
+    await ingest(tenantB, "OUTBOUND_MESSAGES", 1, "b-1");
+    await rival.query("COMMIT");
+    assert.equal((await pending).rowCount,1);
+  } finally {
+    await rival.end();
+  }
+  assert.equal((await send(admin, winner)).rowCount, 0);
+  assert.equal((await send(admin, randomUUID())).rowCount,1);
+  assert.equal((await usage(tenantA, "OUTBOUND_MESSAGES")).used, 12);
+  assert.deepEqual((await eventsFor(tenantA,"OUTBOUND_MESSAGES")).map(e=>e.kind), ["billing.quota_warning","billing.quota_reached"]);
+  for (const state of ["FAILED_TERMINAL","FAILED_RETRYABLE","OUTCOME_UNKNOWN"]) {
+    await admin.query("UPDATE delivery_outbox SET state=$1 WHERE id=$2", [state,failedDeliveryId]);
+    assert.equal((await admin.query("UPDATE delivery_outbox SET state='QUEUED' WHERE id=$1", [failedDeliveryId])).rowCount,1);
+    assert.equal((await usage(tenantA,"OUTBOUND_MESSAGES")).used,12);
+  }
+
+  const inboxId = randomUUID();
+  await admin.query(`INSERT INTO event_inbox(id,tenant_id,connection_id,provider,provider_event_id,event_type,payload,payload_sha256,status)
+    VALUES($1,$2,$3,'META',$4,'message','{}',repeat('f',64),'PROCESSED')`, [inboxId,tenantA,connId,`in-${inboxId}`]);
+  const receive = (id,fromMe=false,fromApi=false) => admin.query(`INSERT INTO normalized_messages
+    (tenant_id,event_inbox_id,connection_id,external_message_id,external_group_id,external_participant_id,message_text,provider_timestamp,from_me,from_api,created_at)
+    VALUES($1,$2,$3,$4,$5,'synthetic','body',$6,$7,$8,$6) ON CONFLICT DO NOTHING`, [tenantA,inboxId,connId,id,`${groupId}@g.us`,hour,fromMe,fromApi]);
+  await receive("in");
+  await receive("in");
+  await receive("self", true);
+  await receive("api", false, true);
+  assert.equal((await usage(tenantA,"INBOUND_MESSAGES")).used, 126);
+  await admin.query("BEGIN");
+  try {
+    await admin.query("UPDATE metering_capture_state SET next_period_start=$1", [hour]);
+    await admin.query("SELECT app.capture_next_usage_metering_period()");
+    for (const [key,total] of [["OUTBOUND_MESSAGES",12],["INBOUND_MESSAGES",126],["MEDIA_BYTES",102]]) {
+      const row = (await admin.query(`SELECT sum(quantity)::int AS billed,app.billing_usage($1,$2,$3)::int AS used
+        FROM usage_daily_rollups WHERE tenant_id=$1 AND meter_key=$2`, [tenantA,key,hour])).rows[0];
+      assert.deepEqual(row,{billed:total,used:total});
+    }
+  } finally {
+    await admin.query("ROLLBACK");
+  }
+  await ingest(tenantA, "INBOUND_MESSAGES", 3_000_000_000, "w-large");
+  assert.equal((await usage(tenantA,"INBOUND_MESSAGES")).percentUsed, 3_000_000_126);
+
+  // 4. Tenant B isolation.
+  assert.equal((await usage(tenantB,"OUTBOUND_MESSAGES")).used, 1);
+  await ingest(tenantB, "MEDIA_BYTES", 10, "b-m1");
+  assert.deepEqual(await eventsFor(tenantB, "OUTBOUND_MESSAGES"), []);
+  assert.deepEqual(await eventsFor(tenantB, "INBOUND_MESSAGES"), []);
+
+  // 5. Auto-resolve on usage drop and on plan upgrade.
+  await admin.query("UPDATE group_bindings SET state='PAUSED' WHERE id=$1", [bindingId]);
+  assert.ok((await eventsFor(tenantA, "ACTIVE_GROUPS")).some((e) => e.action === "RESOLVE" && e.kind === "billing.quota_reached"));
+  const biggerPlan = await makePlan("q-bigger", catalog.limitDefinitions.map(({key,kind}) => ({
+    key, value: 1000, enforcement: kind === "COUNT" ? "BLOCK" : "WARN",
+  })));
+  await assignNow(tenantA, biggerPlan, (await overview(tenantA)).subscription.revision);
+  const resolvedInbound = await eventsFor(tenantA, "INBOUND_MESSAGES");
+  assert.ok(resolvedInbound.some((e) => e.action === "RESOLVE" && e.kind === "billing.quota_warning") && resolvedInbound.some((e) => e.action === "RESOLVE" && e.kind === "billing.quota_reached"));
+  for (const state of ["OUTCOME_UNKNOWN","FAILED_RETRYABLE","FAILED_TERMINAL"]) {
+    await admin.query("UPDATE delivery_outbox SET state=$1 WHERE id=$2", [state,failedDeliveryId]);
+    assert.equal((await admin.query("UPDATE delivery_outbox SET state='QUEUED' WHERE id=$1", [failedDeliveryId])).rowCount, 1);
+    assert.equal((await usage(tenantA,"OUTBOUND_MESSAGES")).used, 0);
+  }
+  await admin.query(`INSERT INTO tenant_memberships(tenant_id,user_id,role,state)
+    SELECT $1,id,'tenant_admin','ACTIVE' FROM unnest($2::uuid[]) id`, [tenantA,members]);
+  await assignNow(tenantA, activePlan, (await overview(tenantA)).subscription.revision);
+  assert.equal((await usage(tenantA,"TEAM_MEMBERS")).used, 4);
+  assert.equal((await admin.query("UPDATE tenant_memberships SET role='agent',state='ACTIVE' WHERE tenant_id=$1 AND user_id=$2", [tenantA,members[0]])).rowCount, 1);
+  const extend = () => admin.query("UPDATE tenant_invitations SET state='PENDING',expires_at=now()+interval '2 days' WHERE tenant_id=$1", [tenantA]);
+  assert.equal((await extend()).rowCount, 1);
+  await admin.query("UPDATE tenant_invitations SET expires_at=now() WHERE tenant_id=$1", [tenantA]);
+  await assert.rejects(extend(), {code:"WX402", detail:"TEAM_MEMBERS"});
+  const changeMember = state => admin.query("UPDATE tenant_memberships SET state=$1 WHERE tenant_id=$2 AND user_id=$3", [state,tenantA,members[0]]);
+  assert.equal((await changeMember("SUSPENDED")).rowCount, 1);
+  await assert.rejects(changeMember("ACTIVE"), {code:"WX402", detail:"TEAM_MEMBERS"});
+  // A downgrade must honor a reserved seat, even when already over the new cap.
+  await admin.query("SELECT set_config('app.tenant_id',$1,false)", [tenantObs]);
+  await admin.query(`INSERT INTO tenant_memberships(tenant_id,user_id,role)
+    VALUES ($1,$2,'tenant_owner'),($1,$3,'agent')`, [tenantObs,...members]);
+  const token = createHash("sha256").update(tenantObs).digest("hex");
+  await admin.query(`INSERT INTO tenant_invitations(tenant_id,email,role,token_hash,expires_at,invited_by,create_idempotency_key,create_request_sha256)
+    VALUES ($1,'reserved@example.invalid','agent',$2,now()+interval '1 day',$3,'reserved',$2)`, [tenantObs,token,members[0]]);
+  await assignNow(tenantObs, activePlan, (await overview(tenantObs)).subscription.revision);
+  assert.equal((await usage(tenantObs,"TEAM_MEMBERS")).used,3);
+  const directJoin = () => admin.query("INSERT INTO tenant_memberships(tenant_id,user_id,role) VALUES($1,$2,'agent')",[tenantObs,inviterId]);
+  await assert.rejects(directJoin(), {code:"WX402", detail:"TEAM_MEMBERS"});
+  const accepted = await app.query("SELECT membership_role FROM app.accept_tenant_invitation($1,$2,'reserved@example.invalid','Reserved')", [token,randomUUID()]);
+  assert.deepEqual(accepted.rows, [{membership_role:"agent"}]);
+  assert.equal((await usage(tenantObs,"TEAM_MEMBERS")).used,3);
+  await assert.rejects(directJoin(), {code:"WX402", detail:"TEAM_MEMBERS"});
+  await admin.query("SELECT set_config('app.tenant_id',$1,false)", [tenantA]);
+  await activation.connect();
+  try {
+    // A first plan is invisible to a concurrent source INSERT until commit.
+    const single = await makePlan("q-start", [{key:"OUTBOUND_MESSAGES", value:1, enforcement:"WARN"}]);
+    await admin.query("DELETE FROM tenant_subscriptions WHERE tenant_id=$1", [tenantA]);
+    await activation.query("BEGIN");
+    await activation.query("SELECT app.start_subscription($1,$2,0)", [tenantA,single]);
+    const arriving = send(admin, randomUUID(), "QUEUED", null).catch(error => error);
+    await waitForWriter(activation);
+    await activation.query("COMMIT");
+    assert.equal((await arriving).rowCount, 1);
+    assert.equal((await usage(tenantA,"OUTBOUND_MESSAGES")).used, 1);
+    assert.equal((await send(admin, randomUUID())).rowCount,1);
+    assert.equal((await usage(tenantA,"OUTBOUND_MESSAGES")).used,2);
+    assert.deepEqual((await eventsFor(tenantA,"OUTBOUND_MESSAGES")).slice(-2).map(e=>[e.action,e.params.threshold]),
+      [["RAISE",80],["RAISE",100]]);
+  } finally {
+    await activation.end();
+  }
+  await admin.query("RESET app.tenant_id");
+
+  for (const key of ["INBOUND_MESSAGES","MEDIA_BYTES"]) {
+    await ingest(tenantB, key, key==="MEDIA_BYTES" ? 69 : 79, "jump-start");
+    await ingest(tenantB, key, 21, "jump-end");
+    await ingest(tenantB, key, 21, "jump-end");
+    assert.deepEqual((await eventsFor(tenantB,key)).map(e => e.params.threshold), [80,100]);
+    const audits = await admin.query(`SELECT action FROM audit_events WHERE tenant_id=$1 AND target_id=$2
+      AND request_id='billing-quota' ORDER BY action`, [tenantB,key]);
+    assert.deepEqual(audits.rows.map(row => row.action), ["billing.quota_reached","billing.quota_warning"]);
+  }
+
+  // 6. Zero limit (limit = 0) and redacted quota audit entries.
+  await assignNow(tenantB, await makePlan("q-zero", [{ key: "NUMBERS", value: 0, enforcement: "BLOCK" }, { key: "INBOUND_MESSAGES", value: 0, enforcement: "WARN" }]), (await overview(tenantB)).subscription.revision);
+  await assert.rejects(addNumber(tenantB), (e) => e.code === "WX402" && e.detail === "NUMBERS");
+  await ingest(tenantB, "INBOUND_MESSAGES", 1, "b-zero-1");
+  assert.deepEqual((await eventsFor(tenantB, "INBOUND_MESSAGES")).filter(e => e.action==="RAISE" && e.params.limit===0)
+    .map(e => e.kind), ["billing.quota_reached"]);
+  const quotaAudits = (await admin.query("SELECT action FROM audit_events WHERE tenant_id=$1 AND request_id='billing-quota'", [tenantA])).rows.map((r) => r.action);
+  for (const a of ["billing.quota_warning", "billing.quota_reached", "billing.quota_resolved"]) assert.ok(quotaAudits.includes(a), a);
 }

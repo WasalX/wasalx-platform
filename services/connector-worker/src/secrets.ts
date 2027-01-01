@@ -1,5 +1,10 @@
 import type { ResolvedSecret } from "./types.js";
-import { isOwnedSecretReference, type SecretOwner } from "../../../packages/core/src/secret-reference.js";
+import {
+  isOwnedSecretReference,
+  messagingSecretOwner,
+  type MessagingSecretBinding,
+  type SecretOwner,
+} from "../../../packages/core/src/secret-reference.js";
 
 const MAX_SECRET_BYTES=16_384;
 const MAX_SECRET_FIELDS=16;
@@ -10,13 +15,41 @@ const DEFAULT_CACHE_TTL_MS=15_000;
 const MAX_CACHE_TTL_MS=300_000;
 const DEFAULT_CACHE_ENTRIES=512;
 
-export type SecretResolveOptions={bypassCache?:boolean};
+export type SecretResolveOptions={bypassCache?:boolean;signal?:AbortSignal};
 export type SecretCacheOptions={ttlMs?:number;maxEntries?:number;now?:()=>number};
 export interface SecretResolver{
   resolve(reference:string,owner:SecretOwner,options?:SecretResolveOptions):Promise<ResolvedSecret>;
   invalidate?(reference:string,owner?:SecretOwner):void;
 }
 export class SecretResolutionError extends Error{readonly retryable:boolean;constructor(message:string,retryable:boolean){super(message);this.name="SecretResolutionError";this.retryable=retryable}}
+
+/** Create once per locked active binding. The provider's exact request only
+ * confirms the reference. It never supplies the owner passed to the worker. */
+export function bindMessagingSecretResolver(
+  resolver: SecretResolver,
+  binding: MessagingSecretBinding & { readonly signal?: AbortSignal },
+) {
+  const owner = messagingSecretOwner(binding);
+  const { signal } = binding;
+  return async (reference: string, request: Extract<SecretOwner, { kind: "exact" }>) => {
+    if (
+      !isPlainObject(request) ||
+      Object.keys(request).length !== 2 ||
+      !Object.hasOwn(request, "kind") ||
+      request.kind !== "exact" ||
+      !Object.hasOwn(request, "expectedReference") ||
+      request.expectedReference !== reference ||
+      !isOwnedSecretReference(reference, owner)
+    ) {
+      throw new SecretResolutionError("Secret request does not match the active messaging binding", false);
+    }
+    signal?.throwIfAborted();
+    const secret = await resolver.resolve(reference, owner);
+    signal?.throwIfAborted();
+    return secret;
+  };
+}
+
 export function isBotActionSecretReference(tenantId:string,kind:string,reference:string|undefined,actionKey:string){
   return Boolean(reference&&actionKey&&isOwnedSecretReference(reference,{kind:"bot-action",tenantId,actionKey,actionKind:kind}));
 }
@@ -37,7 +70,8 @@ export class SidecarSecretResolver implements SecretResolver{
     validateReference(reference);
     if(!isOwnedSecretReference(reference,owner))throw new SecretResolutionError("Secret reference is outside its owner namespace",false);
     if(owner.kind==="exact"&&!this.trustedExactReferences.has(owner.expectedReference))throw new SecretResolutionError("Secret reference is not in trusted worker configuration",false);
-    if(options.bypassCache||this.ttlMs===0)return this.fetchSecret(reference,owner);
+    // A caller's cancellation must never abort another caller's shared read.
+    if(options.signal||options.bypassCache||this.ttlMs===0)return this.fetchSecret(reference,owner,options.signal);
     const key=cacheKey(reference,owner);
     const cached=this.readCache(key);if(cached)return {...cached};
     return {...await (this.inFlight.get(key)??this.load(key,reference,owner))};
@@ -69,15 +103,18 @@ export class SidecarSecretResolver implements SecretResolver{
     this.cache.delete(key);this.cache.set(key,{secret,expiresAt});
     if(this.cache.size>this.maxEntries)this.cache.delete(this.cache.keys().next().value!);
   }
-  private async fetchSecret(reference:string,owner:SecretOwner):Promise<ResolvedSecret>{
+  private async fetchSecret(reference:string,owner:SecretOwner,cancellation?:AbortSignal):Promise<ResolvedSecret>{
     const controller=new AbortController();const timeout=setTimeout(()=>controller.abort(),5_000);
     try{
-      const response=await fetch(new URL("/v1/resolve",this.baseUrl),{method:"POST",headers:{authorization:`Bearer ${this.bearerToken}`,"content-type":"application/json",accept:"application/json"},body:JSON.stringify({reference}),redirect:"error",signal:controller.signal});
+      const signal=cancellation?AbortSignal.any([controller.signal,cancellation]):controller.signal;
+      signal.throwIfAborted();
+      const response=await fetch(new URL("/v1/resolve",this.baseUrl),{method:"POST",headers:{authorization:`Bearer ${this.bearerToken}`,"content-type":"application/json",accept:"application/json"},body:JSON.stringify({reference}),redirect:"error",signal});
       if(!response.ok){discardBody(response);throw new SecretResolutionError(`Secret resolver returned ${response.status}`,retryableStatus(response.status))}
       if((response.headers.get("content-type")??"").split(";",1)[0]!.trim().toLocaleLowerCase("en")!=="application/json"){discardBody(response);throw invalidSecret()}
       const declared=response.headers.get("content-length");
       if(declared!==null&&(!Number.isSafeInteger(Number(declared))||Number(declared)<0||Number(declared)>MAX_SECRET_BYTES)){discardBody(response);throw invalidSecret()}
       const bytes=await readBounded(response);
+      signal.throwIfAborted();
       let value:unknown;
       try{value=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes)) as unknown}catch{throw invalidSecret()}
       return resolvedSecret(value,owner);

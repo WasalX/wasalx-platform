@@ -1,3 +1,4 @@
+import {parseRating, ratingExpiry, type RatingContent} from './direct-rating.js';
 import type {TicketEventTransaction} from './ticket-event-runtime.js';
 type GuardRow={state:string;resolution_kind:string|null;human_ownership_epoch:string|number;human_pause_started_at:string|Date|null;
   fencing_token:string|number;customer_control:Record<string,unknown>|null;keep_open_policy:Record<string,unknown>|null;
@@ -22,10 +23,17 @@ export async function directControlDeliveryAllowed(client:TicketEventTransaction
   return p.mainMenu===true||p.customerResolution===true;
 }
 export async function directHumanDeliveryAllowed(client:TicketEventTransaction,input:{tenantId:string;conversationId:string;deliveryId:string}){
-  const row=(await client.query<{state:string;epoch:string|number;delivery_epoch:string|number|null;policy:unknown}>(`SELECT conversation.state,conversation.human_ownership_epoch AS epoch,
-    delivery.direct_ownership_epoch AS delivery_epoch,version.definition->'keepOpenPolicy' AS policy FROM bot_conversations conversation
+  const row=(await client.query<{state:string;epoch:string|number;delivery_epoch:string|number|null;policy:unknown;
+    bot_content:RatingContent|null;connection_id:string;external_chat_id:string;zammad_ticket_id:string}>(`SELECT conversation.state,conversation.human_ownership_epoch AS epoch,
+    delivery.direct_ownership_epoch AS delivery_epoch,delivery.bot_content,delivery.connection_id,delivery.external_chat_id,
+    delivery.zammad_ticket_id,version.definition->'keepOpenPolicy' AS policy FROM bot_conversations conversation
     JOIN bot_flow_versions version ON version.tenant_id=conversation.tenant_id AND version.id=conversation.flow_version_id
     JOIN delivery_outbox delivery ON delivery.tenant_id=conversation.tenant_id AND delivery.bot_conversation_id=conversation.id
     WHERE conversation.tenant_id=$1 AND conversation.id=$2 AND delivery.id=$3 AND delivery.direct_origin='HUMAN'`,[input.tenantId,input.conversationId,input.deliveryId])).rows[0];
-  return !!row&&row.state==='HUMAN'&&(!row.policy||row.delivery_epoch!==null&&Number(row.delivery_epoch)===Number(row.epoch));
+  if(!row||row.state!=='HUMAN'||(row.policy&&(row.delivery_epoch===null||Number(row.delivery_epoch)!==Number(row.epoch))))return false;
+  if(row.bot_content?.type!=='rating')return true;
+  const rating=parseRating(row.bot_content.rating);
+  if(!rating||!row.bot_content.instanceId||Date.parse(rating.expires_at)<=Date.now())return false;
+  return await ratingExpiry(client,{...input,instanceId:row.bot_content.instanceId,connectionId:row.connection_id,
+    chatId:row.external_chat_id,ticketId:row.zammad_ticket_id},rating.closed_at)===rating.expires_at;
 }
