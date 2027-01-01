@@ -1,10 +1,16 @@
 import {assertMetaDirectEffectCurrent} from '@wasalx/core/meta-direct-identity';
+import {ratingExpiry, type Rating} from '@wasalx/core/direct-rating';
+import {ConflictException} from '@nestjs/common';
 import {createHash} from 'node:crypto';
 import type {PoolClient} from 'pg';
 import {parseBotFlow} from '@wasalx/core/bot-flow';
 import {assertDirectEffectsClear,assertDirectNativeBarrier,assertDirectTicketPrivacyClear,tryLockDirectConversation} from '@wasalx/core/direct-keep-open';
 
-type NativeReplyInput={tenantId:string;instanceId:string;operationId:string;connectionId:string;chatId:string;ticketId:string;
+function ratingDigest(rating?:Rating) {
+  return rating ? createHash('sha256').update(JSON.stringify([rating.version,rating.closed_at,rating.expires_at])).digest('hex') : null;
+}
+
+type NativeReplyInput={rating?:Rating;tenantId:string;instanceId:string;operationId:string;connectionId:string;chatId:string;ticketId:string;
   actorId:string;nativeGroupId:string;actorFullGroupIds:string[];requestSha256:string;appId?:string};
 type DirectRow={id:string;assignment_id:string;state:string;human_ownership_epoch:string;fencing_token:string;
   zammad_customer_id:number|null;definition:unknown;external_chat_id:string;zammad_ticket_id:string};
@@ -45,12 +51,14 @@ export async function reserveDirectNativeReply(client:PoolClient,input:NativeRep
   if(!fresh||!parseBotFlow(fresh.definition).keepOpenPolicy||fresh.external_chat_id!==input.chatId||fresh.zammad_ticket_id!==input.ticketId||!fresh.zammad_customer_id)throw new Error('DIRECT_CONVERSATION_CHANGED');
   await assertMetaDirectEffectCurrent(client,{tenantId:input.tenantId,conversationId:current.id,connectionId:input.connectionId,
     ticketId:input.ticketId,appId:input.appId??'',nonwaiting:true});
-  const existing=(await client.query<{id:string;conversation_id:string;instance_id:string;native_ticket_id:string;native_actor_id:string;
+  if(input.rating && await ratingExpiry(client,{...input,conversationId:current.id},input.rating.closed_at)!==input.rating.expires_at)
+    throw new ConflictException('The rating window is unavailable');
+  const existing=(await client.query<{rating_sha256:string|null;id:string;conversation_id:string;instance_id:string;native_ticket_id:string;native_actor_id:string;
     request_sha256:string;human_ownership_epoch:string;state:string}>(
     'SELECT * FROM direct_native_reply_intents WHERE tenant_id=$1 AND id=$2',[input.tenantId,input.operationId])).rows[0];
   if(existing){
     if(existing.conversation_id!==current.id||existing.instance_id!==input.instanceId||existing.native_ticket_id!==input.ticketId||
-      existing.native_actor_id!==input.actorId||existing.request_sha256!==input.requestSha256||existing.state!=='PENDING'||fresh.state!=='HUMAN'||
+      (existing.rating_sha256??null)!==ratingDigest(input.rating)||existing.native_actor_id!==input.actorId||existing.request_sha256!==input.requestSha256||existing.state!=='PENDING'||fresh.state!=='HUMAN'||
       Number(existing.human_ownership_epoch)!==Number(fresh.human_ownership_epoch))throw new Error('DIRECT_NATIVE_INTENT_CONFLICT');
     await assertMetaDirectEffectCurrent(client,{tenantId:input.tenantId,conversationId:current.id,appId:input.appId??'',
       routingNativeIntentId:existing.id,nonwaiting:true});
@@ -71,24 +79,24 @@ export async function reserveDirectNativeReply(client:PoolClient,input:NativeRep
   if(fresh.state==='HUMAN')await client.query(`UPDATE bot_conversations SET customer_control=CASE WHEN customer_control->>'phase'='CONFIRM' THEN NULL ELSE customer_control END
     WHERE tenant_id=$1 AND id=$2`,[input.tenantId,current.id]);
   await client.query(`INSERT INTO direct_native_reply_intents(id,tenant_id,conversation_id,instance_id,native_ticket_id,native_actor_id,
-    human_ownership_epoch,request_sha256) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
-    [input.operationId,input.tenantId,current.id,input.instanceId,input.ticketId,input.actorId,epoch,input.requestSha256]);
+    human_ownership_epoch,request_sha256,rating_sha256) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+    [input.operationId,input.tenantId,current.id,input.instanceId,input.ticketId,input.actorId,epoch,input.requestSha256,ratingDigest(input.rating)]);
   return{id:input.operationId,conversation_id:current.id,human_ownership_epoch:epoch};
 }
 
 /** Outbound caller locks the conversation BEFORE its queue/receipt transaction.
  * A replay returns its prior accepted outbox; it does not acquire new ownership. */
 export async function admitDirectReplyIntent(client:PoolClient,input:{tenantId:string;instanceId:string;conversationId:string;
-  operationId:string;ticketId:string;articleId:string;actorId:string;appId?:string}) {
-  const intent=(await client.query<{human_ownership_epoch:string;meta_routing_epoch:string|null;meta_primary_source_event_id:string|null;state:string;native_article_id:string|null;delivery_id:string|null}>(`
-    SELECT intent.human_ownership_epoch,intent.meta_routing_epoch,intent.meta_primary_source_event_id,intent.state,intent.native_article_id,intent.delivery_id
+  operationId:string;ticketId:string;articleId:string;actorId:string;appId?:string;rating?:Rating}) {
+  const intent=(await client.query<{rating_sha256:string|null;human_ownership_epoch:string;meta_routing_epoch:string|null;meta_primary_source_event_id:string|null;state:string;native_article_id:string|null;delivery_id:string|null}>(`
+    SELECT intent.human_ownership_epoch,intent.meta_routing_epoch,intent.meta_primary_source_event_id,intent.state,intent.native_article_id,intent.delivery_id,intent.rating_sha256
     FROM direct_native_reply_intents intent JOIN bot_conversations conversation
       ON conversation.tenant_id=intent.tenant_id AND conversation.id=intent.conversation_id
     WHERE intent.tenant_id=$1 AND intent.id=$2 AND intent.conversation_id=$3 AND intent.instance_id=$4
       AND intent.native_ticket_id=$5 AND intent.native_actor_id=$6 AND conversation.state='HUMAN'
       AND intent.human_ownership_epoch=conversation.human_ownership_epoch FOR UPDATE OF conversation,intent`,
     [input.tenantId,input.operationId,input.conversationId,input.instanceId,input.ticketId,input.actorId])).rows[0];
-  if(!intent||!['PENDING','ADMITTED'].includes(intent.state)||
+  if(!intent||(intent.rating_sha256??null)!==ratingDigest(input.rating)||!['PENDING','ADMITTED'].includes(intent.state)||
     (intent.state==='ADMITTED'&&intent.native_article_id!==input.articleId))throw new Error('DIRECT_NATIVE_INTENT_DENIED');
   await assertDirectNativeBarrier(client,{tenantId:input.tenantId,conversationId:input.conversationId,excludeReplyIntentId:input.operationId});
   if(intent.state==='PENDING')await assertMetaDirectEffectCurrent(client,{tenantId:input.tenantId,conversationId:input.conversationId,
