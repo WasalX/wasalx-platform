@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import test from "node:test";
 import { isDeepStrictEqual } from "node:util";
 import { parseSmsSettings } from "../services/connector-worker/dist/services/connector-worker/src/sms-binding.js";
+import { messagingProviderDescriptor } from "../packages/core/dist/messaging-providers.js";
 import { createSmsRegistryFactory } from "../services/connector-worker/dist/services/connector-worker/src/sms-registry.js";
 
 const uuid = (n) => "00000000-0000-4000-8000-" + String(n).padStart(12, "0");
@@ -219,6 +220,10 @@ for (const [provider, ids, auth] of [
     const adapter = registry.require(provider, "SMS");
     assert.equal(adapter.capabilities.text, true);
     assert.equal(adapter.capabilities.deliveryReceipts, true);
+    assert.deepEqual(
+      adapter.capabilities,
+      messagingProviderDescriptor({ provider }).capabilities,
+    );
     const result = await adapter.sendCanonicalMessage(f.message);
     assert.equal(result.externalId, ids[0]);
     await assert.rejects(adapter.sendCanonicalMessage(f.message), blocked);
