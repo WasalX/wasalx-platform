@@ -6,6 +6,7 @@ import { languageTag, supportedLocales, textDirection } from "../../lib/i18n/loc
 import { englishTenantMessages as en } from "../../lib/i18n/messages/en/tenant.ts";
 import { arabicTenantMessages as ar } from "../../lib/i18n/messages/ar/tenant.ts";
 import type { MetaSignupAttemptView } from "../../lib/meta-signup-contract.ts";
+import "./x-tiktok-setup";
 import "./provider-mapping";
 import "./provider-review";
 
