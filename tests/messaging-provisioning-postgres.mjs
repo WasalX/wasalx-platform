@@ -1,3 +1,4 @@
+import { verifyWebhookAdoption } from "./messaging-webhook-adoption-postgres.mjs";
 import { verifyMetaSocialSetup } from "./meta-social-setup-postgres.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -198,6 +199,11 @@ export async function verifyMessagingProvisioning(
           routes: "0",
         },
       ]);
+    }
+
+    for (const provider of ["x", "tiktok"]) {
+      const reserved = await claim(owner, await stage(owner, provider));
+      await verifyWebhookAdoption(db, owner, other, reserved);
     }
 
     const pendingX = await stage(owner, "x");

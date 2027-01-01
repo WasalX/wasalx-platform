@@ -77,6 +77,10 @@ For X, use the [verified user ID](https://docs.x.com/x-api/users/get-my-user) ac
 
 A reservation alone proves neither webhook ownership nor a subscription. Independently verify the [X user subscription](https://docs.x.com/x-api/account-activity/quickstart) or the [TikTok app subscription](https://business-api.tiktok.com/portal/docs/subscribe-to-business-messaging-webhook-events-via-webhooks-api/v1.3) and the route to this account and connection before delivery. Removing a single account must preserve the shared app webhook for other accounts.
 
+For X and TikTok, only the trusted subscription provisioner calls `preissueMessagingWebhookRoute` for a pending installation. It receives a random 32-byte base64url token once, after commit. Never send it to a browser or log the token or registration URL. The installation holds only the SHA-256 digest until adoption consumes it or a replacement claim clears it. A lost receipt requires reconciliation. Repeating the request cannot recover or replace the token.
+
+Wrap the credential adopter with `withMessagingWebhookAdoption` and pass it to the publisher alongside `bindRoute` and `inspectMessagingWebhookRoute`. The publisher must verify the protected deployment subscription before binding and again after the database waits. The same transaction must confirm the installation, publish the first active revision, and bind and inspect its original route. Any mismatch rolls back adoption. These internal helpers do not enable traffic.
+
 Pausing, rotating credentials or losing a provider response keeps the reservation. Before deleting the connection or closing its workspace, reconcile pending operations and confirm removal with the provider while the workspace is active. Applicable legal holds block release. Confirmation clears the digest. The last operation ID and version remain with the connection to reject stale requests and are removed with it.
 
 ## Closing a workspace
