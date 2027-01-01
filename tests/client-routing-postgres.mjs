@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { Client } from "pg";
+import { verifyRoutingPolicy } from "./routing-policy-postgres.mjs";
 import { ZammadInternalController } from "../services/control-api/dist/zammad-internal.controller.js";
 
 const admittedCurrent = "2026-08-09T12:00:00.123456Z";
@@ -255,6 +256,13 @@ export async function verifyClientRoutingPostgres(adminUrl, appUrl) {
     await insertTenant(tenantId, 0);
     await insertTenant(otherTenantId, 1);
     await insertTenant(emptyTenantId, 2);
+    const owner = (index) => ({
+      tenantId: tenants[index],
+      userId: ownerIds[index],
+      subject: `routing-owner-${tenants[index]}`,
+      role: "tenant_owner",
+    });
+    await verifyRoutingPolicy(admin, owner(0), owner(1));
     await insertVersion(
       tenantId,
       versionIds[0],
