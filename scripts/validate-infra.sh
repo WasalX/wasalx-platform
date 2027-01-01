@@ -28,6 +28,7 @@ HELM_VERSION="4.2.0"
 TOFU_VERSION="1.12.1"
 # Keep equal to the digest-pinned Prometheus image in compose.full.yaml.
 PROMTOOL_VERSION="3.13.1"
+BLACKBOX_VERSION="0.30.0"
 workspace_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 # shellcheck source=scripts/release/fetch-verified-asset.sh
 source "$workspace_root/scripts/release/fetch-verified-asset.sh"
@@ -162,6 +163,10 @@ tool_checksum() {
     promtool:darwin-arm64) printf '%s\n' 28d1f1224b2a22f84c801487fad4b3bd58f94a8cb58cf9340557e787030c9703 ;;
     promtool:linux-amd64) printf '%s\n' 962b812371aff838d152b6ff2d56fdb7a6396f5542f48ebf73421b9721f0d103 ;;
     promtool:linux-arm64) printf '%s\n' fbd8e5e0f6ad2e7d053e717739186caee4fd0cab2cf9335bfc86c292fe2a2bfe ;;
+    # prometheus/blackbox_exporter v0.30.0 release checksums
+    blackbox:darwin-arm64) printf '%s\n' cd41337117970f7a914e6298ca8602f7723ef4beaf4ddd5859023f34eeae4897 ;;
+    blackbox:linux-amd64) printf '%s\n' 91a606bba48670aa51ec451180758c9ceaf64beacfc4fc7b717b74a25338845c ;;
+    blackbox:linux-arm64) printf '%s\n' ce1ded666c258996aa6370aa30425206d1bac49ee8da9d3b93f80f21a60b2311 ;;
     tofu:darwin_arm64) printf '%s\n' 06cff265b39c437ba81f91cfa85ae91b6ae28d3112bb2273294431a3f54e8bf5 ;;
     tofu:linux_amd64) printf '%s\n' 1fc9af962e3632b7cd0ba27076cd9f1ced177567defe9e331ac37f5a40468575 ;;
     tofu:linux_arm64) printf '%s\n' 1a53dd57697dc04d243ddb81a0f70e44ab83c256f15dde173e5538120dc6a0bb ;;
@@ -245,6 +250,14 @@ if [[ "$mode" == --render-secret-adapter ]]; then
 fi
 
 install -d -m 0755 "$TOOLS_DIR/alert-checks"
+BLACKBOX_DIR="blackbox_exporter-${BLACKBOX_VERSION}.${HELM_TARGET}"
+prepare_pinned_archive \
+  "https://github.com/prometheus/blackbox_exporter/releases/download/v${BLACKBOX_VERSION}/${BLACKBOX_DIR}.tar.gz" \
+  "https://github.com/prometheus/blackbox_exporter/releases/download/v${BLACKBOX_VERSION}/sha256sums.txt" \
+  "${BLACKBOX_DIR}.tar.gz" "$(tool_checksum blackbox "$HELM_TARGET")"
+tar -xzf "$TOOLS_DIR/${BLACKBOX_DIR}.tar.gz" -C "$TOOLS_DIR" "$BLACKBOX_DIR/blackbox_exporter"
+ruby scripts/validate-tls-probes.rb "$HELM" "$TOOLS_DIR/$BLACKBOX_DIR/blackbox_exporter" "$TOOLS_DIR/alert-checks"
+chmod 0644 "$TOOLS_DIR/alert-checks/"tls*.yaml
 install -m 0644 infra/helm/wasalx/files/observability-rules.yaml "$TOOLS_DIR/alert-checks/application-rules.yaml"
 install -m 0644 tests/fixtures/production-backup-alerts.yaml "$TOOLS_DIR/alert-checks/tests.yaml"
 if [[ "$NATIVE_INFRA" == true ]]; then
@@ -263,7 +276,7 @@ if [[ "$NATIVE_INFRA" == true ]]; then
   PROMTOOL="$TOOLS_DIR/prometheus-${PROMTOOL_VERSION}.${TOOL_OS}-${TOOL_ARCH}/promtool"
   [[ "$("$PROMTOOL" --version 2>&1)" == "promtool, version ${PROMTOOL_VERSION} "* ]]
   printf 'infrastructure tool mode: native\n'
-  (cd "$TOOLS_DIR/alert-checks" && "$PROMTOOL" test rules tests.yaml)
+  (cd "$TOOLS_DIR/alert-checks" && "$PROMTOOL" test rules tests.yaml tls.yaml)
 else
   prometheus_image=$(ruby -ryaml -e 'puts YAML.load_file("compose.full.yaml", aliases: true).fetch("services").fetch("prometheus").fetch("image")')
   printf 'infrastructure tool mode: docker\n'
@@ -271,7 +284,7 @@ else
     --tmpfs /tmp:rw,noexec,nosuid,size=64m \
     --cpus .5 --memory 256m --entrypoint /bin/promtool \
     --volume "$TOOLS_DIR/alert-checks:/checks:ro" \
-    "$prometheus_image" test rules /checks/tests.yaml
+    "$prometheus_image" test rules /checks/tests.yaml /checks/tls.yaml
 fi
 if [[ "${1:-}" == --production-only ]]; then exit 0; fi
 

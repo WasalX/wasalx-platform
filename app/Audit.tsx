@@ -196,6 +196,8 @@ function friendlyAuditAction(value: unknown, t: TenantTranslator) {
     "auditLog.action.workspace.grace_period_started",
     "auditLog.action.workspace.deletion_started",
     "auditLog.action.workspace.data_deleted",
+    "auditLog.action.workspace.storage_removal_blocked",
+    "auditLog.action.workspace.turned_off",
     "auditLog.action.workspace.closed",
   ].find((key) => key === `auditLog.action.${action}`);
   if (messageKey) return t(messageKey);
