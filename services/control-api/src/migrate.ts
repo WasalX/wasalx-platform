@@ -7,6 +7,8 @@ import { isMigrationFilename, migrationKind } from "@wasalx/core/migration-forma
 
 const lockId = 8_724_591_307;
 const commercialGoBoundary = "0133_commercial_go_boundaries.sql";
+const tenantLifecycle = "0296_tenant_lifecycle_closure.sql";
+const accessRequestPreparation = "20270101030953_prepare_access_request_states.sql";
 const cleanInstallMarker = "__wasalx_clean_install_0133__";
 const nonTransactionalMarker = "-- wasalx:non-transactional";
 const statementBreak = "-- wasalx:statement-break";
@@ -150,6 +152,9 @@ async function assertCommercialGoDatabaseIsClean(
     }
     appliedNames.add(row.name);
   }
+  if (appliedNames.has(accessRequestPreparation) && !appliedNames.has(tenantLifecycle)) {
+    rejectCommercialGoUpgrade();
+  }
   const legacyMigrations = migrations.filter(
     ({ name }) => migrationKind(name) === "legacy",
   );
@@ -221,6 +226,16 @@ export async function migrate(migrationsPath: string) {
   if (!migrations.some(({ name }) => name === commercialGoBoundary)) {
     throw new Error(`Required migration ${commercialGoBoundary} is missing`);
   }
+  // Keep canonical filename order for DEV admission, prefix checks and ledger verification.
+  // A prefix ending before 0296 contains neither member of this atomic upgrade.
+  const lifecycle = migrations.find(({ name }) => name === tenantLifecycle);
+  const preparation = migrations.find(({ name }) => name === accessRequestPreparation);
+  if (lifecycle || preparation) {
+    if (!lifecycle || !preparation || !parseMigrationSql(lifecycle.sql).transactional ||
+        !parseMigrationSql(preparation.sql).transactional) {
+      throw new Error(`${tenantLifecycle} and ${accessRequestPreparation} must be present and transactional together`);
+    }
+  }
 
   const client = await connectMigrationDatabase(connectionString);
   try {
@@ -234,7 +249,8 @@ export async function migrate(migrationsPath: string) {
     }
     await protectMigrationLedger(client);
     await assertCommercialGoDatabaseIsClean(client, migrations, manifestChecksum);
-    for (const { name: file, sql, checksum } of migrations) {
+    for (const migration of migrations) {
+      const { name: file, sql, checksum } = migration;
       const existing = await client.query<{checksum_sha256:string}>("SELECT checksum_sha256 FROM public.wasalx_schema_migrations WHERE name=$1", [file]);
       if (existing.rows[0]) {
         if (existing.rows[0].checksum_sha256 !== checksum) throw new Error(`Applied migration ${file} has been modified`);
@@ -249,9 +265,14 @@ export async function migrate(migrationsPath: string) {
             process.stdout.write(`DEV_MIGRATION_STARTED=${devAttempt}\n`, error => error ? reject(error) : resolve());
           });
         }
-        await executeMigrationSql(client, sql);
-        await revokeMigrationLedgerAccess(client);
-        await client.query("INSERT INTO public.wasalx_schema_migrations (name,checksum_sha256) VALUES ($1,$2)", [file, checksum]);
+        // 0296 validates its replacement check before its own NEW -> PENDING update.
+        // Record both original checksums atomically. The later timestamp visit sees the receipt.
+        const steps = migration === lifecycle && preparation ? [preparation, migration] : [migration];
+        for (const step of steps) {
+          await executeMigrationSql(client, step.sql);
+          await revokeMigrationLedgerAccess(client);
+          await client.query("INSERT INTO public.wasalx_schema_migrations (name,checksum_sha256) VALUES ($1,$2)", [step.name, step.checksum]);
+        }
         if (file === commercialGoBoundary) {
           await client.query("DELETE FROM public.wasalx_schema_migrations WHERE name=$1", [cleanInstallMarker]);
         }
