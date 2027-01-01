@@ -90,17 +90,12 @@ async function fixture(t) {
                 {
                   id: "internal",
                   conversation_id: "conversation",
-                  matches: params[13] === payload.text,
+                  matches: state.redacted
+                    ? params[16] !== false
+                    : params[13] === payload.text,
                 },
               ],
             };
-          }
-          if (
-            sql.includes("FROM messaging_messages") &&
-            sql.includes("redacted_at IS NULL")
-          ) {
-            assert.deepEqual(params, [tenantId, "internal", "conversation"]);
-            return { rowCount: state.redacted ? 0 : 1 };
           }
           assert.fail(sql);
         },
@@ -172,7 +167,7 @@ test("scoped preflight permits only bearer JSON POST on the current origin", asy
   assert.equal(state.sessions.length, 0);
 });
 
-test("one locked lookup and one admission give an exact replay ACK only after commit", async (t) => {
+test("one session lookup and one admission give an exact replay ACK only after commit", async (t) => {
   const { state, send } = await fixture(t);
   const response = await send();
   check(response, 200);

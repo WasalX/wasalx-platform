@@ -25,63 +25,42 @@ export async function acceptWebChatMessage(
     denied();
   const { messageId } = payload;
   const { tenantId, connectionId, revisionId, configuration } = binding;
-  await db.withTenant(tenantId, async (client) => {
-    // The store locks the current widget route, revision and session. Keep
-    // those locks through canonical admission and the outer commit.
-    const transaction: Pick<DatabaseService, "withTenant"> = {
-      withTenant: (tenant, run) => {
-        if (tenant !== tenantId) denied();
-        return run(client);
-      },
-    };
-    const store = createWebChatSessionStore(transaction, {
-      ...binding,
-      requestId,
-      traceId: requestId,
-    });
-    let session: WebChatSession | undefined;
-    const { messages, authenticateSession } = await registeredWebChat({
-      tenantId,
-      connectionId,
-      configuration,
-      // Verification, identity and normalization authenticate independently.
-      // Reuse only this request's locked row. The adapter rechecks expiry.
-      async findSession(key) {
-        session ??= (await store.findSession(key)) ?? denied();
-        return session;
-      },
-      signingKeyFor: async () => denied(),
-      createSession: async () => denied(),
-      resolveMedia: async () => denied(),
-      publish: async () => denied(),
-    });
-    if (!(await messages.verifyWebhook(payload, headers))) denied();
-    const visitor = await authenticateSession(headers);
-    if (!visitor || !session) denied();
-    const events = await messages.normalizeWebhookEvents(payload, headers);
-    if (events.length !== 1 || events[0].type !== "MESSAGE") denied();
-    const result = await admitVisitorMessage(
-      transaction,
-      {
-        ...visitor,
-        tokenHash: session.tokenHash,
-        revisionId,
-        route: binding.route,
-      },
-      events[0].message,
-      lockWebChatBinding,
-    );
-    // Canonical deduplication also suppresses delivery of redacted messages.
-    // Never confirm a replay when the original content is no longer available.
-    if (!result.inserted) {
-      const original = await client.query(
-        `SELECT 1 FROM messaging_messages
-          WHERE tenant_id=$1 AND id=$2 AND conversation_id=$3
-            AND redacted_at IS NULL FOR SHARE`,
-        [tenantId, result.messageId, result.conversationId],
-      );
-      if (original.rowCount !== 1) denied();
-    }
+  const store = createWebChatSessionStore(db, {
+    ...binding,
+    requestId,
+    traceId: requestId,
   });
+  let session: WebChatSession | undefined;
+  const { messages, authenticateSession } = await registeredWebChat({
+    tenantId,
+    connectionId,
+    configuration,
+    // Verification, identity and normalization authenticate independently.
+    // Cache only within this request. Admission locks and rechecks the row.
+    async findSession(key) {
+      session ??= (await store.findSession(key)) ?? denied();
+      return session;
+    },
+    signingKeyFor: async () => denied(),
+    createSession: async () => denied(),
+    resolveMedia: async () => denied(),
+    publish: async () => denied(),
+  });
+  if (!(await messages.verifyWebhook(payload, headers))) denied();
+  const visitor = await authenticateSession(headers);
+  if (!visitor || !session) denied();
+  const events = await messages.normalizeWebhookEvents(payload, headers);
+  if (events.length !== 1 || events[0].type !== "MESSAGE") denied();
+  await admitVisitorMessage(
+    db,
+    {
+      ...visitor,
+      tokenHash: session.tokenHash,
+      revisionId,
+      route: binding.route,
+    },
+    events[0].message,
+    lockWebChatBinding,
+  );
   return { accepted: true, messageId };
 }
