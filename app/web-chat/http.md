@@ -31,7 +31,9 @@ except the stream and raw file body. Only session creation omits the bearer.
 For attachments, send a non-empty file with its exact MIME type and byte
 length. The browser sets Content-Length for a File body. Omit compression,
 multipart framing and filenames. Retry the same bytes with the same
-Idempotency-Key (1–128 letters, digits, underscores or hyphens). The ID
+Idempotency-Key (1–128 letters, digits, underscores or hyphens). If the
+bytes do not match the declared MIME type, the API returns 422. Keep the
+session open so the visitor can choose another file. The ID
 identifies a scanned grant scoped to the visitor and connection. Keep uploads
 disabled until message intake can consume these grants.
 

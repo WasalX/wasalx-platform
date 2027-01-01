@@ -354,11 +354,25 @@ test("reserve and clean grant each lock the visitor and commit on opposite sides
   ]);
 });
 
-test("incomplete, overlong and mislabeled bytes or rollback cannot reach the worker", async (t) => {
+test("mislabeled bytes return 422 without ending a valid visitor session", async (t) => {
+  const { state, send } = await fixture(t);
+  const mislabeled = { "content-type": "image/jpeg" };
+  const response = await send(mislabeled);
+  check(response, 422);
+  assert.equal(response.headers["access-control-allow-origin"], origin);
+  assert.equal(state.reservation, undefined);
+  assert.equal(state.sends.length, 0);
+  check(await send(), 200);
+  state.session = null;
+  check(await send(mislabeled), 403);
+  assert.equal(state.reads, 2);
+  assert.equal(state.sends.length, 1);
+});
+
+test("incomplete or overlong bytes and rollback cannot reach the worker", async (t) => {
   const { state, send } = await fixture(t);
   check(await send({ "content-length": String(payload.length + 1) }), 400);
   check(await send({ "content-length": "1" }), 413);
-  check(await send({ "content-type": "image/jpeg" }));
   assert.equal(state.reservation, undefined);
   state.failCommit = "reserve";
   check(await send());

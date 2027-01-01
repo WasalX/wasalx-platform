@@ -8,9 +8,14 @@ import {
   Req,
   Res,
   SetMetadata,
+  UnprocessableEntityException,
 } from "@nestjs/common";
 import { RouteConfig, type FastifyAdapter } from "@nestjs/platform-fastify";
-import { MEDIA_LIMITS, MediaUploadAdmission } from "@wasalx/core/media";
+import {
+  MEDIA_LIMITS,
+  MediaUploadAdmission,
+  MediaValidationError,
+} from "@wasalx/core/media";
 import { webChatIdentifier } from "@wasalx/core/web-chat-session";
 import { createWebChatAdapter } from "#web-chat";
 import type { FastifyReply, FastifyRequest } from "fastify";
@@ -218,6 +223,8 @@ export class WebChatAttachmentsController {
       return { id };
     } catch (error) {
       if (error instanceof HttpException) throw error;
+      if (error instanceof MediaValidationError)
+        throw new UnprocessableEntityException("Upload rejected");
       denied();
     } finally {
       release();
