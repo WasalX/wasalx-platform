@@ -3,7 +3,9 @@ import {
   OnModuleDestroy,
   ServiceUnavailableException,
 } from "@nestjs/common";
+import { companySignInWorkspace } from "@wasalx/core/company-sign-in";
 import { recordStructuredLog } from "@wasalx/observability";
+import { isUUID } from "class-validator";
 
 /** The confidential Keycloak client that may only manage users of the staff realm. */
 const PROVISIONER_CLIENT_ID = "wasalx-account-provisioner";
@@ -18,6 +20,7 @@ export type NewIdentityAccount = {
 };
 
 const changeKinds = {
+  LOGIN: "signed_in",
   UPDATE_PASSWORD: "password_changed",
   UPDATE_TOTP: "authenticator_added",
 } as const;
@@ -25,9 +28,81 @@ const changeKinds = {
 export type SignInChange = {
   id: string;
   subject: string;
-  kind: (typeof changeKinds)[keyof typeof changeKinds];
   at: string;
-};
+} & (
+  | { kind: typeof changeKinds.LOGIN; tenantId: string | null }
+  | {
+      kind: typeof changeKinds.UPDATE_PASSWORD | typeof changeKinds.UPDATE_TOTP;
+    }
+);
+
+function identityId(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= 255 &&
+    value === value.trim() &&
+    !/\p{Cc}/u.test(value)
+  );
+}
+
+/** Keycloak assigns a fresh UUID and epoch milliseconds when it sends the event. */
+function signInChange(event: Record<string, unknown>): SignInChange[] {
+  if (!event || event.error != null) return [];
+  const { id, userId, time, type } = event;
+  if (
+    typeof type !== "string" ||
+    !Object.hasOwn(changeKinds, type) ||
+    typeof id !== "string" ||
+    !isUUID(id, 4) ||
+    !identityId(userId) ||
+    typeof time !== "number" ||
+    !Number.isSafeInteger(time) ||
+    time <= 0 ||
+    time > Date.now()
+  )
+    return [];
+
+  const change = {
+    id: id.toLowerCase(),
+    subject: userId,
+    at: new Date(time).toISOString(),
+  };
+  const kind = changeKinds[type as keyof typeof changeKinds];
+  if (kind !== "signed_in") return [{ ...change, kind }];
+
+  // The staff realm also serves individual help desks and administrative clients.
+  // Never fan a client-specific login out as a portal account event.
+  const portal = process.env.OIDC_CLIENT_ID ?? "wasalx-portal";
+  if (!portal || event.clientId !== portal || !identityId(event.sessionId))
+    return [];
+  const details = event.details;
+  if (
+    details !== undefined &&
+    (!details || typeof details !== "object" || Array.isArray(details))
+  )
+    return [];
+  let tenantId = null;
+  if (details) {
+    if (
+      "impersonator" in details ||
+      "impersonator_id" in details ||
+      "impersonator_realm" in details
+    )
+      return [];
+    if ("identity_provider" in details) {
+      if (typeof details.identity_provider !== "string") return [];
+      tenantId = companySignInWorkspace(details.identity_provider);
+      if (!tenantId) return [];
+    } else if (
+      Object.keys(details).some((key) => key.startsWith("identity_provider_"))
+    ) {
+      // Partial broker metadata must never turn a company login into a global one.
+      return [];
+    }
+  }
+  return [{ ...change, kind, tenantId }];
+}
 
 type IdentityUser = {
   id: string;
@@ -215,26 +290,21 @@ export class IdentityAccountsService implements OnModuleDestroy {
     if (response.status !== 204) throw unavailable(`rename_${response.status}`);
   }
 
-  /** One page of what people changed at the identity provider itself, oldest first. */
+  /** Count every row for provider offsets, even when the whole page is rejected. */
   async changes(since: number, first: number) {
     const query = new URLSearchParams({
       dateFrom: String(since),
       direction: "asc",
       first: String(first),
-      max: "50",
+      // Login events include more metadata than password changes. Keep pages
+      // small enough for the same bounded response reader.
+      max: "20",
     });
     for (const type of Object.keys(changeKinds)) query.append("type", type);
     const events = await this.list(`/events?${query}`);
     return {
       read: events.length,
-      changes: events
-        .filter(({ userId }) => typeof userId === "string")
-        .map((event) => ({
-          id: String(event.id),
-          subject: String(event.userId),
-          kind: changeKinds[String(event.type) as keyof typeof changeKinds],
-          at: new Date(Number(event.time)).toISOString(),
-        })),
+      changes: events.flatMap(signInChange),
     };
   }
 

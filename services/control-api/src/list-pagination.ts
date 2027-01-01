@@ -20,9 +20,9 @@ export function listLimit(value: unknown) {
   return limit;
 }
 
-export function listCursor(value: unknown) {
+export function listCursor(value: unknown, format?: "loose") {
   if (value === undefined) return null;
-  if (typeof value !== "string" || !isUUID(value))
+  if (typeof value !== "string" || !isUUID(value, format))
     throw new BadRequestException("Page cursor is invalid");
   return value;
 }

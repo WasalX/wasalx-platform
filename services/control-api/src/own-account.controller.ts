@@ -84,7 +84,8 @@ export class OwnAccountController {
     return this.history.page(
       request.principal.tenantId,
       request.principal.userId,
-      listCursor(cursorValue),
+      // Legacy identity events use digest UUIDs without version or variant bits.
+      listCursor(cursorValue, "loose"),
       listLimit(limitValue),
     );
   }

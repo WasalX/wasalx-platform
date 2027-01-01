@@ -178,21 +178,31 @@ export async function assertOwnAccountJourneys(
           ]);
 
           // The control API reads the identity provider's history each minute; read it now.
+          const signIns = new Set();
           await withIdentityAccounts(
             { issuer, provisionerSecret },
             (accounts) =>
               new SignInHistoryService(
                 {
                   signInHistoryRecordedThrough: async () => undefined,
-                  recordSignInChanges: (changes) =>
-                    admin.query(
+                  recordSignInChanges: (changes) => {
+                    for (const change of changes) {
+                      if (
+                        change.subject === person.id &&
+                        change.kind === "signed_in"
+                      )
+                        signIns.add(change.id);
+                    }
+                    return admin.query(
                       "SELECT app.record_sign_in_changes($1::jsonb)",
                       [JSON.stringify(changes)],
-                    ),
+                    );
+                  },
                 },
                 accounts,
               ).record(),
           );
+          assert.ok(signIns.size >= 2, "both devices signed in with Keycloak");
           assert.deepEqual(
             (
               await admin.query(
@@ -207,6 +217,7 @@ export async function assertOwnAccountJourneys(
               "account.name_changed",
               "account.password_changed",
               "account.sessions_ended",
+              ...Array(signIns.size).fill("account.signed_in"),
             ],
           );
           // Earlier journeys fill the first page with other entries.

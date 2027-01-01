@@ -15,8 +15,7 @@ export type SignInHistoryEntry = {
 };
 
 /**
- * Copies password changes and new authenticator apps, which happen on the
- * identity provider's own screens, into the audit log.
+ * Copies portal sign-ins and credential changes from the staff identity provider.
  */
 @Injectable()
 export class SignInHistoryService implements OnModuleInit, OnModuleDestroy {
@@ -64,18 +63,20 @@ export class SignInHistoryService implements OnModuleInit, OnModuleDestroy {
   ) {
     const rows = await this.database.rows<SignInHistoryEntry>(
       tenantId,
-      `WITH cursor_position AS (
-         SELECT created_at,id FROM audit_events WHERE tenant_id=$1 AND id=$3::uuid
-       )
+      `WITH history AS NOT MATERIALIZED (
        SELECT id,action,created_at
          FROM audit_events
         WHERE tenant_id=$1 AND actor_type='USER' AND actor_id=$2
-          AND action IN ('account.password_changed','account.authenticator_added',
-                         'account.authenticator_removed','account.name_changed',
-                         'account.sessions_ended','account.offboarded')
-          AND ($3::uuid IS NULL OR (created_at,id)<(
-            SELECT created_at,id FROM cursor_position
-          ))
+          AND (action IN ('account.password_changed','account.authenticator_added',
+                          'account.authenticator_removed','account.name_changed',
+                          'account.sessions_ended','account.offboarded')
+               OR (action='account.signed_in' AND outcome='SUCCESS'
+                   AND event_source='identity_provider' AND target_type='user' AND target_id=$2))
+       )
+       SELECT id,action,created_at FROM history
+        WHERE ($3::uuid IS NULL OR (created_at,id)<(
+          SELECT created_at,id FROM history WHERE id=$3::uuid
+        ))
         ORDER BY created_at DESC,id DESC
         LIMIT $4`,
       [tenantId, userId, cursor, limit + 1],
@@ -93,11 +94,11 @@ export class SignInHistoryService implements OnModuleInit, OnModuleDestroy {
 
   async record() {
     const through = await this.database.signInHistoryRecordedThrough();
-    const since = through ? through.getTime() - OVERLAP_MS : 0;
+    const since = through ? Math.max(0, through.getTime() - OVERLAP_MS) : 0;
     for (let first = 0; ;) {
       const { changes, read } = await this.accounts.changes(since, first);
       if (!read) return;
-      await this.database.recordSignInChanges(changes);
+      if (changes.length) await this.database.recordSignInChanges(changes);
       first += read;
     }
   }
