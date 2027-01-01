@@ -279,6 +279,17 @@ begin
     whole = call.call('CONVERSATION_LIST', { view: 'waiting', query: run }).last
     assert.call(whole['items'].map { |row| row['id'] } == expected && whole['counts']['waiting'] == expected.length, 'Waiting pages differ from the whole list')
 
+    # The filtered cursor must skip a different channel even between matching waits.
+    [1, 4].each { |index| waits[index].update_columns(wasalx_channel: 'TELEGRAM') }
+    channel_input = { view: 'waiting', query: run, channel: 'TELEGRAM', limit: 1 }
+    status, first = call.call('CONVERSATION_LIST', channel_input)
+    assert.call(status == 200 && first['next_cursor'].present? && first['counts']['waiting'] == 2, 'Channel count or first cursor differs')
+    status, second = call.call('CONVERSATION_LIST', channel_input.merge(cursor: first['next_cursor']))
+    assert.call(status == 200 && second['next_cursor'].nil? && second['counts'] == first['counts'], 'Channel continuation changed counts')
+    assert.call((first['items'] + second['items']).map { |row| row.values_at('id', 'channel', 'kind') } ==
+      [1, 4].map { |index| [waits[index].id.to_s, 'TELEGRAM', 'other'] }, 'Channel pagination or native case kind differs')
+    assert.call(call.call('CONVERSATION_LIST', channel_input.merge(channel: 'telegram')).first == 400, 'Noncanonical channel was accepted')
+
     { kind: %w[private group email], tag: ['synthetic'], unassigned: [true], closed: [true], team_id: [ticket.group_id.to_s],
       connection_id: [SecureRandom.uuid] }.each do |key, values|
       values.each { |value| assert.call(call.call('CONVERSATION_LIST', { view: 'all', key => value }).first == 200, "Conversation filter #{key} failed") }
