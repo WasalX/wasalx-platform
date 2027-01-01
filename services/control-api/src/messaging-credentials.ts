@@ -5,6 +5,7 @@ import {
 } from "@nestjs/common";
 import { isUUID } from "class-validator";
 import type { PoolClient } from "pg";
+import type { ReserveMessagingConnection } from "@wasalx/core/messaging-providers";
 import {
   messagingCredentialReferences,
   type MessagingCredentialAddress,
@@ -19,13 +20,17 @@ import type { Principal } from "./types.js";
 
 type Database = Pick<DatabaseService, "withTenant">;
 type Writer = Pick<SecretProvisioningService, "storeMessagingCredential">;
-type Stage = MessagingCredentialAddress & { id: string; fields: string[] };
+type Stage = MessagingCredentialAddress & {
+  fields: string[];
+  write_before: Date;
+};
 type References = Readonly<Record<string, string>>;
 const unavailable = () =>
   new ConflictException("Messaging credentials unavailable");
 const fields = new Set([
   "primary",
   "signing",
+  "webhook",
   "refresh",
   "key",
   "token",
@@ -61,28 +66,48 @@ function credentials(input: unknown) {
   }
 }
 
+function stageArgs(
+  actor: Principal,
+  {
+    connectionId,
+    expectedVersion,
+    provider,
+  }: ReturnType<typeof ReserveMessagingConnection.parse>,
+  binding: string,
+) {
+  return [actor.tenantId, connectionId, expectedVersion, provider, binding];
+}
+
 async function lockStage(
   client: PoolClient,
   args: unknown[],
   state: "WRITING" | "READY",
 ) {
-  // Leave time for an ambiguous in-flight store to finish before cleanup,
-  // even when the API loses its transaction and releases the lock early.
+  // The sidecar enforces this absolute deadline even if a paused writer
+  // loses the lock. Leave one minute for clock skew before WRITING cleanup.
   const { rows } = await client.query<Stage>(
-    `SELECT id,tenant_id,connection_id,provider,credential_ids,fields
+    `SELECT tenant_id,connection_id,provider,credential_ids,fields,
+              expires_at - interval '1 minute' AS write_before
        FROM messaging_credential_stages
       WHERE tenant_id=$1 AND owner_id=$2 AND connection_version=$3
         AND provider=$4 AND binding_sha256=$5 AND id=$6 AND state=$7
-        AND expires_at>clock_timestamp() + CASE WHEN state='WRITING'
-          THEN interval '1 minute' ELSE interval '0' END FOR UPDATE`,
+        AND expires_at>clock_timestamp() FOR UPDATE`,
     [...args, state],
   );
   const row = rows[0];
-  if (!row) throw unavailable();
-  const refs = messagingCredentialReferences(row);
-  return Object.freeze(
-    Object.fromEntries(row.fields.map((field, i) => [field, refs[i]])),
+  if (
+    !row ||
+    !row.fields.includes("primary") ||
+    row.fields.some((key) => !fields.has(key)) ||
+    new Set(row.fields).size !== row.fields.length ||
+    new Set(row.credential_ids).size !== row.fields.length
+  )
+    throw unavailable();
+  const paths = messagingCredentialReferences(row);
+  const refs = Object.freeze(
+    Object.fromEntries(row.fields.map((field, i) => [field, paths[i]])),
   );
+  return { refs, writeBefore: row.write_before };
 }
 
 /** Internal only. Supply verified provider material after reserveMessagingConnection.
@@ -96,7 +121,7 @@ export async function stageMessagingCredentials(
   input: unknown,
 ) {
   const values = credentials(input);
-  let inserted: string | undefined;
+  let inserted: { stageId: string; version: number } | undefined;
   await withReservedMessagingConnection(
     db,
     actor,
@@ -107,22 +132,18 @@ export async function stageMessagingCredentials(
         `INSERT INTO messaging_credential_stages
          (tenant_id,connection_id,connection_version,provider,binding_sha256,fields)
        VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING RETURNING id`,
-        [
-          actor.tenantId,
-          current.connectionId,
-          current.expectedVersion,
-          current.provider,
-          binding,
-          [...values.keys()],
-        ],
+        [...stageArgs(actor, current, binding), [...values.keys()]],
       );
       if (!result.rows[0]) throw unavailable();
-      inserted = result.rows[0].id;
+      inserted = {
+        stageId: result.rows[0].id,
+        version: current.expectedVersion,
+      };
     },
   );
 
   if (!inserted) throw unavailable();
-  const stageId = inserted;
+  const { stageId } = inserted;
 
   // A crash or a lost response leaves the entire committed WRITING set due
   // for cleanup. Keep its lock until all bounded requests have settled.
@@ -132,21 +153,14 @@ export async function stageMessagingCredentials(
     requestId,
     reservation,
     async (client, binding, current) => {
-      const refs = await lockStage(
+      const { refs, writeBefore } = await lockStage(
         client,
-        [
-          actor.tenantId,
-          current.connectionId,
-          current.expectedVersion,
-          current.provider,
-          binding,
-          stageId,
-        ],
+        [...stageArgs(actor, current, binding), stageId],
         "WRITING",
       );
       const results = await Promise.allSettled(
         [...values].map(async ([key, value]) =>
-          writer.storeMessagingCredential(refs[key], value),
+          writer.storeMessagingCredential(refs[key], value, writeBefore),
         ),
       );
       if (results.some((result) => result.status === "rejected"))
@@ -156,7 +170,7 @@ export async function stageMessagingCredentials(
       await advance(client, stageId, "READY");
     },
   );
-  return { stageId };
+  return inserted;
 }
 
 async function advance(
@@ -189,14 +203,8 @@ export async function adoptMessagingCredentials(
     requestId,
     reservation,
     async (client, binding, current, catalog) => {
-      const args = [
-        actor.tenantId,
-        current.connectionId,
-        current.expectedVersion,
-        current.provider,
-        binding,
-      ];
-      const refs = await lockStage(client, [...args, stageId], "READY");
+      const args = stageArgs(actor, current, binding);
+      const { refs } = await lockStage(client, [...args, stageId], "READY");
       await activate(client, refs);
       const active = await client.query(
         `SELECT c.id FROM messaging_connections c

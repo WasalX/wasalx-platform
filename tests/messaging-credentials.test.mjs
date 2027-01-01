@@ -44,6 +44,9 @@ test("write only the worker-readable record, never resolve or relay a sidecar er
   const service = new SecretProvisioningService();
   t.after(() => service.onModuleDestroy());
   const requests = [];
+  const deadline = new Date("2027-01-01T05:59:00.000Z");
+  t.mock.timers.enable({ apis: ["Date"], now: deadline.getTime() - 100 });
+  const statuses = [204, 400, 404, 409, 503, 200, 202];
   t.mock.method(globalThis, "fetch", async (url, opts) => {
     requests.push([
       url.pathname,
@@ -51,30 +54,46 @@ test("write only the worker-readable record, never resolve or relay a sidecar er
       opts.headers.authorization,
       JSON.parse(opts.body),
     ]);
-    return requests.length === 1
-      ? new Response(null, { status: 204 })
-      : new Response(token, { status: 400 });
+    const status = statuses[requests.length - 1];
+    return new Response(status === 204 ? null : token, { status });
   });
   const reference = `secret://${randomUUID()}/connections/${randomUUID()}/telegram/${randomUUID()}`;
   const value = { ...primary, hmacKey: "a".repeat(43) };
-  await service.storeMessagingCredential(reference, value);
+  await service.storeMessagingCredential(reference, value, deadline);
   await assert.rejects(
-    service.storeMessagingCredential(reference, { ...value, nested: {} }),
+    service.storeMessagingCredential(
+      reference,
+      { ...value, nested: {} },
+      deadline,
+    ),
     /Invalid messaging/,
   );
+  for (const status of statuses.slice(1))
+    await assert.rejects(
+      service.storeMessagingCredential(reference, primary, deadline),
+      (error) =>
+        error.code ===
+          (status === 503
+            ? "SECRET_SIDECAR_TEMPORARY_FAILURE"
+            : "SECRET_SIDECAR_REQUEST_REJECTED") &&
+        !JSON.stringify(error).includes(token),
+    );
+  t.mock.timers.tick(100);
   await assert.rejects(
-    service.storeMessagingCredential(reference, primary),
-    (error) =>
-      error.code === "SECRET_SIDECAR_REQUEST_REJECTED" &&
-      !JSON.stringify(error).includes(token),
+    service.storeMessagingCredential(reference, primary, deadline),
+    /window closed/,
   );
   assert.deepEqual(
     requests,
-    [value, primary].map((payload) => [
-      "/v1/store",
+    statuses.map((status) => [
+      "/v1/store-staged",
       "POST",
       "Bearer synthetic-write",
-      { reference, value: payload },
+      {
+        reference,
+        value: status === 204 ? value : primary,
+        writeBefore: deadline.toISOString(),
+      },
     ]),
   );
 });

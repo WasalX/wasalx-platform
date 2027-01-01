@@ -298,8 +298,8 @@ async function verifyCredentialStages({
     };
     const writes = [];
     const writer = {
-      async storeMessagingCredential(ref, value) {
-        writes.push({ ref, value });
+      async storeMessagingCredential(ref, value, deadline) {
+        writes.push({ ref, value, deadline });
       },
     };
     const store = (reservation, actor = owner, secrets = writer) =>
@@ -350,7 +350,15 @@ async function verifyCredentialStages({
 
     const receipt = await store(binding);
     const { stageId } = receipt;
-    assert.deepEqual(Object.keys(receipt), ["stageId"]);
+    assert.deepEqual(receipt, { stageId, version: binding.expectedVersion });
+    const [locked] = await rows(
+      "SELECT expires_at - interval '1 minute' AS deadline FROM messaging_credential_stages WHERE id=$1",
+      [stageId],
+    );
+    assert.deepEqual(
+      writes.map((w) => w.deadline),
+      [locked.deadline, locked.deadline],
+    );
     assert.equal(await state(stageId), "READY");
     await assert.rejects(store(binding), status(409));
     assert.deepEqual(

@@ -41,10 +41,12 @@ export class SecretProvisioningService implements OnModuleDestroy {
     await this.request("/v1/store", { reference, value }, false);
   }
 
-  async storeMessagingCredential(reference: string, payload: unknown) {
+  async storeMessagingCredential(reference: string, payload: unknown, deadline: Date) {
     validateReference(reference);
     const value = messagingCredentialPayload(payload);
-    await this.request("/v1/store", { reference, value }, false);
+    if (!(deadline instanceof Date) || !(deadline.getTime() > Date.now()))
+      throw new Error("Messaging credential write window closed");
+    await this.request("/v1/store-staged", { reference, value, writeBefore: deadline.toISOString() }, false);
   }
 
   async storeBotActionCredential(reference: string, accessToken: string) {
@@ -108,7 +110,7 @@ export class SecretProvisioningService implements OnModuleDestroy {
       );
     }
     if (notFoundIsSuccess && response.status === 404) return;
-    if (!response.ok) {
+    if (!response.ok || (path === "/v1/store-staged" && response.status !== 204)) {
       const retryable = response.status === 408 || response.status === 425 || response.status === 429 || response.status >= 500;
       throw new SecretSidecarWriteError(
         retryable ? "SECRET_SIDECAR_TEMPORARY_FAILURE" : "SECRET_SIDECAR_REQUEST_REJECTED",
@@ -192,7 +194,7 @@ export function messagingCredentialPayload(input: unknown) {
     result[key] = value;
   }
   // Both sidecars cap the complete UTF-8 request at 16 KiB.
-  if (Buffer.byteLength(JSON.stringify(result)) > 16_384 - 512 - 32)
+  if (Buffer.byteLength(JSON.stringify(result)) > 16_384 - 512 - 80)
     throw new Error("Invalid messaging credential");
   return Object.freeze(result);
 }

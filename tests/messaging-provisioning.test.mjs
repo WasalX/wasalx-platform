@@ -205,14 +205,17 @@ test("the setup context starts the Slack installer without a credential or activ
 
 test("only committed reservation metadata reaches SQL, each field gets its own sidecar write", async (t) => {
   const { db, writes } = fixture(t);
-  const receipt = await reserve(db, owner, "test", claim);
+  const custom = { ...claim, provider: "custom_http", channelType: "SMS" };
+  const receipt = await reserve(db, owner, "test", custom);
   const binding = writes.find(({ sql }) => sql.includes("FOR UPDATE")).args[4];
-  const reservation = { ...claim, expectedVersion: receipt.version };
+  const reservation = { ...custom, expectedVersion: receipt.version };
   const id = "40000000-0000-4000-8000-000000000001";
-  const ids = [1, 2].map((n) => `50000000-0000-4000-8000-00000000000${n}`);
+  const deadline = new Date((now + 60) * 1000);
+  const ids = [1, 2, 3].map((n) => `50000000-0000-4000-8000-00000000000${n}`);
   const values = {
-    primary: { accessToken: "synthetic-token-for-testing" },
-    signing: { hmacKey: "synthetic-signing-key" },
+    primary: { value: "synthetic-token-for-testing" },
+    username: { value: "synthetic-username-for-testing" },
+    webhook: { hmacKey: "synthetic-signing-key" },
   };
   const sqlArgs = [],
     stored = [];
@@ -226,9 +229,9 @@ test("only committed reservation metadata reaches SQL, each field gets its own s
             if (sql.includes("INSERT INTO messaging_credential_stages")) {
               assert.deepEqual(args, [
                 tenant,
-                claim.connectionId,
+                custom.connectionId,
                 receipt.version,
-                claim.provider,
+                custom.provider,
                 binding,
                 Object.keys(values),
               ]);
@@ -240,9 +243,10 @@ test("only committed reservation metadata reaches SQL, each field gets its own s
                   {
                     id,
                     tenant_id: tenant,
-                    connection_id: claim.connectionId,
-                    provider: claim.provider,
+                    connection_id: custom.connectionId,
+                    provider: custom.provider,
                     credential_ids: ids,
+                    write_before: deadline,
                     fields: Object.keys(values),
                   },
                 ],
@@ -262,8 +266,8 @@ test("only committed reservation metadata reaches SQL, each field gets its own s
     },
   };
   const writer = {
-    async storeMessagingCredential(ref, value) {
-      stored.push({ commits, ref, value });
+    async storeMessagingCredential(ref, value, writeBefore) {
+      stored.push({ commits, ref, value, writeBefore });
     },
   };
   assert.deepEqual(
@@ -275,19 +279,20 @@ test("only committed reservation metadata reaches SQL, each field gets its own s
       reservation,
       values,
     ),
-    { stageId: id },
+    { stageId: id, version: receipt.version },
   );
   assert.equal(commits, 2);
   assert.deepEqual(
     stored,
     Object.values(values).map((value, i) => ({
       commits: 1,
-      ref: `secret://${owner.tenantId}/connections/${claim.connectionId}/slack/${ids[i]}`,
+      writeBefore: deadline,
+      ref: `secret://${owner.tenantId}/connections/${custom.connectionId}/custom_http/${ids[i]}`,
       value,
     })),
   );
   assert.doesNotMatch(
     JSON.stringify(sqlArgs),
-    /synthetic-token|synthetic-signing|secret:\/\//u,
+    /synthetic-token|synthetic-username|synthetic-signing|secret:\/\//u,
   );
 });
