@@ -21,6 +21,8 @@ To report a vulnerability, open the repository's **Security** (or **Security and
 
 Google ID tokens must have an issuer of `https://accounts.google.com` or `accounts.google.com` and be at most five minutes old. Entra ID tokens may be up to ten minutes old to allow for backdated `iat` timestamps. Both providers require strict expiry, not-before and future issuance checks.
 
+Dispatch authorization codes and refresh tokens at most once per exchange, including on HTTP 421. An ambiguous response must never save or revoke a grant. Only the signing-key GET may be retried.
+
 For refresh, the broker must hold a cross-replica mailbox lock from grant lookup through commit. Load the verified grant's original binding from trusted storage. Recheck ownership, binding, active grant ID and generation atomically before replacing credentials or requiring reauthorization. Advance the generation in either case. Never replay an ambiguous exchange. [Google](https://developers.google.com/identity/protocols/oauth2/web-server#offline) and [Microsoft](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow#refresh-the-access-token) may omit a replacement token. Retain the existing token only on omission and replace it on rotation. A refresh never establishes a new identity.
 
 Persist only the state digest alongside its five-minute server record. Protect the PKCE verifier as a secret and atomically consume the scoped record once, including on denial. Recheck ownership and permissions when storing the grant. Keep tokens in scoped secret storage. Exclude callback query strings, provider responses, account details and state records from logs and browser responses. Only the provider redirect and a fixed outcome may leave this contract.
