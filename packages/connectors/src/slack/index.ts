@@ -25,7 +25,14 @@ import {
   type ProviderMessage,
   type SendMessage,
 } from "../types.js";
-import { prepareSlackMedia, validateSlackMedia } from "./media.js";
+import {
+  claimSlackMedia,
+  prepareSlackMedia,
+  type SlackFileAttempt,
+  unverifiedUpload,
+  validateFileAttempt,
+  validateSlackMedia,
+} from "./media.js";
 import {
   assertPublicProviderEndpoint,
   canonicalProviderBaseUrl,
@@ -68,6 +75,7 @@ const MAX_RESPONSE_BYTES = 2_000_000;
 const MAX_RETRIES = 2;
 const SLACK_SIGNATURE = /^v0=([0-9a-f]{64})$/u;
 export { DEFAULT_BASE_URL as SLACK_API_BASE };
+export type { SlackFileAttempt } from "./media.js";
 
 export const SLACK_CHANNEL_CAPABILITIES: ChannelCapabilities =
   providerCapabilities.slack;
@@ -106,6 +114,8 @@ export type SlackCredentialResolver = (
 export type SlackConfig = {
   /** Trusted, per-registry Slack installation. Required for canonical operations. */
   installation?: SlackInstallation;
+  /** Server only. Binds this adapter exclusively to one fresh file send. */
+  fileAttempt?: SlackFileAttempt;
   /** Server-owned revision. credentialsFor must supply its reserved bot reference. */
   lifecycle?: Pick<SlackLifecycleTarget, "revisionId" | "connectionVersion"> &
     Pick<SlackLifecycleDependencies, "resolve" | "withInstallationClaim">;
@@ -214,6 +224,7 @@ export class SlackAdapter
   private readonly config: SlackConfig;
   private readonly baseUrl: URL;
   private readonly timeoutMs: number;
+  private fileClaimed = false;
 
   constructor(config: SlackConfig) {
     if (!config || typeof config !== "object")
@@ -224,7 +235,16 @@ export class SlackAdapter
     if (!parsed.success)
       throw credentialContextError("Invalid Slack installation");
     const installation = parsed.data;
-    this.config = { ...config, installation };
+    const attempt = config.fileAttempt;
+    if (attempt !== undefined && (!attempt || !installation)) invalidSend();
+    this.config = {
+      ...config,
+      installation,
+      fileAttempt: attempt && {
+        ...attempt,
+        attachment: { ...attempt.attachment },
+      },
+    };
     this.baseUrl = apiBaseUrl(config.baseUrl ?? DEFAULT_BASE_URL);
     this.timeoutMs = boundedTimeout(config.timeoutMs ?? DEFAULT_TIMEOUT_MS);
     if (!installation && !config.connectionContextFor)
@@ -256,14 +276,23 @@ export class SlackAdapter
     return { state };
   }
 
-  async prepareMedia({ tenantId, connectionId, media }: SendMessage) {
+  async prepareMedia(
+    { tenantId, connectionId, media }: SendMessage,
+    expectedBotReference?: string,
+  ) {
     if (!boundedContextId(tenantId) || !boundedContextId(connectionId))
       throw credentialContextError("Slack media requires a connection scope");
-    const upload = validateSlackMedia(media);
+    const attempt = this.config.fileAttempt;
+    const upload = validateSlackMedia(media, attempt?.sha256);
     const binding = await this.resolveBinding(connectionId).catch(() => {
       throw credentialContextError("Slack media credentials are unavailable");
     });
-    if (binding.tenantId !== tenantId || binding.connectionId !== connectionId)
+    if (
+      binding.tenantId !== tenantId ||
+      binding.connectionId !== connectionId ||
+      (expectedBotReference !== undefined &&
+        binding.botToken !== expectedBotReference)
+    )
       throw credentialContextError("Slack media connection scope mismatch");
     return prepareSlackMedia(upload, {
       reserve: (body) =>
@@ -271,6 +300,7 @@ export class SlackAdapter
       fetchImpl: this.config.fetchImpl,
       resolveDns: this.config.resolveDns,
       timeoutMs: this.timeoutMs,
+      signal: attempt?.signal,
     });
   }
 
@@ -401,7 +431,14 @@ export class SlackAdapter
   ): Promise<CanonicalMessage> {
     const message = CanonicalMessageSchema.parse(input);
     const installation = this.installation();
-    validateSend(message, installation);
+    const attempt = this.config.fileAttempt;
+    validateSend(message, installation, !!attempt);
+    if (attempt) {
+      validateFileAttempt(attempt, installation, message);
+      // Consume synchronously so concurrent calls cannot both reach the claim.
+      if (this.fileClaimed) throw unverifiedUpload();
+      this.fileClaimed = true;
+    }
     const binding = await this.resolveBinding(installation.connectionId);
     const { conversationId: channel, text } = message;
     if (message.type === "REACTION") {
@@ -416,6 +453,30 @@ export class SlackAdapter
     }
     const thread = message.threadExternalId ?? message.replyToExternalId;
     const file = message.mediaAttachments?.[0];
+    if (attempt && file) {
+      const media = await claimSlackMedia(attempt);
+      const { providerMediaId } = await this.prepareMedia(
+        {
+          tenantId: installation.tenantId,
+          connectionId: installation.connectionId,
+          groupId: channel,
+          idempotencyKey: message.id,
+          text: text ?? "",
+          replyToMessageId: thread,
+          media,
+        },
+        binding.botToken,
+      );
+      if (attempt.signal.aborted) throw unverifiedUpload();
+      let recorded;
+      try {
+        recorded = await attempt.recordUploaded(providerMediaId);
+      } catch {
+        throw unverifiedUpload();
+      }
+      if (recorded !== true || attempt.signal.aborted) throw unverifiedUpload();
+      file.providerMediaId = providerMediaId;
+    }
     const externalId = file
       ? await this.completeFile(binding, channel, file, text, thread)
       : await this.post(binding, { channel, text, thread_ts: thread });
@@ -680,11 +741,14 @@ export class SlackAdapter
     mutation = false,
     binding: SlackCredentialBinding,
   ): Promise<T> {
+    const signal = this.config.fileAttempt?.signal;
+    if (signal?.aborted) throw unverifiedUpload();
     const endpoint = new URL(
       method,
       `${this.baseUrl.toString().replace(/\/$/u, "")}/`,
     );
     await this.assertEndpoint(endpoint);
+    if (signal?.aborted) throw unverifiedUpload();
     const token = await this.resolveSecret(
       binding.botToken,
       "bot token",
@@ -693,6 +757,7 @@ export class SlackAdapter
     const request = mutation ? fetchOnceWithPool : fetchWithPool;
     const maxAttempts = mutation ? 1 : MAX_RETRIES + 1;
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      if (signal?.aborted) throw unverifiedUpload();
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), this.timeoutMs);
       try {
@@ -709,7 +774,9 @@ export class SlackAdapter
             },
             body: body instanceof URLSearchParams ? body : JSON.stringify(body),
             redirect: "error",
-            signal: controller.signal,
+            signal: signal
+              ? AbortSignal.any([signal, controller.signal])
+              : controller.signal,
           },
           getSharedOutboundHttpPool("slack-api"),
           this.config.fetchImpl,
@@ -723,6 +790,7 @@ export class SlackAdapter
           continue;
         }
         const value = await readJson(response);
+        if (signal?.aborted) throw unverifiedUpload();
         if (!response.ok || value?.ok === false)
           throw new ProviderError(
             "Slack API request was rejected",
