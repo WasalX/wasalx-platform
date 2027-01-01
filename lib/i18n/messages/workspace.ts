@@ -12,6 +12,7 @@ export const OUTSIDE_WORKSPACE = [
   "operator",
   "operatorAudit",
   "operatorBilling",
+  "operatorTools",
   "platform",
   "platformSettings",
 ] as const;
