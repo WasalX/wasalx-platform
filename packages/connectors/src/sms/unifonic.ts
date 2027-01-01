@@ -17,6 +17,7 @@ export const unifonicEndpoint =
   "https://el.cloud.unifonic.com/rest/SMS/messages";
 // sms-05-pricing-latency caps each API submission at ten parts.
 const maxParts = 10;
+export { messageId as unifonicMessageId };
 const messageId = z.string().regex(/^[1-9]\d{0,63}$/u);
 const senderId = z
   .string()

@@ -1,0 +1,32 @@
+.review {
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+.head {
+  padding: var(--wx-space-3) var(--wx-space-4) 0;
+}
+
+.origin {
+  max-inline-size: 100%;
+  font-size: var(--wx-font-size-3);
+}
+
+.footer {
+  border-block-start: 1px solid var(--wx-color-border);
+  padding: var(--wx-space-4);
+  font-size: var(--wx-font-size-3);
+}
+
+.footer [role="status"]:not(:empty) {
+  margin-block-end: var(--wx-space-3);
+}
+
+.footer > :last-child {
+  justify-content: space-between;
+}
+
+.problem {
+  color: var(--wx-color-danger);
+  font-size: var(--wx-font-size-3);
+}

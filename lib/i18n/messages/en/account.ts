@@ -162,6 +162,8 @@ export const englishAccountMessages = {
   "auditLog.action.client_routing.activated": "turned on a client route",
   "auditLog.action.developer.api_key_created": "created an API key",
   "auditLog.action.developer.api_key_revoked": "revoked an API key",
+  "auditLog.action.developer.webhook_dlq_replayed": "replayed webhook events",
+  "auditLog.action.developer.webhook_circuit_reset": "reset a webhook circuit",
   "auditLog.action.developer.webhook_created": "added a webhook",
   "auditLog.action.developer.webhook_updated": "changed a webhook",
   "auditLog.action.developer.webhook_deleted": "deleted a webhook",
@@ -230,6 +232,8 @@ export const englishAccountMessages = {
     "started the grace period before deletion",
   "auditLog.action.workspace.deletion_started": "started deleting the data",
   "auditLog.action.workspace.data_deleted": "finished deleting the data",
+  "auditLog.action.workspace.storage_removal_blocked": "paused storage removal",
+  "auditLog.action.workspace.turned_off": "turned off the workspace and queued storage removal",
   "auditLog.action.workspace.closed": "closed the workspace",
   "auditLog.action.team.invitation_teams_given":
     "gave an invited person their teams",

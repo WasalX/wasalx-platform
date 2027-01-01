@@ -5,7 +5,7 @@ import {
   type ListPage,
 } from "../packages/core/src/list-page.ts";
 
-export type ListQuery = { cursor?: string; limit?: string };
+export type ListQuery = { cursor?: string; limit?: string; state?: string };
 
 export function listQuery(params: URLSearchParams): ListQuery {
   return {
@@ -18,6 +18,7 @@ export function listPagePath(path: string, query: ListQuery) {
   const params = new URLSearchParams();
   if (query.cursor !== undefined) params.set("cursor", query.cursor);
   if (query.limit !== undefined) params.set("limit", query.limit);
+  if (query.state !== undefined) params.set("state", query.state);
   return params.size ? path + (path.includes("?") ? "&" : "?") + params : path;
 }
 

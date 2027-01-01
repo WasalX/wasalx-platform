@@ -200,9 +200,21 @@
       "types": "./dist/delivery.d.ts",
       "default": "./dist/delivery.js"
     },
+    "./direct-rating": {
+      "types": "./dist/direct-rating.d.ts",
+      "default": "./dist/direct-rating.js"
+    },
     "./direct-delivery-guards": {
       "types": "./dist/direct-delivery-guards.d.ts",
       "default": "./dist/direct-delivery-guards.js"
+    },
+    "./meta-social-setup": {
+      "types": "./dist/meta-social-setup.d.ts",
+      "default": "./dist/meta-social-setup.js"
+    },
+    "./meta-social-apps": {
+      "types": "./dist/meta-social-apps.d.ts",
+      "default": "./dist/meta-social-apps.js"
     },
     "./meta-signup": {
       "types": "./dist/meta-signup.d.ts",
@@ -295,6 +307,10 @@
     "./messaging-connection": {
       "types": "./dist/messaging-connection.d.ts",
       "default": "./dist/messaging-connection.js"
+    },
+    "./web-chat-session": {
+      "types": "./dist/web-chat-session.d.ts",
+      "default": "./dist/web-chat-session.js"
     },
     "./messaging-contract": {
       "types": "./dist/messaging-contract.d.ts",

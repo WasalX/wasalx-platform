@@ -238,6 +238,14 @@ test("both entry points require authenticated, fresh raw DLRs, never inbound tex
     [raw, new Headers({ [unifonicWebhookHeader]: "other" })],
     [report, headers],
     [raw.replace('"dlr"', '"mo"'), headers],
+    [
+      JSON.stringify({
+        id: externalMessageId,
+        sender: recipient,
+        body: "STOP",
+      }),
+      headers,
+    ],
     [raw.replace(account.accountId, "other"), headers],
     [raw.replace("09:00", "08:00"), headers],
   ]) {

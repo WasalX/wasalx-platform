@@ -1,3 +1,4 @@
+import { xOAuthScopes as scopes } from "../../../core/src/x-access.js";
 import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
 import {
@@ -24,25 +25,6 @@ const nonce = z.string().regex(/^[\w-]{43}$/u);
 const digest = z.string().regex(/^[0-9a-f]{64}$/u);
 const connection = z.strictObject({ tenantId: id, connectionId: id });
 const actor = connection.extend({ userId: id });
-const scope = z.enum([
-  "users.read",
-  "tweet.read",
-  "tweet.write",
-  "dm.read",
-  "dm.write",
-  "media",
-  "offline.access",
-]);
-const scopes = z
-  .array(scope)
-  .max(scope.options.length)
-  .refine(
-    (values) =>
-      new Set(values).size === values.length &&
-      values.includes("users.read") &&
-      values.includes("tweet.read") &&
-      (!values.includes("dm.write") || values.includes("dm.read")),
-  );
 const grant = connection.extend({
   revision: id,
   clientId: z.string().regex(/^[\w-]{1,256}={0,2}$/u),
@@ -179,18 +161,13 @@ function configHash(app: App, redirectUri: string) {
   );
 }
 
-export function createXOAuth({
-  store,
-  redirectUri,
-  fetchImpl,
-  now = Date.now,
-}: {
-  store: XOAuthStore;
-  /** Exact registered URI from trusted deployment config. Never from a request or tenant. */
-  redirectUri: string;
-  fetchImpl?: typeof fetch;
-  now?: () => number;
-}) {
+export {
+  grant as xOAuthGrant,
+  configHash as xOAuthConfigHash,
+  sameScopes as sameXOAuthScopes,
+};
+
+export function validateXOAuthRedirect(redirectUri: string) {
   const url =
     typeof redirectUri === "string" && redirectUri.length <= 2048
       ? URL.parse(redirectUri)
@@ -205,6 +182,21 @@ export function createXOAuth({
   ) {
     throw new Error("X OAuth redirect configuration invalid");
   }
+}
+
+export function createXOAuth({
+  store,
+  redirectUri,
+  fetchImpl,
+  now = Date.now,
+}: {
+  store: XOAuthStore;
+  /** Exact registered URI from trusted deployment config. Never from a request or tenant. */
+  redirectUri: string;
+  fetchImpl?: typeof fetch;
+  now?: () => number;
+}) {
+  validateXOAuthRedirect(redirectUri);
 
   async function load(binding: Connection) {
     const expected = {
