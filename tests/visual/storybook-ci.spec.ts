@@ -10,6 +10,7 @@ import "./x-tiktok-setup";
 import "./provider-mapping";
 import "./provider-review";
 import "./meta-social-setup";
+import "./meta-social-health";
 
 const { entries } = JSON.parse(readFileSync("storybook-static/index.json", "utf8")) as {
   entries: Record<string, { type: "story" | "docs"; title: string }>;
