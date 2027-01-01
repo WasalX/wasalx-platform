@@ -113,7 +113,9 @@ export async function send(
   token: () => Promise<string>,
 ) {
   let attempted = false;
+  let settled = false;
   try {
+    c.signal?.throwIfAborted();
     const m = CanonicalMessageSchema.parse(input);
     const { path, body } = request(m, c);
     const { commentId, conversationId, id: messageId } = m;
@@ -136,7 +138,10 @@ export async function send(
         requestHash: hash(url, recipientId, body),
       },
       async (policy) => {
+        if (settled) fail("POLICY");
+        c.signal?.throwIfAborted();
         const access = await token();
+        if (settled) fail("POLICY");
         const now = (c.now ?? Date.now)();
         const start = commentId
           ? policy.commentCreatedAtMs
@@ -155,13 +160,15 @@ export async function send(
         )
           fail("POLICY");
         if (attempted) fail("REPLAY", false);
+        c.signal?.throwIfAborted();
         attempted = true;
         try {
           const pool = http.getSharedOutboundHttpPool("meta-social");
+          const timeout = AbortSignal.timeout(15_000);
           const init = {
             method: "POST",
             redirect: "error" as const,
-            signal: AbortSignal.timeout(15_000),
+            signal: c.signal ? AbortSignal.any([c.signal, timeout]) : timeout,
             headers: {
               Authorization: "Bearer " + access,
               "Content-Type": "application/json",
@@ -175,6 +182,7 @@ export async function send(
             c.fetchImpl,
           );
           const bytes = await http.readBoundedBytes(response, 65536, Error);
+          init.signal.throwIfAborted();
           if (!response.ok)
             fail("GRAPH", response.status >= 400 && response.status < 500);
           const result = JSON.parse(http.UTF8_FATAL_DECODER.decode(bytes));
@@ -189,9 +197,15 @@ export async function send(
         }
       },
     );
+    c.signal?.throwIfAborted();
     return { ...m, externalId: mid.parse(saved) };
   } catch (error) {
+    if (c.signal?.aborted)
+      return fail(attempted ? "UNKNOWN_OUTCOME" : "CANCELLED", !attempted);
     if (error instanceof SocialError) throw error;
     return fail(attempted ? "UNKNOWN_OUTCOME" : "INVALID_REQUEST", !attempted);
+  } finally {
+    // The policy transaction may no longer own the reservation once it settles.
+    settled = true;
   }
 }

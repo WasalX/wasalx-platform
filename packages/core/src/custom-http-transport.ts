@@ -165,7 +165,7 @@ async function pingAddresses(host: string, signal: AbortSignal) {
 /** A draft probe never renders a template or resolves any credentials. */
 export async function pingCustomProvider(
   raw: string,
-  options: { resolve?: ResolveDns; fetch?: typeof fetch } = {},
+  options: { resolve?: ResolveDns } = {},
 ): Promise<ProviderPingResult> {
   const started = performance.now();
   const controller = new AbortController();
@@ -183,7 +183,7 @@ export async function pingCustomProvider(
   let dispatcher: Agent | undefined;
   try {
     const url = validateUrl(raw);
-    const addresses = await Promise.race([
+    const [pin] = await Promise.race([
       resolveAndValidate(
         url.hostname,
         options.resolve ?? ((host) => pingAddresses(host, signal)),
@@ -191,15 +191,19 @@ export async function pingCustomProvider(
       deadline,
     ]);
     signal.throwIfAborted();
-    dispatcher = pinnedDispatcher(addresses[0], signal);
-    const { status } = await Promise.race([
-      (options.fetch ?? fetch)(new URL(url.origin), {
+    dispatcher = pinnedDispatcher(pin, signal);
+    const address = pin.family === 6 ? `[${pin.address}]` : pin.address;
+    // Undici dials the literal IP and derives TLS identity from Host. A bare
+    // Agent has no redirect handler or cookie jar, and only Host is forwarded.
+    const { statusCode: status } = await Promise.race([
+      dispatcher.request({
+        origin: `https://${address}`,
+        headers: { host: url.host },
         method: "HEAD",
-        redirect: "manual",
-        credentials: "omit",
+        path: "/",
+        idempotent: false,
         signal,
-        dispatcher,
-      } as RequestInit & { dispatcher: Agent }),
+      }),
       deadline,
     ]);
     return result(

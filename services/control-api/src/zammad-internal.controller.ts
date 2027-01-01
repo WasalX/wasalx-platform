@@ -1,3 +1,4 @@
+import {parseRating, ratingExpiry, type RatingContent} from '@wasalx/core/direct-rating';
 import { uuidReplayDigests } from "./uuid-replay-digests.js";
 import { assertMetaCredentialProof } from '@wasalx/core/meta-account-relation';
 import { approvedTicketTemplate } from '@wasalx/core/meta-template-continuity';
@@ -8,7 +9,7 @@ import { MetaGroupsClientFactory } from './meta-groups.client.js';
 import {assertMetaDirectEffectCurrent} from '@wasalx/core/meta-direct-identity';
 import {directControlDeliveryAllowed,directHumanDeliveryAllowed} from '@wasalx/core/direct-delivery-guards';
 import { createHash } from "node:crypto";
-import {reserveDirectNativeReply,admitDirectReplyIntent,completeDirectReplyIntent,reconcileAbsentDirectReplyIntent} from "./direct-native-operations.js";
+import {assertNewRating,reserveDirectNativeReply,admitDirectReplyIntent,completeDirectReplyIntent,reconcileAbsentDirectReplyIntent} from "./direct-native-operations.js";
 import type { PoolClient } from "pg";
 import { BadRequestException, Body, ConflictException, Controller, Get, Headers, NotFoundException, Param, Post, Query, Req, ServiceUnavailableException, SetMetadata, UnauthorizedException } from "@nestjs/common";
 import { normalizeRoutingEmail, parseClientRouting, type ClientRoute, type ClientRoutingDefinition } from "@wasalx/core/client-routing";
@@ -28,7 +29,7 @@ import {directCustomerCloseAdmission} from '@wasalx/core/direct-customer-close';
 import {ticketCommandAdmission,assertTicketCommandBarrier,lockTicketCommand} from '@wasalx/core/ticket-command-guards';
 
 type OutboundAttachment={id?:string|number;filename?:string;content_type?:string;size?:string|number};
-type OutboundBody={native_reply_intent_id?:string;tenant_id?:string;instance_id?:string;connection_id?:string;group_id?:string;channel?:string;conversation_id?:string;message_id?:string;ticket_id?:string|number;article_id?:string|number;body?:string;content_type?:string;reply_to_message_id?:string;reply_to_article_id?:string|number;idempotency_key?:string;internal?:boolean;agent?:{id?:string|number;display_name?:string};attachments?:OutboundAttachment[]};
+type OutboundBody={rating_invalidated?:unknown;rating?:unknown;native_reply_intent_id?:string;tenant_id?:string;instance_id?:string;connection_id?:string;group_id?:string;channel?:string;conversation_id?:string;message_id?:string;ticket_id?:string|number;article_id?:string|number;body?:string;content_type?:string;reply_to_message_id?:string;reply_to_article_id?:string|number;idempotency_key?:string;internal?:boolean;agent?:{id?:string|number;display_name?:string};attachments?:OutboundAttachment[]};
 type TicketTemplateBody={tenant_id?:string;connection_id?:string;group_id?:string;ticket_id?:string|number;
   request_token?:string;delivery_id?:string;template_id?:string;template_sha256?:string;parameters?:unknown};
 type ConversationStartBody=TicketTemplateBody&{ticket_number?:string;customer_id?:string|number;query?:string;phone?:string};
@@ -43,6 +44,7 @@ export type QueueOutboundInput={tenantId:string;connectionId:string|null;messagi
   agentIdentityPlacementSnapshot:"HEADER"|"FOOTER"|"OFF"|null;
   deliveryOrigin:"TICKET"|"GROUP_WORKSPACE";directOrigin:"HUMAN"|null;attachments:QueuedOutboundAttachment[];mentions:string[];
   quoteGroupId?:string;replyToArticleId?:string;directOwnershipEpoch?:number;metaRoutingEpoch?:number;metaRoutingSourceEventId?:string;
+  ratingContent?:RatingContent;ratingInvalidated?:boolean;
   templateContent?:{type:"template";name:string;languageCode:string;bodyParameters:string[];ticketTemplateId:string;ticketTemplateSha256:string}};
 type RetryBody={tenant_id?:string;instance_id?:string;ticket_id?:string|number;article_id?:string|number;delivery_id?:string;actor_id?:string|number;idempotency_key?:string;confirm_outcome_unknown?:boolean};
 type EmailRoutingBody={tenant_id?:string;instance_id?:string;ticket_id?:string|number;article_id?:string|number;ticket_number?:string;sender_email?:string;admitted_at?:string;entry_group_id?:string|number};
@@ -520,10 +522,13 @@ async quotedCommandAdmission(@Headers('authorization') authorization:string|unde
     const claims=await this.claims(authorization,"zammad:outbound",request);
     const input=validateReplyBody(body,claims);
     if(!claims.userId||input.agentId!==claims.userId)throw new UnauthorizedException("A matching Zammad agent identity is required");
+    const rating=body.rating===undefined?undefined:parseRating(body.rating,true);
+    if(body.rating_invalidated!==undefined||rating===null||rating&&(body.has_attachments||body.attachments?.length))throw new BadRequestException("Invalid rating preview");
     if(body.restored_draft!==undefined&&typeof body.restored_draft!=="boolean")throw new BadRequestException("Restored draft flag is invalid");
     if(typeof body.has_attachments!=="boolean"||(!input.body.trim()&&!body.has_attachments))throw new BadRequestException("A message or attachment is required");
     return this.database.withTenant(claims.tenantId,async client=>{
       const route=await resolveOutboundRoute(client,claims,input,true);
+      if(rating&&(route.kind!=="LEGACY"||!route.bot_conversation_id))throw new BadRequestException("Ratings require a direct conversation");
       if(route.kind==="NEUTRAL"){
         return{text:renderOutboundText({text:input.body,contentType:input.contentType,agentDisplayName:input.agentDisplayName,
           agentPrefix:null,agentIdentityPlacement:"OFF"}),replyToMessageId:input.replyToMessageId};
@@ -565,19 +570,25 @@ async quotedCommandAdmission(@Headers('authorization') authorization:string|unde
       }
       return{text:renderOutboundText({text:prepared.body,contentType:prepared.contentType,agentDisplayName:input.agentDisplayName,
         agentPrefix:prepared.agentPrefixSnapshot,agentIdentityPlacement:prepared.agentIdentityPlacementSnapshot}),
-        replyToMessageId:prepared.replyToMessageId};
+        replyToMessageId:prepared.replyToMessageId,
+        ...(rating?{rating:{version:1,expires_at:await ratingExpiry(client,{
+          tenantId:claims.tenantId,instanceId:claims.instanceId,conversationId:route.bot_conversation_id!,
+          connectionId:input.connectionId,ticketId:input.ticketId,chatId:legacyGroupId,
+        },rating.closed_at)}}:{})};
     });
   }
   @Post("outbound/native-intent")async nativeReplyIntent(@Headers("authorization")authorization:string|undefined,
-    @Body()body:{operation_id?:string;connection_id?:string;chat_id?:string;ticket_id?:string|number;native_group_id?:string|number;request_sha256?:string},@Req()request?:ZammadServiceRequest){
+    @Body()body:{rating_invalidated?:unknown;rating?:unknown;operation_id?:string;connection_id?:string;chat_id?:string;ticket_id?:string|number;native_group_id?:string|number;request_sha256?:string},@Req()request?:ZammadServiceRequest){
     const claims=await this.claims(authorization,"zammad:outbound",request);
+    const rating=body.rating===undefined?undefined:parseRating(body.rating);
+    if(body.rating_invalidated!==undefined||rating===null)throw new BadRequestException("Invalid rating admission");
     if(!claims.userId||!body.operation_id||!UUID.test(body.operation_id)||!body.connection_id||!UUID.test(body.connection_id)||
       !body.chat_id||body.chat_id.length>512||hasControl(body.chat_id)||!body.request_sha256||!/^[a-f0-9]{64}$/u.test(body.request_sha256))throw new BadRequestException("Direct reply admission is invalid");
     return this.database.withTenant(claims.tenantId,async client=>{
       const connection=(await client.query<{provider:string}>("SELECT provider FROM connections WHERE tenant_id=$1 AND id=$2",
         [claims.tenantId,body.connection_id])).rows[0];
       if(connection?.provider==="META")await requireOpenCustomerWindow(client,{connectionId:body.connection_id!,groupId:body.chat_id!});
-      return reserveDirectNativeReply(client,{tenantId:claims.tenantId,
+      return reserveDirectNativeReply(client,{tenantId:claims.tenantId,rating,
         instanceId:claims.instanceId,operationId:body.operation_id!,connectionId:body.connection_id!,chatId:body.chat_id!,
         ticketId:String(positiveIdentifier(body.ticket_id,"Ticket ID")),nativeGroupId:String(positiveIdentifier(body.native_group_id,"Native group")),
         actorId:claims.userId!,actorFullGroupIds:claims.groupIds,requestSha256:body.request_sha256!,appId:process.env.META_APP_ID??''});
@@ -589,10 +600,28 @@ async quotedCommandAdmission(@Headers('authorization') authorization:string|unde
     const input=this.validateOutbound(body,claims);
     if(input.agentId!==claims.userId)throw new UnauthorizedException("Zammad agent identity does not match the article author");
     const result=await this.database.withTenant(claims.tenantId,async client=>{
-      const route=await resolveOutboundRoute(client,claims,input);
       const [requestSha256, legacyRequestSha256] = uuidReplayDigests(
         (connectionId) => outboundFingerprint({ ...input, connectionId }), input.connectionId,
       );
+      // The ticket may have resolved after acceptance. A matching signed replay
+      // retrieves its receipt without reopening the window or resolving a new route.
+      if(input.ratingContent){
+        // Invalidation vetoes a new send, but is not part of the article fingerprint.
+        // Serialize competing submissions before taking shared route locks or reading a receipt.
+        if(input.nativeIntentId){
+          const reservation=await client.query(`SELECT conversation.id FROM bot_conversations conversation
+            JOIN direct_native_reply_intents intent ON intent.tenant_id=conversation.tenant_id AND intent.conversation_id=conversation.id
+            WHERE intent.tenant_id=$1 AND intent.id=$2 AND intent.instance_id=$3 AND intent.native_ticket_id=$4
+              AND intent.native_actor_id=$5 AND intent.rating_sha256 IS NOT NULL FOR UPDATE OF conversation`,
+            [claims.tenantId,input.nativeIntentId,claims.instanceId,input.ticketId,input.agentId]);
+          if(!reservation.rowCount)throw new ConflictException("Rating reservation was not found");
+        }
+        const accepted=await acceptedOutboundParts(client,{tenantId:claims.tenantId,idempotencyKey:input.idempotencyKey,
+          requestSha256,legacyRequestSha256,deliveryOrigin:"TICKET"});
+        if(accepted){Reflect.deleteProperty(accepted,"duplicate");return accepted;}
+      }
+      const route=await resolveOutboundRoute(client,claims,input);
+      if(input.ratingContent&&(route.kind!=="LEGACY"||!route.bot_conversation_id))throw new BadRequestException("Ratings require a direct conversation");
       if(route.kind==="NEUTRAL"){
         const queued=await queueOutboundParts(client,{tenantId:claims.tenantId,connectionId:route.connection_id,
           messagingConnectionId:route.messaging_connection_id,messagingConversationRecordId:route.messaging_conversation_record_id,
@@ -614,10 +643,11 @@ async quotedCommandAdmission(@Headers('authorization') authorization:string|unde
         const policy=(await client.query<{enabled:boolean}>(`SELECT jsonb_typeof(version.definition->'keepOpenPolicy')='object' AS enabled
           FROM bot_conversations conversation JOIN bot_flow_versions version ON version.tenant_id=conversation.tenant_id AND version.id=conversation.flow_version_id
           WHERE conversation.tenant_id=$1 AND conversation.id=$2`,[claims.tenantId,route.bot_conversation_id])).rows[0]?.enabled;
-        if(policy){if(!body.native_reply_intent_id||!UUID.test(body.native_reply_intent_id))throw new BadRequestException("Native direct reply admission is required");
+        if(policy||input.nativeIntentId){if(!body.native_reply_intent_id||!UUID.test(body.native_reply_intent_id))throw new BadRequestException("Native direct reply admission is required");
           admitted=await admitDirectReplyIntent(client,{tenantId:claims.tenantId,instanceId:claims.instanceId,conversationId:route.bot_conversation_id,
-            operationId:body.native_reply_intent_id,ticketId:input.ticketId,articleId:input.articleId,actorId:input.agentId!,appId:process.env.META_APP_ID??''});directOwnershipEpoch=admitted.epoch;}
+            operationId:body.native_reply_intent_id,rating:input.ratingContent?.rating,ticketId:input.ticketId,articleId:input.articleId,actorId:input.agentId!,appId:process.env.META_APP_ID??''});directOwnershipEpoch=admitted.epoch;}
       }
+      if(input.ratingContent&&admitted?.acceptedDeliveryId)throw new ConflictException("Rating receipt does not match the original article");
       const agentPrefixSnapshot=input.agentDisplayName
         ? cleanText(route.agent_prefix,80,"Agent prefix")
         : null;
@@ -627,18 +657,18 @@ async quotedCommandAdmission(@Headers('authorization') authorization:string|unde
         externalChatId:route.external_chat_id,ticketId:input.ticketId,articleId:input.articleId,body:input.body,
         contentType:input.contentType,replyToMessageId:input.replyToMessageId,idempotencyKey:input.idempotencyKey,
         requestSha256,legacyRequestSha256,agentDisplayName:input.agentDisplayName,agentPrefixSnapshot,agentIdentityPlacementSnapshot,deliveryOrigin:"TICKET",
-        directOrigin:route.bot_conversation_id?"HUMAN":null,directOwnershipEpoch,metaRoutingEpoch:admitted?.routingEpoch,metaRoutingSourceEventId:admitted?.routingSourceEventId,mentions:[],
+        ratingContent:input.ratingContent,ratingInvalidated:body.rating_invalidated===true,directOrigin:route.bot_conversation_id?"HUMAN":null,directOwnershipEpoch,metaRoutingEpoch:admitted?.routingEpoch,metaRoutingSourceEventId:admitted?.routingSourceEventId,mentions:[],
         channelType:input.channelType,messagingConversationId:input.messagingConversationId,messagingMessageId:input.messagingMessageId,
         ...(!route.bot_conversation_id||input.replyToArticleId||input.replyToMessageId?{quoteGroupId:legacyGroupId}:{}),
         ...(input.replyToArticleId?{replyToArticleId:input.replyToArticleId}:{}),
         attachments:input.attachments.map(attachment=>({source:"ARTICLE" as const,...attachment}))},
-        route.bot_conversation_id&&route.provider==="META"?()=>requireOpenCustomerWindow(client,{connectionId:input.connectionId,groupId:legacyGroupId}):undefined);
+        !input.ratingContent&&route.bot_conversation_id&&route.provider==="META"?()=>requireOpenCustomerWindow(client,{connectionId:input.connectionId,groupId:legacyGroupId}):undefined);
       if(admitted&&!admitted.acceptedDeliveryId)await completeDirectReplyIntent(client,{tenantId:claims.tenantId,
         operationId:body.native_reply_intent_id!,articleId:input.articleId,deliveryId:queued.id});
       Reflect.deleteProperty(queued,"duplicate");
       return queued;
     });
-    await this.drain.wake(claims.tenantId);
+    if(!body.rating_invalidated)await this.drain.wake(claims.tenantId);
     return result;
   }
   @Post("ticket-templates/catalog")
@@ -901,7 +931,13 @@ async quotedCommandAdmission(@Headers('authorization') authorization:string|unde
     if(new Set(attachments.map(item=>item.id)).size!==attachments.length)throw new BadRequestException("Attachment IDs must be unique");
     if(attachments.reduce((sum,item)=>sum+item.byteSize,0)>250_000_000)throw new BadRequestException("Total attachment size is too large");
     if(!input.body.trim()&&attachments.length===0)throw new BadRequestException("A message body or attachment is required");
-    return{...input,articleId,idempotencyKey:body.idempotency_key,attachments};
+    const rating=body.rating===undefined?undefined:parseRating(body.rating);
+    if(rating===null||rating&&attachments.length||
+      body.rating_invalidated!==undefined&&(body.rating_invalidated!==true||!rating||!body.native_reply_intent_id)||
+      rating&&body.native_reply_intent_id!==undefined&&(typeof body.native_reply_intent_id!=="string"||!UUID.test(body.native_reply_intent_id)))
+      throw new BadRequestException("Invalid rating admission");
+    return{...input,articleId,idempotencyKey:body.idempotency_key,attachments,
+      ...(rating?{ratingContent:{type:"rating" as const,instanceId:claims.instanceId,rating},nativeIntentId:body.native_reply_intent_id}:{})};
   }
 }
 
@@ -965,8 +1001,21 @@ export async function queueOutboundParts(client:PoolClient,input:QueueOutboundIn
   if(accepted)return accepted;
   if(input.ticketId)await assertTicketCommandBarrier(client,{tenantId:input.tenantId,ticketId:input.ticketId});
   await beforeEnqueue?.();
+  let ratingDenied=false;
+  if(input.ratingContent){
+    if(!input.botConversationId||!input.connectionId||!input.externalChatId||!input.ticketId||!input.articleId||
+      input.directOrigin!=="HUMAN"||input.deliveryOrigin!=="TICKET"||input.attachments.length||input.templateContent)
+      throw new BadRequestException("Ratings require a direct text reply");
+    const {rating,instanceId}=input.ratingContent;
+    await assertNewRating(client,{tenantId:input.tenantId,ticketId:input.ticketId,articleId:input.articleId,closedAt:rating.closed_at});
+    ratingDenied=input.ratingInvalidated===true||await ratingExpiry(client,{tenantId:input.tenantId,instanceId,conversationId:input.botConversationId,
+      connectionId:input.connectionId,ticketId:input.ticketId,chatId:input.externalChatId},rating.closed_at)!==rating.expires_at;
+    // A committed native article must settle its pending intent even if its
+    // window closed or the help desk invalidated it in transit. Record a final receipt, never a runnable job.
+    if(ratingDenied&&input.directOwnershipEpoch===undefined)throw new ConflictException("The rating window is unavailable");
+  }
   let eventReceipt:TicketEventReceipt|null=null;
-  if(input.quoteGroupId&&input.ticketId&&input.connectionId){
+  if(!ratingDenied&&input.quoteGroupId&&input.ticketId&&input.connectionId){
     await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[`ticket-outbound:${input.tenantId}:${input.ticketId}`]);
     const accepted=(await client.query<{reply_to_message_id:string|null}>(
       "SELECT reply_to_message_id FROM delivery_outbox WHERE tenant_id=$1 AND idempotency_key=$2",
@@ -999,13 +1048,13 @@ export async function queueOutboundParts(client:PoolClient,input:QueueOutboundIn
        message_body,content_type,reply_to_message_id,idempotency_key,state,available_at,safe_error,request_sha256,agent_display_name,
        agent_prefix_snapshot,batch_id,batch_sequence,batch_part_count,direct_origin,delivery_origin,mentions,agent_identity_placement_snapshot,direct_ownership_epoch,meta_routing_epoch,meta_routing_source_event_id,bot_content,
        channel_type,messaging_conversation_id,messaging_message_id,messaging_connection_id,messaging_conversation_record_id)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'QUEUED',CASE WHEN $17=0 THEN now() ELSE 'infinity'::timestamptz END,
-       CASE WHEN $17=0 THEN NULL ELSE 'Waiting for an earlier message part to complete.' END,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,${ratingDenied?"'FAILED_TERMINAL'":"'QUEUED'"},CASE WHEN $17=0 THEN now() ELSE 'infinity'::timestamptz END,
+       CASE WHEN $17=0 THEN ${ratingDenied?"'The rating window is unavailable.'":"NULL"} ELSE 'Waiting for an earlier message part to complete.' END,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31)
       ${conflictClause}
       RETURNING id,state,message_body AS message_text,agent_display_name AS participant_name,created_at AS provider_timestamp`,[
       input.tenantId,input.connectionId,input.groupBindingId,input.workspaceGroupId,input.botConversationId,input.externalChatId,
       input.ticketId,input.articleId,part.body,part.contentType,input.replyToMessageId,partKey,input.requestSha256,
-      input.agentDisplayName,index===0?input.agentPrefixSnapshot:null,batchId,index,parts.length,input.directOrigin,input.deliveryOrigin,index===0?input.mentions:[],index===0?input.agentIdentityPlacementSnapshot:"OFF",input.directOwnershipEpoch??null,input.metaRoutingEpoch??null,input.metaRoutingSourceEventId??null,input.templateContent??null,
+      input.agentDisplayName,index===0?input.agentPrefixSnapshot:null,batchId,index,parts.length,input.directOrigin,input.deliveryOrigin,index===0?input.mentions:[],index===0?input.agentIdentityPlacementSnapshot:"OFF",input.directOwnershipEpoch??null,input.metaRoutingEpoch??null,input.metaRoutingSourceEventId??null,input.ratingContent??input.templateContent??null,
       input.channelType??null,input.messagingConversationId??null,input.messagingMessageId??null,
       input.messagingConnectionId??null,input.messagingConversationRecordId??null,
     ])).rows[0];
@@ -1269,7 +1318,7 @@ function validateReplyBody(body:OutboundBody,claims:ZammadClaims){
     ...(messagingMessageId!==undefined?{messagingMessageId}:{})};
 }
 
-async function acceptedOutboundParts(client:PoolClient,input:QueueOutboundInput){
+async function acceptedOutboundParts(client:PoolClient,input:Pick<QueueOutboundInput,"tenantId"|"idempotencyKey"|"requestSha256"|"legacyRequestSha256"|"deliveryOrigin">){
   const existing=(await client.query<{id:string;state:string;request_sha256:string|null;message_text:string;participant_name:string|null;
     provider_timestamp:string;media_filename:string|null;media_mime_type:string|null;media_available:boolean|null}>(
     `SELECT delivery.id,delivery.state,delivery.request_sha256,delivery.message_body AS message_text,
