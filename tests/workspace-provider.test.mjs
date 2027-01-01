@@ -349,3 +349,29 @@ test("rollback replay refuses a stale fence before calling the provider", async 
   assert.equal(await service.replayRollbackOnce(1), 1);
   assert.deepEqual(calls, [["claim"], ["fence-check", "stale-claim"]]);
 });
+
+test("a lost failure lease does not abandon the rest of a replay batch", async () => {
+  const input = request();
+  const calls = [];
+  const service = new WorkspaceProviderService({
+    async claimRollbackPending() {
+      calls.push("claim");
+      return ["expired", "live"].map(claimToken => ({ input, claimToken }));
+    },
+    async rollbackIfAuthoritative(_input, token, rollback) {
+      calls.push(token);
+      await rollback();
+      return true;
+    },
+    async failRollback(_input, token) {
+      calls.push(`lost:${token}`);
+      throw new ProviderError(409, "CLAIM_LOST", "Lost.");
+    },
+  }, {
+    async rollback() {
+      if (calls.at(-1) === "expired") throw new Error("unavailable");
+    },
+  });
+  assert.deepEqual(await Promise.all([service.replayRollbackOnce(), service.replayRollbackOnce()]), [2, 2]);
+  assert.deepEqual(calls, ["claim", "expired", "lost:expired", "live"]);
+});

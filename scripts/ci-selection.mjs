@@ -43,15 +43,20 @@ const postgresCoreScenarios = [
   "nativeRouting",
   "nativeMembership",
 ];
-// A test helper can run inside a larger registered scenario. Select its
-// parent even when no migration or database source file changed.
-const postgresTestScenarios = [
+// Select the registered parent for test helpers and provider sources
+// even when no migration or control API database file changed.
+const directPostgresScenarios = [
   ["tests/direct-keep-open-postgres.mjs", "sharedCore"],
   ["tests/meta-number-release-postgres.mjs", "metaNumberRelease"],
   ["tests/meta-primary-delivery-postgres.mjs", "metaNumberRelease"],
   ["tests/platform-settings-postgres.mjs", "platformSettings"],
   ["tests/platform-status-postgres.mjs", "platformStatus"],
   ["tests/workspace-closure-postgres.mjs", "workspaceClosure"],
+  ["tests/access-requests-postgres.mjs", "accessRequests"],
+  ["tests/workspace-provider-rollback-postgres.mjs", "sharedCore"],
+  ["services/workspace-provider/src/migrate.ts", "sharedCore"],
+  ["services/workspace-provider/src/repository.ts", "sharedCore"],
+  ["services/workspace-provider/src/service.ts", "sharedCore"],
 ];
 const postgresScenarioHints = [
   [/routing/iu, ["nativeRouting", "clientRouting"]],
@@ -822,7 +827,7 @@ export function postgresScenarioSelection(changes = []) {
   const relevant = files.filter((file) => typeof file === "string");
   const scenarios = new Set(affectedDatabaseScenarios(relevant));
   const changed = new Set(relevant);
-  for (const [file, scenario] of postgresTestScenarios)
+  for (const [file, scenario] of directPostgresScenarios)
     if (changed.has(file)) scenarios.add(scenario);
   return [...scenarios];
 }
