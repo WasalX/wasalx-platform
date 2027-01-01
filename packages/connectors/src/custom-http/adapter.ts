@@ -26,7 +26,7 @@ import {
   type CustomProviderDefinition,
   executeCustomOutbound,
   OutboundRequestError,
-  type OutboundResult,
+  renderOutboundBody,
 } from "./index.js";
 
 export type CustomHttpScope = Readonly<
@@ -89,6 +89,18 @@ function unknownOutcome(status?: number) {
   );
 }
 
+// A custom body can discard mapped fields. Only advertise media when changing
+// /media/url changes the serialized body. Ignore unrelated required inputs.
+function carriesMedia(definition: CustomProviderDefinition) {
+  const outbound = definition.mappings.outbound.filter(
+    (rule) => rule.source === "/media/url",
+  );
+  const config = { ...definition, mappings: { inbound: [], outbound } };
+  const body = (url: string) =>
+    JSON.stringify(renderOutboundBody(config, { media: { url } }));
+  return body("a") !== body("b");
+}
+
 /** Register with registry.registerCanonicalAdapter in a connection-scoped registry. */
 export class CustomHttpMessagingAdapter implements CanonicalMessagingAdapter {
   readonly provider = CUSTOM_HTTP_PROVIDER;
@@ -99,28 +111,30 @@ export class CustomHttpMessagingAdapter implements CanonicalMessagingAdapter {
     private readonly scope: CustomHttpScope,
     private readonly config: CustomHttpAdapterConfig,
     private readonly definition: CustomProviderDefinition,
-    private readonly localAddress: ParticipantAddress,
+    private readonly local: ParticipantAddress,
     private readonly webhookSecretRef: string,
   ) {
     if (Object.values(definition.auth).includes(webhookSecretRef))
       throw unavailable();
     this.channelType = definition.channelKind;
     const { sendText, media, groups, receipts } = definition.capabilities;
-    this.capabilities = ChannelCapabilitiesSchema.parse({
-      text: sendText,
-      media,
-      groups,
-      direct: true,
-      readReceipts: receipts,
-      deliveryReceipts: receipts,
-      location: false,
-      choices: "NONE",
-      templates: false,
-      flows: false,
-      reactions: false,
-      customerServiceWindowSeconds: null,
-      authModes: ["CUSTOM_HTTP"],
-    });
+    this.capabilities = Object.freeze(
+      ChannelCapabilitiesSchema.parse({
+        text: sendText,
+        media: media && carriesMedia(definition),
+        groups,
+        direct: true,
+        readReceipts: receipts,
+        deliveryReceipts: receipts,
+        location: false,
+        choices: "NONE",
+        templates: false,
+        flows: false,
+        reactions: false,
+        customerServiceWindowSeconds: null,
+        authModes: ["CUSTOM_HTTP"],
+      }),
+    );
   }
 
   static async register(
@@ -136,12 +150,9 @@ export class CustomHttpMessagingAdapter implements CanonicalMessagingAdapter {
     config: CustomHttpAdapterConfig,
   ) {
     const scope = Object.freeze({ tenantId, connectionId, revisionId });
-    if (
-      Object.values(scope).some(
-        (id) => typeof id !== "string" || !id.trim() || id.trim() !== id,
-      )
-    )
-      throw unavailable();
+    for (const id of Object.values(scope))
+      if (typeof id !== "string" || !id || id.trim() !== id)
+        throw unavailable();
     try {
       const binding = await config.resolveActive(scope);
       if (!binding || !matches(scope, binding)) throw unavailable();
@@ -216,7 +227,7 @@ export class CustomHttpMessagingAdapter implements CanonicalMessagingAdapter {
       event = inboundEvent(
         this.definition,
         verified.payload,
-        this.localAddress,
+        this.local,
         verified.receivedAt,
       );
     } catch {
@@ -286,13 +297,13 @@ export class CustomHttpMessagingAdapter implements CanonicalMessagingAdapter {
     input: CanonicalMessage,
   ): Promise<CanonicalMessage> {
     const message = CanonicalMessageSchema.parse(input);
-    const fields = outboundFields(this.definition, message, this.localAddress);
+    const fields = outboundFields(this.capabilities, message, this.local);
     const { tenantId, connectionId } = this.scope;
     // Retries across revision rotations must reuse the same key.
     const key = createHash("sha256")
       .update(JSON.stringify([tenantId, connectionId, message.id]))
       .digest("hex");
-    let result: OutboundResult;
+    let result;
     try {
       result = await executeCustomOutbound(
         this.definition,
@@ -311,9 +322,7 @@ export class CustomHttpMessagingAdapter implements CanonicalMessagingAdapter {
         );
       if (
         error instanceof OutboundRequestError &&
-        error.code !== "OUTCOME_UNKNOWN" &&
-        error.code !== "RESPONSE_TOO_LARGE" &&
-        error.code !== "TIMEOUT"
+        error.code !== "OUTCOME_UNKNOWN"
       )
         throw new ProviderError(
           "Custom HTTP request failed",
@@ -323,15 +332,8 @@ export class CustomHttpMessagingAdapter implements CanonicalMessagingAdapter {
       throw unknownOutcome();
     }
     const { status, state } = result;
-    if (
-      state === "OUTCOME_UNKNOWN" ||
-      !status ||
-      status >= 500 ||
-      status === 408 ||
-      status === 425
-    )
-      throw unknownOutcome(status);
-    if (state !== "SENT" || status < 200 || status >= 300)
+    if (state === "OUTCOME_UNKNOWN") throw unknownOutcome(status);
+    if (state !== "SENT")
       throw new ProviderError(
         "Custom HTTP request was rejected",
         status === 429,

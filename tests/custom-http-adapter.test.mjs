@@ -8,11 +8,10 @@ import {
 } from "../services/connector-worker/dist/packages/connectors/src/index.js";
 import { customHttpPresets } from "../services/connector-worker/dist/packages/connectors/src/custom-http/index.js";
 
-const scope = {
-  tenantId: "tenant-1",
-  connectionId: "connection-1",
-  revisionId: "revision-1",
-};
+const scope = { tenantId: "t1", connectionId: "c1", revisionId: "r1" };
+const denied = { name: "ProviderError", code: "CUSTOM_HTTP_UNAVAILABLE" };
+const invalid = { code: "CUSTOM_HTTP_INVALID_MESSAGE" };
+const publicIp = { address: "93.184.216.34", family: 4 };
 const now = 1700000000000;
 const sentAt = new Date(now).toISOString();
 const localAddress = { type: "EXTERNAL_ID", value: "local" };
@@ -92,7 +91,7 @@ async function fixture(
       return "accepted";
     },
     transport: {
-      resolve: async () => [{ address: "93.184.216.34", family: 4 }],
+      resolve: async () => [publicIp],
       fetch: async (url, init) => {
         calls.push([url, init]);
         return new Response("untrusted response", { status: 202 });
@@ -128,6 +127,7 @@ test("registry binds a definition snapshot and commits a verified event only onc
 test("normalization independently verifies the signed bytes and quarantines only safe reasons", async () => {
   const { adapter, accepted, quarantine } = await fixture(signed);
   assert.equal(await adapter.verifyWebhook(raw, headers(raw)), true);
+  const oversized = "x".repeat(signed.inbound.maxBodyBytes + 1);
   const invalidId = JSON.stringify({ event: { id: "x".repeat(257) } });
   for (const [body, signature, reason] of [
     [JSON.parse(raw), headers(raw), "INVALID_BODY"],
@@ -137,11 +137,7 @@ test("normalization independently verifies the signed bytes and quarantines only
     ["bad", headers("bad"), "INVALID_BODY"],
     ["{}", headers("{}"), "MISSING_DEDUPE_KEY"],
     [invalidId, headers(invalidId), "MISSING_DEDUPE_KEY"],
-    [
-      "x".repeat(signed.inbound.maxBodyBytes + 1),
-      new Headers(),
-      "BODY_TOO_LARGE",
-    ],
+    [oversized, new Headers(), "BODY_TOO_LARGE"],
   ]) {
     assert.deepEqual(await adapter.normalizeWebhookEvents(body, signature), []);
     assert.deepEqual(quarantine.pop(), [scope, reason]);
@@ -151,11 +147,8 @@ test("normalization independently verifies the signed bytes and quarantines only
   assert.equal(await unsigned.adapter.verifyWebhook(raw, new Headers()), false);
   const noTimestamp = structuredClone(signed);
   delete noTimestamp.inbound.timestampHeader;
-
-  assert.equal(
-    await (await fixture(noTimestamp)).adapter.verifyWebhook(raw, headers(raw)),
-    false,
-  );
+  const missing = await fixture(noTimestamp);
+  assert.equal(await missing.adapter.verifyWebhook(raw, headers(raw)), false);
 });
 
 test("receipts use configured nested pointers and reject invalid statuses before claiming the event", async () => {
@@ -194,7 +187,6 @@ test("receipts use configured nested pointers and reject invalid statuses before
 });
 
 test("rejects invalid definitions and mismatched connection, revision or secret bindings", async () => {
-  const denied = { name: "ProviderError", code: "CUSTOM_HTTP_UNAVAILABLE" };
   await assert.rejects(
     fixture({ ...signed, auth: { scheme: "BEARER", token: secret } }),
     denied,
@@ -228,10 +220,8 @@ test("outbound executes the scoped mapping, keeps stable idempotency and rejects
   assert.equal(url.href, bearer.outbound.url);
   assert.equal(init.headers.Authorization, "Bearer " + secret);
   assert.equal(init.redirect, "error");
-  assert.deepEqual(JSON.parse(init.body), {
-    text: "hello",
-    recipient: "sender",
-  });
+  const body = { text: "hello", recipient: "sender" };
+  assert.deepEqual(JSON.parse(init.body), body);
   assert.equal(calls.length, 1);
   for (const [field, same] of [
     ["revisionId", true],
@@ -246,7 +236,7 @@ test("outbound executes the scoped mapping, keeps stable idempotency and rejects
       same,
     );
   }
-  for (const invalid of [
+  for (const patch of [
     { direction: "INBOUND" },
     { sender },
     { provider: "other" },
@@ -254,8 +244,8 @@ test("outbound executes the scoped mapping, keeps stable idempotency and rejects
     { type: "SYSTEM" },
   ])
     await assert.rejects(
-      adapter.sendCanonicalMessage({ ...outbound, ...invalid }),
-      { code: "CUSTOM_HTTP_INVALID_MESSAGE" },
+      adapter.sendCanonicalMessage({ ...outbound, ...patch }),
+      invalid,
     );
   assert.equal(calls.length, 1);
 });
@@ -277,12 +267,8 @@ test("executor rejection, DNS policy and ambiguous dispatch retain distinct safe
     };
     const { adapter } = await fixture(definition, {
       transport: {
-        resolve: async () => [
-          {
-            address: status === null ? "127.0.0.1" : "93.184.216.34",
-            family: 4,
-          },
-        ],
+        resolve: async () =>
+          status === null ? [{ address: "127.0.0.1", family: 4 }] : [publicIp],
         fetch: async () => {
           calls++;
           if (!status) throw new Error(secret);
@@ -310,21 +296,19 @@ test("signed bridge sends a timestamped MAC over the final JSON through the pinn
   const [[, init]] = calls;
   assert(init.dispatcher);
   assert.equal(init.redirect, "error");
-  assert.deepEqual(JSON.parse(init.body), {
-    recipient: "sender",
-    message: "hello",
-  });
+  const body = { recipient: "sender", message: "hello" };
+  assert.deepEqual(JSON.parse(init.body), body);
   for (const [name, value] of headers(init.body, now / 1000, secret))
     assert.equal(init.headers.get(name), value);
   assert.match(init.headers.get("X-Idempotency-Key"), /^[a-f0-9]{64}$/u);
-  const denied = await fixture(signed, {
+  const missing = await fixture(signed, {
     resolveSecret: async () => undefined,
   });
-  await assert.rejects(denied.adapter.sendCanonicalMessage(outbound), {
+  await assert.rejects(missing.adapter.sendCanonicalMessage(outbound), {
     code: "AUTH_FAILED",
     outcomeKnown: true,
   });
-  assert.equal(denied.calls.length, 0);
+  assert.equal(missing.calls.length, 0);
 });
 
 test("a failed atomic write is never acknowledged and cannot leak event details", async () => {
@@ -343,9 +327,7 @@ test("auth and idempotency headers cannot be overridden by templates", async () 
   const definition = structuredClone(bearer);
   definition.outbound.headers["idempotency-key"] = "{{/text}}";
   const { adapter, calls } = await fixture(definition);
-  await assert.rejects(adapter.sendCanonicalMessage(outbound), {
-    code: "CUSTOM_HTTP_UNAVAILABLE",
-  });
+  await assert.rejects(adapter.sendCanonicalMessage(outbound), denied);
   assert.equal(calls.length, 0);
 });
 
@@ -364,13 +346,35 @@ test("webhook signing is independent of outbound credentials and requires the ac
   ]);
   assert.equal(await adapter.verifyWebhook(raw, headers(raw)), false);
   const bridge = await fixture();
-  assert.equal(
-    await bridge.adapter.verifyWebhook(raw, headers(raw, now / 1000, secret)),
-    false,
-  );
+  const reflected = headers(raw, now / 1000, secret);
+  assert.equal(await bridge.adapter.verifyWebhook(raw, reflected), false);
   for (const ref of [undefined, secret, signed.auth.secret])
     await assert.rejects(
       fixture(signed, {}, scope, { webhookSecretRef: ref }),
-      { code: "CUSTOM_HTTP_UNAVAILABLE" },
+      denied,
     );
+});
+
+test("media support requires the configured body to carry the attachment URL", async () => {
+  const url = "https://files.example.invalid/photo";
+  const media = {
+    ...outbound,
+    type: "MEDIA",
+    mediaAttachments: [{ type: "IMAGE", url }],
+  };
+  const { adapter, calls } = await fixture(bearer);
+  await assert.rejects(adapter.sendCanonicalMessage(media), invalid);
+  assert.equal(adapter.capabilities.media, false);
+  assert.equal(calls.length, 0);
+  const definition = structuredClone(bearer);
+  definition.mappings.outbound.push({
+    source: "/media/url",
+    target: "/photo.url",
+  });
+  assert.equal((await fixture(definition)).adapter.capabilities.media, false);
+  definition.outbound.body.photo = "{{/payload/photo.url}}";
+  const enabled = await fixture(definition);
+  assert.equal(enabled.adapter.capabilities.media, true);
+  await enabled.adapter.sendCanonicalMessage(media);
+  assert.equal(JSON.parse(enabled.calls[0][1].body).photo, url);
 });

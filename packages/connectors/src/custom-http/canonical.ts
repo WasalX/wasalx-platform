@@ -2,6 +2,7 @@ import {
   CanonicalMessagingEventSchema,
   type CanonicalMessagingEvent,
   type CanonicalMessage,
+  type ChannelCapabilities,
   type ParticipantAddress,
 } from "../../../core/src/messaging-contract.js";
 import { ProviderError } from "../types.js";
@@ -25,12 +26,7 @@ export function inboundEvent(
   const fields = mapInbound(definition, payload);
   const { capabilities } = definition;
   const receipt = fields.receipt as Record<string, unknown> | undefined;
-  const kind =
-    fields.eventKind === undefined
-      ? receipt
-        ? "RECEIPT"
-        : "MESSAGE"
-      : fields.eventKind;
+  const { eventKind: kind = receipt ? "RECEIPT" : "MESSAGE" } = fields;
   if (kind === "RECEIPT" && capabilities.receipts && receipt) {
     const externalMessageId = identifier(receipt.externalMessageId);
     return CanonicalMessagingEventSchema.parse({
@@ -102,11 +98,10 @@ export function inboundEvent(
 }
 
 export function outboundFields(
-  definition: CustomProviderDefinition,
+  capabilities: ChannelCapabilities,
   message: CanonicalMessage,
   localAddress: ParticipantAddress,
 ) {
-  const { capabilities } = definition;
   const [recipient] = message.recipients;
   const media = message.mediaAttachments?.[0];
   if (
@@ -118,7 +113,7 @@ export function outboundFields(
     message.interactive ||
     message.threadExternalId ||
     message.commentId ||
-    (message.text !== undefined && !capabilities.sendText) ||
+    (message.text !== undefined && !capabilities.text) ||
     !(
       (message.type === "TEXT" && !media && message.text?.trim()) ||
       (message.type === "MEDIA" &&
@@ -142,13 +137,11 @@ export function outboundFields(
     quotedMessageId: message.replyToExternalId,
     timestamp: message.sentAt,
     eventKind: "MESSAGE",
-    ...(media && {
-      media: {
-        type: media.type,
-        url: media.url,
-        mimeType: media.mimeType,
-        fileName: media.fileName,
-      },
-    }),
+    media: media && {
+      type: media.type,
+      url: media.url,
+      mimeType: media.mimeType,
+      fileName: media.fileName,
+    },
   };
 }
