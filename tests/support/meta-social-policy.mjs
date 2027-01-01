@@ -85,6 +85,7 @@ export async function socialFixture({
     revisionId: randomUUID(),
     messageId: randomUUID(),
     attempt: 1,
+    lease: randomUUID(),
     sourceId: m.externalId,
     sourceTime: m.sentAt,
     messageType: m.type,

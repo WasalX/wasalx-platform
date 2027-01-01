@@ -18,71 +18,99 @@ const appId = "11000000000000001";
 const issuedAt = 1_700_000_000;
 const expiry = 4_070_908_800;
 
-export async function socialSetup(client, tenantId) {
+export async function withSocialSetup(client, tenantId, run, commit = false) {
   const query = (sql, args) => client.query(sql, args);
-  await query(
-    "INSERT INTO tenant_settings(tenant_id) VALUES ($1) ON CONFLICT DO NOTHING",
-    [tenantId],
-  );
-  const {
-    rows: [owner],
-  } = await query(
-    `SELECT u.id AS "userId",u.oidc_subject AS subject,u.email,m.role
+  const rows = async (sql, args) => (await query(sql, args)).rows;
+  await query("BEGIN");
+  try {
+    await query("SELECT set_config('app.tenant_id',$1,true)", [tenantId]);
+    await query(
+      "INSERT INTO tenant_settings(tenant_id) VALUES ($1) ON CONFLICT DO NOTHING",
+      [tenantId],
+    );
+    const [owner] = await rows(
+      `SELECT u.id AS "userId",u.oidc_subject AS subject,u.email,m.role
          FROM tenant_memberships m JOIN users u ON u.id=m.user_id
         WHERE m.tenant_id=$1 AND m.role='tenant_owner' AND m.state='ACTIVE'`,
-    [tenantId],
-  );
-  const actor = {
-    ...owner,
-    tenantId,
-    authenticationMethods: ["mfa"],
-    authenticatedAt: Math.floor(Date.now() / 1000),
-  };
-  const db = {
-    async withTenant(id, work) {
-      assert.equal(id, tenantId);
-      return work(client);
-    },
-  };
-  await query("SET LOCAL ROLE wasalx_app");
-  return async (target) => {
-    const { provider, authMode, accountId, pageId } = target;
-    const requestId = randomUUID();
-    const staged = await stageMessagingConnection(db, actor, requestId, {
-      provider,
-      name: "Synthetic social",
-    });
-    const { connectionId } = staged;
-    const receipt = await reserveMessagingConnection(db, actor, requestId, {
-      provider,
-      connectionId,
-      expectedVersion: staged.version,
-    });
-    const secretReference = metaCredentialRotationReference(
-      tenantId,
-      connectionId,
-      randomUUID(),
+      [tenantId],
     );
-    const expiresAt = provider === "messenger" ? null : expiry;
-    const binding = {
-      ...target,
-      appId,
-      secretReference,
-      issuedAt,
-      expiresAt,
-      scopes: protocol(target).scopes.split(","),
-    };
-    const settings = {
+    const actor = {
+      ...owner,
       tenantId,
-      connectionId,
-      accountId,
-      authMode,
-      graphVersion,
-      secretRef: secretReference,
-      ...(provider === "instagram" && pageId ? { pageId } : {}),
+      authenticationMethods: ["mfa"],
+      authenticatedAt: Math.floor(Date.now() / 1000),
     };
-    return { owner, requestId, receipt, binding, settings };
-  };
+    const db = {
+      async withTenant(id, work) {
+        assert.equal(id, tenantId);
+        return work(client);
+      },
+    };
+    await query("SET LOCAL ROLE wasalx_app");
+    const targets = [
+      {
+        provider: "instagram",
+        authMode: "INSTAGRAM_LOGIN",
+        accountId: "22000000000000002",
+      },
+      {
+        provider: "instagram",
+        authMode: "PAGE_OAUTH",
+        accountId: "33000000000000003",
+        pageId: "44000000000000004",
+      },
+      {
+        provider: "messenger",
+        authMode: "PAGE_OAUTH",
+        accountId: "44000000000000004",
+        pageId: "44000000000000004",
+      },
+    ];
+    const setup = async (target) => {
+      const { provider, authMode, accountId, pageId } = target;
+      const requestId = randomUUID();
+      const staged = await stageMessagingConnection(db, actor, requestId, {
+        provider,
+        name: "Synthetic social",
+      });
+      const { connectionId } = staged;
+      const receipt = await reserveMessagingConnection(db, actor, requestId, {
+        provider,
+        connectionId,
+        expectedVersion: staged.version,
+      });
+      const secretReference = metaCredentialRotationReference(
+        tenantId,
+        connectionId,
+        randomUUID(),
+      );
+      const expiresAt = provider === "messenger" ? null : expiry;
+      const binding = {
+        ...target,
+        appId,
+        secretReference,
+        issuedAt,
+        expiresAt,
+        scopes: protocol(target).scopes.split(","),
+      };
+      const settings = {
+        tenantId,
+        connectionId,
+        accountId,
+        authMode,
+        graphVersion,
+        secretRef: secretReference,
+        ...(provider === "instagram" && pageId ? { pageId } : {}),
+      };
+      return { owner, requestId, receipt, binding, settings };
+    };
+    const result = await run(setup, targets);
+    await query(commit ? "COMMIT" : "ROLLBACK");
+    return result;
+  } catch (error) {
+    await query("ROLLBACK");
+    throw error;
+  }
 }
 
 // Use the tenant-isolation fixtures and a rollback-only outer transaction.
@@ -107,29 +135,8 @@ export async function verifyMetaSocialGrants(client, tenantId, other) {
   const reject = (work, error = denied) =>
     rollback(() => assert.rejects(work, error));
 
-  await query("BEGIN");
-  try {
-    await scope(tenantId);
-    const setup = await socialSetup(client, tenantId);
-    for (const target of [
-      {
-        provider: "instagram",
-        authMode: "INSTAGRAM_LOGIN",
-        accountId: "22000000000000002",
-      },
-      {
-        provider: "instagram",
-        authMode: "PAGE_OAUTH",
-        accountId: "33000000000000003",
-        pageId: "44000000000000004",
-      },
-      {
-        provider: "messenger",
-        authMode: "PAGE_OAUTH",
-        accountId: "44000000000000004",
-        pageId: "44000000000000004",
-      },
-    ]) {
+  await withSocialSetup(client, tenantId, async (setup, targets) => {
+    for (const target of targets) {
       const { provider, authMode, accountId } = target;
       const { owner, requestId, receipt, binding, settings } =
         await setup(target);
@@ -397,7 +404,5 @@ export async function verifyMetaSocialGrants(client, tenantId, other) {
       );
       await asApp();
     }
-  } finally {
-    await query("ROLLBACK");
-  }
+  });
 }

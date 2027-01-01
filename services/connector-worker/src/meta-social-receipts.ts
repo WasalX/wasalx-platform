@@ -90,6 +90,37 @@ function evidence(binding: MetaSocialBinding, event: CanonicalMessagingEvent) {
   };
 }
 
+/**
+ * Pass only receipt events from the signature-verifying adapter and the server
+ * route used to construct it, in one tenant transaction. A missing outbound
+ * projection is never permission to create a message or to send again.
+ */
+export async function reconcileMetaSocialReceipts(
+  client: PoolClient,
+  context: z.input<typeof MetaSocialWebhookScope>,
+  events: readonly CanonicalMessagingEvent[],
+) {
+  const scope = MetaSocialWebhookScope.safeParse(context).data;
+  const batch = CanonicalMessagingEventsSchema.safeParse(events).data;
+  if (
+    !scope ||
+    scope.channelType !== scope.provider.toUpperCase() ||
+    !batch?.length ||
+    client.getTransactionStatus() !== "T"
+  )
+    denied();
+  const { tenantId, connectionId, provider, accountId } = scope;
+  const binding = { tenantId, connectionId, provider, accountId };
+  const facts = batch.map((event) => evidence(binding, event));
+  const latest = facts.reduce(
+    (max, f) => (f.at > max ? f.at : max),
+    facts[0].at,
+  );
+  const channelId = await lockMetaSocialWebhookRoute(client, scope, latest);
+
+  return insertReceipts(client, scope, channelId, facts);
+}
+
 /** Message-only batches need the same route and privacy locks as receipts. */
 export async function lockMetaSocialWebhookRoute(
   client: PoolClient,
@@ -146,34 +177,13 @@ export async function lockMetaSocialWebhookRoute(
   return current.rows[0].channel_type_id;
 }
 
-/**
- * Pass only receipt events from the signature-verifying adapter and the server
- * route used to construct it, in one tenant transaction. A missing outbound
- * projection is never permission to create a message or to send again.
- */
-export async function reconcileMetaSocialReceipts(
+async function insertReceipts(
   client: PoolClient,
-  context: z.input<typeof MetaSocialWebhookScope>,
-  events: readonly CanonicalMessagingEvent[],
+  scope: z.infer<typeof MetaSocialWebhookScope>,
+  channelId: string,
+  facts: ReturnType<typeof evidence>[],
 ) {
-  const scope = MetaSocialWebhookScope.safeParse(context).data;
-  const batch = CanonicalMessagingEventsSchema.safeParse(events).data;
-  if (
-    !scope ||
-    scope.channelType !== scope.provider.toUpperCase() ||
-    !batch?.length ||
-    client.getTransactionStatus() !== "T"
-  )
-    denied();
-  const { tenantId, connectionId, provider, accountId } = scope;
-  const binding = { tenantId, connectionId, provider, accountId };
-  const facts = batch.map((event) => evidence(binding, event));
-  const latest = facts.reduce(
-    (max, f) => (f.at > max ? f.at : max),
-    facts[0].at,
-  );
-  const channelId = await lockMetaSocialWebhookRoute(client, scope, latest);
-
+  const { tenantId, connectionId, accountId } = scope;
   // Serialize competing deliveries and reads per peer, then use a fresh
   // READ COMMITTED snapshot for the append-only status check.
   await client.query(

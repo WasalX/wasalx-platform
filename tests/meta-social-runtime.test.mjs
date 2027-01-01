@@ -50,7 +50,7 @@ function fixture(provider = "instagram") {
   const signal = new AbortController().signal;
   const scope = { ...binding, signal, authorizeSend: assert.fail };
   const route = { ...scope, routeId: randomUUID(), routeVersion: "1" };
-  const admissions = [];
+  const batches = [];
   const receipts = [];
   const fields = [];
   const client = {
@@ -69,7 +69,7 @@ function fixture(provider = "instagram") {
       return { rows: [] };
     },
   };
-  const verification = {
+  const verify = {
     now: () => when + 1000,
     async resolveWebhookSecret(active, field, cancel) {
       assert.equal(cancel, signal);
@@ -84,29 +84,20 @@ function fixture(provider = "instagram") {
       client,
       route,
       ...signedWebhook({ provider, accountId }, rows, key),
-      verification,
+      verify,
       async (tx, context, events) => {
         assert.equal(tx, client);
         assert.equal(context.routeId, route.routeId);
         assert.equal(context.connectionId, connectionId);
         assert.equal(context.accountId, accountId);
-        admissions.push(events);
+        batches.push(events);
       },
     );
   const dispatch = async () => {
     await hook([inbound]);
-    return delivery(binding, admissions[0][0].message);
+    return delivery(binding, batches[0][0].message);
   };
-  return {
-    hook,
-    dispatch,
-    verification,
-    scope,
-    client,
-    admissions,
-    fields,
-    receipts,
-  };
+  return { hook, dispatch, verify, scope, client, batches, fields, receipts };
 }
 
 test("a signed Messenger batch reconciles only receipts and preserves Arabic and notice siblings in order", async () => {
@@ -116,7 +107,7 @@ test("a signed Messenger batch reconciles only receipts and preserves Arabic and
   await assert.rejects(f.hook([inbound, receipt], "foreign"), {
     code: "META_SIGNATURE",
   });
-  assert.deepEqual([f.admissions, f.receipts], [[], []]);
+  assert.deepEqual([f.batches, f.receipts], [[], []]);
   await f.hook([inbound, receipt, notice]);
   assert.deepEqual(
     f.receipts[0].map(({ id, status }) => [id, status]),
@@ -125,13 +116,13 @@ test("a signed Messenger batch reconciles only receipts and preserves Arabic and
       [null, "DELIVERED"],
     ],
   );
-  assert.equal(f.admissions.length, 1);
-  const [message, deleted] = f.admissions[0];
-  assert.equal(f.admissions[0].length, 2);
+  assert.equal(f.batches.length, 1);
+  const [message, deleted] = f.batches[0];
+  assert.equal(f.batches[0].length, 2);
   assert.equal(message.message.text, inbound.message.text);
   assert.equal(deleted.eventType, "MESSAGE_DELETED");
   await f.hook([{ read: { watermark: when } }]);
-  assert.equal(f.admissions.length, 1);
+  assert.equal(f.batches.length, 1);
   assert.equal(f.receipts[1][0].status, "READ");
   assert.deepEqual(f.fields, ["appSecret", "appSecret", "appSecret"]);
 });
@@ -142,7 +133,7 @@ test("dispatch refuses unbound jobs, mismatched projections, public intent and a
   const { client, scope } = f;
   let transactions = 0;
   const factory = createMetaSocialDispatchFactory({
-    ...f.verification,
+    ...f.verify,
     secrets: { resolve: assert.fail },
     fetchImpl: assert.fail,
     async withTenant(id, work) {
@@ -158,6 +149,8 @@ test("dispatch refuses unbound jobs, mismatched projections, public intent and a
     denied,
   );
   for (const mismatch of [
+    { messageId: randomUUID() },
+    { sourceRecordId: undefined },
     { tenantId: randomUUID() },
     { connectionId: randomUUID() },
     { revisionId: randomUUID() },
@@ -181,10 +174,9 @@ test("dispatch refuses unbound jobs, mismatched projections, public intent and a
       denied,
     );
   const registry = await factory(scope, { client, job, route });
+  const adapter = registry.getCanonical("instagram");
   const send = (fields) =>
-    registry
-      .getCanonical("instagram")
-      .sendCanonicalMessage({ ...outbound, ...fields });
+    adapter.sendCanonicalMessage({ ...outbound, ...fields });
   for (const mismatch of [
     { id: randomUUID() },
     { replyToExternalId: "other" },
@@ -199,13 +191,13 @@ test("dispatch refuses unbound jobs, mismatched projections, public intent and a
   assert.deepEqual(f.fields, ["appSecret"]);
 });
 
-test("a disconnected Graph POST leaves an independently committed reservation and fences replay", async () => {
+test("only a live send can load a fresh grant, and a lost Graph response fences replay", async () => {
   const f = fixture();
   const { job, route, outbound } = await f.dispatch();
   const calls = [];
   let reserved = false;
   const factory = createMetaSocialDispatchFactory({
-    ...f.verification,
+    ...f.verify,
     async withTenant(id, work) {
       assert.equal(id, route.tenantId);
       const result = await work({
@@ -220,7 +212,8 @@ test("a disconnected Graph POST leaves an independently committed reservation an
       return result;
     },
     secrets: {
-      async resolve() {
+      async resolve(_ref, _owner, { signal }) {
+        assert.equal(signal, f.scope.signal);
         assert.ok(reserved);
         return { accessToken: "synthetic-access-token" };
       },
@@ -231,11 +224,31 @@ test("a disconnected Graph POST leaves an independently committed reservation an
     },
   });
   for (let n = 0; n < 2; n++) {
-    const registry = await factory(f.scope, { client: f.client, job, route });
-    await assert.rejects(
-      registry.getCanonical("instagram").sendCanonicalMessage(outbound),
-      { code: "META_UNKNOWN_OUTCOME", outcomeKnown: false },
-    );
+    // Track 1 exposes transaction access only inside the canonical send.
+    let active = false;
+    const queries = [];
+    const client = Object.freeze({
+      getTransactionStatus: () => (active ? "T" : null),
+      query: (...args) => {
+        queries.push(active);
+        assert.ok(active);
+        return f.client.query(...args);
+      },
+    });
+    const registry = await factory(f.scope, { client, job, route });
+    const adapter = registry.getCanonical("instagram");
+    assert.deepEqual(adapter.capabilities, providerCapabilities.instagram);
+    const send = () => adapter.sendCanonicalMessage(outbound);
+    await assert.rejects(send(), { code: "META_CREDENTIAL" });
+    assert.deepEqual(queries, []);
+    active = true;
+    await assert.rejects(send(), {
+      code: "META_UNKNOWN_OUTCOME",
+      outcomeKnown: false,
+    });
+    active = false;
+    await assert.rejects(send(), { code: "META_CREDENTIAL" });
+    assert.deepEqual(queries, [true]);
   }
   assert.deepEqual(calls, [
     [

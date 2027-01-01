@@ -142,7 +142,8 @@ transaction. A changed connection version invalidates the grant even if the
 connection later returns to working state. The provider-local worker exports
 `createMetaSocialDispatchFactory(deps)`. Its returned factory requires
 `(scope, { client, job, route })` from the locked canonical dispatcher.
-Keep that client locked through the send and supply a separate committing
+Grant lookup runs inside the send callback while its scoped client is active.
+Supply a separate committing
 `withTenant` for reservations and Graph results. Only direct replies qualify.
 An uncertain POST stays fenced until reconciliation.
 

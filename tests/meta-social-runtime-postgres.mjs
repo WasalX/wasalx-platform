@@ -7,7 +7,7 @@ import {
   processMetaSocialWebhook,
 } from "../services/connector-worker/dist/services/connector-worker/src/meta-social-runtime.js";
 import { withFixtureTenant } from "./meta-routing-fixture.mjs";
-import { socialSetup } from "./meta-social-grants-postgres.mjs";
+import { withSocialSetup } from "./meta-social-grants-postgres.mjs";
 import { peer, signedWebhook, when } from "./meta-social-receipt-fixture.mjs";
 import { messages } from "./meta-social-receipts-postgres.mjs";
 import { delivery, inbound } from "./support/meta-social-runtime.mjs";
@@ -19,17 +19,10 @@ export async function verifyMetaSocialRuntime(
   tenantId,
   other,
 ) {
-  const provider = "messenger",
-    accountId = "44000000000000004";
+  const provider = "messenger";
   const routeId = randomUUID();
-  const binding = await withFixtureTenant(admin, tenantId, async () => {
-    const setup = await socialSetup(admin, tenantId);
-    const target = {
-      provider,
-      accountId,
-      pageId: accountId,
-      authMode: "PAGE_OAUTH",
-    };
+  const activateGrant = async (setup, targets) => {
+    const target = targets.find((t) => t.provider === provider);
     const { receipt, binding: proof, settings } = await setup(target);
     let projection;
     const activate = createMetaSocialActivation(async (tx, active) => {
@@ -45,11 +38,13 @@ export async function verifyMetaSocialRuntime(
     assert.equal(await activate(admin, receipt, proof, settings), true);
     return {
       ...projection,
-      providerConnectionId: accountId,
+      providerConnectionId: target.accountId,
       configuration: settings,
       secretReference: proof.secretReference,
     };
-  });
+  };
+  const binding = await withSocialSetup(admin, tenantId, activateGrant, true);
+  const accountId = binding.providerConnectionId;
   const signal = new AbortController().signal;
   const scope = { ...binding, signal };
   const hook = { ...scope, routeId, routeVersion: "1" };
@@ -110,13 +105,14 @@ export async function verifyMetaSocialRuntime(
            (id,tenant_id,zammad_ticket_id,zammad_article_id,message_body,content_type,idempotency_key,
             state,attempts,lease_id,lease_expires_at,channel_type,messaging_connection_id,
             messaging_conversation_record_id,messaging_conversation_id,messaging_message_id,reply_to_message_id)
-         SELECT $1::uuid,$2,'23','1',$3,'text/plain',$1::text,'SENDING',1,gen_random_uuid(),
+         SELECT $1::uuid,$2,'23','1',$3,'text/plain',$1::text,'SENDING',1,$9,
            clock_timestamp()+interval '1 minute',$4,$5,$6,$7,m.id::text,m.external_message_id
          FROM messaging_messages m WHERE m.tenant_id=$2 AND m.conversation_id=$6 AND m.external_message_id=$8
-         RETURNING id,tenant_id
-       )
-       INSERT INTO delivery_attempts(tenant_id,delivery_id,attempt_number,state)
-         SELECT tenant_id,id,1,'SENDING' FROM claimed`,
+         RETURNING id,tenant_id,messaging_message_id
+       ), attempt AS (
+         INSERT INTO delivery_attempts(tenant_id,delivery_id,attempt_number,state)
+           SELECT tenant_id,id,1,'SENDING' FROM claimed
+       ) SELECT messaging_message_id FROM claimed`,
       [
         job.id,
         tenantId,
@@ -126,9 +122,11 @@ export async function verifyMetaSocialRuntime(
         thread,
         route.conversationId,
         route.sourceId,
+        job.lease,
       ],
     );
     assert.equal(result.rowCount, 1);
+    route.sourceRecordId = result.rows[0].messaging_message_id;
   });
   const second = new Client(workerConfig);
   await second.connect();
@@ -203,6 +201,11 @@ export async function verifyMetaSocialRuntime(
         );
         assert.deepEqual(held, [{ id: job.id }]);
         await assert.rejects(send(stale), policy);
+        await assert.rejects(send({ ...job, lease: randomUUID() }), policy);
+        await assert.rejects(
+          send(job, { ...route, sourceRecordId: randomUUID() }),
+          policy,
+        );
         await assert.rejects(
           send(
             job,

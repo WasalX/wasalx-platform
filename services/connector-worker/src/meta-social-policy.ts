@@ -32,6 +32,8 @@ export const MetaSocialOutboxSchema = z.object({
   providerConnectionId: account,
   messageId: z.uuid(),
   attempt: z.int().positive(),
+  lease: z.uuid(),
+  sourceRecordId: z.uuid().optional(),
   conversationId: z.string(),
   direction: z.literal("INBOUND"),
   sender: ParticipantAddressSchema,
@@ -149,6 +151,7 @@ function authorize(
     peer,
     r.messageType,
     r.sourceId,
+    ...(r.sourceRecordId ? [r.sourceRecordId] : []),
     start,
     operation,
     human,
@@ -206,15 +209,16 @@ export function createMetaSocialAuthorizeAndSend(
            JOIN messaging_connection_revisions v ON v.tenant_id=c.tenant_id AND v.connection_id=c.id
              AND v.id=c.active_revision_id AND v.state='ACTIVE'
            WHERE d.tenant_id=$1 AND d.id=$2 AND d.connection_id IS NULL
-             AND d.attempts=$12
+             AND d.attempts=$12 AND d.lease_id=$13
              AND d.messaging_conversation_id=$9 AND d.channel_type=$10
-             AND (d.messaging_message_id=$11 OR EXISTS (
+             AND (($14::uuid IS NULL AND d.messaging_message_id=$11) OR EXISTS (
                SELECT 1 FROM messaging_messages m
                WHERE m.tenant_id=d.tenant_id AND m.conversation_id=d.messaging_conversation_record_id
                  AND digest(m.external_message_id,'sha256')=digest($11::text,'sha256')
-                 AND m.external_message_id=$11 AND m.id::text=d.messaging_message_id AND m.redacted_at IS NULL))
+                 AND m.external_message_id=$11 AND ($14 IS NULL OR m.id=$14)
+                 AND d.messaging_message_id IN (m.id::text,$11) AND m.redacted_at IS NULL))
              AND d.state='SENDING' AND d.content_redacted_at IS NULL AND d.external_message_id IS NULL
-             AND d.lease_id IS NOT NULL AND d.lease_expires_at>clock_timestamp()
+             AND d.lease_expires_at>clock_timestamp()
            ON CONFLICT DO NOTHING`,
           [
             tenantId,
@@ -229,6 +233,8 @@ export function createMetaSocialAuthorizeAndSend(
             r.provider.toUpperCase(),
             r.sourceId,
             r.attempt,
+            r.lease,
+            r.sourceRecordId ?? null,
           ],
         );
         if (claimed.rowCount === 1) return { claimed: true } as const;
@@ -238,8 +244,8 @@ export function createMetaSocialAuthorizeAndSend(
         `SELECT graph_id FROM meta_social_send_reservations
            WHERE tenant_id=$1 AND delivery_id=$2 AND request_sha256=$3
              AND EXISTS (SELECT FROM delivery_outbox d
-               WHERE d.tenant_id=$1 AND d.id=$2 AND d.attempts=$4)`,
-        [tenantId, messageId, fingerprint, r.attempt],
+               WHERE d.tenant_id=$1 AND d.id=$2 AND d.attempts=$4 AND d.lease_id=$5)`,
+        [tenantId, messageId, fingerprint, r.attempt, r.lease],
       );
       return { claimed: false, saved: saved.rows[0] } as const;
     });

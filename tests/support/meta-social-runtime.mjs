@@ -8,9 +8,17 @@ export const inbound = {
 // Match the canonical dispatcher's locked projection, with no inferred
 // permissions. The outer transaction and outbox row belong to that caller.
 export function delivery(binding, message) {
-  const job = { id: randomUUID(), attempts: 1 };
+  const job = { id: randomUUID(), attempts: 1, lease: randomUUID() };
   const route = {
-    ...binding,
+    tenantId: binding.tenantId,
+    connectionId: binding.connectionId,
+    revisionId: binding.revisionId,
+    connectionVersion: binding.connectionVersion,
+    channelType: binding.channelType,
+    provider: binding.provider,
+    providerConnectionId: binding.providerConnectionId,
+    messageId: job.id,
+    sourceRecordId: randomUUID(),
     conversationId: message.conversationId,
     direction: message.direction,
     sender: message.sender,

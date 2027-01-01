@@ -1,4 +1,3 @@
-import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { fail } from "../../../packages/connectors/src/meta-social/protocol.js";
@@ -36,17 +35,17 @@ type Dispatch = Verification &
 const jobSchema = z.strictObject({
   id: z.uuid(),
   attempts: z.int().positive(),
+  lease: z.uuid(),
 });
 const source = MetaSocialOutboxSchema.omit({
-  messageId: true,
+  lease: true,
   attempt: true,
   replyIntent: true,
   humanAgentApproved: true,
 })
   .extend({
     channelType: z.string(),
-    secretReference: z.string(),
-    configuration: z.record(z.string(), z.unknown()),
+    sourceRecordId: z.uuid(),
     threadExternalId: z.null(),
     commentId: z.null(),
     messageType: MetaSocialOutboxSchema.shape.messageType.exclude(["COMMENT"]),
@@ -59,7 +58,7 @@ export function createMetaSocialDispatchFactory(deps: Dispatch) {
   return async (
     scope: Scope,
     locked: Readonly<{
-      client: PoolClient;
+      client: Parameters<typeof createMetaSocialGrantLoader>[0];
       job: Readonly<z.infer<typeof jobSchema>>;
       route: unknown;
     }>,
@@ -76,8 +75,7 @@ export function createMetaSocialDispatchFactory(deps: Dispatch) {
       route.provider !== scope.provider ||
       route.channelType !== scope.channelType ||
       route.providerConnectionId !== scope.providerConnectionId ||
-      route.secretReference !== scope.secretReference ||
-      !isDeepStrictEqual(route.configuration, scope.configuration)
+      route.messageId !== job.id
     )
       return fail("CONFIG");
     const { client } = locked;
@@ -92,14 +90,17 @@ export function createMetaSocialDispatchFactory(deps: Dispatch) {
             return fail("POLICY");
           return work(tx);
         }),
-      { ...route, messageId: job.id, attempt: job.attempts },
+      { ...route, lease: job.lease, attempt: job.attempts },
       deps.now,
     );
-    return createMetaSocialRegistryFactory({
-      ...deps,
-      loadActive: createMetaSocialGrantLoader(client),
-      authorizeAndSend,
-    })(scope);
+    return createMetaSocialRegistryFactory(
+      {
+        ...deps,
+        loadActive: createMetaSocialGrantLoader(client),
+        authorizeAndSend,
+      },
+      "send",
+    )(scope);
   };
 }
 

@@ -104,7 +104,11 @@ function validatedTarget({ provider, channelType, configuration }: Route) {
   return fail("CONFIG");
 }
 
-async function activeBinding(route: Route, deps: Verification) {
+async function activeBinding(
+  route: Route,
+  deps: Verification,
+  target: ReturnType<typeof validatedTarget>,
+) {
   const {
     tenantId,
     connectionId,
@@ -127,7 +131,6 @@ async function activeBinding(route: Route, deps: Verification) {
     connectionVersion,
   }).data;
   if (!key) return fail("CONFIG");
-  const target = validatedTarget(route);
   const { settings, provider } = target;
   const { accountId, authMode, graphVersion, secretRef } = settings;
   if (
@@ -166,7 +169,7 @@ async function activeBinding(route: Route, deps: Verification) {
     active.secretReference !== secretReference
   )
     return fail("CREDENTIAL");
-  return { grant: Object.freeze(active), target, signal };
+  return Object.freeze(active);
 }
 
 async function bind(
@@ -176,19 +179,25 @@ async function bind(
     MetaSocialRegistryDependencies,
     "secrets" | "authorizeAndSend" | "fetchImpl"
   >,
+  loadAt: "setup" | "send" = "setup",
 ) {
-  const { grant, target, signal } = await activeBinding(route, deps);
-  if (signal.aborted) return fail("CANCELLED");
-  const { tenantId, connectionId, accountId, provider, secretReference } =
-    grant;
+  const target = validatedTarget(route);
+  const { signal } = route;
   const now = deps.now ?? Date.now;
-  checkGrant(grant, now());
+  // Canonical dispatch permits queries only inside its send callback.
+  const load = () => activeBinding(route, deps, target);
+  let grant = loadAt === "setup" ? await load() : undefined;
+  if (signal?.aborted) return fail("CANCELLED");
+  if (grant) checkGrant(grant, now());
   const runtime: MetaSocialRuntime = {
     signal,
     // The policy decision and the last grant check must use the same instant.
-    now: () => checkGrant(grant, now()),
+    now: () => checkGrant(grant ?? fail("CREDENTIAL"), now()),
     fetchImpl: send?.fetchImpl,
     async resolveSecret(reference, binding, field) {
+      if (!grant) return fail("CREDENTIAL");
+      const { tenantId, connectionId, accountId, provider, secretReference } =
+        grant;
       checkGrant(grant, now());
       if (
         reference !== secretReference ||
@@ -199,6 +208,7 @@ async function bind(
       )
         return fail("CREDENTIAL");
       if (field !== "accessToken") {
+        if (loadAt === "send") return fail("CREDENTIAL");
         const value = await deps.resolveWebhookSecret(grant, field, signal);
         checkGrant(grant, now());
         return { [field]: value };
@@ -219,13 +229,19 @@ async function bind(
     },
     async authorizeAndSend(scope, dispatch) {
       if (!send) return fail("POLICY");
+      if (loadAt === "send") grant = await load();
+      if (!grant) return fail("CREDENTIAL");
       checkGrant(grant, now());
-      return send.authorizeAndSend(
-        grant,
-        Object.freeze(scope),
-        dispatch,
-        signal,
-      );
+      try {
+        return await send.authorizeAndSend(
+          grant,
+          Object.freeze(scope),
+          dispatch,
+          signal,
+        );
+      } finally {
+        if (loadAt === "send") grant = undefined;
+      }
     },
   };
   return target.provider === "instagram"
@@ -235,6 +251,7 @@ async function bind(
 
 export function createMetaSocialRegistryFactory(
   deps: MetaSocialRegistryDependencies,
+  loadAt: "setup" | "send" = "setup",
 ) {
   return async (route: Route) => {
     if (
@@ -242,7 +259,7 @@ export function createMetaSocialRegistryFactory(
       typeof deps.secrets?.resolve !== "function"
     )
       return fail("CONFIG");
-    const adapter = await bind(route, deps, deps);
+    const adapter = await bind({ ...route }, deps, deps, loadAt);
     const registry = new MessagingAdapterRegistry();
     registry.registerCanonicalAdapter(adapter);
     return registry;

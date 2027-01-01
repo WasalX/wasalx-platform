@@ -29,7 +29,12 @@ const grantRow = z.strictObject({
 
 /** Bound to the existing worker transaction. Never change tenant from a route
  * key. Dispatch must still reauthorize under its own current ownership lock. */
-export function createMetaSocialGrantLoader(client: PoolClient) {
+export function createMetaSocialGrantLoader(
+  client: Readonly<{
+    getTransactionStatus: PoolClient["getTransactionStatus"];
+    query(text: string, values?: unknown[]): Promise<{ rows: unknown[] }>;
+  }>,
+) {
   return async function loadActive(input: Key, signal: AbortSignal) {
     const key = revision.safeParse(input).data;
     if (
