@@ -6,6 +6,7 @@ export type SecretOwner =
   | { kind: "meta-connection"; tenantId: string; connectionId: string }
   | { kind: "waha-webhook"; tenantId: string; connectionId: string }
   | { kind: "zammad"; tenantId: string; purpose: "service" | "privacy" }
+  | { kind: "custom-http"; tenantId: string; connectionId: string; field: string }
   | { kind: "routing"; tenantId: string }
   | { kind: "webhook-endpoint"; tenantId: string; endpointId: string }
   | { kind: "bot-action"; tenantId: string; actionKey: string; actionKind: string }
@@ -23,6 +24,10 @@ export function isOwnedSecretReference(reference: string, owner: SecretOwner) {
   }
   if (owner.kind === "webhook-endpoint") {
     const prefix = `secret://tenants/${owner.tenantId}/webhook-endpoints/${owner.endpointId}/`;
+    return reference.startsWith(prefix) && UUID.test(reference.slice(prefix.length));
+  }
+  if (owner.kind === "custom-http") {
+    const prefix = `secret://tenants/${owner.tenantId}/custom-http/${owner.connectionId}/${owner.field}/`;
     return reference.startsWith(prefix) && UUID.test(reference.slice(prefix.length));
   }
   if (owner.kind === "routing") {

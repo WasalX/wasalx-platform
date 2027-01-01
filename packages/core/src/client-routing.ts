@@ -405,29 +405,31 @@ export function normalizeRoutingEmail(value: string) {
 }
 
 export function hasCredentialQueryParameter(url: URL) {
-  return [...url.searchParams.keys()].some((key) => {
-    const normalized = key
-      .normalize("NFKC")
-      .toLocaleLowerCase("en")
-      .replaceAll(/[^a-z0-9]/gu, "");
-    return (
-      [
-        "token",
-        "secret",
-        "password",
-        "passwd",
-        "credential",
-        "authorization",
-        "apikey",
-        "accesskey",
-        "privatekey",
-        "clientsecret",
-        "signature",
-        "accessid",
-      ].some((value) => normalized.includes(value)) ||
-      ["auth", "pwd", "sig", "key"].includes(normalized)
-    );
-  });
+  return [...url.searchParams.keys()].some(isCredentialField);
+}
+
+export function isCredentialField(key: string) {
+  const normalized = key
+    .normalize("NFKC")
+    .toLocaleLowerCase("en")
+    .replaceAll(/[^a-z0-9]/gu, "");
+  return (
+    [
+      "token",
+      "secret",
+      "password",
+      "passwd",
+      "credential",
+      "authorization",
+      "apikey",
+      "accesskey",
+      "privatekey",
+      "clientsecret",
+      "signature",
+      "accessid",
+    ].some((value) => normalized.includes(value)) ||
+    ["auth", "pwd", "sig", "key"].includes(normalized)
+  );
 }
 
 export function materializeClientRoutingSourceSnapshot(

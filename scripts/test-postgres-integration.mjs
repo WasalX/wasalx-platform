@@ -102,6 +102,7 @@ import { verifyOperatorUuidReplays } from "../tests/operator-uuid-replay-postgre
 import { verifyPlatformSettings } from "../tests/platform-settings-postgres.mjs";
 import { verifyPlatformStatus } from "../tests/platform-status-postgres.mjs";
 import { verifyOmnichannelMessagingPrivacy } from "../tests/omnichannel-messaging-privacy-postgres.mjs";
+import { verifyCustomHttpLifecycle } from "../tests/custom-http-lifecycle-postgres.mjs";
 import { verifyClientRoutingPostgres } from "../tests/client-routing-postgres.mjs";
 import { verifyDeveloperAccess } from "../tests/developer-access-postgres.mjs";
 import { verifyWahaWorkerModeIdempotency } from "../tests/waha-worker-mode-postgres.mjs";
@@ -6574,6 +6575,7 @@ if (shouldRun("workspaceClosure")) {
     })],
     ["platformStatus",()=>verifyPlatformStatus(adminUrl,appUrl)],
     ["omnichannelMessagingPrivacy",()=>verifyOmnichannelMessagingPrivacy(adminUrl,appUrl)],
+    ["customHttpLifecycle",()=>verifyCustomHttpLifecycle(adminUrl)],
     ["productReleases",()=>verifyProductReleases(adminUrl,appUrl,platformOperationsUrl.toString())],
     ["qualificationFixtures", () => verifyQualificationFixtures(adminUrl, appUrl)],
     ["accessRequests",()=>verifyAccessRequests(adminUrl,appUrl,platformOperationsUrl.toString())],

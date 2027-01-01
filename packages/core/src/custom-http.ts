@@ -90,6 +90,15 @@ const canonicalPointer = pointer.refine(
   "must point to an allowed canonical field",
 );
 
+// The primary outbound credential comes first for each scheme.
+export const customHttpCredentialFields = {
+  BEARER: ["token"],
+  API_KEY_HEADER: ["key"],
+  BASIC: ["password", "username"],
+  HMAC: ["secret"],
+  OAUTH2_CLIENT_CREDENTIALS: ["clientSecret", "clientId"],
+} as const;
+
 export const customProviderDefinitionSchema = z
   .object({
     identity: z
@@ -150,14 +159,17 @@ export const customProviderDefinitionSchema = z
       })
       .strict()
       .superRefine((auth, ctx) => {
-        const required: Record<string, string[]> = {
-          BEARER: ["token"],
-          API_KEY_HEADER: ["key", "header"],
-          BASIC: ["username", "password"],
-          HMAC: ["secret", "algorithm", "signatureHeader"],
-          OAUTH2_CLIENT_CREDENTIALS: ["tokenUrl", "clientId", "clientSecret"],
+        const required = {
+          BEARER: [],
+          API_KEY_HEADER: ["header"],
+          BASIC: [],
+          HMAC: ["algorithm", "signatureHeader"],
+          OAUTH2_CLIENT_CREDENTIALS: ["tokenUrl"],
         };
-        for (const field of required[auth.scheme] ?? [])
+        for (const field of [
+          ...customHttpCredentialFields[auth.scheme],
+          ...required[auth.scheme],
+        ])
           if (!auth[field as keyof typeof auth])
             ctx.addIssue({
               code: "custom",

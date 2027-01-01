@@ -1,7 +1,7 @@
 import dns from "node:dns/promises";
 import net from "node:net";
 import { Agent } from "undici";
-import type { CustomProviderDefinition } from "./schema.js";
+import type { CustomProviderDefinition } from "../../../core/src/custom-http.js";
 import { prepareOutbound } from "./mapping.js";
 
 export type OutboundState = "SENT" | "FAILED" | "OUTCOME_UNKNOWN";

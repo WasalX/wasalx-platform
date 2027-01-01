@@ -1,7 +1,7 @@
 import {
   parseCustomProviderDefinition,
   type CustomProviderDefinition,
-} from "./schema.js";
+} from "../../../core/src/custom-http.js";
 
 const preset = (value: unknown): CustomProviderDefinition =>
   parseCustomProviderDefinition(value);

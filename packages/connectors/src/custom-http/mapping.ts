@@ -1,4 +1,4 @@
-import type { CustomProviderDefinition } from "./schema.js";
+import type { CustomProviderDefinition } from "../../../core/src/custom-http.js";
 
 export type JsonValue =
   null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };

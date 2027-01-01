@@ -1,6 +1,6 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { getJsonPointer } from "./mapping.js";
-import type { CustomProviderDefinition } from "./schema.js";
+import type { CustomProviderDefinition } from "../../../core/src/custom-http.js";
 
 export type SecretResolver = (reference: string) => Promise<string> | string;
 export type QuarantineReason =
