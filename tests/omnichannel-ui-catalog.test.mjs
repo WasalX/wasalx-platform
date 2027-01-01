@@ -191,18 +191,26 @@ test("preview channels stay gated while matching Inbox rows and shared filters",
     { channel_type: "TIKTOK", state: "PROVISIONING" },
     { provider: "SLACK", state: "ACTIVE" },
     { channel_type: "TELEGRAM", state: "ACTIVE" },
+    { provider: "web-chat", state: "ACTIVE" },
+    { provider: "webchat", state: "ACTIVE" },
+    { provider: "sms", state: "ACTIVE" },
+    { provider: "twilio-sms", state: "ACTIVE" },
   ]);
   const items = [
     { kind: "other", channel: "X" },
     { kind: "other", provider: "tiktok" },
     { kind: "other", provider: "slack" },
     { kind: "other", channel: "TELEGRAM" },
+    { kind: "other", provider: "web-chat" },
+    { kind: "other", provider: "twilio-sms" },
   ];
   for (const [provider, channel, icon, match] of [
     ["x", "X", "at", items[0]],
     ["tiktok", "TIKTOK", "play", items[1]],
     ["slack", "SLACK", "at", items[2]],
     ["telegram", "TELEGRAM", "send", items[3]],
+    ["webchat", "WEB_CHAT", "globe", items[4]],
+    ["sms", "SMS", "phone", items[5]],
   ]) {
     const entry = rows.find((row) => row.provider === provider);
     assert.ok(entry, provider);
@@ -220,6 +228,7 @@ test("preview channels stay gated while matching Inbox rows and shared filters",
     assert.ok(availableInboxChannels([], channel).includes(channel));
     const filters = parseConversationFilters(`channel-${provider}`);
     assert.equal(filters.channel, channel);
+    assert.equal(conversationListInput(filters, "", 50).channel, channel);
     assert.equal(formatConversationFilters(filters), `channel-${channel}`);
     assert.deepEqual(filterConversationsByChannel(items, filters.channel), [
       match,
@@ -235,6 +244,52 @@ test("preview channels stay gated while matching Inbox rows and shared filters",
   const { nameKey } = channelBadgeFor("TIKTOK");
   assert.equal(en[nameKey], "TikTok Business Messaging");
   assert.equal(ar[nameKey], "مراسلات تيك توك للأعمال");
+});
+
+test("native and historical web chat and SMS identities share one Inbox filter per channel", () => {
+  const web = [
+    { channel: "WEB_CHAT", provider: "twilio-sms" },
+    { channel: "web-chat" },
+    { channel: "WEBCHAT" },
+    { provider: "webchat" },
+    { provider: "web-chat", connection_id: "legacy" },
+  ];
+  const sms = [
+    { channel: "SMS", provider: "web-chat" },
+    { provider: "sms" },
+    { provider: "twilio-sms", connection_id: "legacy" },
+    { provider: "VONAGE-SMS" },
+    { provider: "unifonic-sms" },
+  ];
+  const other = [
+    { channel: "UNKNOWN", provider: "web-chat" },
+    { provider: "unknown-sms", kind: "other" },
+  ];
+  const items = [...web, ...sms, ...other];
+  assert.deepEqual(filterConversationsByChannel(items, "OTHER"), other);
+  assert.deepEqual(availableInboxChannels(items, "WEBCHAT"), [
+    ...availableInboxChannels([]),
+    "WEB_CHAT",
+    "SMS",
+    "OTHER",
+  ]);
+  for (const [channel, matches, english, arabic] of [
+    ["WEB_CHAT", web, "Web Chat", "المحادثة الفورية"],
+    ["SMS", sms, "SMS", "الرسائل النصية"],
+  ]) {
+    assert.deepEqual(filterConversationsByChannel(items, channel), matches);
+    const entries = CHANNEL_CATALOG.filter((row) => row.channel === channel);
+    assert.equal(entries.length, 1);
+    assert.equal(en[entries[0].nameKey], english);
+    assert.equal(ar[entries[0].nameKey], arabic);
+  }
+  assert.equal(channelBadgeFor("WEBCHAT"), channelBadgeFor("WEB_CHAT"));
+  for (const token of ["WEBCHAT", "webchat", "web-chat", "WEB_CHAT"]) {
+    const filters = parseConversationFilters(`channel-${token}.closed`);
+    assert.equal(filters.channel, "WEB_CHAT");
+    assert.equal(conversationListInput(filters, "", 50).channel, "WEB_CHAT");
+    assert.equal(formatConversationFilters(filters), "channel-WEB_CHAT.closed");
+  }
 });
 
 test("channel metadata is optional and rejects malformed identifiers", () => {

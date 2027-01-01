@@ -1,3 +1,4 @@
+import { SMS_PROVIDER_IDS } from "../../../core/src/sms.js";
 import {
   parseCustomProviderDefinition,
   type CustomProviderDefinition,
@@ -8,7 +9,11 @@ const preset = (value: unknown): CustomProviderDefinition =>
 
 export const customHttpPresets = {
   twilioSms: preset({
-    identity: { id: "twilio-sms", name: "Twilio SMS", version: "1.0.0" },
+    identity: {
+      id: SMS_PROVIDER_IDS.twilio,
+      name: "Twilio SMS",
+      version: "1.0.0",
+    },
     channelKind: "SMS",
     capabilities: {
       sendText: true,
@@ -55,7 +60,11 @@ export const customHttpPresets = {
     limits: { maxMappingDepth: 8, maxMappingCount: 64 },
   }),
   vonageSms: preset({
-    identity: { id: "vonage-sms", name: "Vonage SMS", version: "1.0.0" },
+    identity: {
+      id: SMS_PROVIDER_IDS.vonage,
+      name: "Vonage SMS",
+      version: "1.0.0",
+    },
     channelKind: "SMS",
     capabilities: {
       sendText: true,
@@ -101,7 +110,11 @@ export const customHttpPresets = {
     limits: { maxMappingDepth: 8, maxMappingCount: 64 },
   }),
   unifonicSms: preset({
-    identity: { id: "unifonic-sms", name: "Unifonic SMS", version: "1.0.0" },
+    identity: {
+      id: SMS_PROVIDER_IDS.unifonic,
+      name: "Unifonic SMS",
+      version: "1.0.0",
+    },
     channelKind: "SMS",
     capabilities: {
       sendText: true,
