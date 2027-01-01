@@ -171,6 +171,12 @@ export type PlatformSecurityAuditInput = {
   newValue?: unknown;
 };
 
+/** The database derives attribution and the failure code from the permitted denial. */
+export function platformDenialParameters({ action, requestId, metadata }: PlatformSecurityAuditInput) {
+  if (metadata.outcome !== "DENIED") throw new Error("Expected a security denial");
+  return [action, requestId, metadata.traceId, metadata.clientIp, metadata.userAgent];
+}
+
 /** Records a receipted operation once, so checking its receipt again adds no second entry. */
 export async function appendOperationAudit(client:PoolClient,principal:Principal,input:{action:string;targetType:string;targetId:string;requestId:string;newValue:{operation_id:string}&Record<string,unknown>}){
   await client.query(`INSERT INTO audit_events (tenant_id,actor_type,actor_id,action,target_type,target_id,new_value,request_id)
