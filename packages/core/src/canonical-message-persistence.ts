@@ -11,6 +11,8 @@ export type Binding = {
   revisionId: string;
   channelType: string;
   validUntil?: Date;
+  /** Existing handoffs may neither create a thread nor replay on another one. */
+  requiredConversationId?: string;
   timestampSource?: "SERVER_RECEIPT" | "PROVIDER";
   provider: string;
 };
@@ -251,6 +253,29 @@ async function resolveScope(
   if (!lock.rows[0]?.admitted)
     throw new Error("Canonical tenant write unavailable");
 
+  // Lock in write mode only after serialization, including on replay. Check
+  // credential expiry below, after any wait for this row has finished.
+  let requiredChannel: string | undefined;
+  if (binding.requiredConversationId !== undefined) {
+    const thread = (
+      await client.query<{ channel_type_id: string }>(
+        `SELECT v.channel_type_id FROM messaging_conversations v
+         WHERE v.tenant_id=$1 AND v.connection_id=$2 AND v.id=$3
+           AND v.external_conversation_id=$4 AND v.state='OPEN'
+           AND v.legacy_whatsapp_group_id IS NULL
+           AND (v.retention_expires_at IS NULL OR v.retention_expires_at>clock_timestamp())
+           AND NOT EXISTS (SELECT 1 FROM privacy_job_targets p WHERE p.tenant_id=v.tenant_id
+             AND p.target_type='MESSAGING_CONVERSATION' AND p.target_id=v.id::text
+             AND p.state IN ('PENDING','EXTERNAL_COMPLETE','COMPLETE'))
+         FOR NO KEY UPDATE OF v`,
+        [tenantId, connectionId, binding.requiredConversationId, external],
+      )
+    ).rows[0];
+    if (!thread?.channel_type_id)
+      throw new Error("Canonical conversation unavailable");
+    requiredChannel = thread.channel_type_id;
+  }
+
   const scope = (
     await client.query<{
       channel_type_id: string;
@@ -308,6 +333,7 @@ async function resolveScope(
       ],
     )
   ).rows[0];
-  if (!scope) throw new Error("Canonical connection binding unavailable");
+  if (!scope || (requiredChannel && scope.channel_type_id !== requiredChannel))
+    throw new Error("Canonical connection binding unavailable");
   return scope;
 }

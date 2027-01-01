@@ -9,6 +9,37 @@ export const ChannelTypeSchema = z
   .regex(/^[A-Z][A-Z0-9_]*$/u, "Channel type must be an uppercase identifier");
 export type ChannelType = z.infer<typeof ChannelTypeSchema>;
 
+const zammadNativeId = z
+  .string()
+  .regex(/^[1-9][0-9]{0,15}$/u)
+  .refine((value) => Number.isSafeInteger(Number(value)));
+
+/** Server-resolved identifiers passed from the native email adapter to intake. */
+export const ZammadEmailAdmissionSchema = z.strictObject({
+  ticketId: zammadNativeId,
+  connectionId: z.uuid(),
+  mailboxId: zammadNativeId,
+  teamId: zammadNativeId,
+  revisionId: z.uuid(),
+  connectionVersion: z
+    .string()
+    .refine(
+      (value) =>
+        /^[1-9][0-9]{0,18}$/u.test(value) &&
+        BigInt(value) <= BigInt("9223372036854775807"),
+    ),
+});
+export type ZammadEmailAdmission = Readonly<
+  z.infer<typeof ZammadEmailAdmissionSchema>
+>;
+
+export const ZammadEmailClaimsSchema = z.object({
+  tenantId: z.uuid(),
+  instanceId: z.uuid(),
+  subject: z.uuid(),
+  expiresAt: z.int().positive(),
+});
+
 export const ParticipantAddressTypeSchema = z.enum([
   "PHONE",
   "EMAIL",
