@@ -29,6 +29,7 @@ test("activation accepts only an explicit visitor policy and a staged connection
     { provider: "web-chat" },
     { tenantId: body.connectionId },
     { secretReference: "secret://foreign" },
+    { siteSigningKey: "injected", allowAnonymous: false },
     { hmacKey: "injected" },
     { widgetId: "injected" },
     { capabilitySnapshot: {} },
@@ -62,7 +63,9 @@ test("activation requires connection write access, a current role and recent MFA
         run({
           async query(sql) {
             if (sql.includes("lock_current_operator_principal"))
-              return { rows: [{ role, id: "membership" }] };
+              return { rows: [{ role }] };
+            if (sql.includes("FROM tenant_memberships"))
+              return { rows: [{ id: "membership" }] };
             assert.match(sql, /privileged_reauth_minutes/u);
             return { rows: [{ privileged_reauth_minutes: 5 }] };
           },

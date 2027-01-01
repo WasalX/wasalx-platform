@@ -81,7 +81,6 @@ export async function verifyMessagingProvisioning(adminUrl, appUrl) {
     ])
       await assert.rejects(stage({ ...owner, ...change }), status(403));
 
-    await verifyWebChatActivation({ db, owner, peer, other, stage, rows });
     const [one, two, foreign, bot] = await Promise.all([
       stage(owner),
       stage(owner),
@@ -223,6 +222,8 @@ export async function verifyMessagingProvisioning(adminUrl, appUrl) {
       tenantId: peer.tenantId,
       actorId: peer.userId,
     });
+
+    await verifyWebChatActivation({ db, owner, peer, other, stage, rows });
 
     for (const insert of [
       `INSERT INTO messaging_connection_revisions

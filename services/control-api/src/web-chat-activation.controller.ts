@@ -6,6 +6,7 @@ import {
   Header,
   Post,
   Req,
+  ServiceUnavailableException,
 } from "@nestjs/common";
 import {
   messagingProviderDescriptor,
@@ -24,17 +25,47 @@ import { issueMessagingWebhookRoute } from "./messaging-webhook-routes.js";
 import { Requires } from "./permission.guard.js";
 import { SecretProvisioningService } from "./secret-provisioning.service.js";
 import type { AuthenticatedRequest } from "./types.js";
+import { WebhookSecretService } from "./webhook-secret.service.js";
 
 const activation = webChatSessionPolicy.safeExtend({
   connectionId: ReserveMessagingConnection.shape.connectionId,
   expectedVersion: ReserveMessagingConnection.shape.expectedVersion,
 });
 
+// The site's server and secret administrator share a fresh key for this
+// staged connection. The browser cannot select its path or supply material.
+async function siteSigningKey(
+  reader: WebhookSecretService,
+  reserved: Awaited<ReturnType<typeof reserveMessagingConnection>>,
+) {
+  const reference = `secret://tenants/${reserved.tenantId}/web-chat/${reserved.connectionId}/site-signing`;
+  const unavailable = () =>
+    new ServiceUnavailableException("Website signing key unavailable");
+  let key: string;
+  try {
+    key = await reader.resolveHmac(reference, {
+      kind: "exact",
+      expectedReference: reference,
+    });
+  } catch {
+    throw unavailable();
+  }
+  // The site and the visitor verifier use the UTF-8 encoding of this text.
+  if (
+    typeof key !== "string" ||
+    key.length !== 43 ||
+    Buffer.from(key, "base64url").toString("base64url") !== key
+  )
+    throw unavailable();
+  return key;
+}
+
 @Controller("v1/messaging/connections/web-chat")
 export class WebChatActivationController {
   constructor(
     private readonly db: DatabaseService,
     private readonly secrets: SecretProvisioningService,
+    private readonly reader: WebhookSecretService,
   ) {}
 
   @Post("activate")
@@ -73,7 +104,13 @@ export class WebChatActivationController {
       principal,
       id,
       reservation,
-      { primary: { hmacKey: randomBytes(32).toString("base64url") } },
+      {
+        primary: {
+          hmacKey: configuration.allowAnonymous
+            ? randomBytes(32).toString("base64url")
+            : await siteSigningKey(this.reader, reserved),
+        },
+      },
     );
 
     let receipt:

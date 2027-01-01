@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { providerCapabilities } from "../packages/core/dist/messaging-providers.js";
 import { resolveActiveMessagingWebhookRoute } from "../services/control-api/dist/messaging-webhook-routes.js";
 import { WebChatActivationController } from "../services/control-api/dist/web-chat-activation.controller.js";
@@ -13,11 +13,24 @@ export async function verifyWebChatActivation({
   rows,
 }) {
   const writes = [];
-  const controller = new WebChatActivationController(db, {
-    async storeMessagingCredential(reference, value) {
-      writes.push({ reference, value });
+  const reads = [];
+  const signingKey = randomBytes(32).toString("base64url");
+  let siteKey;
+  const controller = new WebChatActivationController(
+    db,
+    {
+      async storeMessagingCredential(reference, value) {
+        writes.push({ reference, value });
+      },
     },
-  });
+    {
+      async resolveHmac(reference, scope) {
+        reads.push({ reference, scope });
+        if (siteKey === undefined) throw new Error(reference + signingKey);
+        return siteKey;
+      },
+    },
+  );
   const id = randomUUID();
   const policy = {
     allowedOrigins: ["https://shop.example.test"],
@@ -46,7 +59,10 @@ export async function verifyWebChatActivation({
   await assert.rejects(activate(owner, await stage(owner)), conflict);
   const staged = await stage(peer, "web-chat");
   const { connectionId } = staged;
-  await assert.rejects(activate(other, staged), conflict);
+  await assert.rejects(
+    activate(other, staged, { allowAnonymous: false }),
+    conflict,
+  );
   await assert.rejects(activate(owner, staged), conflict);
   await assert.rejects(
     activate(peer, staged, { expectedVersion: staged.version + 1 }),
@@ -59,6 +75,7 @@ export async function verifyWebChatActivation({
   assert.equal(writes.length, 0);
 
   const receipt = await activate(peer, staged);
+  assert.deepEqual(reads, []);
   await assert.rejects(activate(peer, staged), conflict);
   assert.equal(writes.length, 1);
   const [{ reference, value }] = writes;
@@ -139,6 +156,36 @@ export async function verifyWebChatActivation({
   ]);
   assert.equal(await resolve(), null);
 
+  for (const badKey of [
+    undefined,
+    signingKey.slice(1),
+    signingKey.slice(0, 42) + "!",
+  ]) {
+    siteKey = badKey;
+    const broken = await stage(owner, "web-chat");
+    await assert.rejects(
+      activate(owner, broken, { allowAnonymous: false }),
+      (error) =>
+        error.getStatus?.() === 503 &&
+        !JSON.stringify(error).includes(signingKey) &&
+        !JSON.stringify(error).includes("secret://"),
+    );
+    assert.equal(writes.length, 1);
+    assert.deepEqual(
+      await rows(
+        "SELECT state,secret_reference,active_revision_id FROM messaging_connections WHERE id=$1",
+        [broken.connectionId],
+      ),
+      [
+        {
+          state: "PROVISIONING",
+          secret_reference: null,
+          active_revision_id: null,
+        },
+      ],
+    );
+  }
+  siteKey = signingKey;
   const signed = await stage(owner, "web-chat");
   const second = await activate(owner, signed, {
     publicBrand: undefined,
@@ -146,7 +193,19 @@ export async function verifyWebChatActivation({
     sessionTtlSeconds: 600,
   });
   assert.notEqual(second.widgetId, widgetId);
-  assert.notEqual(writes[1].value.hmacKey, value.hmacKey);
+  const source = `secret://tenants/${owner.tenantId}/web-chat/${signed.connectionId}/site-signing`;
+  assert.deepEqual(reads.at(-1), {
+    reference: source,
+    scope: { kind: "exact", expectedReference: source },
+  });
+  assert.equal(writes[1].value.hmacKey === signingKey, true);
+  assert.notEqual(writes[1].reference, source);
+  const signedAudit = await rows(
+    "SELECT * FROM audit_events WHERE request_id=$1",
+    [id],
+  );
+  for (const hidden of [signingKey, source, writes[1].reference])
+    assert.equal(JSON.stringify([signedAudit, second]).includes(hidden), false);
   assert.deepEqual(
     await rows(
       "SELECT configuration FROM messaging_connection_revisions WHERE connection_id=$1",
