@@ -18,6 +18,7 @@ import {
   conversationListInput,
   filterConversationsByChannel,
   formatConversationFilters,
+  legacyConversationFilters,
   parseConversationFilters,
 } from "../lib/conversation-list.ts";
 import { parseConversation } from "../lib/conversations-contract.ts";
@@ -125,6 +126,20 @@ test("legacy and explicit channel metadata drive both badges and filters", () =>
     assert.equal(channelBadgeFor(channel).icon, icon);
     assert.ok(availableInboxChannels(items).includes(channel));
   }
+  const observed = availableInboxChannels([{ kind: "other", channel: "X" }]);
+  assert.ok(availableInboxChannels([], "WHATSAPP", observed).includes("X"));
+  const unknown = {
+    kind: "other",
+    channel: "NEW_CHANNEL",
+    provider: "meta",
+    connection_id: "legacy",
+  };
+  assert.equal(resolveConversationChannel(unknown), "OTHER");
+  assert.deepEqual(filterConversationsByChannel([unknown], "OTHER"), [unknown]);
+  assert.equal(
+    resolveConversationChannel({ ...unknown, channel: "TELEGRAM" }),
+    "TELEGRAM",
+  );
   const telegram = parseConversationFilters("channel-telegram.unassigned");
   assert.equal(activeFilterCount(telegram), 2);
   assert.equal(
@@ -141,11 +156,25 @@ test("legacy and explicit channel metadata drive both badges and filters", () =>
   assert.deepEqual(conversationListInput(telegram, "", 50, "next"), {
     view: "all",
     limit: 50,
+    channel: "TELEGRAM",
     unassigned: true,
     cursor: "next",
   });
+  assert.deepEqual(
+    conversationListInput(legacyConversationFilters(telegram), "", 50, "next"),
+    {
+      view: "all",
+      limit: 50,
+      unassigned: true,
+      cursor: "next",
+    },
+  );
   assert.equal(
-    conversationListInput({ ...telegram, channel: "EMAIL" }, "", 50).kind,
+    conversationListInput(
+      legacyConversationFilters({ ...telegram, channel: "EMAIL" }),
+      "",
+      50,
+    ).kind,
     "email",
   );
   assert.deepEqual(
