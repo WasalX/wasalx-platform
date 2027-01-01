@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { isUUID } from "class-validator";
 import {
   cancelResponseBody,
+  fetchOnceWithPool,
   fetchWithPool,
   getSharedOutboundHttpPool,
   readBoundedBytes,
@@ -26,6 +27,7 @@ export type MetaSocialSecrets = {
   appSecret(): Promise<string>;
   storeMetaCredential(ref: string, value: Credential): Promise<void>;
   resolveToken(ref: string): Promise<string>;
+  withPageWrite?(post: () => Promise<void>): Promise<void>;
 };
 type Target = { accountId: string; pageId?: string };
 export type MetaSocialBinding = meta.SocialMode &
@@ -368,8 +370,13 @@ export class MetaSocialOAuthClient {
     const union = new Set([...fields, ...this.#fields]);
     const subscribed_fields = [...union].join(",");
     const body = new URLSearchParams({ subscribed_fields });
-    const result = await request(url, {}, token, body);
-    check(result.success === true, "SUBSCRIPTION");
+    const post = async () => {
+      const result = await request(url, {}, token, body);
+      check(result.success === true, "SUBSCRIPTION");
+    };
+    if (pageId && this.#secrets.withPageWrite)
+      await this.#secrets.withPageWrite(post);
+    else await post();
     return { subscribed: true, expiresAt };
   }
 }
@@ -437,7 +444,12 @@ async function request(
       redirect: "error",
       cache: "no-store",
     };
-    const response = await fetchWithPool(url, init, pool);
+    // Meta also uses GET for single-use codes, token exchanges and refreshes.
+    const send =
+      body || "code" in query || "grant_type" in query
+        ? fetchOnceWithPool
+        : fetchWithPool;
+    const response = await send(url, init, pool);
     if (!response.ok) cancelResponseBody(response);
     check(response.ok, "PROVIDER");
     const invalid = () => new MetaSocialOAuthError("PROVIDER");

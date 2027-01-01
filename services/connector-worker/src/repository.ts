@@ -22,15 +22,23 @@ import { setMetaTestPhoneTransaction } from "../../../packages/core/src/meta-tes
 import { parseBotFlow, resolveBotHandoff, type BotFlowAdvance } from "../../../packages/core/src/bot-flow.js";
 import { directDelivery, storedClientRoute } from "./inbound-repository.js";
 import type { BotActionJob, BotHandoffJob, ConversationStateJob, DirectCustomerCloseJob, DeliveryJob, StatusJob } from "./types.js";
-import { parseChannelCapabilities } from "../../../packages/core/src/messaging-contract.js";
+import { isDeepStrictEqual } from "node:util";
+import { LegacyChannelCapabilitiesSchema, parseChannelCapabilities } from "../../../packages/core/src/messaging-contract.js";
 import { optionalLocationLabel } from "./direct-location.js";
 export { metaAppIdFromProof } from "./meta-app-id.js";
 import { metaAppIdFromProof } from "./meta-app-id.js";
 type DeliveryRow={id:string;tenant_id:string;ticket_event_execution_id:string|null;connection_id:string;group_binding_id:string|null;group_workspace_group_id:string|null;bot_conversation_id:string|null;direct_origin:"BOT"|"HUMAN"|null;bot_content:unknown;meta_direct_recipient:unknown;meta_billing_snapshot:unknown;messaging_capability_snapshot:unknown;external_group_id:string;zammad_ticket_id:string|null;zammad_article_id:string|null;message_body:string;content_type:string;reply_to_message_id:string|null;mentions:string[];idempotency_key:string;attempts:number;created_at:string|Date;batch_id:string|null;batch_sequence:number;provider:"WAHA"|"META";opaque_session_id:string;meta_provider_session_id:string;meta_waba_id:string|null;meta_account_proof:unknown;meta_lifecycle:unknown;meta_lifecycle_present:boolean;connection_secret_reference:string;provider_base_url:string|null;waha_worker_id:string|null;assignment_fencing_token:string|number|null;assignment_lease_expires_at:string|Date|null;waha_response_window_seconds:string|number|null;zammad_base_url:string;zammad_secret_reference:string;agent_prefix:string|null;agent_prefix_snapshot:string|null;agent_identity_placement:string|null;agent_display_name:string|null;media_enabled:boolean;retention_days:number;delivery_media_id:string|null;zammad_attachment_id:string|number|null;zammad_upload_id:string|null;zammad_upload_store_id:string|number|null;bot_media_asset_id:string|null;media_filename:string|null;media_mime_type:string|null;media_byte_size:string|number|null;media_state:"PENDING"|"READY"|"FAILED"|null;media_object_id:string|null;object_key:string|null;media_sha256:string|null;stored_mime_type:string|null;stored_byte_size:string|number|null;media_expires_at:string|Date|null;provider_media_id:string|null};
 export function deliveryCapabilityFields(value:unknown):{capabilitySnapshot?:DeliveryJob["capabilitySnapshot"];capabilitySnapshotError?:string}{
-  if(value===null||value===undefined)return{};
-  try{return{capabilitySnapshot:parseChannelCapabilities(value)}}
-  catch{return{capabilitySnapshotError:"The outbound capability snapshot is invalid and this delivery was stopped safely."}}
+  if (value === null) return {};
+  try {
+    const parsed = parseChannelCapabilities(value);
+    // Registration may fill defaults. Immutable rows must already contain all
+    // those fields, or match the original strict schema with none of them.
+    return { capabilitySnapshot: isDeepStrictEqual(value, parsed)
+      ? parsed : LegacyChannelCapabilitiesSchema.parse(value) };
+  } catch {
+    return { capabilitySnapshotError: "The outbound capability snapshot is invalid and this delivery was stopped safely." };
+  }
 }
 type StatusRow={id:string;delivery_id:string;tenant_id:string;zammad_ticket_id:string;delivery_state:string;external_message_id:string|null;safe_error:string|null;attempts:number;zammad_base_url:string;zammad_secret_reference:string};
 type ConversationStateRow={keep_open_enabled:boolean;id:string;tenant_id:string;conversation_id:string;zammad_ticket_id:string;conversation_state:ConversationStateJob["state"];conversation_fencing_token:string|number;attempts:number;zammad_base_url:string;zammad_secret_reference:string};
