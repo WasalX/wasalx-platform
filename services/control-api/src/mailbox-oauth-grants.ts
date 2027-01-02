@@ -21,19 +21,28 @@ import type { Principal } from "./types.js";
 import type { WebhookSecretService } from "./webhook-secret.service.js";
 
 type Grant = Parameters<MailboxOAuthDependencies["saveGrant"]>[1];
+export type MailboxOAuthSlot = Readonly<{
+  retentionDays: number;
+  replaces: Version | null;
+  slotVersion: string;
+  membershipId: string;
+  membershipVersion: string;
+}>;
+
 type Options = {
   database: Pick<DatabaseService, "withTenant">;
   secrets: Pick<WebhookSecretService, "resolveHmac">;
   requestId: string;
-  principal?: Principal;
   /** Trusted snapshot from the verified attempt or the scheduled refresh job. */
   target: MailboxOAuthTarget;
   /** Fresh authorized native mailbox, team and active provider configuration. */
   resolveTarget: (mailboxId: string) => Promise<MailboxOAuthTarget | null>;
-  /** Snapshot before reauthorization. Null only for a first connection. */
-  replaces: Version | null;
-  retentionDays: number;
-};
+} & (
+  | (MailboxOAuthSlot & { principal: Principal })
+  | (Pick<MailboxOAuthSlot, "retentionDays" | "replaces"> & {
+      principal?: never;
+    })
+);
 type Access =
   | { status: "active"; accessToken: string; expiresAt: number }
   | { status: "refresh_required" | "refreshing" | "reauthorization_required" };
@@ -50,6 +59,8 @@ type Store = Pick<MailboxOAuthDependencies, "saveGrant"> &
 type Locked = {
   client: PoolClient;
   slot: [string, string, string];
+  membershipId: string;
+  membershipVersion: string;
   binding: Buffer;
   key: (version: Version, expires: number) => Buffer;
   audit: (event: string, version: Version) => Promise<void>;
@@ -62,6 +73,90 @@ const liveClaim = `claim_digest IS NOT NULL AND ${claimExpiry} > clock_timestamp
 const unavailable = () => new Error("Mailbox grant is unavailable");
 const validVersion = ({ grantId, generation }: Version) =>
   isUUID(grantId) && Number.isSafeInteger(generation) && generation > 0;
+
+const validRetention = (days: number) =>
+  Number.isSafeInteger(days) && days >= 1 && days <= 3650;
+const validPins = (
+  slot: Pick<
+    MailboxOAuthSlot,
+    "slotVersion" | "membershipId" | "membershipVersion"
+  >,
+) =>
+  isUUID(slot.slotVersion) &&
+  isUUID(slot.membershipId) &&
+  typeof slot.membershipVersion === "string" &&
+  /^[1-9][0-9]{0,18}$/u.test(slot.membershipVersion);
+
+/** Snapshot the authorized operator and physical mailbox before redirect.
+ * Provider changes share the same slot. Only opaque pins leave this boundary. */
+export async function mailboxOAuthSlot(
+  database: Pick<DatabaseService, "rows">,
+  target: MailboxOAuthTarget,
+): Promise<MailboxOAuthSlot> {
+  try {
+    const { instanceId } = target;
+    const { tenantId, actorId, mailboxId } = mailboxOAuthConfiguration(
+      target.scope,
+    ).scope;
+    if (
+      ![tenantId, instanceId, actorId].every((id) => isUUID(id)) ||
+      !nativeId(mailboxId)
+    )
+      throw unavailable();
+    const [row] = await database.rows<{
+      connection_operation_days: number;
+      membership_id: string;
+      membership_version: string;
+      slot_version: string;
+      grant_id: string | null;
+      generation: number | null;
+    }>(
+      tenantId,
+      `WITH policy AS (
+         SELECT r.tenant_id,r.connection_operation_days,m.id AS membership_id,m.version AS membership_version
+         FROM retention_policies r
+         JOIN tenant_memberships m ON m.tenant_id=r.tenant_id AND m.user_id=$4 AND m.state='ACTIVE'
+         WHERE r.tenant_id=$1 AND app.lock_current_active_tenant_for_event_admission()
+           AND app.lock_current_working_zammad_instance($2)
+       ), pinned AS (
+         INSERT INTO mailbox_oauth_slots AS s (tenant_id,instance_id,mailbox_id,retain_until)
+         SELECT tenant_id,$2,$3,clock_timestamp()+make_interval(days=>connection_operation_days)
+         FROM policy
+         ON CONFLICT (tenant_id,instance_id,mailbox_id) DO UPDATE
+           SET retain_until=EXCLUDED.retain_until,
+               slot_version=CASE WHEN s.retain_until<=clock_timestamp()
+                                 THEN EXCLUDED.slot_version ELSE s.slot_version END
+         RETURNING tenant_id,instance_id,mailbox_id,slot_version
+       )
+       SELECT p.connection_operation_days,p.membership_id,p.membership_version,s.slot_version,g.grant_id,g.generation
+       FROM policy p JOIN pinned s ON s.tenant_id=p.tenant_id
+       LEFT JOIN mailbox_oauth_grants g ON g.tenant_id=s.tenant_id
+         AND g.instance_id=s.instance_id AND g.mailbox_id=s.mailbox_id`,
+      [tenantId, instanceId, mailboxId, actorId],
+    );
+    if (
+      !row ||
+      !validRetention(row.connection_operation_days) ||
+      (row.grant_id === null) !== (row.generation === null)
+    )
+      throw unavailable();
+    const slot = {
+      retentionDays: row.connection_operation_days,
+      replaces:
+        row.grant_id === null || row.generation === null
+          ? null
+          : { grantId: row.grant_id, generation: row.generation },
+      slotVersion: row.slot_version,
+      membershipId: row.membership_id,
+      membershipVersion: row.membership_version,
+    };
+    if (!validPins(slot) || (slot.replaces && !validVersion(slot.replaces)))
+      throw unavailable();
+    return slot;
+  } catch {
+    throw unavailable();
+  }
+}
 
 async function seal(
   locked: Locked,
@@ -117,6 +212,11 @@ export function mailboxOAuthGrants(options: Options): Store {
   const principal = structuredClone(options.principal);
   const target = structuredClone(options.target);
   const replaces = structuredClone(options.replaces);
+  const pins = options.principal && {
+    slotVersion: options.slotVersion,
+    membershipId: options.membershipId,
+    membershipVersion: options.membershipVersion,
+  };
   const { tenantId, actorId: userId } = target.scope;
   const { instanceId, teamId, membershipRevision, configurationRevision } =
     target;
@@ -145,9 +245,7 @@ export function mailboxOAuthGrants(options: Options): Store {
         !nativeId(teamId) ||
         !Number.isSafeInteger(membershipRevision) ||
         !mailboxOAuthOpaque(configurationRevision, 255) ||
-        !Number.isSafeInteger(retentionDays) ||
-        retentionDays < 1 ||
-        retentionDays > 3650
+        !validRetention(retentionDays)
       )
         throw unavailable();
 
@@ -172,7 +270,7 @@ export function mailboxOAuthGrants(options: Options): Store {
              AND s.native_membership_sync_enabled AND app.lock_current_working_zammad_instance($3)
              AND app.lock_current_active_tenant_for_event_admission()
              AND (p.requested_native_user_id IS NULL OR p.requested_native_user_id=p.native_user_id)
-           FOR SHARE OF p NOWAIT`,
+           FOR SHARE OF p,m NOWAIT`,
             [...ids, interactive, ...identity],
           )
         ).rows;
@@ -223,6 +321,8 @@ export function mailboxOAuthGrants(options: Options): Store {
         const locked: Locked = {
           client,
           slot: [tenantId, instanceId, scope.mailboxId],
+          membershipId: actor.membership_id,
+          membershipVersion: actor.version,
           binding,
           key: ({ grantId, generation }, expires) =>
             derive("seal", binding, grantId, generation, expires),
@@ -247,13 +347,44 @@ export function mailboxOAuthGrants(options: Options): Store {
 
   return {
     async saveGrant(input, grant) {
-      if (replaces !== null && !validVersion(replaces)) throw unavailable();
+      if (
+        !pins ||
+        !validPins(pins) ||
+        (replaces !== null && !validVersion(replaces))
+      )
+        throw unavailable();
       const saved = await authorized(
         input,
         true,
         false,
         async (locked, scope) => {
           const { client, slot, audit, binding } = locked;
+          if (
+            pins.membershipId !== locked.membershipId ||
+            pins.membershipVersion !== locked.membershipVersion
+          )
+            throw unavailable();
+          // Lock an existing grant before the slot, matching the removal trigger.
+          // A failed insert, replacement or audit rolls this rotation back too.
+          const advanced = await client.query(
+            `UPDATE mailbox_oauth_slots SET slot_version=DEFAULT
+             WHERE tenant_id=$1 AND instance_id=$2 AND mailbox_id=$3 AND slot_version=$4
+               AND retain_until>clock_timestamp()
+               AND EXISTS (SELECT 1 FROM retention_policies
+                 WHERE tenant_id=$1 AND connection_operation_days=$5 FOR SHARE NOWAIT)
+               AND ($6::uuid IS NULL OR EXISTS (
+                 SELECT 1 FROM mailbox_oauth_grants
+                 WHERE tenant_id=$1 AND instance_id=$2 AND mailbox_id=$3
+                   AND grant_id=$6 AND generation=$7 FOR UPDATE NOWAIT))`,
+            [
+              ...slot,
+              pins.slotVersion,
+              retentionDays,
+              replaces?.grantId ?? null,
+              replaces?.generation ?? null,
+            ],
+          );
+          if (advanced.rowCount !== 1) throw unavailable();
           const version = { grantId: randomUUID(), generation: 1 };
           const sealed = await seal(locked, scope, version, grant);
           if (replaces) {
