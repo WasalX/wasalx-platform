@@ -40,6 +40,7 @@ import {
   chatType as telegramChatType,
   fileId,
   inlineKeyboard,
+  invalidRequest,
   messageId as validMessageId,
   telegramEvents,
   messageNumber,
@@ -47,6 +48,12 @@ import {
   topicId,
   telegramRequest,
 } from "./canonical.js";
+import {
+  telegramUpload,
+  type TelegramOutboundUpload,
+} from "./outbound-media.js";
+
+export type { TelegramOutboundUpload } from "./outbound-media.js";
 
 const DEFAULT_BASE_URL = "https://api.telegram.org";
 const DEFAULT_TIMEOUT_MS = 15_000;
@@ -60,6 +67,8 @@ export const TELEGRAM_CHANNEL_CAPABILITIES: ChannelCapabilities =
 export type TelegramConfig = {
   /** Trusted scope for this registry instance. Omit only for legacy connections. */
   canonicalContext?: Readonly<ConnectorConnectionContext>;
+  /** Server-only, for a single canonical byte upload under the dispatch lock. */
+  outboundUpload?: TelegramOutboundUpload;
   now?: () => number;
   connectionContextFor?: (
     connectionId: string,
@@ -121,6 +130,7 @@ type Transport = Pick<
   "resolveDns" | "fetchImpl" | "timeoutMs" | "now"
 >;
 type NativeDependencies = Transport &
+  Pick<TelegramConfig, "outboundUpload"> &
   TelegramSetupDependencies["secrets"] & {
     /** Server-owned origin and current revision claim, used only by getState. */
     health?: Pick<TelegramSetupDependencies, "webhookOrigin" | "withBotClaim">;
@@ -210,7 +220,10 @@ export class TelegramAdapter
   ) {
     if (!config || typeof config !== "object")
       throw new Error("Telegram configuration is required");
-    this.config = { ...config };
+    this.config = {
+      ...config,
+      outboundUpload: config.outboundUpload && { ...config.outboundUpload },
+    };
     if (config.canonicalContext !== undefined) {
       const scope = config.canonicalContext;
       if (!scope || !validConnectionContext(scope, scope.connectionId))
@@ -258,14 +271,27 @@ export class TelegramAdapter
     message: CanonicalMessage,
   ): Promise<CanonicalMessage> {
     const scope = this.canonicalScope();
-    const input = CanonicalMessageSchema.parse(message);
+    const parsed = CanonicalMessageSchema.safeParse(message);
+    if (!parsed.success) throw invalidRequest();
+    const input = parsed.data;
     const meta = input.metadata;
     for (const key of ["tenantId", "connectionId"] as const)
       if (meta && key in meta && meta[key] !== scope[key])
         throw credentialContextError("Message must match the connection");
-    const { method, body } = telegramRequest(input);
+    const { method, body, upload } = telegramRequest(input);
+    if (this.config.outboundUpload && !upload) throw invalidRequest();
     const binding = await this.resolveBinding(scope.connectionId);
-    const externalId = await this.sendRequest(method, body, binding);
+    const payload = upload
+      ? await telegramUpload(
+          this.config.outboundUpload,
+          scope,
+          input,
+          upload,
+          body,
+          this.timeoutMs,
+        )
+      : body;
+    const externalId = await this.sendRequest(method, payload, binding);
     return { ...input, externalId };
   }
 
@@ -424,7 +450,7 @@ export class TelegramAdapter
 
   private async sendRequest(
     method: string,
-    body: Record<string, unknown>,
+    body: Record<string, unknown> | FormData,
     binding: TelegramCredentialBinding,
   ) {
     const result = await this.api<{ message_id?: unknown }>(
@@ -525,20 +551,28 @@ export class TelegramAdapter
 
   protected async api<T extends Record<string, unknown> | true>(
     method: string,
-    body: Record<string, unknown>,
+    body: Record<string, unknown> | FormData,
     mutation = false,
     binding: TelegramCredentialBinding,
   ): Promise<T> {
+    const lock =
+      body instanceof FormData ? this.config.outboundUpload?.signal : undefined;
+    if (lock?.aborted) throw invalidRequest();
     await this.assertEndpoint();
+    if (lock?.aborted) throw invalidRequest();
     const token = await this.resolveSecret(
       binding.botToken,
       "bot token",
       binding,
     );
+    if (lock?.aborted) throw invalidRequest();
     if (!BOT_TOKEN.test(token))
       throw credentialContextError("Invalid Telegram bot token");
     const endpoint = new URL(`/bot${token}/${method}`, this.baseUrl);
     const controller = new AbortController();
+    const signal = lock
+      ? AbortSignal.any([controller.signal, lock])
+      : controller.signal;
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     let parsed = false;
     try {
@@ -549,17 +583,27 @@ export class TelegramAdapter
           method: "POST",
           headers: {
             accept: "application/json",
-            "content-type": "application/json",
+            ...(body instanceof FormData
+              ? {}
+              : { "content-type": "application/json" }),
           },
-          body: JSON.stringify(body),
+          body: body instanceof FormData ? body : JSON.stringify(body),
           redirect: "error",
-          signal: controller.signal,
+          signal,
         },
         getSharedOutboundHttpPool("telegram-api"),
         this.config.fetchImpl,
       );
-      const value = await readJson(response);
+      const value = await readJson(response, signal);
+      signal.throwIfAborted();
       parsed = true;
+      // Conflicting success and failure evidence cannot confirm a mutation.
+      if (
+        mutation &&
+        ((value?.ok === true && value.error_code !== undefined) ||
+          (value?.ok === false && value.result !== undefined))
+      )
+        throw invalidResponse("Telegram response was inconsistent", false);
       if (!response.ok || value?.ok !== true)
         throw new ProviderError(
           "Telegram API request was rejected",
@@ -855,6 +899,7 @@ function apiBaseUrl(value: string): URL {
 }
 async function readJson(
   response: Response,
+  signal: AbortSignal,
 ): Promise<Record<string, unknown> | undefined> {
   const bytes = await readBoundedBytes(
     response,
@@ -865,6 +910,7 @@ async function readJson(
         false,
         "TELEGRAM_INVALID_RESPONSE",
       ),
+    signal,
   );
   if (!bytes.byteLength) return undefined;
   try {

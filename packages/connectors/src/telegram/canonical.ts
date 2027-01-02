@@ -198,7 +198,7 @@ export function telegramEvents(
   }
 }
 
-function invalidRequest() {
+export function invalidRequest() {
   const code = "TELEGRAM_INVALID_REQUEST";
   return new ProviderError("Invalid Telegram message", false, code);
 }
@@ -231,7 +231,11 @@ export function messageId(value: string) {
   return id;
 }
 
-export function telegramRequest(input: CanonicalMessage) {
+export function telegramRequest(input: CanonicalMessage): {
+  method: string;
+  body: Record<string, unknown>;
+  upload?: "photo" | "document";
+} {
   const [to] = input.recipients;
   const chatId = Number(to.value);
   const text = input.text ?? "";
@@ -272,7 +276,6 @@ export function telegramRequest(input: CanonicalMessage) {
       if (
         input.mediaAttachments?.length !== 1 ||
         item.url ||
-        !fileId.safeParse(item.providerMediaId).success ||
         [...text].length > 1024
       )
         throw invalidRequest();
@@ -283,14 +286,16 @@ export function telegramRequest(input: CanonicalMessage) {
             (key === "voice") === (item.metadata?.voice === true)),
       )?.[0];
       if (!kind) throw invalidRequest();
-      return {
-        method: `send${kind[0].toUpperCase()}${kind.slice(1)}`,
-        body: {
-          ...base,
-          [kind]: item.providerMediaId,
-          ...(text ? { caption: text } : {}),
-        },
-      };
+      const method = `send${kind[0].toUpperCase()}${kind.slice(1)}`;
+      const body = { ...base, ...(text ? { caption: text } : {}) };
+      if (item.providerMediaId === undefined) {
+        if ((kind !== "photo" && kind !== "document") || item.metadata)
+          throw invalidRequest();
+        return { method, body, upload: kind };
+      }
+      if (!fileId.safeParse(item.providerMediaId).success)
+        throw invalidRequest();
+      return { method, body: { ...body, [kind]: item.providerMediaId } };
     }
     case "LOCATION": {
       const point = location.safeParse(input.metadata?.location);

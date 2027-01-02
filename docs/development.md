@@ -98,6 +98,12 @@ The control API counts requests in Redis under `wasalx:rate:*`, so its Redis ACL
 
 `TRUSTED_PROXY_HOPS` (1) is the number of proxies in front of the API. Set these through `apiRateLimits` in the Helm values.
 
+## Telegram agent uploads
+
+For one locked dispatch, pass `outboundUpload: { signal, load }` to [createTelegramAdapter](../packages/connectors/src/telegram/index.ts). Bind `load(signal)` to the authorized message and its first attachment on the server. Verify ownership, scan status and expiry under the lock, then return the [verified file projection](../packages/connectors/src/telegram/outbound-media.ts) or `null`. Never resolve a key or URL from message metadata. The registry does not supply this dependency by default.
+
+Send one canonical `MEDIA` attachment with `type`, `fileName`, `mimeType` and `sizeBytes`. JPEG and PNG photos use `IMAGE`. Supported application files use `DOCUMENT`. Omit the upload binding for existing Telegram file IDs. Reconcile unknown outcomes before attempting another send.
+
 ## Stage a messaging connection
 
 Portal callers use `stageMessagingConnection(input, mutationHeaders)` from `app/channels/messaging-stage-client.ts`. It sends one JSON POST to `/api/messaging/connections/stage` with the session CSRF header. The Portal authenticates the workspace and forwards the request to `POST /v1/messaging/connections/stage`. The control API requires a tenant bearer token, `x-wasalx-tenant-id`, active membership with `connection:write` and recent MFA.
