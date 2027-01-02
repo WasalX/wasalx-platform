@@ -149,6 +149,8 @@ PostgreSQL integration also checks the audit filters, people list and paging for
 
 The [client routing scenario](../tests/routing-policy-postgres.mjs) verifies plan, tenant and active member overrides through the routing capabilities API under the application role. It checks that supplied scopes, foreign users and mismatched sign-in identities cannot select a policy. Workspace-wide routing has no selected team or mailbox. System webhooks use only the stored route tenant. The product feature switch must allow external connectors before a routing policy can enable them.
 
+The [workspace policy scenario](../tests/workspace-policy-postgres.mjs) uses the same isolated subscription to check both workspace reads, a name-only save, and the same user in two tenants. Only the accent and theme follow presentation policy. Settings keep the saved tenant defaults at the top level and return effective values under `presentation`. The [English and Arabic journeys](../tests/e2e/slice-six.fixture.ts) check the avatar, read-only appearance and owner edits in both directions.
+
 The [policy resolver scenario](../tests/policy-resolver-postgres.mjs) checks that direct reads expose only the current workspace’s policy heads and versions. The resolver merges active system and plan defaults for that workspace. The [foreign key check](../tests/support/tenant-foreign-keys.mjs) verifies that each tenant key matches its parent tenant or has the specific trigger guards required for global policies and notices.
 
 ## Canonical Zammad handoff

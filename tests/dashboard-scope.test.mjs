@@ -130,7 +130,9 @@ test("the server asks only for what the open view needs", async (t) => {
         { id: "disabled-1", enabled: false },
         { id: "enabled-2", enabled: true },
       ]);
-    return Response.json(/health|presentation$/u.test(pathname) ? {} : []);
+    if (pathname === "/v1/workspace/presentation")
+      return Response.json({ accent_color: "#AABBCC", default_theme: "DARK" });
+    return Response.json(/health$/u.test(pathname) ? {} : []);
   });
   const { getDashboardData } = await import(bridge);
   const read = async (role, scope) => {
@@ -149,6 +151,8 @@ test("the server asks only for what the open view needs", async (t) => {
   ];
   const everything = [...always, "audit-events", "groups", "rule-sets"];
   assert.deepEqual(await read("tenant_owner", "shell"), always);
+  assert.equal(lastData.tenant.accent, "#AABBCC");
+  assert.equal(lastData.tenant.default_theme, "DARK");
   assert.equal(deliveryQuery, "?attention=true&limit=5");
   assert.deepEqual(await read("tenant_owner", "lists"), everything.toSorted());
   assert.equal(deliveryQuery, "?attention=true&limit=5");
