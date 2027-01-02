@@ -62,7 +62,23 @@ type Receipt = Readonly<{
 const unavailable = () =>
   new ConflictException("Messaging installation is unavailable");
 
-function approvedAccountKey(
+/** The same installation key must match both the approved account and the
+ * immutable OAuth publication. This projection alone never authorizes a bind. */
+export function messagingAccountDigest(
+  provider: "x" | "tiktok",
+  linkedId: string,
+  appId: unknown,
+) {
+  if (provider === "tiktok" && (typeof appId !== "string" || !appId))
+    throw unavailable();
+  return sha256Hex(
+    JSON.stringify(
+      provider === "x" ? [provider, linkedId] : [provider, appId, linkedId],
+    ),
+  );
+}
+
+function approvedAccountDigest(
   binding: MessagingIdentityBinding,
   identity: Extract<VerifiedMessagingIdentity, ApprovedAccount>,
 ) {
@@ -81,7 +97,7 @@ function approvedAccountKey(
       throw unavailable();
     // TikTok open_id is app-scoped. Use only the approved app, never the
     // rotating registration digest or a caller-supplied app ID as scope.
-    const key: string[] = [provider];
+    let appId: string | undefined;
     if (provider === "tiktok") {
       const app = apps.attemptRegistration(stage);
       if (
@@ -90,7 +106,7 @@ function approvedAccountKey(
         !app.appId
       )
         throw unavailable();
-      key.push(app.appId);
+      appId = app.appId;
     }
     // accountProof validates the exact provider schema, linked ID, pinned
     // digest, consent and expiry, including on confirmation and release.
@@ -102,7 +118,7 @@ function approvedAccountKey(
       proof.expiresAtMs <= Date.now()
     )
       throw unavailable();
-    return [...key, id];
+    return messagingAccountDigest(provider, id, appId);
   } catch {
     throw unavailable();
   }
@@ -113,7 +129,7 @@ function identityDigest(
   identity: VerifiedMessagingIdentity,
 ) {
   if (identity?.provider === "x" || identity?.provider === "tiktok")
-    return sha256Hex(JSON.stringify(approvedAccountKey(binding, identity)));
+    return approvedAccountDigest(binding, identity);
   if (
     identity?.provider === "telegram" &&
     typeof identity.botId === "string" &&
