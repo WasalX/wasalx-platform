@@ -25,19 +25,21 @@ type Target = ReturnType<typeof MessagingConnectionVersion.parse>;
 type Attempt = ReturnType<typeof SlackOAuthAttempt.parse>;
 const slack = messagingProviderDescriptor({ provider: "slack" });
 
-async function lockSlack(
+export async function lockMessagingOAuth(
   client: PoolClient,
   actor: Principal,
   requestId: string,
   target: Target,
+  descriptor: ReturnType<typeof messagingProviderDescriptor>,
 ) {
   requireSetupPermission(actor);
-  const { tenantId, userId: actorId } = actor;
+  const { tenantId } = actor;
   const { connectionId, expectedVersion } = target;
   const membership = await authorize(client, actor, requestId);
-  const catalog = await lockCatalog(client, tenantId, slack, false);
+  const catalog = await lockCatalog(client, tenantId, descriptor, false);
   const setup = (version: number) =>
-    setupBinding(actor, membership, slack, catalog, connectionId, version);
+    setupBinding(actor, membership, descriptor, catalog, connectionId, version);
+  const reservationBinding = setup(expectedVersion - 1);
   // Reservation advances a stage exactly once without changing its binding.
   const locked = await client.query<{ active_revision_id: string | null }>(
     `SELECT active_revision_id FROM messaging_connections
@@ -54,12 +56,11 @@ async function lockSlack(
       catalog.channel_id,
       catalog.adapter_id,
       expectedVersion,
-      setup(1),
+      reservationBinding,
     ],
   );
   if (!locked.rows[0]) throw conflict();
   const revisionId = locked.rows[0].active_revision_id;
-  let previous: Attempt["previous"] = null;
   if (revisionId === null) {
     // Use a new READ COMMITTED snapshot after waiting for child FK writers.
     const children = await client.query(
@@ -69,7 +70,33 @@ async function lockSlack(
       [tenantId, connectionId],
     );
     if (children.rowCount !== 0) throw conflict();
-  } else {
+  }
+  return {
+    revisionId,
+    reservationBinding,
+    bindingHash: createHash("sha256")
+      .update(JSON.stringify([setup(expectedVersion), revisionId]))
+      .digest("hex"),
+  };
+}
+
+async function lockSlack(
+  client: PoolClient,
+  actor: Principal,
+  requestId: string,
+  target: Target,
+) {
+  const { tenantId, userId: actorId } = actor;
+  const { connectionId, expectedVersion } = target;
+  const { revisionId, bindingHash } = await lockMessagingOAuth(
+    client,
+    actor,
+    requestId,
+    target,
+    slack,
+  );
+  let previous: Attempt["previous"] = null;
+  if (revisionId !== null) {
     const revision = await client.query<{ installation: unknown }>(
       `SELECT configuration->'installation' AS installation FROM messaging_connection_revisions
         WHERE tenant_id=$1 AND connection_id=$2 AND id=$3 AND state='ACTIVE'
@@ -90,22 +117,21 @@ async function lockSlack(
       connectionVersion: String(expectedVersion),
       revisionId,
     }),
-    bindingHash: createHash("sha256")
-      .update(JSON.stringify([setup(expectedVersion), revisionId]))
-      .digest("hex"),
+    bindingHash,
   };
 }
 
 // Shared digest store. Call only after locking the authorized connection in
 // this transaction. Preserve the original expiry and the spent replay fence.
-async function recordAttempt(
+export async function recordAttempt(
   client: PoolClient,
   actor: Principal,
   requestId: string,
   connectionId: string,
   bindingHash: string,
   stateHash: string,
-  expiresAt?: number,
+  action:
+    { expiresAt: number; sealedState?: string } | { callbackHash?: string },
 ) {
   const args = [
     actor.tenantId,
@@ -115,31 +141,31 @@ async function recordAttempt(
     stateHash,
   ];
   let expiry: number;
-  if (expiresAt !== undefined) {
+  if ("expiresAt" in action) {
+    const { expiresAt } = action;
     const inserted = await client.query(
       `INSERT INTO messaging_oauth_attempts
-         (tenant_id,connection_id,actor_id,binding_hash,state_hash,expires_at)
-       VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`,
-      [...args, new Date(expiresAt)],
+         (tenant_id,connection_id,actor_id,binding_hash,state_hash,expires_at,sealed_state)
+       VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`,
+      [...args, new Date(expiresAt), action.sealedState ?? null],
     );
     if (inserted.rowCount !== 1) throw conflict();
     expiry = expiresAt;
   } else {
     const result = await client.query<{ expires_at: Date }>(
-      `UPDATE messaging_oauth_attempts SET consumed=true
+      `UPDATE messaging_oauth_attempts SET consumed=true,callback_hash=$6
        WHERE tenant_id=$1 AND connection_id=$2 AND actor_id=$3 AND binding_hash=$4 AND state_hash=$5
          AND NOT consumed AND expires_at>clock_timestamp()
        RETURNING expires_at`,
-      args,
+      [...args, action.callbackHash ?? null],
     );
     if (!result.rows[0]) return null;
     expiry = result.rows[0].expires_at.getTime();
   }
   await appendAudit(client, actor, {
-    action:
-      expiresAt === undefined
-        ? "messaging.oauth.consumed"
-        : "messaging.oauth.issued",
+    action: !("expiresAt" in action)
+      ? "messaging.oauth.consumed"
+      : "messaging.oauth.issued",
     targetType: "messaging_connection",
     targetId: connectionId,
     requestId,
@@ -183,7 +209,7 @@ export async function bindSlackOAuthAttempts(
         context.connectionId,
         bindingHash,
         stateHash,
-        expiresAt,
+        expiresAt === undefined ? {} : { expiresAt },
       );
     });
   }

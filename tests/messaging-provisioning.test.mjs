@@ -236,7 +236,11 @@ function fixture(t, current = owner.role, membership = "membership") {
             return { rowCount: 1 };
           }
           if (sql.includes("UPDATE messaging_oauth_attempts")) {
-            if (!stored || !args.every((value, i) => stored[i] === value))
+            assert.equal(args[5], null);
+            if (
+              !stored ||
+              !args.slice(0, 5).every((value, i) => stored[i] === value)
+            )
               return { rows: [] };
             const expires_at = stored[5];
             stored = undefined;
