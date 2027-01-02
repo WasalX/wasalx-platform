@@ -6,6 +6,8 @@ import {
   xApprovedCapabilities,
 } from "../../../packages/core/src/messaging-providers.js";
 import { xEventType } from "../../../packages/core/src/x-access.js";
+import { binding as tikTokBinding } from "../../../packages/connectors/src/tiktok/reply.js";
+import type { XInboundOptions } from "../../../packages/connectors/src/x/runtime.js";
 import { xId } from "../../../packages/connectors/src/x/activity.js";
 import {
   sameXOAuthScopes,
@@ -131,7 +133,38 @@ const active = common.extend({
   }),
   subscriptionDigest: digest,
 });
+export { active as activeSubscription };
 type Active = z.input<typeof active>;
+/** Project the runtime binding independently on both sides of the key read. */
+export function xSubscriptionBinding(
+  context: Active["context"],
+  grant: Extract<z.infer<typeof oauth>, { provider: "x" }>,
+  proof: Pick<
+    XInboundOptions["binding"],
+    "appId" | "signingKind" | "subscription"
+  >,
+): XInboundOptions["binding"] {
+  const { tenantId, connectionId } = context;
+  const { clientId, accountId, mode, scopes, primaryId: revision } = grant;
+  return {
+    ...activeRoute.strip().parse(context),
+    provider: "x",
+    channelType: "X",
+    grant: {
+      tenantId,
+      connectionId,
+      clientId,
+      accountId,
+      mode,
+      scopes,
+      revision,
+    },
+    appId: proof.appId,
+    signingKind: proof.signingKind,
+    subscription: proof.subscription,
+  };
+}
+
 type SigningDependencies = {
   expected: Active;
   /** Independently inspect the locked route, revision, grant and confirmed claim. */
@@ -333,32 +366,13 @@ export function subscriptionAuthority(
         const { summary, subscriptionRow, account } = await recheck();
         check(hash(value) === subscriptionRow.signingKeySha256);
         const { oauth, context } = locked;
-        const { tenantId, connectionId, revisionId, routeId } = context;
         const { appId, expiresAtMs } = summary;
         if (summary.provider === "x" && oauth.provider === "x") {
-          const { clientId, accountId, mode, scopes } = oauth;
-          check(value !== clientId);
-          const grant = {
-            tenantId,
-            connectionId,
-            clientId,
-            accountId,
-            mode,
-            scopes,
-            revision: oauth.primaryId,
-          };
+          check(value !== oauth.clientId);
           return {
             provider: summary.provider,
             evidence: {
-              binding: {
-                ...activeRoute.strip().parse(context),
-                provider: "x",
-                channelType: "X",
-                appId,
-                signingKind: summary.signingKind,
-                subscription: summary.subscription,
-                grant,
-              },
+              binding: xSubscriptionBinding(context, oauth, summary),
               mode: "approved",
               appEntitled: true,
               meteredApproved: true,
@@ -376,13 +390,12 @@ export function subscriptionAuthority(
             account.provider === "tiktok",
         );
         const binding = {
-          tenantId,
-          connectionId,
-          revisionId,
-          routeId,
-          version: instant.parse(Number(context.connectionVersion)),
-          appId,
-          businessId: oauth.businessId,
+          ...tikTokBinding.required().parse({
+            ...context,
+            version: Number(context.connectionVersion),
+            appId,
+            businessId: oauth.businessId,
+          }),
           provider: summary.provider,
         };
         const proof = {
