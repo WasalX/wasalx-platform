@@ -109,6 +109,7 @@ import { verifySupportOversight } from "../tests/support-oversight-postgres.mjs"
 import { verifyOperatorUuidReplays } from "../tests/operator-uuid-replay-postgres.mjs";
 import { verifyPlatformSettings } from "../tests/platform-settings-postgres.mjs";
 import { verifyPlatformStatus } from "../tests/platform-status-postgres.mjs";
+import { verifyMessagingConnections } from "../tests/messaging-connections-postgres.mjs";
 import { verifyWebChatSessions } from "../tests/web-chat-session-postgres.mjs";
 import { verifyMessagingProvisioning } from "../tests/messaging-provisioning-postgres.mjs";
 import { verifyOmnichannelMessagingPrivacy } from "../tests/omnichannel-messaging-privacy-postgres.mjs";
@@ -6558,6 +6559,7 @@ if (shouldRun("workspaceClosure")) {
       PROVISIONING_DATABASE_URL:provisioningUrl.toString(),SUPPORT_ACCESS_DATABASE_URL:supportUrl.toString(),
       PLATFORM_OPERATIONS_DATABASE_URL:platformOperationsUrl.toString(),
     })],
+    ["messagingConnections",()=>verifyMessagingConnections(adminUrl,appUrl)],
     ["platformStatus",()=>verifyPlatformStatus(adminUrl,appUrl)],
     ["webChatSessions",()=>verifyWebChatSessions(adminUrl,appUrl,connectorWorkerConfig)],
     ["messagingProvisioning",()=>verifyMessagingProvisioning(adminUrl,appUrl,cleanupUrl.toString())],

@@ -1234,13 +1234,20 @@ export function planSelection(event, base, cwd = process.cwd()) {
     const plan = createSelectionPlanner(tracked, cwd)(changes);
     const provisioning =
       /^(?:services\/control-api\/src\/messaging-provisioning\.ts|packages\/core\/src\/messaging-providers\.ts|tests\/messaging-provisioning[.-]|services\/control-api\/migrations\/\d+_messaging_provisioning\.sql$)/u;
-    if (!changes.some(({ file }) => provisioning.test(file))) return plan;
+    const connections =
+      /^(?:packages\/core\/src|services\/control-api\/src|tests)\/messaging-connections?[.-]/u;
+    const messaging = [];
+    if (changes.some(({ file }) => provisioning.test(file)))
+      messaging.push("messagingProvisioning");
+    if (changes.some(({ file }) => connections.test(file)))
+      messaging.push("messagingConnections");
+    if (!messaging.length) return plan;
     const scenarios =
       plan.postgresScenarios ?? postgresScenarioSelection(changes);
     return {
       ...plan,
       integration: true,
-      postgresScenarios: [...new Set([...scenarios, "messagingProvisioning"])],
+      postgresScenarios: [...new Set([...scenarios, ...messaging])],
     };
   } catch (error) {
     return full(`selection unavailable (${error.code ?? error.message})`);
