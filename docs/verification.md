@@ -20,6 +20,12 @@ Take each viewport screenshot in `tests/e2e/` with [`captureViewport`](../tests/
 
 For control API actions with canonical UUID fingerprints, keep the same idempotency key when retrying with a different spelling of the same UUID. A legacy receipt that used a mixed-case fingerprint can still be recovered using its original spelling.
 
+## Canonical delivery
+
+Run `node --test tests/canonical-dispatch.test.mjs` after compiling the worker. The PostgreSQL tenant-isolation scenario also exercises the original route digest, tenant scope, replay and binding replacement. A single text reply requires a complete snapshot and a completed handoff for the exact source message and ticket. Public comments, custom HTTP definitions and unsupported media fail closed.
+
+Canonical dispatch stays disabled without an injected `CanonicalRegistryFactory` on `OutboxRepository`. Each binding needs a fresh registry. Its transport must honor the supplied abort signal, perform a single bounded request with the delivery ID as its stable key, and settle cancellation before releasing the transaction. SMS gateways must pass the exact tenant, connection and E.164 recipient to `authorizeSend` on every attempt.
+
 ## Operator journeys
 
 The [tenant workspace](../app/app/page.tsx) and [platform console](../app/platform/page.tsx) have separate sessions. Access-only entries describe the permission or read-only state the test checks.

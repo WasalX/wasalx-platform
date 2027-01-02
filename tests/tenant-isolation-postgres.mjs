@@ -2,6 +2,7 @@ import { verifyMessagingProviderIdentity } from "./messaging-provider-identity-p
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Client } from "pg";
+import { verifyCanonicalDispatch } from "./canonical-dispatch-postgres.mjs";
 import { verifyCanonicalAutomation } from "./canonical-automation-postgres.mjs";
 import { verifySmsDelivery } from "./sms-delivery-postgres.mjs";
 import { verifySmsSuppression } from "./sms-suppression-postgres.mjs";
@@ -192,6 +193,7 @@ export async function verifyTenantIsolation({
       memberships.rows.map((row) => row.tenant_id).sort(),
       [first.tenantId, second.tenantId].sort(),
     );
+    await verifyCanonicalDispatch(admin, workerConfig, second.tenantId);
     await verifyCanonicalHandoff(admin, worker, workerConfig, second.tenantId);
     await verifyMessagingProviderIdentity(admin, app, appUrl, first, second);
     await verifyMetaSocialReceipts(admin, first.tenantId, second.tenantId);

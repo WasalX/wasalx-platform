@@ -223,7 +223,15 @@ export class RegisteredMessagingAdapter implements MessagingAdapter {
     const validated = CanonicalMessageSchema.parse(message);
     return this.canonicalDelegate
       .sendCanonicalMessage(validated)
-      .then((result) => CanonicalMessageSchema.parse(result));
+      .then((result) => {
+        const ack = CanonicalMessageSchema.parse(result);
+        if (
+          ack.externalId !== result.externalId ||
+          ack.replyToExternalId !== result.replyToExternalId
+        )
+          throw new TypeError("Invalid canonical acknowledgment identifiers");
+        return ack;
+      });
   }
 }
 
