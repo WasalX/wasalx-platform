@@ -116,10 +116,14 @@ test("dependency waves start in order and cap active project processes", async (
     "dependent-b",
   ]);
   assert.equal(active.max, 2);
+  assert.deepEqual(projectWaves[1], [
+    "services/control-api/tsconfig.web-chat.json",
+  ]);
   assert.deepEqual(projectWaves.flat(), [
     "packages/observability/tsconfig.json",
     "packages/core/tsconfig.package.json",
     "packages/core/tsconfig.domain.json",
+    "services/control-api/tsconfig.web-chat.json",
     "services/control-api/tsconfig.json",
     "services/connector-worker/tsconfig.json",
     "services/tenant-provisioner/tsconfig.json",

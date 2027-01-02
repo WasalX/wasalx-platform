@@ -9,6 +9,10 @@ const binding = {
   requestId: "request",
   traceId: "trace",
 };
+const { tenantId, connectionId, revisionId } = binding;
+const secretReference = `secret://${tenantId}/connections/${connectionId}/web-chat/10000000-0000-4000-8000-000000000004`;
+const active = { connectionId, revisionId, connectionVersion: "1" };
+const row = { ...active, secretReference };
 const key = {
   tenantId: binding.tenantId,
   connectionId: binding.connectionId,
@@ -82,7 +86,7 @@ test("active revision policy fails closed on bad configuration, anonymous access
           work({
             query: async () => {
               queries++;
-              return { rows: [{ version: "1", configuration }] };
+              return { rows: [{ ...row, configuration }] };
             },
           }),
       },

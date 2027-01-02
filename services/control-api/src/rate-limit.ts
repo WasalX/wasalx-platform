@@ -70,6 +70,12 @@ export class RateLimitService implements OnModuleInit, OnModuleDestroy {
     1,
     10_000,
   );
+  readonly webChatPerMinute = boundedInteger(
+    "RATE_LIMIT_WEB_CHAT_PER_MINUTE",
+    60,
+    1,
+    10_000,
+  );
   readonly publicFailuresPerMinute = boundedInteger(
     "RATE_LIMIT_PUBLIC_FAILURES_PER_MINUTE",
     120,
@@ -388,7 +394,7 @@ function rateLimitBody(retryAfterSeconds: number) {
   };
 }
 
-class RateLimitedException extends HttpException {
+export class RateLimitedException extends HttpException {
   constructor(readonly retryAfterSeconds: number) {
     super(rateLimitBody(retryAfterSeconds), 429);
   }

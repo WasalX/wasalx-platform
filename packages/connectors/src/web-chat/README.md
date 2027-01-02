@@ -3,8 +3,9 @@
 Use `webChatProvider().parseConfiguration` for the active revision's
 `allowedOrigins`, `allowAnonymous` and optional `sessionTtlSeconds`. Pass the
 result as `configuration` alongside trusted bindings to `createWebChatAdapter`.
-Resolve only `secret://<tenantId>/connections/<connectionId>/web-chat/visitor-hmac`
-for website proofs. WasalX issues opaque sessions independently. Register with
+Treat `secret://<tenantId>/connections/<connectionId>/web-chat/visitor-hmac`
+as an adapter-local alias. Resolve the active connection’s versioned primary
+`hmacKey` only after verifying the scope and alias. WasalX issues opaque sessions independently. Register with
 `registry.registerCanonicalAdapter(adapter)` in that connection's registry.
 Resolve tenant, connection, allowed HTTPS origins and keys server-side.
 Reject an absent or ambiguous Origin header before CORS or session handling.

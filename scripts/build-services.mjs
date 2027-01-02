@@ -6,6 +6,7 @@ export const projects = [
   "packages/observability/tsconfig.json",
   "packages/core/tsconfig.package.json",
   "packages/core/tsconfig.domain.json",
+  "services/control-api/tsconfig.web-chat.json",
   "services/control-api/tsconfig.json",
   "services/connector-worker/tsconfig.json",
   "services/tenant-provisioner/tsconfig.json",
@@ -15,20 +16,11 @@ export const projects = [
   "services/workspace-configurator/tsconfig.json",
 ];
 
-// The first wave contains only workspace packages. Every service in the second
-// wave consumes observability and/or core outputs, so it must start after those
-// package declarations and outputs are available.
+// The adapter registry imports observability. The API imports the adapter.
 export const projectWaves = [
-  [projects[0], projects[1], projects[2]],
-  [
-    projects[3],
-    projects[4],
-    projects[5],
-    projects[6],
-    projects[7],
-    projects[8],
-    projects[9],
-  ],
+  projects.slice(0, 3),
+  projects.slice(3, 4),
+  projects.slice(4),
 ];
 
 export const compiler = resolveCompiler();

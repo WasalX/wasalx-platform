@@ -4,7 +4,6 @@ import {
   webChatNonceClaim,
   webChatSession,
   webChatSessionKey,
-  webChatSessionPolicy,
   type WebChatSession,
   type WebChatSessionKey,
   type WebChatSessionStore,
@@ -12,8 +11,12 @@ import {
 import type { PoolClient } from "pg";
 import { appendAuditEvent } from "./audit.js";
 import type { DatabaseService } from "./database.service.js";
+import { lockWebChatBinding, type WebChatBinding } from "./web-chat-binding.js";
 
 type Binding = {
+  route?: WebChatBinding["route"];
+  secretOwner?: WebChatBinding["secretOwner"];
+  visitor?: { name: string; email?: string };
   tenantId: string;
   connectionId: string;
   revisionId: string;
@@ -25,10 +28,12 @@ const denied = new Error("Web chat session denied");
 
 export function createWebChatSessionStore(
   db: Pick<DatabaseService, "withTenant">,
-  { tenantId, connectionId, revisionId, requestId, traceId }: Binding,
+  context: Binding,
 ): WebChatSessionStore & {
   revokeSession(key: WebChatSessionKey): Promise<boolean>;
 } {
+  const { tenantId, connectionId, revisionId, requestId, traceId } = context;
+  const { route, secretOwner, visitor } = context;
   const binding = [tenantId, connectionId, revisionId];
 
   function matches(key: WebChatSessionKey) {
@@ -58,31 +63,27 @@ export function createWebChatSessionStore(
   }
 
   async function active(client: PoolClient, origin: string) {
-    const result = await client.query<{
-      version: string;
-      configuration: unknown;
-    }>(
-      `SELECT c.version,r.configuration
-         FROM messaging_connections c
-         JOIN messaging_connection_revisions r
-           ON r.tenant_id=c.tenant_id AND r.connection_id=c.id AND r.id=c.active_revision_id
-         JOIN messaging_channel_types t
-           ON t.tenant_id=c.tenant_id AND t.id=c.channel_type_id
-         JOIN messaging_provider_adapters a
-           ON a.tenant_id=c.tenant_id AND a.id=c.provider_adapter_id AND a.channel_type_id=t.id
-        WHERE c.tenant_id=$1 AND c.id=$2 AND r.id=$3
-          AND c.state='WORKING' AND r.state='ACTIVE'
-          AND t.channel_key='WEB_CHAT' AND t.state='ACTIVE'
-          AND a.provider_key='web-chat' AND a.state='ACTIVE'
-          AND app.lock_current_active_tenant_for_event_admission()
-        FOR SHARE OF c,r,t,a`,
-      binding,
+    const current = await lockWebChatBinding(
+      client,
+      { tenantId, connectionId },
+      origin,
+      route?.routeHash,
     );
-    const row = result.rows[0];
-    const policy = webChatSessionPolicy.safeParse(row?.configuration);
-    if (!row || !policy.success || !policy.data.allowedOrigins.includes(origin))
+    if (
+      !current ||
+      current.revisionId !== revisionId ||
+      (secretOwner &&
+        current.secretOwner.secretReference !== secretOwner.secretReference)
+    )
       throw denied;
-    return { version: row.version, ...policy.data };
+    if (
+      route &&
+      (current.routeId !== route.routeId ||
+        current.routeVersion !== route.routeVersion ||
+        current.connectionVersion !== route.connectionVersion)
+    )
+      throw denied;
+    return { version: current.connectionVersion, ...current.configuration };
   }
 
   function audit(client: PoolClient, action: string, id: string) {
@@ -141,8 +142,8 @@ export function createWebChatSessionStore(
         const { rows } = await client.query<{ id: string }>(
           `INSERT INTO web_chat_sessions
              (tenant_id,connection_id,revision_id,origin_hash,token_hash,connection_version,
-              visitor_address,issued_at,expires_at)
-           SELECT $1,$2,$3,$4,$5,$6,$7,to_timestamp($8),to_timestamp($9)
+              visitor_address,issued_at,expires_at,contact_name,contact_email)
+           SELECT $1,$2,$3,$4,$5,$6,$7,to_timestamp($8),to_timestamp($9),$10,$11
             WHERE to_timestamp($8)<=clock_timestamp() AND to_timestamp($9)>clock_timestamp()
            ON CONFLICT DO NOTHING RETURNING id`,
           [
@@ -151,6 +152,8 @@ export function createWebChatSessionStore(
             visitorAddress,
             issuedAt,
             expiresAt,
+            visitor?.name ?? null,
+            visitor?.email ?? null,
           ],
         );
         if (!rows[0]) throw denied;

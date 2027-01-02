@@ -44,13 +44,22 @@ Run `pnpm run test:workspace-provider` for focused checks. The PostgreSQL `share
 
 ## Web chat session storage
 
-Construct `createWebChatSessionStore(db, { tenantId, connectionId, revisionId, requestId, traceId })`
-from the server-resolved binding. Use the active `WEB_CHAT` / `web-chat` revision's
+Send JSON `{requestId, visitor: {name, email?}, proof?}` to `POST /v1/web-chat/widgets/:widgetId/sessions` with credentials omitted.
+Supply a UUID for correlation, a name of 1–128 characters and an optional email of up to 254 characters.
+Contact details are unverified. Only a single-use [website proof](../packages/connectors/src/web-chat/README.md) verifies identity.
+Anonymous exchanges create fresh identities. Keep `{token, expiresAt}` in memory (Unix seconds). Never put proofs or bearers in URLs.
+
+The public widget ID (1–128 ASCII letters, digits, hyphens or underscores) hashes to a unique active route.
+Both preflight and exchange require the exact HTTPS origin and working non-legacy connection’s active revision and version.
+Reject a missing `resolveWebChatBinding(db, widgetId, origin)` result. Pass the full binding to
+`createWebChatSessionStore(db, { ...binding, requestId, traceId, visitor })` for transaction-time revalidation.
+Use the active `WEB_CHAT` / `web-chat` revision's
 `configuration` for `allowedOrigins`, `allowAnonymous` and optional `sessionTtlSeconds`.
 Pass that object as `configuration` alongside the `WebChatSessionStore` callbacks
 from `@wasalx/core/web-chat-session`. The connector verifies proofs before storage.
-Its `signingKeyFor(scope, reference)` callback must resolve only the connector's
-server-derived visitor key reference for that binding. Use `revokeSession` with the same
+The adapter’s `visitor-hmac` alias maps only to the locked connection’s
+UUID-versioned primary credential with exactly one field, `hmacKey`. Optional `publicBrand` supplies
+the frame’s public name and welcome text. Use `revokeSession` with the same
 scoped token digest and origin for logout. Session access ends on expiry, revocation
 or a connection version change. The PostgreSQL scenario is `webChatSessions`.
 
@@ -94,6 +103,7 @@ The control API counts requests in Redis under `wasalx:rate:*`, so its Redis ACL
 - **Members:** `RATE_LIMIT_MEMBER_PER_MINUTE` (1,200) requests for each member of a workspace, and for each API key unless the key has its own limit. A rotated key counts toward the workspace limit while it remains usable. Revoking the old key ends that overlap immediately and leaves its successor active. Zero-grace rotation works at the limit.
 - **Invitation email:** `RATE_LIMIT_INVITATIONS_PER_HOUR` (200) invitations and resends for each workspace.
 - **Custom provider pings** share `RATE_LIMIT_PROVIDER_PINGS_PER_MINUTE` (10, range 1–60) across workspace administrators.
+- **Web chat:** `RATE_LIMIT_WEB_CHAT_PER_MINUTE` (60) counts session exchanges and preflights per client network. A Redis outage denies the request.
 - **Public callers:** an internet address with `RATE_LIMIT_PUBLIC_FAILURES_PER_MINUTE` (120) rejected requests is blocked for the rest of the minute. Accepted requests, such as signed webhooks, do not count. Private addresses are exempt.
 
 `TRUSTED_PROXY_HOPS` (1) is the number of proxies in front of the API. Set these through `apiRateLimits` in the Helm values.

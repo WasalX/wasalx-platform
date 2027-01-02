@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { webChatPublicBrand } from "./web-chat-brand.js";
 
 export const WEB_CHAT_PROOF_MAX_SECONDS = 300;
 export const webChatDigest = z.string().regex(/^[a-f0-9]{64}$/u);
@@ -17,6 +18,7 @@ const origin = z
 export const webChatSessionPolicy = z.strictObject({
   allowedOrigins: z.array(origin).min(1).max(256),
   allowAnonymous: z.boolean(),
+  publicBrand: webChatPublicBrand.optional(),
   sessionTtlSeconds: z.int().min(1).max(86400).default(1800),
 });
 

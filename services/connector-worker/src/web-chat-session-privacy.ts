@@ -24,7 +24,7 @@ export async function exportWebChatSessions(
   return rows(
     "webChatSessions",
     ["id"],
-    `SELECT id,connection_id,revision_id,visitor_address,issued_at,expires_at,revoked_at
+    `SELECT id,connection_id,revision_id,visitor_address,contact_name,contact_email,issued_at,expires_at,revoked_at
        FROM web_chat_sessions
       WHERE tenant_id=$1 AND ($2::text IS NULL OR visitor_address=$2)
       ORDER BY id`,

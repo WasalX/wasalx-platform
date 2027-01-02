@@ -2,6 +2,12 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { Client } from "pg";
 import { DatabaseService } from "../services/control-api/dist/database.service.js";
+import {
+  issueMessagingWebhookRoute as issue,
+  revokeMessagingWebhookRoute as revoke,
+  rotateMessagingWebhookRoute as rotate,
+} from "../services/control-api/dist/messaging-webhook-routes.js";
+import { resolveWebChatBinding } from "../services/control-api/dist/web-chat-binding.js";
 import { createWebChatSessionStore } from "../services/control-api/dist/web-chat-session-store.js";
 import { exportRows } from "../services/connector-worker/dist/services/connector-worker/src/privacy-export-parts.js";
 import {
@@ -32,10 +38,11 @@ async function fixture(admin) {
      VALUES ($1,$2,$3,'web-chat','Chat','{}')`,
     [adapter, tenantId, channel],
   );
+  const reference = `secret://${tenantId}/connections/${connectionId}/web-chat/${randomUUID()}`;
   await admin.query(
     `INSERT INTO messaging_connections(id,tenant_id,channel_type_id,provider_adapter_id,name,secret_reference)
-     VALUES ($1,$2,$3,$4,'Chat','secret://synthetic/web-chat')`,
-    [connectionId, tenantId, channel, adapter],
+     VALUES ($1,$2,$3,$4,'Chat',$5)`,
+    [connectionId, tenantId, channel, adapter, reference],
   );
   await admin.query(
     `INSERT INTO messaging_connection_revisions
@@ -48,17 +55,84 @@ async function fixture(admin) {
       { allowedOrigins: [origin, secondOrigin], allowAnonymous: true },
     ],
   );
-  await admin.query(
-    "UPDATE messaging_connections SET state='WORKING',active_revision_id=$2,version=version+1 WHERE id=$1",
+  const { rows } = await admin.query(
+    "UPDATE messaging_connections SET state='WORKING',active_revision_id=$2,version=version+1 WHERE id=$1 RETURNING version",
     [connectionId, revisionId],
   );
   return {
     tenantId,
     connectionId,
     revisionId,
+    connectionVersion: rows[0].version,
     requestId: randomUUID(),
     traceId: randomUUID(),
   };
+}
+
+async function verifyWidget(admin, db, binding, other) {
+  const { tenantId, connectionId, revisionId } = binding;
+  const run = (work) => db.withTenant(tenantId, work);
+  const resolve = (id, site = origin) => resolveWebChatBinding(db, id, site);
+  const route = { ...binding, channelType: "WEB_CHAT", provider: "web-chat" };
+  const issued = await run((client) => issue(client, route));
+  const first = await resolve(issued.routeToken);
+  assert.equal(first.tenantId, tenantId);
+  assert.equal(first.connectionId, connectionId);
+  assert.equal(first.revisionId, revisionId);
+  assert.equal(first.route.routeId, issued.context.routeId);
+  assert.equal(await resolve(issued.routeToken, origin + "/"), null);
+  for (const state of ["SUSPENDED", "ACTIVE"]) {
+    await admin.query("UPDATE tenants SET state=$2 WHERE id=$1", [
+      tenantId,
+      state,
+    ]);
+    assert.deepEqual(
+      await resolve(issued.routeToken),
+      state === "ACTIVE" ? first : null,
+    );
+  }
+  const rotated = await run((client) => rotate(client, issued.context));
+  assert.equal(await resolve(issued.routeToken), null);
+  assert.equal(
+    (await resolve(rotated.routeToken)).route.routeVersion,
+    rotated.context.routeVersion,
+  );
+  await admin.query(
+    `INSERT INTO messaging_webhook_routes(tenant_id,connection_id,route_token_hash,provider_path)
+     VALUES ($1,$2,$3,'web-chat')`,
+    [other.tenantId, other.connectionId, hash(rotated.routeToken)],
+  );
+  assert.equal(await resolve(rotated.routeToken), null);
+  await admin.query(
+    "UPDATE messaging_webhook_routes SET state='PAUSED',version=version+1 WHERE tenant_id=$1",
+    [other.tenantId],
+  );
+  assert.equal(
+    await resolve(rotated.routeToken),
+    null,
+    "a paused collision stays ambiguous",
+  );
+  const replace = (prior, reference) =>
+    run(async (client) => {
+      await revoke(client, prior.context);
+      const { rows } = await client.query(
+        "UPDATE messaging_connections SET secret_reference=$2,version=version+1 WHERE id=$1 RETURNING version",
+        [connectionId, reference],
+      );
+      return issue(client, { ...route, connectionVersion: rows[0].version });
+    });
+  const primary = first.secretOwner.secretReference;
+  const foreign = await replace(
+    rotated,
+    primary.replace(tenantId, other.tenantId),
+  );
+  assert.equal(await resolve(foreign.routeToken), null);
+  const restored = await replace(foreign, primary);
+  assert.equal(await resolve(foreign.routeToken), null);
+  const current = await resolve(restored.routeToken);
+  assert.equal(current.secretOwner.secretReference, primary);
+  const visitor = { name: "Synthetic contact", email: "chat@example.invalid" };
+  return { ...binding, ...current, visitor, previous: first.route };
 }
 
 export async function verifyWebChatSessions(adminUrl, appUrl, workerConfig) {
@@ -72,11 +146,15 @@ export async function verifyWebChatSessions(adminUrl, appUrl, workerConfig) {
   else process.env.DATABASE_URL = previous;
   await Promise.all([admin.connect(), worker.connect()]);
   try {
-    const binding = await fixture(admin),
+    const original = await fixture(admin),
       other = await fixture(admin);
+    const binding = await verifyWidget(admin, db, original, other);
     const { tenantId, connectionId } = binding;
     const store = createWebChatSessionStore(db, binding);
-    const second = createWebChatSessionStore(replica, binding);
+    const second = createWebChatSessionStore(replica, {
+      ...binding,
+      requestId: randomUUID(),
+    });
     const key = { tenantId, connectionId, origin, tokenHash: hash("first") };
     const issuedAt = (
       await admin.query(
@@ -90,6 +168,9 @@ export async function verifyWebChatSessions(adminUrl, appUrl, workerConfig) {
       visitorAddress: "verified:" + hash("visitor"),
     };
     const claim = { nonceHash: hash("proof"), expiresAt: issuedAt + 240 };
+    const stale = { ...binding, route: binding.previous };
+    const staleStore = createWebChatSessionStore(db, stale);
+    assert.equal(await staleStore.createSession(session, claim), false);
     const tokens = [key.tokenHash, hash("second")];
     const outcomes = await Promise.all(
       [store, second].map((instance, index) =>
@@ -227,6 +308,8 @@ export async function verifyWebChatSessions(adminUrl, appUrl, workerConfig) {
     );
     for (const value of [
       ...tokens,
+      binding.visitor.name,
+      binding.visitor.email,
       origin,
       hash(origin),
       claim.nonceHash,
@@ -250,8 +333,12 @@ export async function verifyWebChatSessions(adminUrl, appUrl, workerConfig) {
     assert.equal(exported.length, 2);
     for (const row of exported) {
       assert.equal(row.visitor_address, session.visitorAddress);
+      assert.equal(row.contact_name, binding.visitor.name);
+      assert.equal(row.contact_email, binding.visitor.email);
       assert.deepEqual(Object.keys(row).sort(), [
         "connection_id",
+        "contact_email",
+        "contact_name",
         "expires_at",
         "id",
         "issued_at",
@@ -344,6 +431,11 @@ export async function verifyWebChatSessions(adminUrl, appUrl, workerConfig) {
       assert.equal(await second.findSession(anonKey), null);
       assert.equal(
         await store.createSession({ ...anon, tokenHash: hash(state) }),
+        false,
+      );
+      const current = createWebChatSessionStore(db, original);
+      assert.equal(
+        await current.createSession({ ...anon, tokenHash: hash(state) }),
         state === "WORKING",
       );
     }
