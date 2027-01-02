@@ -188,6 +188,7 @@ test("edited PostgreSQL tests select their registered parent scenarios", () => {
     ["tests/meta-number-release-postgres.mjs", "metaNumberRelease"],
     ["tests/meta-social-setup-postgres.mjs", "messagingProvisioning"],
     ["tests/platform-settings-postgres.mjs", "platformSettings"],
+    ["tests/scoped-rbac-postgres.mjs", "scopedRbac"],
     ["tests/platform-status-postgres.mjs", "platformStatus"],
   ]) {
     const change = { status: "M", file };
@@ -210,7 +211,7 @@ test("edited PostgreSQL tests select their registered parent scenarios", () => {
   assert.equal(output.integration, true);
   assert.equal(
     output.postgresScenarios,
-    `${postgresCore},metaNumberRelease,messagingProvisioning,platformSettings,platformStatus,workspaceClosure`,
+    `${postgresCore},metaNumberRelease,messagingProvisioning,platformSettings,scopedRbac,platformStatus,workspaceClosure`,
   );
   assert.deepEqual(
     parsePostgresShardArgs(["--scenarios", output.postgresScenarios]).scenarios,

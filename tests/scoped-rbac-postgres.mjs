@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { mock } from "node:test";
 import { Client } from "pg";
+import { Controller, Module, Post, Req } from "../services/control-api/node_modules/@nestjs/common/index.js";
+import { APP_GUARD, NestFactory } from "../services/control-api/node_modules/@nestjs/core/index.js";
+import { FastifyAdapter } from "../services/control-api/node_modules/@nestjs/platform-fastify/index.js";
+import { AuthGuard } from "../services/control-api/dist/auth.guard.js";
+import { AuthService } from "../services/control-api/dist/auth.service.js";
+import { DatabaseService } from "../services/control-api/dist/database.service.js";
+import { PermissionGuard, Requires, RequiresBindingDelegation } from "../services/control-api/dist/permission.guard.js";
 import { withFixtureTenant } from "./meta-routing-fixture.mjs";
 
 function insertRole(
@@ -411,7 +419,156 @@ export async function verifyScopedRbac(adminUrl, appUrl) {
     await verifyIsolation(app, fixture);
     await verifyConstraints(app, fixture);
     await verifyActorGuards(admin, app, fixture);
+    await verifyDelegation(admin, appUrl, fixture);
   } finally {
     await Promise.all([admin.end(), app.end()]);
+  }
+}
+
+// Test-only handlers exercise real guards without exposing mutation endpoints.
+class Probe {
+  propose(request) { return request.principal.scopedCapabilities; }
+  move() { return true; }
+  stored() { return true; }
+  ordinary() { return true; }
+}
+Controller("probe")(Probe);
+Req()(Probe.prototype, "propose", 0);
+for (const [method, path, policy] of [
+  ["propose", "propose", RequiresBindingDelegation("requestedBinding")],
+  ["move", "move/:id", RequiresBindingDelegation("updatedBinding")],
+  ["stored", "stored/:id", RequiresBindingDelegation("storedBinding")],
+  ["ordinary", "ordinary", Requires("team:write")],
+]) {
+  const descriptor = Object.getOwnPropertyDescriptor(Probe.prototype, method);
+  Post(path)(Probe.prototype, method, descriptor);
+  policy(Probe.prototype, method, descriptor);
+}
+
+async function verifyDelegation(admin, appUrl, f) {
+  const previous = process.env.DATABASE_URL;
+  let database;
+  try {
+    process.env.DATABASE_URL = appUrl;
+    database = new DatabaseService();
+  } finally {
+    if (previous === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = previous;
+  }
+  const now = 1_800_000_000;
+  // Only signature verification is substituted. Membership, MFA policy,
+  // permissions, RLS and denial writes all use the runtime connection.
+  const auth = Object.assign(Object.create(AuthService.prototype), {
+    database,
+    verify: async token => {
+      const [subject, method] = token.split(".");
+      return {
+        subject,
+        authenticationMethods: [method === "stale" ? "mfa" : method],
+        authenticatedAt: method === "stale" ? now - 3600 : now,
+      };
+    },
+  });
+  class HttpModule {}
+  Module({
+    controllers: [Probe],
+    providers: [
+      { provide: DatabaseService, useValue: database },
+      { provide: AuthService, useValue: auth },
+      { provide: APP_GUARD, useClass: AuthGuard },
+      { provide: APP_GUARD, useClass: PermissionGuard },
+    ],
+  })(HttpModule);
+  const app = await NestFactory.create(HttpModule, new FastifyAdapter(), { logger: false });
+  const clock = mock.method(Date, "now", () => now * 1000);
+  try {
+    await app.init();
+    const { tenant, member, delegate, manager, invite, settings } = f;
+    const team = { scope: "TEAM", scope_id: "a", user_id: member, role_id: invite };
+    const mailbox = { ...team, scope: "MAILBOX", role_id: settings };
+    const send = async (status, path, payload = team, actor = delegate, method = "mfa", workspace = tenant) => {
+      const response = await app.inject({
+        method: "POST",
+        url: "/probe/" + path,
+        payload,
+        headers: {
+          authorization: "Bearer " + actor + "." + method,
+          "x-wasalx-tenant-id": workspace,
+        },
+      });
+      assert.equal(response.statusCode, status, path + " " + response.body);
+      return response.json();
+    };
+    assert.deepEqual(await send(201, "propose"), [
+      { scope: "TEAM", scopeId: "a", permissions: ["team:write", "team:invite"] },
+    ]);
+    await send(403, "propose?scope_id=a", {
+      ...team, scope_id: "b", scopedCapabilities: [{ scope: "TEAM", scopeId: "b", permissions: ["team:write"] }],
+    });
+    const denials = workspace => withFixtureTenant(admin, workspace, async () =>
+      (await admin.query(
+        `SELECT action, outcome, failure_code, new_value FROM audit_events
+          WHERE tenant_id=$1 AND actor_id=$2 AND target_type='authorization'`,
+        [workspace, delegate],
+      )).rows,
+    );
+    assert.deepEqual(await denials(tenant), [
+      { action: "permission.denied", outcome: "DENIED", failure_code: "permission_denied", new_value: null },
+    ]);
+    assert.deepEqual(await denials(f.other), []);
+
+    // The same verified user belongs to another workspace with no grant there.
+    await withFixtureTenant(admin, f.other, () => admin.query(
+      "INSERT INTO tenant_memberships(tenant_id,user_id,role,state) VALUES($1,$2,'agent','ACTIVE')",
+      [f.other, delegate],
+    ));
+    await send(403, "propose", { ...team, user_id: f.foreign, role_id: f.foreignRole }, delegate, "mfa", f.other);
+    assert.deepEqual(await denials(f.other), await denials(tenant));
+
+    assert.equal((await send(403, "propose", team, delegate, "pwd")).code, "REAUTHENTICATION_REQUIRED");
+    assert.equal((await send(403, "propose", team, delegate, "stale")).code, "REAUTHENTICATION_REQUIRED");
+    await send(403, "propose", team, manager, "pwd");
+    await send(403, "propose", { ...team, role_id: settings });
+    await send(403, "propose", { ...team, role_id: f.foreignRole });
+    await send(403, "propose", { ...team, user_id: f.foreign });
+    await send(403, "propose", { ...team, scope: "TENANT", scope_id: null });
+    await send(403, "propose", mailbox);
+    await send(201, "propose", mailbox, member);
+    await send(403, "propose", mailbox, manager);
+    await send(201, "propose", team, manager);
+    await send(403, "ordinary");
+    await send(201, "ordinary", team, manager);
+    await send(201, "stored/" + f.grant);
+    await send(403, "stored/" + f.teamB);
+    await send(403, "stored/" + f.foreignBinding, team, manager);
+    await send(403, "stored/bad-id", team, manager);
+    await send(403, "move/" + f.mailbox, team, manager);
+    await send(403, "move/" + f.teamB);
+    await send(403, "move/" + f.grant, { ...team, scope_id: "b" });
+    await send(201, "move/" + f.grant);
+
+    const tenantGrant = { ...team, scope: "TENANT", scope_id: null };
+    await withFixtureTenant(admin, tenant, () => insertBinding(admin, tenant, manager, {
+      user: delegate, role: f.writer,
+    }));
+    await send(201, "propose", tenantGrant);
+    await send(403, "ordinary");
+    await send(403, "propose", { ...team, scope_id: "b" });
+
+    await withFixtureTenant(admin, tenant, () => admin.query(
+      "UPDATE scoped_role_bindings SET state='REVOKED' WHERE tenant_id=$1 AND id=$2",
+      [tenant, f.grant],
+    ));
+    await send(403, "propose");
+    await send(403, "stored/" + f.grant, team, manager);
+    await send(201, "propose", tenantGrant);
+    await withFixtureTenant(admin, tenant, () => admin.query(
+      "UPDATE custom_roles SET state='ARCHIVED' WHERE tenant_id=$1 AND id=$2",
+      [tenant, f.writer],
+    ));
+    await send(403, "propose", tenantGrant);
+  } finally {
+    clock.mock.restore();
+    await app.close();
   }
 }
