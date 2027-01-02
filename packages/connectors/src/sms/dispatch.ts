@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import {
   CanonicalMessageSchema,
-  ChannelCapabilitiesSchema,
   type CanonicalMessage,
 } from "../../../core/src/messaging-contract.js";
 import { normalizeSmsE164 } from "../../../core/src/sms.js";
@@ -18,25 +17,6 @@ export type SmsDispatch<Request> = {
     request: Scope & Request & { retries: 0; idempotencyKey: string },
   ): Promise<OutboundResult>;
 };
-
-// Canonical text describes sending. Each native decoder determines whether
-// authenticated callbacks may also carry messages or only delivery reports.
-export function nativeSmsCapabilities() {
-  return ChannelCapabilitiesSchema.parse({
-    text: true,
-    deliveryReceipts: true,
-    direct: true,
-    media: false,
-    groups: false,
-    location: false,
-    choices: "NONE",
-    templates: false,
-    flows: false,
-    reactions: false,
-    customerServiceWindowSeconds: null,
-    authModes: ["API_KEY"],
-  });
-}
 
 export function unknownOutcome() {
   return new ProviderError(

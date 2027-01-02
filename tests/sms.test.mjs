@@ -7,7 +7,7 @@ import {
   smsOptOutDecision,
 } from "../packages/core/dist/sms.js";
 import { smsPresetIdentities } from "../services/connector-worker/dist/packages/connectors/src/sms-presets.js";
-import { nativeSmsCapabilities } from "../services/connector-worker/dist/packages/connectors/src/sms/dispatch.js";
+import { nativeSmsCapabilities } from "../packages/core/dist/messaging-providers.js";
 import { customHttpPresets } from "../services/connector-worker/dist/packages/connectors/src/custom-http/presets.js";
 
 test("native SMS identities follow the existing SMS presets without transport settings", () => {
@@ -36,7 +36,7 @@ for (const name of ["twilioSms", "vonageSms", "unifonicSms"]) {
 }
 
 test("native SMS enables only direct text and delivery reports", () => {
-  const capabilities = nativeSmsCapabilities();
+  const capabilities = nativeSmsCapabilities;
   const enabled = Object.keys(capabilities).filter(
     (key) => capabilities[key] === true,
   );

@@ -2,10 +2,7 @@ import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { MessagingAdapterRegistry } from "../../../packages/connectors/src/messaging-adapter-registry.js";
-import {
-  nativeSmsCapabilities,
-  unknownOutcome,
-} from "../../../packages/connectors/src/sms/dispatch.js";
+import { unknownOutcome } from "../../../packages/connectors/src/sms/dispatch.js";
 import {
   createNativeSmsSend,
   type NativeSmsTransport,
@@ -18,6 +15,7 @@ import {
   CanonicalMessageSchema,
   type CanonicalMessage,
 } from "../../../packages/core/src/messaging-contract.js";
+import { messagingProviderDescriptor } from "../../../packages/core/src/messaging-providers.js";
 import { renderOutboundText } from "../../../packages/core/src/outbound-text.js";
 import {
   normalizeSmsE164,
@@ -343,9 +341,7 @@ export function createSmsRegistryFactory(deps: Dependencies) {
     const registry = new MessagingAdapterRegistry();
     let used = false;
     registry.registerCanonicalAdapter({
-      provider,
-      channelType: "SMS",
-      capabilities: nativeSmsCapabilities(),
+      ...messagingProviderDescriptor({ provider: settings.provider }),
       verifyWebhook: denied,
       normalizeWebhookEvents: denied,
       async sendCanonicalMessage(raw) {

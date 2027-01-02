@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, createHmac } from "node:crypto";
 import test from "node:test";
+import { messagingProviderDescriptor } from "../packages/core/dist/messaging-providers.js";
 import {
   MessagingAdapterRegistry,
   createWebChatAdapter,
@@ -103,6 +104,11 @@ test("the catalog isolates visitor proofs from service-issued session credential
     },
   });
   assert.deepEqual(catalog.capabilities, f.registered.capabilities);
+  assert.deepEqual(
+    f.registered.capabilities,
+    messagingProviderDescriptor({ provider: f.registered.provider })
+      .capabilities,
+  );
   const settings = f.config.configuration;
   assert.equal(catalog.parseConfiguration(settings).sessionTtlSeconds, 1800);
   const injected = { ...settings, secretReference: "secret://foreign" };

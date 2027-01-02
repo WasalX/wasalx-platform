@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import test from "node:test";
+import { messagingProviderDescriptor } from "../packages/core/dist/messaging-providers.js";
 import { createVonageSmsAdapter } from "../services/connector-worker/dist/packages/connectors/src/sms/vonage-adapter.js";
 import { MessagingAdapterRegistry } from "../services/connector-worker/dist/packages/connectors/src/messaging-adapter-registry.js";
 import {
@@ -441,6 +442,10 @@ const webhook = (fields) => [envelope(signed(fields)), headers];
 
 test("registry binds Vonage signing and Basic credentials to one connection", async () => {
   const a = adapter();
+  assert.deepEqual(
+    a.capabilities,
+    messagingProviderDescriptor({ provider: a.provider }).capabilities,
+  );
   assert.equal(a.capabilities.text, true);
   assert.equal(a.capabilities.deliveryReceipts, true);
   assert.equal(a.capabilities.media, false);

@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import test, { after, beforeEach } from "node:test";
 import ts from "typescript";
+import { SMS_PROVIDER_IDS } from "../packages/core/src/sms.ts";
 
 // Exercise both HTTP boundaries with the real auth, bridge and browser client.
 const hooks = registerHooks({
@@ -123,6 +124,9 @@ async function invoke(status, value = input, headers = {}, suffix = "") {
 test("the client stages standard and custom setups with the authenticated session only", async () => {
   for (const body of [
     input,
+    ...["web-chat", "email", ...Object.values(SMS_PROVIDER_IDS)].map(
+      (provider) => ({ ...input, provider }),
+    ),
     { ...input, provider: "custom_http", channelType: "SMS" },
   ]) {
     assert.deepEqual(
