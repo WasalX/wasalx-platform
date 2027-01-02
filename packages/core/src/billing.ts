@@ -190,6 +190,9 @@ export type BillingInvoice = {
   paidMinor: number;
   /** Riyals for one unit of the invoice currency on the day it was issued. */
   sarRate: number;
+  /** Exact conversion for new foreign-currency documents. Earlier documents retain their original rounding. */
+  taxSarMinor?: number;
+  totalSarMinor?: number;
   periodStart: string;
   periodEnd: string;
   issuedAt: string;
@@ -426,6 +429,64 @@ function registration(value: unknown) {
   if (!/^[A-Za-z0-9]*$/u.test(result))
     throw new Error("Registration number is invalid");
   return result;
+}
+
+// At 2^45 major units even a safe integer can lose a cent when formatted.
+const maxDocumentMinor = 2 ** 45 * 100 - 1;
+
+export function parseBillingAddonOverride(value: unknown) {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new Error("Billing fields are required");
+  const defaults = {
+    priceMinor: null,
+    quota: null,
+    term: null,
+    expectedRevision: 0,
+    billable: undefined,
+  };
+  const { priceMinor, quota, term, expectedRevision, billable } = fields(
+    { ...defaults, ...value },
+    Object.keys(defaults),
+  );
+  const terms = [...BILLING_INTERVALS, "ONE_TIME"] as const;
+  return {
+    priceMinor:
+      priceMinor === null ? null : whole(priceMinor, 0, maxDocumentMinor),
+    quota: quota === null ? null : whole(quota, 0, Number.MAX_SAFE_INTEGER),
+    term: term === null ? null : choice(term, terms),
+    expectedRevision: revision(expectedRevision),
+    billable: billable === undefined ? null : flag(billable),
+  };
+}
+
+export function parseBillingAdjustment(value: unknown) {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new Error("Billing fields are required");
+  const links = { invoiceId: null, metaCostStatementId: null };
+  const required = ["tenantId", "amountMinor", "kind", "currency", "reason"];
+  const input = fields({ ...links, ...value }, [
+    ...required,
+    ...Object.keys(links),
+  ]);
+  const optionalId = (id: unknown) => (id === null ? null : billingId(id));
+  // Preserve the original string in the idempotency hash across an upgrade.
+  const { reason } = input;
+  if (
+    typeof reason !== "string" ||
+    reason.length > 240 ||
+    !reason.trim() ||
+    /\p{Cc}/u.test(reason)
+  )
+    throw new Error("Billing reason is invalid");
+  return {
+    tenantId: billingId(input.tenantId),
+    invoiceId: optionalId(input.invoiceId),
+    metaCostStatementId: optionalId(input.metaCostStatementId),
+    amountMinor: whole(input.amountMinor, 1, maxDocumentMinor),
+    kind: choice(input.kind, ["CREDIT", "DEBIT"]),
+    currency: choice(input.currency, BILLING_CURRENCIES),
+    reason,
+  };
 }
 
 export function parseBillingPlanChoice(value: unknown) {

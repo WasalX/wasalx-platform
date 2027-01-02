@@ -114,12 +114,13 @@ export class BillingRepository {
       priceMinor: number | null;
       quota: number | null;
       term: string | null;
+      billable: boolean | null;
       expectedRevision: number;
     },
     actor: Actor,
   ) {
     return this.operations.jsonFunction(
-      "SELECT app.operator_billing_addon_override($1,$2,$3,$4,$5,$6,$7,$8) AS result",
+      "SELECT app.operator_billing_addon_override($1,$2,$3,$4,$5,$6,$7,$8,$9) AS result",
       [
         input.tenantId,
         input.addonId,
@@ -129,6 +130,7 @@ export class BillingRepository {
         input.expectedRevision,
         actor.subject,
         actor.requestId,
+        input.billable,
       ],
     );
   }
