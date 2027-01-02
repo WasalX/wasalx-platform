@@ -134,6 +134,12 @@ Supply [createMetaSocialActivation(issueRoute)](../services/control-api/src/meta
 
 Use `createMetaSocialVerifier` for challenge handling and signed events. It only needs the grant and app verification dependencies. After compiling the worker, run `node --test tests/meta-social-registry.test.mjs tests/meta-social-adapter.test.mjs` against simulated Graph responses.
 
+## Native SMS callbacks
+
+Pass the server-resolved route, request ID, original POST target, headers and raw bytes to [admitSmsWebhook](../services/connector-worker/src/sms-webhook.ts). Supply a tenant transaction that rolls back on error and the same trusted public origin as the outbox. Use the [shared callback paths](../services/connector-worker/src/sms-binding.ts) for registration. The worker rechecks the token digest and active revision before credential access. Shared HTTP ingress must invoke it separately.
+
+For Unifonic, configure one delivery report per HTTPS JSON POST. The dedicated `X-Unifonic-Webhook-Secret` header authenticates the request without signing the body. Unifonic inbound messages stay disabled.
+
 ## Native SMS outbox
 
 Only the server may add `stageId` to an adopted Twilio revision. The worker keeps this lowercase UUIDv4 in the locked revision comparison and omits it from carrier settings. Other SMS providers reject the field.
