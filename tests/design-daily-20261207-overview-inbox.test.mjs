@@ -694,7 +694,7 @@ test("People, Teams and Email each show one primary action beside the page title
   );
   assert.match(
     mailbox,
-    /<PageActions>\{editing\s*\? selected\?\.active \? null : <Button form="mailbox-form" [^>]*variant="primary"/u,
+    /<PageActions>\{editing\s*\? selected\?\.active \|\| oauthRow \? null : <Button form="mailbox-form" [^>]*variant="primary"/u,
   );
   for (const source of [team, supportTeams, mailbox])
     assert.equal(source.match(/<PageActions>/gu)?.length, 1);

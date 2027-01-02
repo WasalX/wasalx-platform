@@ -13,6 +13,7 @@ const teams = [
   { id: "3", name: "Synthetic accounts" },
 ];
 const mutationHeaders = { "content-type": "application/json" };
+const mailboxHeaders = { ...mutationHeaders, "x-wasalx-csrf": "synthetic" };
 function Administration({
   locale = "en",
   surface = "teams",
@@ -81,6 +82,7 @@ function Administration({
         ) : surface === "settings" ? (
           <MailboxSettings
             execute={execute}
+            mutationHeaders={mailboxHeaders}
             scope="storybook:synthetic-admin-settings"
             teams={teams}
           />
@@ -89,6 +91,7 @@ function Administration({
         ) : (
           <MailboxAdministration
             execute={execute}
+            mutationHeaders={mailboxHeaders}
             scope="storybook:synthetic-admin-administration"
           />
         )}

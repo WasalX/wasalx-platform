@@ -1,12 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { mailboxStepUp } from "./email-setup/oauth";
 import { MailboxSettings } from "./MailboxSettings";
 import { useI18n } from "./I18nProvider";
 import styles from "./teams/AdminPages.module.css";
 import { createLatestRequestFence } from "../lib/operator-ui";
 
-export function MailboxAdministration({ execute, scope }: {
+export function MailboxAdministration({ execute, scope, mutationHeaders }: {
+  mutationHeaders?: Record<string, string>;
   execute: <T>(operation: string, input: Record<string, unknown>, signal?: AbortSignal) => Promise<T>; scope: string;
 }) {
   const { t } = useI18n();
@@ -45,9 +47,9 @@ export function MailboxAdministration({ execute, scope }: {
     return () => { window.clearTimeout(timer); controller.abort(); };
   }, [load]);
   return <div className={styles.page}>
-    <MailboxSettings execute={execute} scope={scope} teams={teams} />
+    <MailboxSettings execute={execute} scope={scope} teams={teams} mutationHeaders={mutationHeaders} />
     {error ? <p className="settings-feedback error" role="alert">{t("mailboxes.teamsFailed")}</p> : null}
-    {reauthenticate ? <a className="button secondary wx-button" href="/auth/login?step_up=privileged&return_to=%2Fapp%3Fview%3Dsettings">{t("tenant.privacy.action.reauthenticate")}</a> : null}
+    {reauthenticate ? <a className="button secondary wx-button" href={mailboxStepUp}>{t("tenant.privacy.action.reauthenticate")}</a> : null}
     {cursor || error ? <button type="button" className={`wx-button ${styles.more}`} disabled={loading} onClick={() => {
       if (inFlight.current) return;
       const generation = lifecycle.current.generation;
