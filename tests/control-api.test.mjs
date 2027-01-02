@@ -13,6 +13,7 @@ import { CaseWorkspaceHealthWorker } from "../services/control-api/dist/case-wor
 import { PUBLIC_ROUTE } from "../services/control-api/dist/auth.guard.js";
 import { HealthController } from "../services/control-api/dist/health.controller.js";
 import { TenantHealthController } from "../services/control-api/dist/tenant-health.controller.js";
+import { ConnectionsController } from "../services/control-api/dist/connections.controller.js";
 import { GroupsController } from "../services/control-api/dist/groups.controller.js";
 import { MetaGroupsController } from "../services/control-api/dist/meta-groups.controller.js";
 import { PermissionGuard, Requires } from "../services/control-api/dist/permission.guard.js";
@@ -32,6 +33,15 @@ function permissionContext(controller, handler, principal) {
     switchToHttp: () => ({ getRequest: () => ({ principal }) }),
   };
 }
+
+test("the catalog uses the existing connection read grant and requires a tenant principal", () => {
+  const guard = new PermissionGuard(new Reflector());
+  const handler = ConnectionsController.prototype.catalog;
+  assert.equal(Reflect.getMetadata("wasalx:permission", handler), "connection:read");
+  for (const role of ["tenant_owner", "tenant_admin", "supervisor", "agent", "auditor"])
+    assert.equal(guard.canActivate(permissionContext(ConnectionsController, handler, { role })), true);
+  assert.throws(() => guard.canActivate(permissionContext(ConnectionsController, handler)), ForbiddenException);
+});
 
 test("the permission guard denies a route without authorization metadata", () => {
   const guard = new PermissionGuard(new Reflector());

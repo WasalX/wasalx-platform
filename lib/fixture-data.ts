@@ -1274,6 +1274,20 @@ const clientRoutingIntegrations: Array<Record<string, unknown>> = [
 ];
 const clientRoutingQualifications: Array<Record<string, unknown>> = [];
 
+export async function getConnectionCatalogTotals(tenantId: string) {
+  const { connectionIsReady } = await import("./connection-readiness.ts");
+  const totals = new Map<string, { provider: string; channel: string; configured: number; active: number }>();
+  for (const row of connections) {
+    if (row.tenant_id !== tenantId || row.state === "REVOKED") continue;
+    const provider = String(row.provider).toLowerCase();
+    const total = totals.get(provider) ?? { provider, channel: "WHATSAPP", configured: 0, active: 0 };
+    total.configured++;
+    if (connectionIsReady(row)) total.active++;
+    totals.set(provider, total);
+  }
+  return [...totals.values()];
+}
+
 export async function getDashboardData() {
   const { role } = fixturePersona();
   return {

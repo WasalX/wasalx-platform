@@ -151,6 +151,12 @@ The [client routing scenario](../tests/routing-policy-postgres.mjs) verifies pla
 
 The [policy resolver scenario](../tests/policy-resolver-postgres.mjs) checks that direct reads expose only the current workspace’s policy heads and versions. The resolver merges active system and plan defaults for that workspace. The [foreign key check](../tests/support/tenant-foreign-keys.mjs) verifies that each tenant key matches its parent tenant or has the specific trigger guards required for global policies and notices.
 
+### Workspace channel totals
+
+`GET /api/connections/catalog` returns `{ data: [{ provider, channel, configured, active }] }` from `GET /v1/connections/catalog`. Both require `connection:read`. Email counts also require `settings:read`. A successful response omits zero-count providers. A failed request leaves totals unknown. The [PostgreSQL catalog scenario](../tests/connection-catalog-postgres.mjs) checks one tenant-scoped aggregate beyond the phone page limit, including aliases, duplicate legacy projections and a second workspace.
+
+Configured totals include active connections and exclude revoked connections, retired adapters and channels, unknown pairs and preview-only custom HTTP. Web chat aliases share `webchat` and registered SMS transports share `sms`. WAHA requires a working session on a healthy worker with a current lease and a status from its current boot. Meta requires a working session, available provider, active webhook, current routing approval and a processed message since admission. Neutral connections remain configured until the server can attest to current transport readiness. Credentials, names, addresses and connection IDs stay outside the response.
+
 ## Canonical Zammad handoff
 
 The [worker](../services/connector-worker/src/canonical-zammad-handoff.ts) accepts only the internal tenant, connection, revision, conversation and message UUIDs from trusted automation. Call `enqueueCanonicalZammadHandoff(client, work)` inside the tenant transaction for a new, unsuppressed inbound. A server-approved active revision must explicitly set `configuration.zammadHandoff` to `{ "groupId": "8" }` with the destination’s numeric group ID. Omit the setting to disable handoff. Only unthreaded, direct-only text with no public capability is supported. The add-on must have the generic ticket columns and the compatibility group ID must fit 255 characters.

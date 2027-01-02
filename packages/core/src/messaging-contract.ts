@@ -9,6 +9,44 @@ export const ChannelTypeSchema = z
   .regex(/^[A-Z][A-Z0-9_]*$/u, "Channel type must be an uppercase identifier");
 export type ChannelType = z.infer<typeof ChannelTypeSchema>;
 
+/** Public catalog identities only. Tenant-defined adapter keys are private. */
+export const catalogChannels = Object.freeze({
+  waha: "WHATSAPP",
+  meta: "WHATSAPP",
+  email: "EMAIL",
+  telegram: "TELEGRAM",
+  slack: "SLACK",
+  instagram: "INSTAGRAM",
+  messenger: "MESSENGER",
+  x: "X",
+  tiktok: "TIKTOK",
+  webchat: "WEB_CHAT",
+  sms: "SMS",
+} as const);
+
+const catalogProviders = Object.keys(
+  catalogChannels,
+) as (keyof typeof catalogChannels)[];
+const catalogTotal = z
+  .strictObject({
+    provider: z.enum(catalogProviders),
+    channel: z.string(),
+    configured: z.int().positive(),
+    active: z.int().nonnegative(),
+  })
+  .refine(
+    (row) =>
+      row.channel === catalogChannels[row.provider] &&
+      row.active <= row.configured,
+  );
+export type ConnectionCatalogTotal = z.infer<typeof catalogTotal>;
+export const ConnectionCatalogSchema = z
+  .array(catalogTotal)
+  .max(catalogProviders.length)
+  .refine(
+    (rows) => new Set(rows.map((row) => row.provider)).size === rows.length,
+  );
+
 export const ParticipantAddressTypeSchema = z.enum([
   "PHONE",
   "EMAIL",

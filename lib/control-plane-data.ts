@@ -1,3 +1,4 @@
+import type { RequestPrincipal } from "./request-auth.ts";
 import type { AuditFilter, AuditPerson } from "./audit-filter.ts";
 import { WORKSPACE_INLINE_MEDIA_TYPES } from "../packages/core/src/media";
 import type { GroupInviteCapability, GroupInviteLink, GroupInviteReset } from "../packages/core/src/group-invite";
@@ -353,6 +354,13 @@ export async function getDashboardData(scope: DashboardScope = "full") {
     audit: normalizeAuditRows(audit),
     health,
   }, scope);
+}
+
+export async function getConnectionCatalogTotals(expected: RequestPrincipal) {
+  const session = await currentPortalSession();
+  if (session.tenantId !== expected.tenantId || session.userId !== expected.userId || session.role !== expected.role)
+    throw new ControlPlaneError("Session context changed", 403);
+  return call<unknown>(session, "/v1/connections/catalog");
 }
 
 /** Reads one connection page for the portal BFF and the incremental list view. */
