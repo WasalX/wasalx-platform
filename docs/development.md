@@ -118,6 +118,43 @@ Workspace owners and admins with `connection:write` can POST `{"url":"<outbound 
 
 HTTP 200 returns only `{status, latencyMs, code}`. `REACHABLE` means the origin replied, including 4xx and 5xx responses. It provides no assurance about credentials or message delivery. A 3xx returns `REDIRECT_BLOCKED`. Other diagnostics have null status (`INVALID_URL`, `PRIVATE_ADDRESS`, `DNS_FAILED`, `TIMEOUT`, `CONNECTION_FAILED`). The tenant audit records the same diagnostics without the URL. Malformed bodies return 400.
 
+## Slack app registrations
+
+The server-only [loadSlackApps](../packages/connectors/src/slack/apps.ts) reads
+`SLACK_APPS_FILE`. An unset path enables no apps. A synthetic file looks like this.
+
+```json
+{
+  "schemaVersion": 1,
+  "apps": [
+    {
+      "enabled": true,
+      "appId": "A123",
+      "clientId": "123.456",
+      "redirectUri": "https://portal.example/oauth/slack/callback",
+      "scopes": ["chat:write", "im:read"],
+      "clientSecretReference": "secret://platform/slack/A123/client-secret",
+      "signingSecretReference": "secret://platform/slack/A123/signing-secret"
+    }
+  ]
+}
+```
+
+Each app and client ID must be unique, including disabled rows. Omit `enabled`
+to disable a row. Scopes default to `chat:write`. Register the exact HTTPS
+callback with Slack on a DNS hostname and port 443, using only letters, digits,
+hyphens and underscores in each path segment. Use the two exact app-owned
+reference paths shown above, replacing `A123` with the registered app ID.
+
+Call `apps.oauth(appId, dependencies)` with the server-selected app ID and
+the authorized installation's dependencies. Only the OAuth exchange uses
+`secrets.resolveHmac` for the client secret. Pass
+[`slackSigning(apps, sidecarUrl, bearerToken)`](../services/connector-worker/src/slack-signing.ts)
+as the worker registry's `slackSigning` dependency. It reads a single
+`hmacKey` or `value` from the app signing slot through a dedicated resolver.
+Keep the bot token on the locked connection revision. Loading registrations
+does not activate dispatch or expose a setup endpoint.
+
 ## Internal Instagram and Messenger setup
 
 After one-use state consumption, the server's `reserve(attempt)` calls `reserveMessagingConnection` with the authenticated principal, request ID, provider, connection ID and expected version. Pass its receipt and the frozen attempt to [reserveMetaSocialSetup(deps, attempt, receipt)](../services/control-api/src/meta-social-setup.ts). Supply the tenant database, actor, request ID, registered app secret lookup, provisioning and credential services. The returned reservation implements [the OAuth callback contract](../services/control-api/src/meta-social-oauth-callback.ts). Public setup stays disabled.

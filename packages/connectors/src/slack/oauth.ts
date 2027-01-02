@@ -86,6 +86,7 @@ const registration = authorization
   })
   .strict();
 export type SlackAppRegistration = z.input<typeof registration>;
+export { registration as SlackAppRegistrationSchema };
 const authorizeInput = authorization.extend({
   state: stateSchema,
   teamId: teamId.optional(),
@@ -202,6 +203,13 @@ const authTest = z.object({
 
 export { identity as SlackIdentitySchema, authTest as SlackAuthTestSchema };
 export const SlackBotTokenSchema = grantSchema.shape.access_token;
+
+export const SlackAppSecretSchema = z
+  .string()
+  .regex(/^[!-~]{16,4096}$/u)
+  .refine(
+    (value) => !value.startsWith("secret://") && !value.startsWith("xoxb-"),
+  );
 
 export const SlackBotCredentialSchema = z.strictObject({
   accessToken: SlackBotTokenSchema,
@@ -426,11 +434,7 @@ export class SlackOAuthV2 {
       kind: "exact",
       expectedReference: clientSecretReference,
     });
-    if (
-      typeof secret !== "string" ||
-      !/^[\x21-\x7e]{16,4096}$/u.test(secret) ||
-      secret.startsWith("secret://")
-    )
+    if (!SlackAppSecretSchema.safeParse(secret).success)
       throw failure("EXCHANGE");
     return `Basic ${Buffer.from(`${clientId}:${secret}`).toString("base64")}`;
   }
