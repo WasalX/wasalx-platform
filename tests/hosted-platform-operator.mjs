@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { seedBillingRevenue } from "./support/billing-revenue.mjs";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
@@ -37,7 +38,7 @@ const standardCases = new Map([
   ["meta-cost-operator.spec.ts", 5],
   ["meta-transition-operator.spec.ts", 5],
   ["meta-deletion.fixture.ts", 1],
-  ["platform-operations.spec.ts", 14],
+  ["platform-operations.spec.ts", 15],
   ["platform-releases.spec.ts", 1],
   ["platform-worker-conflict.spec.ts", 1],
 ]);
@@ -390,6 +391,15 @@ if (
           "Worker mode replay returned the original response with one audit row per applied change",
         );
 
+        phase = "billing revenue fixture";
+        await resources.admin.query("BEGIN");
+        try {
+          await seedBillingRevenue(resources.admin);
+          await resources.admin.query("COMMIT");
+        } catch (error) {
+          await resources.admin.query("ROLLBACK");
+          throw error;
+        }
         phase = "registered cases";
         await withSignedPublicDeletionClock(
           resources.admin,

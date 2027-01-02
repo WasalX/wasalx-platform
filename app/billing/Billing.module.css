@@ -520,3 +520,28 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
+
+.revenue {
+  align-items: start;
+}
+
+.revenue .actions {
+  align-items: center;
+}
+
+.revenue .panelBody {
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+
+/* Keep the adjustment form next to the queue even on a full page. */
+@media (width > 760px) {
+  .revenue {
+    grid-template-rows: auto auto 1fr;
+  }
+
+  .revenue > section:nth-child(2) {
+    grid-column: 2;
+    grid-row: 1 / -1;
+  }
+}

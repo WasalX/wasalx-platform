@@ -9,17 +9,33 @@ test("billing revenue and auditable adjustment routes are allow-listed", async (
   assert.equal(allowedPlatformProxyRoute("GET", "billing/revenue"), true);
   assert.equal(allowedPlatformProxyRoute("POST", "billing/adjustments"), true);
   const calls = [];
+  const invoice = "41000000-1000-4000-8000-000000000001";
+  const page = {
+    mrrMinor: { SAR: 2101, USD: 1026 },
+    arrMinor: { SAR: 25206, USD: 12313 },
+    arAging: {
+      current: { SAR: 0, USD: 1102 },
+      pastDue: { SAR: 201201, USD: 0 },
+    },
+    delinquency: [
+      {
+        invoiceId: invoice,
+        tenantId: tenant,
+        tenantName: "Revenue 1",
+        currency: "SAR",
+        dueMinor: 901,
+        dueAt: "2020-01-01T00:00:00Z",
+        nextAction: "Contact payer",
+        suspensionState: "SUSPENDED",
+      },
+    ],
+    nextCursor: invoice,
+  };
   const billing = {
     isConfigured: () => true,
     revenue: async (...args) => {
       calls.push(["revenue", ...args]);
-      return {
-        mrrMinor: 100,
-        arrMinor: 1200,
-        arAging: { current: 0, pastDue: 0 },
-        delinquency: [],
-        nextCursor: null,
-      };
+      return page;
     },
     adjustment: async (...args) => {
       calls.push(["adjustment", ...args]);
@@ -34,13 +50,23 @@ test("billing revenue and auditable adjustment routes are allow-listed", async (
     id: "request-1",
     platformOperator: { subject: "operator-1" },
   };
-  assert.deepEqual(await controller.revenue(request, undefined, "20"), {
-    mrrMinor: 100,
-    arrMinor: 1200,
-    arAging: { current: 0, pastDue: 0 },
-    delinquency: [],
-    nextCursor: null,
-  });
+  assert.deepEqual(await controller.revenue(request, undefined, "1"), page);
+  await controller.revenue(request, page.nextCursor, "200");
+  const actor = { subject: "operator-1", requestId: "request-1" };
+  assert.deepEqual(calls, [
+    ["revenue", null, 1, actor],
+    ["revenue", invoice, 200, actor],
+  ]);
+  for (const [cursor, limit] of [
+    ["", "1"],
+    ["invalid", "1"],
+    [invoice, "201"],
+  ]) {
+    await assert.rejects(controller.revenue(request, cursor, limit), {
+      status: 400,
+    });
+  }
+  assert.equal(calls.length, 2);
   const result = await controller.adjustment(request, "idem-1", {
     tenantId: tenant,
     kind: "CREDIT",
@@ -49,7 +75,6 @@ test("billing revenue and auditable adjustment routes are allow-listed", async (
     reason: "Synthetic service credit",
   });
   assert.equal(result.duplicate, false);
-  assert.equal(calls[0][0], "revenue");
-  assert.equal(calls[1][0], "adjustment");
-  assert.equal(calls[1][1].tenantId, tenant);
+  assert.equal(calls[2][0], "adjustment");
+  assert.equal(calls[2][1].tenantId, tenant);
 });

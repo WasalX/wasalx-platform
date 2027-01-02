@@ -7,6 +7,7 @@ import { BillingRepository } from "../services/control-api/dist/billing.reposito
 import { pollFor } from "./support/poll-for.mjs";
 import { verifyDunningBatches } from "./billing-dunning-postgres.mjs";
 import { verifyGatewayRuntime, withGatewayLogin } from "./billing-gateway-runtime-postgres.mjs";
+import { seedBillingRevenue } from "./support/billing-revenue.mjs";
 
 const code = (expected) => (error) => error.code === expected;
 
@@ -91,6 +92,7 @@ export async function verifyBilling({
     (await clock.query("SELECT app.advance_billing_periods() AS changed"))
       .rows[0].changed;
   try {
+    await verifyRevenue(admin, app);
     for (const [id, name] of [
       [tenant, "billing-one"],
       [foreign, "billing-two"],
@@ -1443,4 +1445,67 @@ async function verifyQuotaEnforcement({ adminUrl, app, plan, catalogPlan, member
     .map(e => e.kind), ["billing.quota_reached"]);
   const quotaAudits = (await admin.query("SELECT action FROM audit_events WHERE tenant_id=$1 AND request_id='billing-quota'", [tenantA])).rows.map((r) => r.action);
   for (const a of ["billing.quota_warning", "billing.quota_reached", "billing.quota_resolved"]) assert.ok(quotaAudits.includes(a), a);
+}
+
+async function verifyRevenue(admin, app) {
+  const query =
+    "SELECT app.operator_billing_revenue($1,200,'revenue-test',$2) AS result";
+  const read = async (cursor = null) =>
+    (await admin.query(query, [cursor, randomUUID()])).rows[0].result;
+  await assert.rejects(app.query(query, [null, randomUUID()]), code("42501"));
+  await admin.query("BEGIN ISOLATION LEVEL REPEATABLE READ");
+  try {
+    const baseline = await read();
+    await seedBillingRevenue(admin);
+    const expected = (
+      await admin.query(
+        "SELECT id FROM billing_invoices WHERE state='OPEN' ORDER BY due_at,id",
+      )
+    ).rows.map(({ id }) => id);
+    await admin.query("SET LOCAL ROLE wasalx_platform_operations_client");
+    const arr = {
+      SAR: baseline.arrMinor.SAR + 12003 + 12003 + 1200,
+      USD: baseline.arrMinor.USD + (501 + 25) * 12 + 6001,
+    };
+    const seen = [];
+    let cursor = null;
+    for (let offset = 0; offset < expected.length; offset += 200) {
+      const page = await read(cursor);
+      assert.deepEqual(page.arrMinor, arr);
+      // Round the combined annual plans and recurring add-on once per currency.
+      assert.deepEqual(page.mrrMinor, {
+        SAR: Math.round(arr.SAR / 12),
+        USD: Math.round(arr.USD / 12),
+      });
+      const { current, pastDue } = baseline.arAging;
+      assert.deepEqual(page.arAging, {
+        current: { ...current, USD: current.USD + 1102 },
+        pastDue: { ...pastDue, SAR: pastDue.SAR + 201201 },
+      });
+      assert.deepEqual(
+        page.delinquency.map((row) => row.invoiceId),
+        expected.slice(offset, offset + 200),
+      );
+      cursor = page.nextCursor;
+      assert.equal(
+        cursor,
+        offset + 200 < expected.length ? expected[offset + 199] : null,
+      );
+      seen.push(...page.delinquency);
+    }
+    const overdue = seen.filter((row) => row.tenantName === "Revenue 1");
+    assert.equal(overdue.length, 201);
+    assert.ok(
+      overdue.every(
+        (row) =>
+          row.suspensionState === "SUSPENDED" &&
+          row.nextAction === "Contact payer",
+      ),
+    );
+    const future = seen.find((row) => row.tenantName === "Revenue 7");
+    assert.equal(future.suspensionState, null);
+    assert.equal(future.nextAction, "Monitor");
+  } finally {
+    await admin.query("ROLLBACK");
+  }
 }

@@ -24,6 +24,7 @@ import {
   type BillingCatalogPlan,
   type BillingInvoice,
   type BillingInvoicePage,
+  type BillingRevenuePage,
   type BillingSettings,
 } from "../../packages/core/src/billing.ts";
 import { PRODUCT_FEATURES } from "../../packages/core/src/product-features.ts";
@@ -50,6 +51,7 @@ import {
 } from "../billing/presentation";
 import billingStyles from "../billing/Billing.module.css";
 import { EmptyNote, Segmented, Tag } from "../design-system/kit";
+import { busyButton, guardBusyButton } from "../design-system/primitives";
 import { useI18n } from "../I18nProvider";
 import { ModalDialog } from "../ModalDialog";
 import { NativeDateField } from "../tenant-ui";
@@ -68,25 +70,6 @@ const PlatformZatca = lazy(async () => ({
 
 type Operator = { csrfToken: string };
 type Account = BillingAccount & { tenantId: string; tenantName: string };
-type Revenue = {
-  mrrMinor: { SAR: number; USD: number };
-  arrMinor: { SAR: number; USD: number };
-  arAging: {
-    current: { SAR: number; USD: number };
-    pastDue: { SAR: number; USD: number };
-  };
-  delinquency: {
-    invoiceId: string;
-    tenantId: string;
-    tenantName: string;
-    currency: "SAR" | "USD";
-    dueMinor: number;
-    dueAt: string;
-    nextAction: string;
-    suspensionState: string | null;
-  }[];
-  nextCursor: string | null;
-};
 type Dialog =
   | { kind: "plan"; plan: BillingCatalogPlan | null }
   | { kind: "assign"; account: Account }
@@ -120,7 +103,6 @@ export function PlatformBilling({
     useState<(typeof SECTIONS)[number]>("organization");
   const [catalog, setCatalog] = useState<BillingCatalog | null>(null);
   const [account, setAccount] = useState<Account | null>(null);
-  const [revenue, setRevenue] = useState<Revenue | null>(null);
   const [failed, setFailed] = useState(false);
   const [version, setVersion] = useState(0);
   const [dialog, setDialog] = useState<Dialog>(null);
@@ -135,19 +117,15 @@ export function PlatformBilling({
       platformRequest<BillingCatalog>(operator, "billing/catalog", {
         signal: controller.signal,
       }),
-      platformRequest<Revenue>(operator, "billing/revenue", {
-        signal: controller.signal,
-      }),
       tenantId
         ? platformRequest<Account>(operator, `billing/tenants/${tenantId}`, {
             signal: controller.signal,
           })
         : null,
     ])
-      .then(([nextCatalog, nextRevenue, nextAccount]) => {
+      .then(([nextCatalog, nextAccount]) => {
         if (controller.signal.aborted) return;
         setCatalog(nextCatalog);
-        setRevenue(nextRevenue);
         setAccount(nextAccount);
         setFailed(false);
       })
@@ -220,7 +198,12 @@ export function PlatformBilling({
         </div>
       ) : null}
       {section === "revenue" ? (
-        <RevenuePanel canManage={canManage} revenue={revenue} save={save} />
+        <RevenuePanel
+          key={version}
+          canManage={canManage}
+          operator={operator}
+          save={save}
+        />
       ) : null}
       {section === "organization" ? (
         <>
@@ -413,57 +396,144 @@ export function PlatformBilling({
 
 function RevenuePanel({
   canManage,
-  revenue,
+  operator,
   save,
 }: {
   canManage: boolean;
-  revenue: Revenue | null;
+  operator: Operator;
   save: Save;
 }) {
   const { locale, t } = useI18n();
-  const [saving, setSaving] = useState(false);
-  if (!revenue)
-    return (
-      <Panel title={t("operatorBilling.revenue.title")}>
-        <p className={billingStyles.muted}>
-          {t("operatorBilling.errors.load")}
-        </p>
-      </Panel>
-    );
+  const { error, saving, submit } = useSave(save);
+  // Keep the last successful page visible while navigating or retrying.
+  const [requested, requestPage] = useState<string[]>([]);
+  const [page, setPage] = useState<{
+    revenue: BillingRevenuePage;
+    cursors: string[];
+  } | null>(null);
+  const [failed, setFailed] = useState(false);
+  const loading = !failed && requested !== page?.cursors;
+  const navigate = (cursors: string[]) => {
+    setFailed(false);
+    requestPage(cursors);
+  };
+  useEffect(() => {
+    const controller = new AbortController();
+    const query = new URLSearchParams({ limit: "50" });
+    const cursor = requested.at(-1);
+    if (cursor) query.set("cursor", cursor);
+    void platformRequest<BillingRevenuePage>(
+      operator,
+      `billing/revenue?${query}`,
+      {
+        signal: controller.signal,
+      },
+    )
+      .then((revenue) => {
+        if (!controller.signal.aborted) {
+          setPage({ revenue, cursors: requested });
+          setFailed(false);
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setFailed(true);
+      });
+    return () => controller.abort();
+  }, [operator, requested]);
+
+  const failure = failed ? (
+    <div className={styles.alert} role="alert">
+      <span>{t("operatorBilling.errors.load")}</span>
+      <button
+        className={styles.secondaryButton}
+        onClick={() => navigate([...requested])}
+        type="button"
+      >
+        {t("billing.retry")}
+      </button>
+    </div>
+  ) : null;
+  if (!page) return failure ?? <p role="status">{t("platform.loading")}</p>;
+  const { revenue, cursors } = page;
+  const next = revenue.nextCursor;
   return (
-    <div className={billingStyles.columns}>
+    <div className={`${billingStyles.columns} ${billingStyles.revenue}`}>
       <Panel title={t("operatorBilling.revenue.title")}>
-        <dl>
-          <dt>MRR</dt>
-          <dd>
-            {money(revenue.mrrMinor.SAR, "SAR", locale)} ·{" "}
-            {money(revenue.mrrMinor.USD, "USD", locale)}
-          </dd>
-          <dt>ARR</dt>
-          <dd>
-            {money(revenue.arrMinor.SAR, "SAR", locale)} ·{" "}
-            {money(revenue.arrMinor.USD, "USD", locale)}
-          </dd>
-          <dt>{t("operatorBilling.revenue.current")}</dt>
-          <dd>
-            {money(revenue.arAging.current.SAR, "SAR", locale)} ·{" "}
-            {money(revenue.arAging.current.USD, "USD", locale)}
-          </dd>
-          <dt>{t("operatorBilling.revenue.pastDue")}</dt>
-          <dd>
-            {money(revenue.arAging.pastDue.SAR, "SAR", locale)} ·{" "}
-            {money(revenue.arAging.pastDue.USD, "USD", locale)}
-          </dd>
+        <dl className={billingStyles.facts}>
+          {(
+            [
+              ["mrr", revenue.mrrMinor],
+              ["arr", revenue.arrMinor],
+              ["current", revenue.arAging.current],
+              ["pastDue", revenue.arAging.pastDue],
+            ] as const
+          ).map(([label, amounts]) => (
+            <div key={label}>
+              <dt>{t(`operatorBilling.revenue.${label}`)}</dt>
+              {BILLING_CURRENCIES.map((currency) => (
+                <dd key={currency}>
+                  <bdi>{money(amounts[currency], currency, locale)}</bdi>
+                </dd>
+              ))}
+            </div>
+          ))}
         </dl>
       </Panel>
       <Panel title={t("operatorBilling.revenue.delinquency")}>
+        {cursors.length || next ? (
+          <div className={billingStyles.actions}>
+            <button
+              className={styles.secondaryButton}
+              aria-disabled={!cursors.length || loading}
+              onClickCapture={guardBusyButton}
+              {...busyButton(loading && requested.length < cursors.length)}
+              onClick={() => navigate(cursors.slice(0, -1))}
+              type="button"
+            >
+              {t("operatorBilling.revenue.previous")}
+            </button>
+            <span role="status">
+              {t("operatorBilling.revenue.page", {
+                page: formatNumber(cursors.length + 1, locale),
+              })}
+            </span>
+            <button
+              className={styles.secondaryButton}
+              aria-disabled={!next || loading}
+              onClickCapture={guardBusyButton}
+              {...busyButton(loading && requested.length > cursors.length)}
+              onClick={() => next && navigate([...cursors, next])}
+              type="button"
+            >
+              {t("operatorBilling.revenue.next")}
+            </button>
+          </div>
+        ) : null}
+        {failure}
         {revenue.delinquency.length ? (
-          <ul>
+          <ul className={billingStyles.refusals}>
             {revenue.delinquency.map((item) => (
               <li key={item.invoiceId}>
-                <bdi>{item.tenantName}</bdi> ·{" "}
-                {money(item.dueMinor, item.currency, locale)} ·{" "}
-                {item.nextAction} · {item.suspensionState ?? "ACTIVE"}
+                <div>
+                  <p>
+                    <bdi>{item.tenantName}</bdi>
+                  </p>
+                  <p className={billingStyles.muted}>
+                    <bdi>{money(item.dueMinor, item.currency, locale)}</bdi> ·{" "}
+                    {t(
+                      item.nextAction === "Contact payer"
+                        ? "operatorBilling.revenue.contact"
+                        : "operatorBilling.revenue.monitor",
+                    )}
+                  </p>
+                </div>
+                <Tag
+                  hue={item.suspensionState === "SUSPENDED" ? "coral" : "gray"}
+                >
+                  {t(
+                    `operatorBilling.revenue.state.${item.suspensionState ?? "NONE"}`,
+                  )}
+                </Tag>
               </li>
             ))}
           </ul>
@@ -476,23 +546,27 @@ function RevenuePanel({
       {canManage ? (
         <Panel title={t("operatorBilling.revenue.adjustment")}>
           <form
+            className={`${styles.formGrid} ${billingStyles.nested}`}
             onSubmit={(event) => {
               event.preventDefault();
-              if (saving) return;
               const form = new FormData(event.currentTarget);
-              setSaving(true);
-              void save("adjustments", {
+              void submit("adjustments", {
                 tenantId: String(form.get("tenantId")),
                 amountMinor: Number(form.get("amountMinor")),
                 kind: String(form.get("kind")),
                 currency: String(form.get("currency")),
                 reason: String(form.get("reason")),
-              }).finally(() => setSaving(false));
+              });
             }}
           >
             <label>
               {t("operatorBilling.revenue.tenantId")}
-              <input name="tenantId" required pattern="[0-9a-fA-F-]{36}" />
+              <input
+                dir="ltr"
+                name="tenantId"
+                required
+                pattern="[0-9a-fA-F-]{36}"
+              />
             </label>
             <label>
               {t("operatorBilling.revenue.amount")}
@@ -512,17 +586,19 @@ function RevenuePanel({
             <label>
               {t("operatorBilling.revenue.currency")}
               <select name="currency" defaultValue="SAR">
-                <option>SAR</option>
-                <option>USD</option>
+                {BILLING_CURRENCIES.map((currency) => (
+                  <option key={currency}>{currency}</option>
+                ))}
               </select>
             </label>
             <label>
               {t("operatorBilling.revenue.reason")}
               <input name="reason" required maxLength={240} />
             </label>
+            {error ? <p role="alert">{error}</p> : null}
             <button
               className={styles.primaryButton}
-              disabled={saving}
+              {...busyButton(saving)}
               type="submit"
             >
               {t("operatorBilling.revenue.saveAdjustment")}
