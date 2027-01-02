@@ -1,8 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import {
+  access,
+  cp,
+  mkdir,
+  mkdtemp,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import {
   buildServices,
   parseConcurrency,
@@ -116,10 +125,14 @@ test("dependency waves start in order and cap active project processes", async (
     "dependent-b",
   ]);
   assert.equal(active.max, 2);
+  assert.deepEqual(projectWaves[1], [
+    "services/control-api/tsconfig.adapters.json",
+  ]);
   assert.deepEqual(projectWaves.flat(), [
     "packages/observability/tsconfig.json",
     "packages/core/tsconfig.package.json",
     "packages/core/tsconfig.domain.json",
+    "services/control-api/tsconfig.adapters.json",
     "services/control-api/tsconfig.json",
     "services/connector-worker/tsconfig.json",
     "services/tenant-provisioner/tsconfig.json",
@@ -128,6 +141,40 @@ test("dependency waves start in order and cap active project processes", async (
     "services/workspace-provider/tsconfig.json",
     "services/workspace-configurator/tsconfig.json",
   ]);
+});
+
+test("built control API imports resolve outside the workspace with declarations", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "wasalx-api-imports-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  // Keep root dependencies from masking undeclared API runtime dependencies.
+  const service = resolve("services/control-api");
+  await cp(join(service, "package.json"), join(root, "package.json"));
+  await cp(join(service, "dist/adapters"), join(root, "dist/adapters"), {
+    recursive: true,
+  });
+  await symlink(
+    join(service, "node_modules"),
+    join(root, "node_modules"),
+    "junction",
+  );
+  const probe = join(root, "dist/probe.js");
+  await writeFile(
+    probe,
+    `
+    export { webChatProvider } from "#web-chat";
+    export { stageSmsConnection } from "#sms-staging";
+    export { admitEmailArticle, createEmailAdapter } from "#email-adapter";
+    export const resolveImport = import.meta.resolve;
+  `,
+  );
+  const api = await import(pathToFileURL(probe));
+  assert.equal(typeof api.webChatProvider, "function");
+  assert.equal(typeof api.stageSmsConnection, "function");
+  assert.equal(typeof api.admitEmailArticle, "function");
+  assert.equal(typeof api.createEmailAdapter, "function");
+  for (const name of ["#web-chat", "#sms-staging", "#email-adapter"]) {
+    await access(new URL(api.resolveImport(name).replace(/\.js$/u, ".d.ts")));
+  }
 });
 
 test("clean native build mode completes dependency waves before dependents", async () => {

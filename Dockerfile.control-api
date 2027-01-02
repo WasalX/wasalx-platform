@@ -31,6 +31,7 @@ FROM dependencies AS build
 COPY services/control-api ./services/control-api
 COPY packages/observability ./packages/observability
 COPY packages/core ./packages/core
+COPY packages/connectors/src ./packages/connectors/src
 COPY lib/domain.ts lib/literal-matcher.ts ./lib/
 COPY release/crd-contract.json ./release/crd-contract.json
 COPY tsconfig.json ./tsconfig.json
@@ -55,7 +56,7 @@ ENV NODE_ENV=production
 ENV PORT=3001
 WORKDIR /app
 COPY --from=build --chown=65532:65532 /control-api/ ./
-RUN node -e "Promise.all([import('@wasalx/observability/node'),import('@wasalx/core/domain')])"
+RUN node -e "Promise.all([import('@wasalx/observability/node'),import('@wasalx/core/domain'),...Object.keys(require('./package.json').imports).map(name => import(name))])"
 ARG WASALX_CANDIDATE_SHA=unfrozen
 ARG WASALX_CANDIDATE_TREE=unfrozen
 LABEL org.opencontainers.image.revision="${WASALX_CANDIDATE_SHA}" \
