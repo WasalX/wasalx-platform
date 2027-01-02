@@ -26,6 +26,8 @@ Run `node --test tests/canonical-dispatch.test.mjs` after compiling the worker. 
 
 Canonical dispatch stays disabled without an injected `CanonicalRegistryFactory` on `OutboxRepository`. Each binding needs a fresh registry. Its transport must honor the supplied abort signal, perform a single bounded request with the delivery ID as its stable key, and settle cancellation before releasing the transaction. SMS gateways must pass the exact tenant, connection and E.164 recipient to `authorizeSend` on every attempt.
 
+The trusted factory receives `(scope, { client, job, route })`. Bind persistence callbacks during setup and pass only those callbacks to the adapter. The client supports transaction status and promise-based SQL queries only inside that send. Await every query and reuse the locked transaction. The frozen job identifies the delivery, lease and attempt. The route keeps the source row UUID (`sourceRecordId`), original external ID (`sourceId`) and delivery UUID (`messageId`) distinct. It supplies no credentials, reply intent or human approval. The PostgreSQL scenario checks both forms of source reference and reacquires the delivery lock with `NOWAIT` to verify transaction reuse.
+
 ## Operator journeys
 
 The [tenant workspace](../app/app/page.tsx) and [platform console](../app/platform/page.tsx) have separate sessions. Access-only entries describe the permission or read-only state the test checks.

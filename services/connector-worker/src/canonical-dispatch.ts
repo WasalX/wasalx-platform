@@ -1,7 +1,8 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { isDeepStrictEqual } from "node:util";
-import type { PoolClient } from "pg";
+import type { PoolClient, QueryResult, QueryResultRow } from "pg";
 import { z } from "zod";
 import type { MessagingAdapterRegistry } from "../../../packages/connectors/src/messaging-adapter-registry.js";
 import { ProviderError } from "../../../packages/connectors/src/types.js";
@@ -34,8 +35,9 @@ const Binding = z.object({
   providerConnectionId: z.string().min(1).nullable(),
 });
 type SmsScope = { tenantId: string; connectionId: string; recipient: string };
-/** Build a fresh registry for this binding only. Transport must honor signal,
- * make one bounded request, and use message.id as the stable delivery key. */
+/** Trusted composition only. Bind callbacks here, never pass the context to
+ * an adapter. Transport must honor signal, make one bounded request and use
+ * message.id as the stable delivery key. */
 export type CanonicalRegistryFactory = (
   scope: Readonly<
     z.infer<typeof Binding> & {
@@ -43,6 +45,11 @@ export type CanonicalRegistryFactory = (
       authorizeSend(input: SmsScope): Promise<boolean>;
     }
   >,
+  context: Readonly<{
+    client: CanonicalDispatchClient;
+    job: Job;
+    route: ReturnType<typeof projectRoute>;
+  }>,
 ) => Promise<MessagingAdapterRegistry>;
 
 const Route = Binding.extend({
@@ -62,15 +69,98 @@ type Route = z.infer<typeof Route>;
 type TenantTransaction = <T>(
   run: (client: PoolClient) => Promise<T>,
 ) => Promise<T>;
-type Job = { id: string; attempts: number };
+type Claim = { id: string; attempts: number };
+type Job = Readonly<Claim & { lease: string }>;
 type Delivery = {
   route: unknown;
+  source_record_id: string;
   snapshot: unknown;
   message_body: string;
   content_type: string;
   reply_to_message_id: string | null;
   created_at: Date;
 };
+
+// Deliberately allowlist evidence. Revision configuration and secret references
+// are only for setup. A locked source does not prove reply intent or approval.
+function projectRoute(r: Route, sourceRecordId: string, messageId: string) {
+  return Object.freeze({
+    tenantId: r.tenantId,
+    connectionId: r.connectionId,
+    connectionVersion: r.connectionVersion,
+    revisionId: r.revisionId,
+    channelType: r.channelType,
+    provider: r.provider,
+    providerConnectionId: r.providerConnectionId,
+    conversationId: r.conversationId,
+    messageId,
+    sourceRecordId,
+    sourceId: r.sourceId,
+    sourceTime: r.sourceTime,
+    direction: r.direction,
+    sender: Object.freeze(r.sender),
+    recipients: Object.freeze(
+      r.recipients.map((address) => Object.freeze(address)),
+    ),
+    messageType: r.messageType,
+    threadExternalId: r.threadExternalId,
+    commentId: r.commentId,
+  });
+}
+
+export type CanonicalDispatchClient = Readonly<{
+  getTransactionStatus: PoolClient["getTransactionStatus"];
+  query<R extends QueryResultRow = QueryResultRow>(
+    text: string,
+    values?: unknown[],
+  ): Promise<QueryResult<R>>;
+}>;
+
+// Only descendants of this send may use the transaction. A detached factory
+// continuation must not inherit access just because the send is in progress.
+const currentSend = new AsyncLocalStorage<symbol>();
+function callbackClient(client: PoolClient, signal: AbortSignal) {
+  const key = Symbol();
+  // Writers use sequential statements on one transaction. Never queue a
+  // second statement which could start executing after cancellation.
+  let pending: Promise<unknown> | undefined;
+  const getTransactionStatus = () =>
+    !signal.aborted && currentSend.getStore() === key
+      ? client.getTransactionStatus()
+      : null;
+  const scoped: CanonicalDispatchClient = Object.freeze({
+    getTransactionStatus,
+    query<R extends QueryResultRow>(text: string, values?: unknown[]) {
+      if (
+        pending ||
+        getTransactionStatus() !== "T" ||
+        typeof text !== "string" ||
+        (values !== undefined && !Array.isArray(values))
+      )
+        return Promise.reject(new Error("Canonical callback is unavailable"));
+      const query = client.query<R>(text, values);
+      pending = query;
+      const settled = () => {
+        pending = undefined;
+      };
+      query.then(settled, settled);
+      return query;
+    },
+  });
+  return {
+    scoped,
+    run<T>(send: () => Promise<T>) {
+      return currentSend.run(key, send);
+    },
+    async drain() {
+      if (pending) {
+        await pending;
+        throw new Error("Canonical callback left unsettled work");
+      }
+    },
+  };
+}
+
 type Outcome = {
   state: "FAILED_TERMINAL" | "FAILED_RETRYABLE" | "OUTCOME_UNKNOWN" | "SENT";
   error?: string;
@@ -154,6 +244,10 @@ async function dispatch(
   const caps = ChannelCapabilitiesSchema.safeParse(d.snapshot).data;
   if (
     !r ||
+    !z.uuid().safeParse(d.source_record_id).success ||
+    !z.uuid().safeParse(job.id).success ||
+    !Number.isSafeInteger(job.attempts) ||
+    job.attempts < 1 ||
     r.tenantId !== tenantId ||
     ["waha", "meta", "custom_http"].includes(r.provider) ||
     ["WHATSAPP", "EMAIL", "CUSTOM_HTTP"].includes(r.channelType) ||
@@ -165,7 +259,12 @@ async function dispatch(
   const message = outbound(job.id, d, r, caps);
   if (!message) return invalid;
 
-  const signal = AbortSignal.timeout(sendTimeoutMs);
+  const lifetime = new AbortController();
+  const signal = AbortSignal.any([
+    AbortSignal.timeout(sendTimeoutMs),
+    lifetime.signal,
+  ]);
+  const callbacks = callbackClient(client, signal);
   const retry = job.attempts < DEFAULT_MAX_ATTEMPTS;
   const rejected = (error: string, again = true): Outcome => ({
     state: again && retry ? "FAILED_RETRYABLE" : "FAILED_TERMINAL",
@@ -176,8 +275,7 @@ async function dispatch(
   const authorizeSend = async (input: SmsScope) => {
     const allowed =
       permission &&
-      !signal.aborted &&
-      client.getTransactionStatus() === "T" &&
+      callbacks.scoped.getTransactionStatus() === "T" &&
       input.tenantId === tenantId &&
       input.connectionId === r.connectionId &&
       input.recipient === recipient;
@@ -187,9 +285,19 @@ async function dispatch(
   try {
     let registry;
     try {
+      if (signal.aborted)
+        return rejected("Canonical provider setup timed out.");
+      const timeout = once(signal, "abort").then(() => null);
       registry = await Promise.race([
-        factory({ ...Binding.parse(r), signal, authorizeSend }),
-        once(signal, "abort").then(() => null),
+        factory(
+          Object.freeze({ ...Binding.parse(r), signal, authorizeSend }),
+          Object.freeze({
+            client: callbacks.scoped,
+            job,
+            route: projectRoute(r, d.source_record_id, job.id),
+          }),
+        ),
+        timeout,
       ]);
     } catch {
       return rejected("Canonical provider setup is unavailable.");
@@ -225,7 +333,9 @@ async function dispatch(
     try {
       // Never detach an in-flight send from its suppression lock. A bound
       // transport aborts on signal and must settle before we can commit.
-      const result = await adapter.sendCanonicalMessage(message);
+      const result = await callbacks.run(() =>
+        adapter.sendCanonicalMessage(message),
+      );
       if (signal.aborted) return unknown;
       if (
         result.id !== message.id ||
@@ -258,13 +368,15 @@ async function dispatch(
     }
   } finally {
     permission = false;
+    lifetime.abort();
+    await callbacks.drain();
   }
 }
 
 // Commit SENDING *before* any network I/O. A lost commit or worker crash
 // leaves a lease for claim_delivery_jobs to quarantine, never a replayable send.
 async function claim(client: PoolClient, tenantId: string, lease: string) {
-  const { rows } = await client.query<Job>(
+  const { rows } = await client.query<Claim>(
     `WITH candidates AS (
       SELECT d.id FROM delivery_outbox d
       WHERE d.tenant_id=$1 AND d.connection_id IS NULL AND d.messaging_conversation_record_id IS NOT NULL
@@ -297,7 +409,6 @@ async function claim(client: PoolClient, tenantId: string, lease: string) {
 async function finish(
   client: PoolClient,
   tenantId: string,
-  lease: string,
   job: Job,
   result: Outcome,
 ) {
@@ -315,7 +426,16 @@ async function finish(
     UPDATE delivery_attempts SET state=$5,external_message_id=$6,safe_error=$7,finished_at=now()
     FROM finished WHERE tenant_id=$1 AND delivery_id=finished.id AND attempt_number=$4
       AND state='SENDING' AND finished_at IS NULL`,
-    [tenantId, job.id, lease, job.attempts, state, externalId, error, delay],
+    [
+      tenantId,
+      job.id,
+      job.lease,
+      job.attempts,
+      state,
+      externalId,
+      error,
+      delay,
+    ],
   );
   if (change.rowCount !== 1)
     throw new Error("Canonical delivery attempt was lost");
@@ -331,35 +451,39 @@ export async function drainCanonical(
   const lease = randomUUID();
   const jobs = await transaction((client) => claim(client, tenantId, lease));
   await settleAll(
-    jobs.map((job) =>
+    jobs.map(({ id, attempts }) =>
       transaction(async (client) => {
+        const job = Object.freeze({ id, attempts, lease });
         const lock = await client.query(
           `SELECT id FROM delivery_outbox WHERE tenant_id=$1 AND id=$2 AND lease_id=$3
         AND state='SENDING' AND attempts=$4 AND lease_expires_at>clock_timestamp()
         AND app.lock_current_active_tenant_for_event_admission()
         AND pg_try_advisory_xact_lock_shared(hashtextextended('privacy:'||app.current_tenant_id()::text,0))
       FOR UPDATE`,
-          [tenantId, job.id, lease, job.attempts],
+          [tenantId, job.id, job.lease, job.attempts],
         );
         if (lock.rowCount !== 1) return;
         const { rows } = await client.query<Delivery>(
-          `SELECT binding.route,d.messaging_capability_snapshot AS snapshot,d.message_body,d.content_type,
+          `SELECT binding.route,m.id AS source_record_id,d.messaging_capability_snapshot AS snapshot,d.message_body,d.content_type,
         d.reply_to_message_id,d.created_at
       FROM delivery_outbox d CROSS JOIN LATERAL app.lock_canonical_delivery_route(d) binding
+      JOIN messaging_messages m ON m.tenant_id=d.tenant_id AND m.conversation_id=d.messaging_conversation_record_id
+        AND m.external_message_id=binding.route->>'sourceId'
       WHERE d.tenant_id=$1 AND d.id=$2 AND d.canonical_route_digest=binding.binding
         AND d.lease_expires_at>clock_timestamp()+make_interval(secs=>$3)
         AND NOT app.delivery_has_active_privacy_target(d.id)
         AND d.batch_id IS NULL
         AND NOT EXISTS (SELECT 1 FROM delivery_media media WHERE media.tenant_id=d.tenant_id AND media.delivery_id=d.id)
         AND EXISTS (SELECT 1 FROM delivery_attempts a WHERE a.tenant_id=d.tenant_id AND a.delivery_id=d.id
-          AND a.attempt_number=d.attempts AND a.state='SENDING' AND a.finished_at IS NULL)`,
+          AND a.attempt_number=d.attempts AND a.state='SENDING' AND a.finished_at IS NULL)
+      FOR SHARE OF m`,
           [tenantId, job.id, sendTimeoutMs / 1000],
         );
         const result =
           rows.length === 1
             ? await dispatch(client, factory, tenantId, job, rows[0])
             : invalid;
-        await finish(client, tenantId, lease, job, result);
+        await finish(client, tenantId, job, result);
       }),
     ),
   );
