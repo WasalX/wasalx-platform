@@ -55,6 +55,113 @@ async function setMergeHead(cwd, base) {
   await gitAsync(cwd, "update-ref", "HEAD", merge);
 }
 
+function readBlockScalar(lines, startIndex, parentIndent) {
+  const block = [];
+  let blockIndent = null;
+  for (let i = startIndex; i < lines.length; i += 1) {
+    const raw = lines[i];
+    if (/^\s*$/u.test(raw)) {
+      block.push("");
+      continue;
+    }
+    const indent = raw.match(/^[ ]*/u)[0].length;
+    if (indent <= parentIndent) break;
+    if (blockIndent === null) blockIndent = indent;
+    block.push(raw.slice(Math.min(indent, blockIndent)));
+  }
+  return block.join("\n");
+}
+
+function extractJobCheckoutSparseCheckout(ciYaml, jobName) {
+  const lines = ciYaml.split(/\r?\n/u);
+  let jobsIndent = null;
+  let jobIndent = null;
+  let stepsIndent = null;
+  let firstStepIndent = null;
+  let withIndent = null;
+  let seenFirstStep = false;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (/^\s*(?:#.*)?$/u.test(line)) continue;
+    const indent = line.match(/^[ ]*/u)[0].length;
+    const trimmed = line.slice(indent);
+    if (jobsIndent === null) {
+      if (/^jobs:\s*(?:#.*)?$/u.test(trimmed)) jobsIndent = indent;
+      continue;
+    }
+    if (indent <= jobsIndent) break;
+    if (jobIndent === null) {
+      if (new RegExp(`^${jobName}:\\s*(?:#.*)?$`, "u").test(trimmed)) {
+        jobIndent = indent;
+      }
+      continue;
+    }
+    if (indent <= jobIndent) break;
+    if (stepsIndent === null) {
+      if (/^steps:\s*(?:#.*)?$/u.test(trimmed)) stepsIndent = indent;
+      continue;
+    }
+    if (
+      indent < stepsIndent ||
+      (indent === stepsIndent && !trimmed.startsWith("- "))
+    ) {
+      break;
+    }
+    if (!seenFirstStep) {
+      if (trimmed.startsWith("- ")) {
+        seenFirstStep = true;
+        firstStepIndent = indent;
+      }
+      continue;
+    }
+    if (indent <= firstStepIndent) break;
+    if (withIndent === null) {
+      if (/^with:\s*(?:#.*)?$/u.test(trimmed)) withIndent = indent;
+      continue;
+    }
+    if (indent <= withIndent) break;
+    if (/^sparse-checkout:\s*\|[-+]?\s*(?:#.*)?$/u.test(trimmed)) {
+      return readBlockScalar(lines, i + 1, indent);
+    }
+    const inlineMatch = /^sparse-checkout:\s*(['"]?)(.+?)\1\s*$/u.exec(trimmed);
+    if (inlineMatch) return inlineMatch[2];
+  }
+  return null;
+}
+
+function normalizeSparseRules(sparseCheckout) {
+  if (typeof sparseCheckout !== "string") return [];
+  return sparseCheckout
+    .split(/\r?\n/u)
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
+
+async function readChangesSparseCheckout(ciYaml) {
+  const fallback = extractJobCheckoutSparseCheckout(ciYaml, "changes");
+  try {
+    const { parse } = await import("yaml");
+    const workflow = parse(ciYaml);
+    const parsed =
+      workflow?.jobs?.changes?.steps?.[0]?.with?.["sparse-checkout"];
+    assert.equal(
+      typeof parsed,
+      "string",
+      "ci.yml jobs.changes.steps[0].with.sparse-checkout must be a string",
+    );
+    assert.deepEqual(
+      normalizeSparseRules(fallback),
+      normalizeSparseRules(parsed),
+      "zero-dependency changes sparse-checkout extractor must match YAML parse",
+    );
+    return parsed;
+  } catch (error) {
+    // The changes job runs this test before pnpm install, without node_modules.
+    if (error?.code !== "ERR_MODULE_NOT_FOUND") throw error;
+    return fallback;
+  }
+}
+
 const postgresCore =
   "migrations,sharedCore,tenantIsolation,nativeRouting,nativeMembership";
 
@@ -1343,23 +1450,17 @@ concurrentTest(
     });
     await t.test(
       "changes sparse-checkout includes every selector and test input",
-      () => {
+      async () => {
         const ciYaml = readFileSync(
           join(cwd, ".github/workflows/ci.yml"),
           "utf8",
         );
-        const match =
-          /^\s*sparse-checkout:\s*\|\r?\n((?:[ \t]+\S[^\r\n]*\r?\n)+)/mu.exec(
-            ciYaml,
-          );
+        const sparseCheckout = await readChangesSparseCheckout(ciYaml);
+        const rules = normalizeSparseRules(sparseCheckout);
         assert(
-          match,
+          rules.length > 0,
           "ci.yml changes job must declare sparse-checkout patterns",
         );
-        const rules = match[1]
-          .split(/\r?\n/u)
-          .map((line) => line.trim())
-          .filter(Boolean);
         const ruleDir = mkdtempSync(join(tmpdir(), "ci-sparse-rules-"));
         try {
           const rulesFile = join(ruleDir, "sparse-rules");

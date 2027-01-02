@@ -5,8 +5,8 @@ import { resolve } from "node:path";
 import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
-const VERDICT_PATTERN =
-  /\bVERDICT:\s*GO\s*\(([0-9a-f]{7}|[0-9a-f]{8}|[0-9a-f]{40})\)/giu;
+const FULL_SHA_PATTERN = /^[0-9a-f]{40}$/iu;
+const VERDICT_PATTERN = /\bVERDICT:\s*GO\s*\(([0-9a-f]{40})\)/giu;
 const BOT_PATTERN = /\[bot\]$/u;
 const TRUSTED_AUTHOR_ASSOCIATIONS = new Set([
   "OWNER",
@@ -14,6 +14,7 @@ const TRUSTED_AUTHOR_ASSOCIATIONS = new Set([
   "COLLABORATOR",
 ]);
 const MAX_PAGINATION_PAGES = 50;
+const GITHUB_API_TIMEOUT_MS = 15_000;
 
 export function isBotLogin(login) {
   return typeof login === "string" && BOT_PATTERN.test(login);
@@ -64,7 +65,7 @@ export function criticalPaths(paths) {
 }
 
 export function hasMatchingVerdict(entries, headSha) {
-  if (!Array.isArray(entries) || !/^[0-9a-f]{40}$/iu.test(headSha ?? ""))
+  if (!Array.isArray(entries) || !FULL_SHA_PATTERN.test(headSha ?? ""))
     return false;
   const accepted = acceptedVerdictShas(headSha);
   return entries.some((entry) => {
@@ -74,11 +75,8 @@ export function hasMatchingVerdict(entries, headSha) {
 }
 
 function acceptedVerdictShas(headSha) {
-  return new Set([
-    headSha.slice(0, 7).toLowerCase(),
-    headSha.slice(0, 8).toLowerCase(),
-    headSha.toLowerCase(),
-  ]);
+  if (!FULL_SHA_PATTERN.test(headSha ?? "")) return new Set();
+  return new Set([headSha.toLowerCase()]);
 }
 
 function isTrustedAuthor(entry) {
@@ -90,13 +88,13 @@ function isTrustedAuthor(entry) {
 }
 
 function isActiveVerdictEntry(entry) {
-  return (
-    entry &&
-    typeof entry === "object" &&
-    entry.state !== "DISMISSED" &&
-    entry.state !== "PENDING" &&
-    typeof entry.body === "string"
-  );
+  if (!entry || typeof entry !== "object" || typeof entry.body !== "string") {
+    return false;
+  }
+  if (entry.state == null) return true;
+  if (typeof entry.state !== "string") return false;
+  const state = entry.state.toUpperCase();
+  return state !== "DISMISSED" && state !== "PENDING";
 }
 
 function hasVerdictForSha(body, accepted) {
@@ -157,9 +155,23 @@ async function githubJson(url, token) {
       Authorization: `Bearer ${token}`,
       "X-GitHub-Api-Version": "2022-11-28",
     },
+    signal: AbortSignal.timeout(GITHUB_API_TIMEOUT_MS),
   });
   if (!response.ok) throw new Error(`GitHub API ${response.status} for ${url}`);
   return response.json();
+}
+
+async function githubPost(url, token) {
+  const response = await fetch(url, {
+    method: "POST",
+    headers: {
+      Accept: "application/vnd.github+json",
+      Authorization: `Bearer ${token}`,
+      "X-GitHub-Api-Version": "2022-11-28",
+    },
+    signal: AbortSignal.timeout(GITHUB_API_TIMEOUT_MS),
+  });
+  if (!response.ok) throw new Error(`GitHub API ${response.status} for ${url}`);
 }
 
 function hasTrustedApiPath(url, base) {
@@ -208,6 +220,7 @@ async function githubPages(url, token) {
         Authorization: `Bearer ${token}`,
         "X-GitHub-Api-Version": "2022-11-28",
       },
+      signal: AbortSignal.timeout(GITHUB_API_TIMEOUT_MS),
     });
     if (!response.ok)
       throw new Error(`GitHub API ${response.status} for ${nextUrl}`);
@@ -258,6 +271,9 @@ function entryLogin(entry) {
 }
 
 async function acceptedVerdict({ entries, headSha, permissionLookup }) {
+  if (!Array.isArray(entries) || !FULL_SHA_PATTERN.test(headSha ?? "")) {
+    return { accepted: false, matchingVerdictFound: false, reasons: [] };
+  }
   const accepted = acceptedVerdictShas(headSha);
   const reasons = [];
   let matchingVerdictFound = false;
@@ -364,7 +380,7 @@ export async function evaluateReviewGate({
     return {
       ok: false,
       errors: [
-        `Critical PR requires VERDICT: GO (${headSha.slice(0, 7)}) for the current HEAD SHA.`,
+        `Critical PR requires VERDICT: GO (${headSha}) for the current HEAD SHA.`,
       ],
       diagnostics: verdict.matchingVerdictFound ? verdict.reasons : [],
       critical,
@@ -373,13 +389,185 @@ export async function evaluateReviewGate({
   return { ok: true, critical };
 }
 
+function verdictRerunContext(event) {
+  if (event?.issue?.pull_request != null && event?.comment != null) {
+    return { number: event.issue.number, entry: event.comment };
+  }
+  if (event?.pull_request != null && event?.review != null) {
+    return { number: event.pull_request.number, entry: event.review };
+  }
+  return null;
+}
+
+export async function handleVerdictRerun({
+  event,
+  repo,
+  token,
+  permissionLookup,
+} = {}) {
+  const context = verdictRerunContext(event);
+  if (!context || !Number.isInteger(context.number) || context.number <= 0) {
+    throw new Error(
+      "review-gate rerun requires a PR issue_comment or pull_request_review event.",
+    );
+  }
+  if (!repo || !token || !process.env.GITHUB_API_URL) {
+    throw new Error(
+      "GITHUB_REPOSITORY, GITHUB_TOKEN, and GITHUB_API_URL are required to rerun review-gate.",
+    );
+  }
+  const pullRequest = await githubJson(
+    githubApiUrl(`repos/${repo}/pulls/${context.number}`),
+    token,
+  );
+  if (pullRequest?.state !== "open") {
+    return { rerun: false, reason: "pull request is not open" };
+  }
+  const headSha = pullRequest.head?.sha ?? "";
+  if (!FULL_SHA_PATTERN.test(headSha)) {
+    return { rerun: false, reason: "pull request HEAD SHA is invalid" };
+  }
+  const verdict = await acceptedVerdict({
+    entries: [context.entry],
+    headSha,
+    permissionLookup:
+      permissionLookup ?? collaboratorPermissionLookup({ repo, token }),
+  });
+  if (!verdict.accepted) {
+    return {
+      rerun: false,
+      reason: "verdict does not match current HEAD SHA or trusted author",
+      diagnostics: verdict.matchingVerdictFound ? verdict.reasons : [],
+    };
+  }
+  const runsResponse = await githubJson(
+    githubApiUrl(
+      `repos/${repo}/actions/workflows/ci.yml/runs?event=pull_request&head_sha=${encodeURIComponent(headSha)}&per_page=100`,
+    ),
+    token,
+  );
+  const runs = Array.isArray(runsResponse?.workflow_runs)
+    ? runsResponse.workflow_runs.filter(
+        (run) =>
+          typeof run?.id === "number" &&
+          run.head_sha?.toLowerCase() === headSha.toLowerCase(),
+      )
+    : [];
+  const matchingPullRuns = runs.filter(
+    (run) =>
+      Array.isArray(run.pull_requests) &&
+      run.pull_requests.some((pr) => pr?.number === context.number),
+  );
+  const candidateRuns = matchingPullRuns.length > 0 ? matchingPullRuns : runs;
+  candidateRuns.sort((left, right) => right.id - left.id);
+  const latestRun = candidateRuns[0];
+  if (!latestRun) {
+    return { rerun: false, reason: "no matching ci.yml run for HEAD SHA" };
+  }
+  if (latestRun.status !== "completed") {
+    return {
+      rerun: false,
+      reason: "matching ci.yml run is still in progress",
+      runId: latestRun.id,
+    };
+  }
+  const jobsResponse = await githubJson(
+    githubApiUrl(
+      `repos/${repo}/actions/runs/${latestRun.id}/jobs?filter=latest&per_page=100`,
+    ),
+    token,
+  );
+  const jobs = Array.isArray(jobsResponse?.jobs) ? jobsResponse.jobs : [];
+  const reviewGateJob = jobs.find((job) => job?.name === "review-gate");
+  if (!reviewGateJob || typeof reviewGateJob.id !== "number") {
+    return {
+      rerun: false,
+      reason: "review-gate job not found on latest ci.yml run",
+      runId: latestRun.id,
+    };
+  }
+  if (reviewGateJob.conclusion === "success") {
+    return {
+      rerun: false,
+      reason: "review-gate job already passed",
+      runId: latestRun.id,
+      jobId: reviewGateJob.id,
+    };
+  }
+  if (reviewGateJob.conclusion !== "failure") {
+    return {
+      rerun: false,
+      reason: `review-gate job conclusion is ${reviewGateJob.conclusion ?? reviewGateJob.status ?? "unknown"}`,
+      runId: latestRun.id,
+      jobId: reviewGateJob.id,
+    };
+  }
+  await githubPost(
+    githubApiUrl(`repos/${repo}/actions/jobs/${reviewGateJob.id}/rerun`),
+    token,
+  );
+  return { rerun: true, runId: latestRun.id, jobId: reviewGateJob.id };
+}
+
+export function pullRequestFilePaths(files) {
+  if (!Array.isArray(files)) {
+    throw new Error("GitHub API returned a non-list PR files response.");
+  }
+  const paths = new Set();
+  for (const file of files) {
+    if (
+      !file ||
+      typeof file !== "object" ||
+      typeof file.filename !== "string" ||
+      file.filename.trim() === ""
+    ) {
+      throw new Error(
+        "PR file entry from GitHub API is missing a non-empty string filename.",
+      );
+    }
+    paths.add(file.filename);
+    if (file.previous_filename != null) {
+      if (
+        typeof file.previous_filename !== "string" ||
+        file.previous_filename.trim() === ""
+      ) {
+        throw new Error(
+          "PR file entry from GitHub API has an invalid previous_filename.",
+        );
+      }
+      paths.add(file.previous_filename);
+    } else if (
+      typeof file.status === "string" &&
+      file.status.toLowerCase() === "renamed"
+    ) {
+      throw new Error(
+        "Renamed PR file entry from GitHub API is missing previous_filename.",
+      );
+    }
+  }
+  return [...paths];
+}
+
 async function main() {
   let event = await eventContext();
-  if (event.pull_request == null)
-    throw new Error("review-gate only runs for pull_request events.");
   const repo = process.env.GITHUB_REPOSITORY;
-  const number = event.pull_request.number;
   const token = process.env.GITHUB_TOKEN;
+  if (verdictRerunContext(event)) {
+    const rerun = await handleVerdictRerun({ event, repo, token });
+    if (rerun.rerun) {
+      console.log(
+        `Requested rerun of review-gate job ${rerun.jobId} on run ${rerun.runId}.`,
+      );
+    } else {
+      console.log(`Skipped review-gate rerun: ${rerun.reason}.`);
+    }
+    return;
+  }
+  if (event.pull_request == null)
+    throw new Error(
+      "review-gate only runs for pull_request, issue_comment, or pull_request_review events.",
+    );
+  const number = event.pull_request.number;
   if (repo && number && token && process.env.GITHUB_API_URL) {
     const freshPullRequest = await githubJson(
       githubApiUrl(`repos/${repo}/pulls/${number}`),
@@ -390,15 +578,22 @@ async function main() {
   const base = event.pull_request.base?.sha;
   const head = event.pull_request.head?.sha;
   let changedFiles;
-  try {
-    changedFiles = await gitChangedFiles(base, head);
-  } catch (error) {
-    if (!repo || !number) throw error;
+  if (repo && number && token && process.env.GITHUB_API_URL) {
     const files = await githubPages(
       githubApiUrl(`repos/${repo}/pulls/${number}/files`),
-      process.env.GITHUB_TOKEN,
+      token,
     );
-    changedFiles = files.map((file) => file.filename);
+    if (
+      typeof event.pull_request.changed_files === "number" &&
+      files.length < event.pull_request.changed_files
+    ) {
+      throw new Error(
+        `Incomplete PR file list from GitHub API (${files.length} of ${event.pull_request.changed_files}).`,
+      );
+    }
+    changedFiles = pullRequestFilePaths(files);
+  } else {
+    changedFiles = await gitChangedFiles(base, head);
   }
   const result = await evaluateReviewGate({
     event,
