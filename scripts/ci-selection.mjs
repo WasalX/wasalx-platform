@@ -835,9 +835,11 @@ export function postgresScenarioSelection(changes = []) {
     scenarios.add("auditChains");
     scenarios.add("listPaging");
   }
+  const provisioning =
+    /^(?:services\/control-api\/src\/messaging-(?:provisioning|setup|oauth-attempts)\.ts|packages\/core\/src\/messaging-providers\.ts|tests\/messaging-provisioning[.-]|services\/control-api\/migrations\/\d+_messaging_(?:provisioning|oauth_attempts)\.sql$)/u;
   const metaSetup =
     /^(?:services\/control-api\/(?:src\/(?:meta-social-[^/]+|secret-cleanup\.(?:repository|service))\.ts|migrations\/\d+_meta_social_setup\.sql)|tests\/meta-social-oauth-callback[.-])/u;
-  if (relevant.some((file) => metaSetup.test(file)))
+  if (relevant.some((file) => provisioning.test(file) || metaSetup.test(file)))
     scenarios.add("messagingProvisioning");
   return [...scenarios];
 }
@@ -1231,17 +1233,7 @@ export function planSelection(event, base, cwd = process.cwd()) {
   if (event !== "pull_request") return full(`full suite for ${event}`);
   try {
     const { changes, tracked } = readPrDiff(cwd, base);
-    const plan = createSelectionPlanner(tracked, cwd)(changes);
-    const provisioning =
-      /^(?:services\/control-api\/src\/messaging-provisioning\.ts|packages\/core\/src\/messaging-providers\.ts|tests\/messaging-provisioning[.-]|services\/control-api\/migrations\/\d+_messaging_provisioning\.sql$)/u;
-    if (!changes.some(({ file }) => provisioning.test(file))) return plan;
-    const scenarios =
-      plan.postgresScenarios ?? postgresScenarioSelection(changes);
-    return {
-      ...plan,
-      integration: true,
-      postgresScenarios: [...new Set([...scenarios, "messagingProvisioning"])],
-    };
+    return createSelectionPlanner(tracked, cwd)(changes);
   } catch (error) {
     return full(`selection unavailable (${error.code ?? error.message})`);
   }

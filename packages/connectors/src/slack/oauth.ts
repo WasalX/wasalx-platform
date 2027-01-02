@@ -12,27 +12,20 @@ import {
   assertPublicProviderEndpoint,
   type ResolveDns,
 } from "../provider-endpoint-policy.js";
+import {
+  slackOAuthLifetimeMs as TTL_MS,
+  SlackIdentitySchema as identity,
+  SlackInstallContextSchema as contextSchema,
+  type SlackOAuthAttempt,
+} from "../../../core/src/messaging-providers.js";
 import { secretReference } from "../custom-http/schema.js";
 import { ProviderError } from "../types.js";
 
 export const SLACK_API_BASE = "https://slack.com/api";
 const AUTHORIZE_URL = "https://slack.com/oauth/v2/authorize";
-const TTL_MS = 10 * 60_000;
 const stateSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/u);
-const appId = z.string().regex(/^A[A-Z0-9]{1,63}$/u);
-const teamId = z.string().regex(/^T[A-Z0-9]{1,63}$/u);
-const botUserId = z.string().regex(/^[UW][A-Z0-9]{1,63}$/u);
-const identity = z.object({ teamId, appId, botUserId }).strict();
+const { appId, teamId, botUserId } = identity.shape;
 type Identity = z.infer<typeof identity>;
-
-const contextSchema = z
-  .object({
-    tenantId: z.uuid(),
-    actorId: z.uuid(),
-    connectionId: z.uuid(),
-    previous: identity.nullable(),
-  })
-  .strict();
 export type SlackInstallContext = z.infer<typeof contextSchema>;
 
 const botScope = z.enum([
@@ -120,7 +113,7 @@ export function slackOAuthV2AuthorizeUrl(
   return url.href;
 }
 
-type Attempt = SlackInstallContext & { stateHash: string };
+type Attempt = z.infer<typeof SlackOAuthAttempt>;
 export type SlackOAuthDependencies = {
   // The tenant lifecycle must authorize the actor and load previous from the
   // current connection. Persist the digest only. Consume atomically once,

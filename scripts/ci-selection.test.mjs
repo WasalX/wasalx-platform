@@ -269,6 +269,17 @@ test("full PR outputs keep PostgreSQL coverage for new migrations and mixed chan
   }
 });
 
+test("messaging setup and OAuth select provisioning once alongside other PostgreSQL tests", () => {
+  assert.deepEqual(
+    postgresScenarioSelection([
+      "tests/messaging-provisioning-postgres.mjs",
+      "tests/messaging-provisioning.test.mjs",
+      "tests/workspace-closure-postgres.mjs",
+    ]),
+    ["workspaceClosure", "messagingProvisioning"],
+  );
+});
+
 test("package changes retain the messaging provisioning PostgreSQL races", async (t) => {
   const cwd = mkdtempSync(join(tmpdir(), "ci-provisioning-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
@@ -276,16 +287,30 @@ test("package changes retain the messaging provisioning PostgreSQL races", async
   await gitAsync(cwd, "commit", "--allow-empty", "-m", "Base");
   const base = (await gitAsync(cwd, "rev-parse", "HEAD")).trim();
   write(join(cwd, "packages/core/package.json"), "{}");
-  write(join(cwd, "services/control-api/src/messaging-provisioning.ts"), "");
-  await gitAsync(cwd, "add", ".");
-  await setMergeHead(cwd, base);
-  const output = selectionOutput(planSelection("pull_request", base, cwd));
-  assert.equal(output.full, true);
-  assert.equal(output.integration, true);
-  assert.equal(
-    output.postgresScenarios,
-    `${postgresCore},messagingProvisioning`,
-  );
+  for (const path of [
+    "src/messaging-provisioning.ts",
+    "src/messaging-setup.ts",
+    "src/messaging-oauth-attempts.ts",
+    "migrations/20270101045400_messaging_oauth_attempts.sql",
+  ]) {
+    await gitAsync(cwd, "read-tree", base);
+    write(join(cwd, "services/control-api", path), "");
+    await gitAsync(
+      cwd,
+      "add",
+      "packages/core/package.json",
+      "services/control-api/" + path,
+    );
+    await setMergeHead(cwd, base);
+    const output = selectionOutput(planSelection("pull_request", base, cwd));
+    assert.equal(output.full, true, path);
+    assert.equal(output.integration, true, path);
+    assert.equal(
+      output.postgresScenarios,
+      `${postgresCore},messagingProvisioning`,
+      path,
+    );
+  }
 });
 
 function selectedLanes(plan) {
