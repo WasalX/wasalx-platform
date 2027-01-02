@@ -1,16 +1,24 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { parse } from "yaml";
 import {
   criticalPaths,
   collaboratorPermissionLookup,
   evaluateReviewGate,
   githubPages,
   githubApiUrl,
+  handleVerdictRerun,
   hasMatchingVerdict,
   isBotLogin,
   isCriticalPath,
@@ -65,31 +73,7 @@ test("critical path matching covers CI, release, and safety boundaries", () => {
   );
 });
 
-test("matching verdict accepts seven, eight, or full current SHA only", () => {
-  assert.equal(
-    hasMatchingVerdict(
-      [
-        {
-          author_association: "OWNER",
-          body: `VERDICT: GO (${head.slice(0, 7)})`,
-        },
-      ],
-      head,
-    ),
-    true,
-  );
-  assert.equal(
-    hasMatchingVerdict(
-      [
-        {
-          author_association: "MEMBER",
-          body: `VERDICT: GO (${head.slice(0, 8)})`,
-        },
-      ],
-      head,
-    ),
-    true,
-  );
+test("matching verdict accepts the exact full 40-char current SHA only", () => {
   assert.equal(
     hasMatchingVerdict(
       [{ author_association: "COLLABORATOR", body: `VERDICT: GO (${head})` }],
@@ -102,17 +86,34 @@ test("matching verdict accepts seven, eight, or full current SHA only", () => {
       [
         {
           author_association: "OWNER",
-          body: `VERDICT: GO (${head.slice(0, 6)})`,
+          body: `VERDICT: GO (${head.toUpperCase()})`,
         },
       ],
       head,
     ),
-    false,
+    true,
   );
+  for (const rejected of [
+    head.slice(0, 6),
+    head.slice(0, 7),
+    head.slice(0, 8),
+    head.slice(0, 39),
+    `${head}a`,
+    "f".repeat(40),
+  ]) {
+    assert.equal(
+      hasMatchingVerdict(
+        [{ author_association: "OWNER", body: `VERDICT: GO (${rejected})` }],
+        head,
+      ),
+      false,
+      rejected,
+    );
+  }
   assert.equal(
     hasMatchingVerdict(
-      [{ author_association: "OWNER", body: `VERDICT: GO (${"f".repeat(7)})` }],
-      head,
+      [{ author_association: "OWNER", body: `VERDICT: GO (${head})` }],
+      head.slice(0, 7),
     ),
     false,
   );
@@ -215,7 +216,10 @@ test("non-critical PRs pass without a verdict and critical PRs require one", asy
     changedFiles: [".github/workflows/ci.yml"],
   });
   assert.equal(critical.ok, false);
-  assert.match(critical.errors[0], /VERDICT: GO/u);
+  assert.match(
+    critical.errors[0],
+    new RegExp(`VERDICT: GO \\(${head}\\)`, "u"),
+  );
   assert.equal(
     (
       await evaluateReviewGate({
@@ -225,6 +229,21 @@ test("non-critical PRs pass without a verdict and critical PRs require one", asy
           {
             author_association: "OWNER",
             body: `VERDICT: GO (${head.slice(0, 7)})`,
+          },
+        ],
+      })
+    ).ok,
+    false,
+  );
+  assert.equal(
+    (
+      await evaluateReviewGate({
+        event: event(),
+        changedFiles: [".github/workflows/ci.yml"],
+        reviewEntries: [
+          {
+            author_association: "OWNER",
+            body: `VERDICT: GO (${head})`,
           },
         ],
       })
@@ -242,7 +261,7 @@ test("private organization members are accepted through repository permission lo
         {
           author_association: "NONE",
           user: { login: "maintainer" },
-          body: `VERDICT: GO (${head.slice(0, 7)})`,
+          body: `VERDICT: GO (${head})`,
         },
       ],
       permissionLookup: async () => permission,
@@ -503,5 +522,190 @@ test("the CLI entrypoint awaits evaluation before handling failures", () => {
     assert.match(result.stderr, /PR body must contain/u);
   } finally {
     rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("review-gate workflows check out main's trusted script and re-run on verdict comments/reviews", () => {
+  const ci = parse(
+    readFileSync(
+      new URL("../.github/workflows/ci.yml", import.meta.url),
+      "utf8",
+    ),
+  );
+  const scheduled = parse(
+    readFileSync(
+      new URL("../.github/workflows/scheduled.yml", import.meta.url),
+      "utf8",
+    ),
+  );
+  const gate = ci.jobs["review-gate"];
+  assert.equal(gate.if, "github.event_name == 'pull_request'");
+  assert.equal(gate.steps[0].with.ref, "main");
+  assert.equal(gate.steps[0].with["fetch-depth"], 1);
+  assert.equal(gate.steps[0].with["persist-credentials"], false);
+  assert.match(
+    gate.steps[0].with["sparse-checkout"],
+    /\.github\/review-gate\.mjs/u,
+  );
+
+  assert.deepEqual(scheduled.on.issue_comment, { types: ["created"] });
+  assert.deepEqual(scheduled.on.pull_request_review, { types: ["submitted"] });
+  const rerun = scheduled.jobs["review-gate-rerun"];
+  assert.equal(rerun.permissions.actions, "write");
+  assert.equal(rerun.steps[0].with.ref, "main");
+  assert.equal(rerun.steps[0].with["fetch-depth"], 1);
+  assert.equal(rerun.steps[0].with["persist-credentials"], false);
+  assert.match(
+    rerun.steps[0].with["sparse-checkout"],
+    /\.github\/review-gate\.mjs/u,
+  );
+  assert.equal(rerun.steps[1].run, "node .github/review-gate.mjs");
+});
+
+test("handleVerdictRerun re-runs only failed review-gate jobs for trusted 40-char verdicts", async () => {
+  const previousFetch = globalThis.fetch;
+  const previousApiUrl = process.env.GITHUB_API_URL;
+  const posts = [];
+  let prState = "open";
+  let runStatus = "completed";
+  let jobConclusion = "failure";
+  try {
+    process.env.GITHUB_API_URL = "https://api.example.test";
+    globalThis.fetch = async (url, init = {}) => {
+      const target = String(url);
+      if (init.method === "POST") {
+        posts.push(target);
+        return new Response("", { status: 201 });
+      }
+      if (target.endsWith("/pulls/42")) {
+        return new Response(
+          JSON.stringify({ number: 42, state: prState, head: { sha: head } }),
+          { status: 200 },
+        );
+      }
+      if (target.includes("/actions/workflows/ci.yml/runs")) {
+        return new Response(
+          JSON.stringify({
+            workflow_runs: [
+              {
+                id: 900,
+                head_sha: head,
+                status: runStatus,
+                pull_requests: [{ number: 42 }],
+              },
+              {
+                id: 901,
+                head_sha: head,
+                status: runStatus,
+                pull_requests: [{ number: 42 }],
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (target.includes("/actions/runs/901/jobs")) {
+        return new Response(
+          JSON.stringify({
+            jobs: [
+              { id: 7001, name: "ci-gate", conclusion: "success" },
+              {
+                id: 7002,
+                name: "review-gate",
+                status: "completed",
+                conclusion: jobConclusion,
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response("", { status: 404 });
+    };
+
+    const commentEvent = (body, author_association = "MEMBER") => ({
+      issue: {
+        number: 42,
+        pull_request: { url: "https://api.example.test/pulls/42" },
+      },
+      comment: { author_association, user: { login: "reviewer" }, body },
+    });
+
+    const ok = await handleVerdictRerun({
+      event: commentEvent(`VERDICT: GO (${head})`),
+      repo: "WasalX/wasalx-platform",
+      token: "token",
+    });
+    assert.deepEqual(ok, { rerun: true, runId: 901, jobId: 7002 });
+    assert.deepEqual(posts, [
+      "https://api.example.test/repos/WasalX/wasalx-platform/actions/jobs/7002/rerun",
+    ]);
+
+    const reviewOk = await handleVerdictRerun({
+      event: {
+        pull_request: { number: 42 },
+        review: {
+          author_association: "OWNER",
+          state: "COMMENTED",
+          user: { login: "owner" },
+          body: `VERDICT: GO (${head})`,
+        },
+      },
+      repo: "WasalX/wasalx-platform",
+      token: "token",
+    });
+    assert.deepEqual(reviewOk, { rerun: true, runId: 901, jobId: 7002 });
+    assert.equal(posts.length, 2);
+
+    const shortSha = await handleVerdictRerun({
+      event: commentEvent(`VERDICT: GO (${head.slice(0, 8)})`),
+      repo: "WasalX/wasalx-platform",
+      token: "token",
+    });
+    assert.equal(shortSha.rerun, false);
+    assert.equal(posts.length, 2);
+
+    const untrusted = await handleVerdictRerun({
+      event: commentEvent(`VERDICT: GO (${head})`, "CONTRIBUTOR"),
+      repo: "WasalX/wasalx-platform",
+      token: "token",
+      permissionLookup: async () => "read",
+    });
+    assert.equal(untrusted.rerun, false);
+    assert.equal(posts.length, 2);
+
+    jobConclusion = "success";
+    const alreadyGreen = await handleVerdictRerun({
+      event: commentEvent(`VERDICT: GO (${head})`),
+      repo: "WasalX/wasalx-platform",
+      token: "token",
+    });
+    assert.equal(alreadyGreen.rerun, false);
+    assert.match(alreadyGreen.reason, /already passed/u);
+
+    jobConclusion = "failure";
+    runStatus = "in_progress";
+    const running = await handleVerdictRerun({
+      event: commentEvent(`VERDICT: GO (${head})`),
+      repo: "WasalX/wasalx-platform",
+      token: "token",
+    });
+    assert.equal(running.rerun, false);
+    assert.match(running.reason, /still in progress/u);
+
+    runStatus = "completed";
+    prState = "closed";
+    const closed = await handleVerdictRerun({
+      event: commentEvent(`VERDICT: GO (${head})`),
+      repo: "WasalX/wasalx-platform",
+      token: "token",
+    });
+    assert.equal(closed.rerun, false);
+    assert.match(closed.reason, /not open/u);
+    assert.equal(posts.length, 2);
+  } finally {
+    globalThis.fetch = previousFetch;
+    if (previousApiUrl === undefined) delete process.env.GITHUB_API_URL;
+    else process.env.GITHUB_API_URL = previousApiUrl;
   }
 });

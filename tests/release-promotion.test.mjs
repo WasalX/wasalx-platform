@@ -495,9 +495,14 @@ test("release promotion uses existing tags and the intended environment protecti
   assert.equal(releaseCommands.length, 1);
   assert.match(releaseCommands[0], /\s--verify-tag\s/u);
   assert.match(releaseCommands[0], /\s--notes-file "\$notes"\s/u);
+  assert.doesNotMatch(script, /\bgh release upload\b[^\n]*--clobber\b/u);
   assert.match(
     script,
-    /^ {2}gh release upload "\$GITHUB_REF_NAME" "\$manifest" --repo "\$GITHUB_REPOSITORY" --clobber$/mu,
+    /gh release view "\$GITHUB_REF_NAME" --repo "\$GITHUB_REPOSITORY" --json tagName,isDraft,isImmutable,assets/u,
+  );
+  assert.match(
+    script,
+    /^ {4}gh release upload "\$GITHUB_REF_NAME" "\$manifest" --repo "\$GITHUB_REPOSITORY"$/mu,
   );
 
   const lines = script.replace(/[ \t]*\\\r?\n[ \t]*/gu, " ").split(/\r?\n/u);
@@ -807,6 +812,238 @@ builtin source scripts/release/promote-tag.sh
     assert.equal(result.status, status, `${result.stdout}${result.stderr}`);
     assert.deepEqual(result.stdout.trim().split(/\r?\n/u), output);
   }
+});
+
+test("release promotion handles existing and immutable releases without --clobber", () => {
+  const image = "registry.example/fixture/worker";
+  const tag = "v1.2.3-rc.1";
+  const commit = "a".repeat(40);
+  const imageManifest =
+    '{"schemaVersion":2,"mediaType":"application/vnd.docker.distribution.manifest.v2+json"}';
+  const imageDigest = `sha256:${createHash("sha256").update(imageManifest).digest("hex")}`;
+  const verifiedManifest = JSON.stringify({
+    commit,
+    publicationComplete: true,
+    images: {
+      worker: {
+        digest: imageDigest,
+        pullReference: `${image}@${imageDigest}`,
+      },
+    },
+  });
+  const verifiedDigest = `sha256:${createHash("sha256").update(verifiedManifest).digest("hex")}`;
+  const mismatchedDigest = `sha256:${"f".repeat(64)}`;
+
+  const fixture = String.raw`
+source() { [[ "$1" == scripts/release/image-manifest.sh ]]; }
+git() { [[ "$*" == 'rev-parse HEAD' ]] && printf '%s\n' "$FIXTURE_COMMIT"; }
+require_tag_commit() { [[ "$*" == "$GITHUB_REF $FIXTURE_COMMIT" ]]; }
+require_tier3_lkgr() { :; }
+download_main_image_manifest() { [[ "$1" == "$FIXTURE_COMMIT" && -d "$2" ]]; }
+attest_release_manifest() { printf '%s' "$FIXTURE_VERIFIED_MANIFEST"; }
+cosign() { :; }
+python3() { :; }
+sha256sum() {
+  if [[ "$*" == '--check --strict' ]]; then cat >/dev/null; else command sha256sum "$@"; fi
+}
+jq() {
+  if [[ "$2" == '.linuxAmd64Sha256' ]]; then
+    printf 'fixture-pin\n'
+  else
+    command jq "$@"
+  fi
+}
+docker() {
+  local alias="$FIXTURE_IMAGE:$GITHUB_REF_NAME"
+  case "$*" in
+    "buildx imagetools create --prefer-index=false --tag $alias $FIXTURE_IMAGE@$FIXTURE_DIGEST") ;;
+    "buildx imagetools inspect --raw $alias") printf '%s' "$FIXTURE_IMAGE_MANIFEST" ;;
+    *) return 2 ;;
+  esac
+}
+gh() {
+  case "$1 $2" in
+    'release view')
+      printf '%s\n' "$FIXTURE_RELEASE_JSON"
+      ;;
+    'release download')
+      local out=""
+      shift 2
+      while (( $# > 0 )); do
+        if [[ "$1" == '--output' ]]; then out=$2; shift 2; else shift; fi
+      done
+      [[ -n "$out" ]] || return 2
+      printf '%s' "$FIXTURE_DOWNLOADED_MANIFEST" > "$out"
+      ;;
+    'release upload')
+      for arg in "$@"; do
+        [[ "$arg" != '--clobber' ]] || { printf 'unexpected --clobber\n' >&2; return 9; }
+      done
+      printf 'uploaded without clobber\n'
+      ;;
+    *) return 2 ;;
+  esac
+}
+GITHUB_STEP_SUMMARY=$(mktemp)
+trap 'rm -f -- "$GITHUB_STEP_SUMMARY"' EXIT
+builtin source scripts/release/promote-tag.sh
+`;
+
+  const runCase = ({ releaseJson, downloadedManifest = verifiedManifest }) =>
+    spawnSync(bash, ["--noprofile", "--norc", "-c", fixture], {
+      cwd: fileURLToPath(new URL("../", import.meta.url)),
+      encoding: "utf8",
+      timeout: 10_000,
+      windowsHide: true,
+      env: {
+        ...process.env,
+        GITHUB_REPOSITORY: "WasalX/wasalx-platform",
+        GITHUB_EVENT_NAME: "push",
+        GITHUB_REF: `refs/tags/${tag}`,
+        GITHUB_REF_NAME: tag,
+        RUNNER_TEMP: "/tmp",
+        FIXTURE_COMMIT: commit,
+        FIXTURE_IMAGE: image,
+        FIXTURE_DIGEST: imageDigest,
+        FIXTURE_IMAGE_MANIFEST: imageManifest,
+        FIXTURE_VERIFIED_MANIFEST: verifiedManifest,
+        FIXTURE_RELEASE_JSON: JSON.stringify(releaseJson),
+        FIXTURE_DOWNLOADED_MANIFEST: downloadedManifest,
+      },
+    });
+
+  // 1. Existing immutable release with matching digest exits 0 without upload.
+  const intact = runCase({
+    releaseJson: {
+      tagName: tag,
+      isDraft: false,
+      isImmutable: true,
+      assets: [
+        {
+          name: "images-manifest.json",
+          state: "uploaded",
+          digest: verifiedDigest,
+        },
+      ],
+    },
+  });
+  assert.equal(intact.status, 0, `${intact.stdout}${intact.stderr}`);
+  assert.match(
+    intact.stdout,
+    new RegExp(
+      `Release ${tag} already contains verified images-manifest\\.json \\(${verifiedDigest}\\)`,
+      "u",
+    ),
+  );
+  assert.doesNotMatch(intact.stdout, /uploaded/u);
+
+  // 2. Existing release with mismatched digest fails loud without overwriting.
+  const mismatched = runCase({
+    releaseJson: {
+      tagName: tag,
+      isDraft: false,
+      isImmutable: true,
+      assets: [
+        {
+          name: "images-manifest.json",
+          state: "uploaded",
+          digest: mismatchedDigest,
+        },
+      ],
+    },
+  });
+  assert.equal(
+    mismatched.status,
+    1,
+    `${mismatched.stdout}${mismatched.stderr}`,
+  );
+  assert.match(mismatched.stderr, /digest mismatch/u);
+
+  // 3. Existing release omitting digest downloads and verifies SHA-256 (match & mismatch).
+  const downloadedOk = runCase({
+    releaseJson: {
+      tagName: tag,
+      isDraft: false,
+      isImmutable: true,
+      assets: [{ name: "images-manifest.json", state: "uploaded" }],
+    },
+    downloadedManifest: verifiedManifest,
+  });
+  assert.equal(
+    downloadedOk.status,
+    0,
+    `${downloadedOk.stdout}${downloadedOk.stderr}`,
+  );
+  assert.match(downloadedOk.stdout, /already contains verified/u);
+
+  const downloadedBad = runCase({
+    releaseJson: {
+      tagName: tag,
+      isDraft: false,
+      isImmutable: true,
+      assets: [{ name: "images-manifest.json", state: "uploaded" }],
+    },
+    downloadedManifest: `${verifiedManifest}\n`,
+  });
+  assert.equal(
+    downloadedBad.status,
+    1,
+    `${downloadedBad.stdout}${downloadedBad.stderr}`,
+  );
+  assert.match(downloadedBad.stderr, /digest mismatch/u);
+
+  // 4. Immutable release missing images-manifest.json fails loud.
+  const immutableMissing = runCase({
+    releaseJson: {
+      tagName: tag,
+      isDraft: false,
+      isImmutable: true,
+      assets: [],
+    },
+  });
+  assert.equal(
+    immutableMissing.status,
+    1,
+    `${immutableMissing.stdout}${immutableMissing.stderr}`,
+  );
+  assert.match(
+    immutableMissing.stderr,
+    /Immutable release .* missing required asset/u,
+  );
+
+  // 5. Mutable/draft release missing images-manifest.json uploads without --clobber.
+  const mutableMissing = runCase({
+    releaseJson: {
+      tagName: tag,
+      isDraft: true,
+      isImmutable: false,
+      assets: [],
+    },
+  });
+  assert.equal(
+    mutableMissing.status,
+    0,
+    `${mutableMissing.stdout}${mutableMissing.stderr}`,
+  );
+  assert.match(mutableMissing.stdout, /uploaded without clobber/u);
+
+  // 6. Incomplete/non-uploaded asset state fails loud.
+  const badState = runCase({
+    releaseJson: {
+      tagName: tag,
+      isDraft: false,
+      isImmutable: false,
+      assets: [
+        {
+          name: "images-manifest.json",
+          state: "starter",
+          digest: verifiedDigest,
+        },
+      ],
+    },
+  });
+  assert.equal(badState.status, 1, `${badState.stdout}${badState.stderr}`);
+  assert.match(badState.stderr, /unexpected state starter/u);
 });
 
 test("deploy gates require native and Cosign provenance for every canonical digest", () => {

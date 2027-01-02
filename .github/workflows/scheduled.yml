@@ -12,6 +12,10 @@ on:
     - cron: "17 2 * * *"
     - cron: "43 3 * * 0"
     - cron: "17 4 1 1,4,7,10 *"
+  issue_comment:
+    types: [created]
+  pull_request_review:
+    types: [submitted]
   pull_request:
     paths:
       - ".github/workflows/scheduled.yml"
@@ -58,6 +62,37 @@ env:
   PRE_COMMIT_VERSION: "4.6.2"
 
 jobs:
+  review-gate-rerun:
+    if: >-
+      github.repository == 'WasalX/wasalx-platform' &&
+      ((github.event_name == 'issue_comment' &&
+        github.event.issue.pull_request != null &&
+        contains(github.event.comment.body, 'VERDICT:')) ||
+       (github.event_name == 'pull_request_review' &&
+        github.event.review.state != 'dismissed' &&
+        github.event.review.state != 'pending' &&
+        contains(github.event.review.body, 'VERDICT:')))
+    runs-on: ubuntu-slim
+    timeout-minutes: 3
+    permissions:
+      actions: write
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: |
+            .github/review-gate.mjs
+          sparse-checkout-cone-mode: false
+      - name: Re-run failed review-gate after trusted verdict
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node .github/review-gate.mjs
+
   prune-ghcr-images:
     if: >-
       github.repository == 'WasalX/wasalx-platform' &&
