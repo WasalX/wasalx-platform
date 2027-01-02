@@ -77,7 +77,7 @@ x-full-zammad-environment: &full-zammad-environment
 
 x-full-zammad-service: &full-zammad-service
   profiles: [full]
-  image: wasalx/zammad:7.2.3-wasalx-0.5.113
+  image: wasalx/zammad:7.2.3-wasalx-0.5.121
 
   build:
     context: .
@@ -87,8 +87,8 @@ x-full-zammad-service: &full-zammad-service
       NODE_IMAGE: node:24-trixie-slim@sha256:0711b541c1c33a8a530ac4f0d391baa9a15b3d804695b1b24a47daa5fb60e74d
       COMMIT_SHA: ${COMMIT_SHA:-unknown}
       WASALX_CANDIDATE_TREE: ${WASALX_CANDIDATE_TREE:-unfrozen}
-      WASALX_PACKAGE_VERSION: "0.5.113"
-      WASALX_PACKAGE_SHA256: f194ceb911ad7885080457822b81a7e933cbc08281b1b63cff5823b67fed81e6
+      WASALX_PACKAGE_VERSION: "0.5.121"
+      WASALX_PACKAGE_SHA256: 0105895b118c52a8cfdf2ba6e6cf0c1f99fce577b30af92995f08cbf40f13c47
 
   init: true
   mem_limit: 1g
@@ -276,8 +276,8 @@ services:
       ZAMMAD_HEALTH_CHECK_INTERVAL_SECONDS:
       PROVISIONING_DRIVER_URL: ${WASALX_PROVISIONING_DRIVER_URL:-}
       PROVISIONING_DRIVER_JWT_SECRET: ${WASALX_PROVISIONING_DRIVER_JWT_SECRET:-}
-      WASALX_ZAMMAD_PACKAGE_VERSION: ${WASALX_ZAMMAD_PACKAGE_VERSION:-0.5.113}
-      WASALX_ZAMMAD_PACKAGE_SHA256: ${WASALX_ZAMMAD_PACKAGE_SHA256:-f194ceb911ad7885080457822b81a7e933cbc08281b1b63cff5823b67fed81e6}
+      WASALX_ZAMMAD_PACKAGE_VERSION: ${WASALX_ZAMMAD_PACKAGE_VERSION:-0.5.121}
+      WASALX_ZAMMAD_PACKAGE_SHA256: ${WASALX_ZAMMAD_PACKAGE_SHA256:-0105895b118c52a8cfdf2ba6e6cf0c1f99fce577b30af92995f08cbf40f13c47}
 
       ZAMMAD_CONFIGURATOR_IMAGE: ${WASALX_ZAMMAD_CONFIGURATOR_IMAGE:-}
       ZAMMAD_NGINX_IMAGE: ${WASALX_ZAMMAD_NGINX_IMAGE:-}
@@ -1181,8 +1181,8 @@ services:
         node --version;
         pg_dump --version;
         printf '%s  %s\n'
-        'f194ceb911ad7885080457822b81a7e933cbc08281b1b63cff5823b67fed81e6'
-        '/app/artifacts/wasalx-0.5.113.zpm' | sha256sum --check --strict
+        '0105895b118c52a8cfdf2ba6e6cf0c1f99fce577b30af92995f08cbf40f13c47'
+        '/app/artifacts/wasalx-0.5.121.zpm' | sha256sum --check --strict
 
     user: "1000:1000"
     read_only: true

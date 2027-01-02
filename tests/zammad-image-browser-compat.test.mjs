@@ -752,7 +752,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
         assert.equal(url.searchParams.get("group_id"), ticketId === state.templateTicketId ? "12125550104"
           : ticketId === state.directReplyTicketId ? "12125550104@c.us" : "120363118@g.us");
         assert.match(url.searchParams.get("ticket_id") ?? "", /^[1-9]\d*$/u);
-        value = { available: true };
+        value = { available: true, keep_open: false };
       }
       else if (request.method === "POST" && ["/internal/v1/zammad/ticket-templates/catalog",
         "/internal/v1/zammad/ticket-templates/send", "/internal/v1/zammad/ticket-templates/status"].includes(url.pathname)) {
@@ -1392,7 +1392,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
           "/internal/v1/zammad/outbound/preflight?#{preflight_query}", scope: 'zammad:outbound',
           actor: { user_id: owner.id, group_ids: owner.group_ids_access('read'), group_admin: owner.permissions?('admin') }
         )
-        raise 'WasalX outbound preflight was unavailable' unless outbound_preflight['available'] == true
+        raise 'Unexpected group reply preflight' unless outbound_preflight.values_at('available', 'keep_open') == [true, false]
         original_wasalx_get = Wasalx::Client.method(:get)
         articles_before_denial = Ticket::Article.where(ticket_id: ticket.id).count
         jobs_before_denial = Delayed::Job.count

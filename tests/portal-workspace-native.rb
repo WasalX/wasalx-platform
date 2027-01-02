@@ -87,7 +87,7 @@ begin
     raise 'Unexpected preflight boundary' unless scope == 'zammad:outbound'  &&
       uri.path == '/internal/v1/zammad/outbound/preflight' && owned_tickets.include?(query['ticket_id'].to_i) &&
       actor && members.values.any? { |row| row.user_id.to_s == actor[:user_id].to_s }
-    { 'available' => true }
+    { 'available' => true, 'keep_open' => false }
   end
 
   guard = Wasalx::ServiceIdentity

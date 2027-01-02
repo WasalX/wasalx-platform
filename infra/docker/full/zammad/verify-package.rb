@@ -83,6 +83,16 @@ raise "WasalX ticket fields are missing: #{missing_fields.join(', ')}" if missin
 missing_columns = base_fields - Ticket.column_names
 raise "WasalX ticket columns are missing: #{missing_columns.join(', ')}" if missing_columns.any?
 
+rating_migration = 'db/addon/wasalx/202701010001_add_wasalx_rating_delivery_window.rb'
+if seen_locations[rating_migration]
+  # Existing questions have no delivery proof. A default must never supply one.
+  WasalxRatingRequest.reset_column_information
+  window = WasalxRatingRequest.columns_hash['delivery_window']
+  unless window && window.type == :jsonb && window.null && window.default.nil? && window.default_function.nil?
+    raise 'WasalX rating delivery storage is unavailable'
+  end
+end
+
 refresh_migration = 'db/addon/wasalx/202610170001_add_wasalx_session_refresh.rb'
 if seen_locations[refresh_migration]
   session_model = ActiveRecord::SessionStore::Session
