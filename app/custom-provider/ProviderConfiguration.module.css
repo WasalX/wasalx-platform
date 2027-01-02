@@ -1,0 +1,46 @@
+.wizard {
+  inline-size: min(100%, 48rem);
+  margin-inline: auto;
+  overflow-wrap: anywhere;
+  accent-color: var(--wx-color-accent);
+}
+
+.preset,
+.actions,
+.details {
+  border-block-start: 1px solid var(--wx-color-border);
+}
+
+.preset,
+.actions {
+  display: flex;
+  align-items: center;
+  gap: var(--wx-space-2);
+}
+
+.preset,
+.details summary {
+  padding: var(--wx-space-4);
+  cursor: pointer;
+  font-weight: var(--wx-weight-medium);
+}
+
+.preset:hover,
+.preset:has(:checked) {
+  background: var(--wx-color-surface-selected);
+  color: var(--wx-color-accent-strong);
+}
+
+.actions {
+  justify-content: flex-end;
+  padding: var(--wx-space-4);
+}
+
+.wizard fieldset {
+  margin: 0 var(--wx-space-4) var(--wx-space-4);
+  min-inline-size: 0;
+}
+
+.wizard textarea {
+  font-family: var(--wx-font-mono);
+}
