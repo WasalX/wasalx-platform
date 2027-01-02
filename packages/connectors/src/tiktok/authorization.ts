@@ -1,24 +1,8 @@
 import { z } from "zod";
 
 // https://business-api.tiktok.com/portal/docs/authorization/v1.3 (Business Messaging)
-const requiredScopes = [
-  "message.list.read",
-  "message.list.send",
-  "message.list.manage",
-  "user.account.type",
-];
-export const messagingScope = z
-  .string()
-  .max(4096)
-  .refine((value) => {
-    const items = value.split(",");
-    const unique = new Set(items);
-    return (
-      items.every((item) => /^[\w.-]+$/u.test(item)) &&
-      unique.size === items.length &&
-      requiredScopes.every((scope) => unique.has(scope))
-    );
-  });
+import { tikTokMessagingScope as messagingScope } from "../../../core/src/channel-oauth-refresh.js";
+export { messagingScope };
 export const opaque = z
   .string()
   .min(1)

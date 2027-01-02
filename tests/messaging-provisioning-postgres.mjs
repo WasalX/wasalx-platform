@@ -1,4 +1,5 @@
 import { verifyMetaSocialSetup } from "./meta-social-setup-postgres.mjs";
+import { verifyChannelRefresh } from "./channel-oauth-refresh-postgres.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Client } from "pg";
@@ -313,6 +314,10 @@ export async function verifyMessagingProvisioning(
         { version: "1", state: "PROVISIONING" },
       ]);
     }
+
+    await verifyChannelRefresh(db, owner, other, async () =>
+      claim(owner, await stage(owner, "tiktok")),
+    );
 
     const sms = { channelType: "SMS" };
     const voice = { channelType: "VOICE" };
