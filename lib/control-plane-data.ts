@@ -119,6 +119,17 @@ export async function requestMessagingStage(
   );
 }
 
+export async function requestProviderLifecycle(
+  expected: SessionIdentity,
+  operation: import("./provider-lifecycle").ProviderOperation,
+) {
+  const session = await matchingPortalSession(expected);
+  const path = `/v1/custom-providers/${encodeURIComponent(operation.connectionId)}/${operation.action}`;
+  return operation.action === "revisions"
+    ? fetchControlPlane(session, operation.query ? `${path}?${operation.query}` : path, { method: "GET" })
+    : fetchControlPlane(session, path, { method: "POST", body: operation.body });
+}
+
 export async function requestProviderPing(expected: SessionIdentity, url: string) {
   const session = await matchingPortalSession(expected);
   return call<unknown>(session, "/v1/custom-providers/test-ping", {
@@ -1300,13 +1311,7 @@ async function callList<T>(session: PortalSession, path: string) {
   return items;
 }
 
-async function call<T>(
-  session: PortalSession,
-  path: string,
-  init: RequestInit = {},
-  onSuccess?: (headers: Headers, status: number) => void,
-  timeoutMs = 15_000,
-) {
+function fetchControlPlane(session: PortalSession, path: string, init: RequestInit, timeoutMs = 15_000) {
   const base = process.env.CONTROL_API_URL?.replace(/\/$/, "");
   if (!base) throw new Error("CONTROL_API_URL is required");
   const propagated = traceCarrierHeaders();
@@ -1321,7 +1326,7 @@ async function call<T>(
   headers.set("accept", "application/json");
   for (const [name, value] of Object.entries(propagated)) if (!headers.has(name)) headers.set(name, value);
   const method = init.method?.toUpperCase() ?? "GET";
-  const response = await withSpan("portal.control_plane.request", {
+  return withSpan("portal.control_plane.request", {
     attributes: {
       "wasalx.component": "portal_bff",
       "wasalx.operation": method,
@@ -1338,6 +1343,16 @@ async function call<T>(
     span.setAttribute("http.response.status_code", result.status);
     return result;
   }));
+}
+
+async function call<T>(
+  session: PortalSession,
+  path: string,
+  init: RequestInit = {},
+  onSuccess?: (headers: Headers, status: number) => void,
+  timeoutMs?: number,
+) {
+  const response = await fetchControlPlane(session, path, init, timeoutMs);
   let body: unknown;
   try {
     body = await readBoundedJson(response, 10 * 1024 * 1024);

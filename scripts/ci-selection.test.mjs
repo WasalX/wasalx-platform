@@ -1358,6 +1358,7 @@ concurrentTest(
         "zammad",
         "dev-install",
       ],
+      "tests/helpers/provider-portal.mjs": [],
       "tests/helpers/public-browser-trace.py": ["application-e2e", "storybook"],
       "tests/helpers/quality-workflow-fixture.mjs": [],
       "tests/helpers/setup-workspace.mjs": ["application-e2e"],
