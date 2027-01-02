@@ -1,10 +1,10 @@
-# Server registrations for staged X and TikTok connections
+# Server registrations for X and TikTok connections
 
-[loadChannelOAuthApps](../services/connector-worker/src/channel-oauth-apps.ts) supplies the existing OAuth protocols with trusted application settings. This is an opt-in server library. No route, state storage, refresh, credential adoption or activation is installed. The [synthetic examples](../tests/channel-oauth-apps.test.mjs) exercise both factories without provider traffic.
+[loadChannelOAuthApps](../services/connector-worker/src/channel-oauth-apps.ts) supplies the existing OAuth protocols with trusted application settings. This is an opt-in server library. Setup and [active refresh](channel-oauth-refresh.md) use separate operations. No route, state storage, credential adoption or activation is installed. The [synthetic examples](../tests/channel-oauth-apps.test.mjs) exercise both factories without provider traffic.
 
 ## Registration file
 
-Leave `CHANNEL_OAUTH_APPS_FILE` unset to disable setup. Publish the protected deployment file atomically. Its shape is `{ "schemaVersion": 1, "apps": [], "accounts": [] }`. The resolver rereads the file at each authorization boundary. Never source it from tenant settings, requests or callback parameters. Keep it outside Git and logs.
+Leave `CHANNEL_OAUTH_APPS_FILE` unset to disable setup and refresh. Publish the protected deployment file atomically. Its shape is `{ "schemaVersion": 1, "apps": [], "accounts": [] }`. The resolver rereads the file at each authorization boundary. Never source it from tenant settings, requests or callback parameters. Keep it outside Git and logs.
 
 Each row requires `tenantId`, `connectionId`, reserved connection `version`, `provider`, `enabled`, `rotationId` and the exact registered HTTPS `redirectUri`. IDs here are lowercase UUIDs. Only one row per tenant and connection is allowed, including disabled rows. The revision is a SHA-256 digest of the schema version and validated row. Change the rotation UUID on every secret rotation and re-enablement. Rebuild the registration snapshot and allowlist together and invalidate superseded grants.
 
@@ -17,7 +17,7 @@ Only an independent server authority may provision an account. Set a new lowerca
 
 - Match `tenantId`, `connectionId`, `version`, `provider`, app digest `revisionId` and `approvalId` (the app’s `accountApprovalId`). Require explicit `consentVerified`, `revoked`, inclusive `validFromMs` and exclusive `expiresAtMs` in UTC epoch milliseconds. On withdrawal set `revoked` or remove the row immediately. Never reuse an approval ID when restoring access. Replacing it rotates the pinned app digest and derived sidecar slot.
 - X requires the exact `accountId` returned by `/2/users/me`, the same `scopes` set as the app, and separate `appEntitled` and `meteredApproved` evidence. AAA/XAA, route ownership and delivery checks remain with the runtime.
-- TikTok requires `businessId` equal to `open_id`, `ownerOver18`, a verified ISO 3166-1 `signupCountry` and matching `signupRegion` (`US` or `REST_OF_WORLD`). Unknown countries, EEA, UK and Switzerland are excluded. US accounts require both `usReviewPassed` and `usdsAddendumSigned`. The provider must still confirm identity, scopes and advanced access. An additional lifecycle veto cannot grant access.
+- TikTok requires `businessId` equal to `open_id`, `ownerOver18`, a verified ISO 3166-1 `signupCountry` and matching `signupRegion` (`US` or `REST_OF_WORLD`). Unknown countries, EEA, UK and Switzerland are excluded. US accounts require both `usReviewPassed` and `usdsAddendumSigned`. The provider must still confirm identity, scopes and advanced access. An additional lifecycle veto cannot grant access. For refresh, the account authority must also supply the exact independently verified comma-separated `consentedScope` and `hasAdvancedAccess: true`. Every consented scope must appear in the registered authorization URL. Missing evidence blocks refresh, including for older records. Never populate it by copying a stored grant.
 
 ## Server integration
 

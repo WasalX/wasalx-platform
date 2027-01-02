@@ -23,6 +23,11 @@ import {
   regionAllowed,
 } from "../../../packages/connectors/src/tiktok/authorization.js";
 import { BILLING_COUNTRIES } from "../../../packages/core/src/billing.js";
+import { ChannelRefresh } from "../../../packages/core/src/channel-oauth-refresh.js";
+import {
+  refreshProtocol,
+  type RefreshDependencies,
+} from "./channel-oauth-refresh.js";
 import type { SecretResolver } from "./secrets.js";
 
 const uuid = z.uuid().lowercase();
@@ -85,6 +90,9 @@ const account = z.discriminatedUnion("provider", [
     businessId: tikTokOAuthApp.shape.businessId.unwrap(),
     ...region.shape,
     signupCountry: z.enum(BILLING_COUNTRIES),
+    // Initial setup may precede provider verification. Rotation cannot.
+    consentedScope: ChannelRefresh.tikTokScope.optional(),
+    hasAdvancedAccess: z.boolean().optional(),
   }),
 ]);
 const file = z.strictObject({
@@ -121,7 +129,10 @@ function unavailable(): never {
   throw new Error("Channel OAuth registration unavailable");
 }
 
-function key({ tenantId, connectionId }: z.infer<typeof connection>) {
+function key({
+  tenantId,
+  connectionId,
+}: Pick<Stage, "tenantId" | "connectionId">) {
   // A staged connection can have exactly one provider and current version.
   return tenantId + "/" + connectionId;
 }
@@ -292,7 +303,7 @@ const sidecarValue = z.strictObject({
 // The sidecar allowlist alone does not authorize access to another app.
 async function secret(
   entry: Entry,
-  deps: Dependencies,
+  deps: Pick<Dependencies, "secrets">,
   check: () => Promise<void>,
 ) {
   const { reference } = entry;
@@ -306,9 +317,91 @@ async function secret(
     },
     { bypassCache: true },
   );
-  // A stage can be superseded during the sidecar round trip.
+  // A binding can be superseded during the sidecar round trip.
   await check();
   return parse(sidecarValue, result).value;
+}
+
+const active = z.strictObject({
+  scope: ChannelRefresh.scope,
+  oauth: ChannelRefresh.oauth,
+});
+
+// Only slot identities and token lifetimes come from the active revision.
+// Independently rebuild the authorized grant, including the original app pin.
+function refreshEvidence(
+  { scope, oauth }: z.infer<typeof active>,
+  entry: Entry,
+  now: number,
+) {
+  const { row, revisionId, account } = entry;
+  const proof = verifiedAccount(entry, now);
+  const { primaryId, refreshId, expiresAtMs } = oauth;
+  if (
+    !account ||
+    !refreshId ||
+    primaryId === scope.revisionId ||
+    refreshId === scope.revisionId ||
+    row.version >= scope.version
+  )
+    return unavailable();
+  const grant = {
+    registrationDigest: revisionId,
+    registrationVersion: proof.registrationVersion,
+    approvalId: proof.approvalId,
+    primaryId,
+    refreshId,
+    expiresAtMs,
+  };
+  const common = {
+    scope,
+    consentVerified: account.consentVerified,
+    eligible: true,
+    validFromMs: account.validFromMs,
+    expiresAtMs: proof.expiresAtMs,
+  };
+  let result;
+  if (row.provider === "x" && account.provider === "x") {
+    const { provider, clientId, mode } = row;
+    const { accountId, scopes, appEntitled, meteredApproved } = account;
+    result = parse(ChannelRefresh.evidence, {
+      ...common,
+      oauth: { ...grant, provider, clientId, mode, accountId, scopes },
+      registration: { provider, appEntitled, meteredApproved },
+    });
+  } else if (
+    row.provider === "tiktok" &&
+    account.provider === "tiktok" &&
+    oauth.provider === "tiktok"
+  ) {
+    const { provider, appId, authorizationUrl, redirectUri } = row;
+    const { businessId, consentedScope, hasAdvancedAccess } = account;
+    const { refreshTokenExpiresAtMs } = oauth;
+    const requested = new Set(
+      new URL(authorizationUrl).searchParams.get("scope")!.split(","),
+    );
+    if (
+      now >= refreshTokenExpiresAtMs ||
+      !consentedScope ||
+      !consentedScope.split(",").every((item) => requested.has(item))
+    )
+      return unavailable();
+    result = parse(ChannelRefresh.evidence, {
+      ...common,
+      oauth: {
+        ...grant,
+        provider,
+        appId,
+        businessId,
+        scope: consentedScope,
+        hasAdvancedAccess,
+        refreshTokenExpiresAtMs,
+      },
+      registration: { provider, authorizationUrl, redirectUri },
+    });
+  } else return unavailable();
+  if (!isDeepStrictEqual(oauth, result.oauth)) return unavailable();
+  return result;
 }
 
 /** Server only. Bind afresh per operation. Never pass a request as a receipt. */
@@ -355,7 +448,63 @@ export function loadChannelOAuthApps(
     return { scope, entry, check };
   }
 
+  async function refresh(deps: RefreshDependencies) {
+    const scope = Object.freeze(parse(ChannelRefresh.scope, deps.scope));
+    const now = deps.now ?? Date.now;
+    function current() {
+      const entry = path && read(path).get(key(scope));
+      if (
+        !entry ||
+        entry.row.provider !== scope.provider ||
+        entry.revisionId !== scope.registrationDigest ||
+        !approved(entry.row)
+      )
+        return unavailable();
+      return entry;
+    }
+    const entry = current();
+    verifiedAccount(entry, now());
+    const locked = parse(active, await deps.authorize());
+    if (!isDeepStrictEqual(locked.scope, scope)) return unavailable();
+
+    // Synchronous for use inside the control plane's locked transactions.
+    function evidence() {
+      const live = current();
+      if (!isDeepStrictEqual(live.account, entry.account)) return unavailable();
+      return refreshEvidence(locked, live, now());
+    }
+    async function check() {
+      evidence();
+      if (!isDeepStrictEqual(locked, parse(active, await deps.authorize())))
+        return unavailable();
+      evidence();
+    }
+    const verified = evidence();
+    async function clientSecret(input: typeof scope) {
+      if (!isDeepStrictEqual(scope, input)) return unavailable();
+      return parse(ChannelRefresh.secret, await secret(entry, deps, check));
+    }
+    const store = deps.bind({ scope, evidence, clientSecret });
+    return refreshProtocol({
+      ...verified,
+      store,
+      check,
+      clientSecret,
+      now,
+      redirectUri: entry.row.redirectUri,
+      fetchImpl: deps.fetchImpl,
+    });
+  }
+
   return Object.freeze({
+    async refresh(deps: RefreshDependencies) {
+      try {
+        return await refresh(deps);
+      } catch {
+        // Never return diagnostics from authorization, storage or the provider.
+        throw new Error("Channel OAuth refresh unavailable");
+      }
+    },
     trustedExactReferences() {
       return new Set(
         [...entries.values()].flatMap(({ reference }) =>

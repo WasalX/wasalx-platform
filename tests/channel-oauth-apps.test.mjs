@@ -8,6 +8,10 @@ import {
   reserveMessagingProviderIdentity,
   confirmMessagingProviderIdentity,
 } from "../services/control-api/dist/messaging-provider-identity.js";
+import { providerCapabilities } from "../packages/core/dist/messaging-providers.js";
+import { isOwnedSecretReference } from "../packages/core/dist/secret-reference.js";
+import { bindChannelOAuthRefresh } from "../services/control-api/dist/channel-oauth-refresh.js";
+import { refreshDatabase } from "./support/channel-refresh.fixture.mjs";
 import { loadChannelOAuthApps } from "../services/connector-worker/dist/services/connector-worker/src/channel-oauth-apps.js";
 import { SidecarSecretResolver } from "../services/connector-worker/dist/services/connector-worker/src/secrets.js";
 
@@ -179,16 +183,20 @@ function fixture(t, row, overrides = {}) {
                 access_token: "fixture-access",
                 expires_in: 3600,
                 scope: row.verifiedScopes.join(" "),
+                ...(row.verifiedScopes.includes("offline.access")
+                  ? { refresh_token: "fixture-refresh" }
+                  : {}),
               }
             : { data: { id: "1234" } },
         );
+      const initial = String(url).endsWith("/oauth2/token/");
       return Response.json({
         code: 0,
         data: [
           {
             token_type: "Bearer",
-            access_token: "fixture-access",
-            refresh_token: "fixture-refresh",
+            access_token: initial ? "fixture-initial" : "fixture-access",
+            refresh_token: initial ? "fixture-old" : "fixture-refresh",
             expires_in: 86400,
             refresh_token_expires_in: 864000,
             open_id: "fixture-business",
@@ -935,3 +943,560 @@ test("installation reservation uses the pinned app and live approval on both sid
     assert.deepEqual(f.requests, []);
   }
 });
+
+const offline = {
+  ...x,
+  accountId: null,
+  verifiedScopes: [...x.verifiedScopes, "offline.access"],
+};
+const refreshDenied = { message: "Channel OAuth refresh unavailable" };
+function rotation(t, app, refreshToken = "fixture-old") {
+  const isX = app.provider === "x";
+  const f = fixture(
+    t,
+    app,
+    isX ? {} : { consentedScope: scope, hasAdvancedAccess: true },
+  );
+  const {
+    tenantId,
+    connectionId,
+    actorId,
+    provider,
+    revisionId: registrationDigest,
+  } = f.pinned;
+  const target = {
+    tenantId,
+    actorId,
+    connectionId,
+    provider,
+    registrationDigest,
+    revisionId: uuid(20),
+    version: 8,
+  };
+  const oauth = {
+    provider,
+    registrationDigest,
+    registrationVersion: app.version,
+    approvalId: app.accountApprovalId,
+    primaryId: uuid(21),
+    refreshId: uuid(22),
+    expiresAtMs: now - 1,
+    ...(isX
+      ? {
+          clientId: app.clientId,
+          mode: app.mode,
+          accountId: f.evidence.accountId,
+          scopes: app.verifiedScopes,
+        }
+      : {
+          appId: app.appId,
+          businessId: f.evidence.businessId,
+          scope,
+          refreshTokenExpiresAtMs: now + 120000,
+          hasAdvancedAccess: true,
+        }),
+  };
+  const locked = { scope: structuredClone(target), oauth };
+  const principal = {
+    tenantId,
+    userId: actorId,
+    role: "tenant_owner",
+    authenticationMethods: ["mfa"],
+    authenticatedAt: now / 1000,
+  };
+  const slot = (id) =>
+    `secret://${tenantId}/connections/${connectionId}/${provider}/${id}`;
+  const row = {
+    oauth: structuredClone(oauth),
+    provider_connection_id: isX ? oauth.accountId : oauth.businessId,
+    secret_reference: slot(oauth.primaryId),
+    refresh_claim_sha256: null,
+  };
+  const stages = [],
+    publications = [],
+    claims = [];
+  const options = {
+    db: refreshDatabase(principal, row, now),
+    requestId: uuid(30),
+    principal,
+    async resolve(reference, owner, flags) {
+      assert.equal(reference, slot(oauth.refreshId));
+      assert.ok(isOwnedSecretReference(reference, owner));
+      assert.deepEqual(flags, { bypassCache: true });
+      assert.match(row.refresh_claim_sha256, /^[a-f0-9]{64}$/u);
+      claims.push(reference);
+      return { value: refreshToken };
+    },
+    async stage(receipt, pair) {
+      stages.push({ receipt, pair });
+      return {
+        primaryId: uuid(23),
+        refreshId: uuid(24),
+        async publish(_, next) {
+          publications.push(next);
+          Object.assign(row, {
+            oauth: next,
+            secret_reference: slot(next.primaryId),
+            refresh_claim_sha256: null,
+          });
+          return uuid(25);
+        },
+      };
+    },
+  };
+  const deps = {
+    scope: target,
+    authorize: async () => locked,
+    now: f.deps.now,
+    secrets: f.deps.secrets,
+    fetchImpl: f.deps.fetchImpl,
+    bind: (binding) => bindChannelOAuthRefresh({ ...options, ...binding }),
+  };
+  return {
+    ...f,
+    deps,
+    locked,
+    row,
+    options,
+    stages,
+    publications,
+    claims,
+    refresh: () => f.apps.refresh(deps),
+  };
+}
+
+test("TikTok rotates through the real binder, with separate publication, registration and credential identities", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const setup = fixture(t, tiktok);
+  const complete = await flow(setup);
+  await complete();
+  const [[account, grant]] = setup.writes;
+  assert.equal(grant.refreshToken, "fixture-old");
+  const proof = setup.apps.accountProof(setup.pinned, account.businessId);
+  const f = rotation(t, tiktok, grant.refreshToken);
+  const { oauth } = f.locked;
+  // Adopt only the verified grant metadata. The approval is independent.
+  Object.assign(oauth, {
+    registrationVersion: proof.registrationVersion,
+    approvalId: proof.approvalId,
+    registrationDigest: account.revisionId,
+    appId: account.appId,
+    businessId: account.businessId,
+    scope: grant.scope,
+    expiresAtMs: grant.expiresAtMs,
+    refreshTokenExpiresAtMs: grant.refreshTokenExpiresAtMs,
+    hasAdvancedAccess: grant.hasAdvancedAccess,
+  });
+  f.row.oauth = structuredClone(oauth);
+  for (const missing of ["consentedScope", "hasAdvancedAccess"]) {
+    f.replace({ [missing]: undefined });
+    await assert.rejects(f.refresh(), refreshDenied);
+    assert.equal(f.row.refresh_claim_sha256, null);
+    assert.deepEqual([f.claims, f.reads, f.requests], [[], [], []]);
+  }
+  f.replace();
+  assert.deepEqual(await f.refresh(), { businessId: oauth.businessId });
+  assert.equal(f.claims.length, 1);
+  assert.deepEqual(f.reads, [
+    [
+      f.reference,
+      { kind: "exact", expectedReference: f.reference },
+      { bypassCache: true },
+    ],
+  ]);
+  assert.equal(f.requests.length, 3);
+  assert.match(f.requests[0].url, /tt_user\/oauth2\/refresh_token\/$/u);
+  assert.deepEqual(JSON.parse(f.requests[0].body), {
+    client_id: tiktok.appId,
+    client_secret: fixtureSecret,
+    grant_type: "refresh_token",
+    refresh_token: "fixture-old",
+  });
+  assert.deepEqual(f.stages, [
+    {
+      receipt: f.deps.scope,
+      pair: { accessToken: "fixture-access", refreshToken: "fixture-refresh" },
+    },
+  ]);
+  assert.deepEqual(f.publications, [
+    {
+      ...oauth,
+      primaryId: uuid(23),
+      refreshId: uuid(24),
+      expiresAtMs: now + 86400000,
+      refreshTokenExpiresAtMs: now + 864000000,
+      scope: scope.split(",").sort().join(","),
+    },
+  ]);
+  await assert.rejects(f.refresh(), refreshDenied);
+  assert.equal(f.claims.length, 1);
+  assert.equal(f.requests.length, 3);
+});
+
+test("X refresh claims the exact approved offline grant before any client secret and uses no callback", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now });
+  for (const mode of ["public", "confidential"]) {
+    const f = rotation(t, { ...offline, mode });
+    const { oauth } = f.locked;
+    const claims = [],
+      commits = [];
+    f.deps.bind = (binding) => ({
+      async claimRefresh(grant) {
+        assert.deepEqual(f.reads, []);
+        claims.push(grant);
+        assert.equal(binding.evidence().registration.appEntitled, true);
+        return {
+          ...grant,
+          claimId: "c".repeat(43),
+          refreshToken: "fixture-old",
+        };
+      },
+      async commit(proof, pair) {
+        commits.push({ proof, pair });
+        return true;
+      },
+    });
+    assert.deepEqual(await f.refresh(), {
+      accountId: oauth.accountId,
+      scopes: oauth.scopes,
+      expiresAt: now + 3600000,
+    });
+    assert.deepEqual(claims, [
+      {
+        tenantId: offline.tenantId,
+        connectionId: offline.connectionId,
+        revision: oauth.primaryId,
+        clientId: offline.clientId,
+        mode,
+        accountId: oauth.accountId,
+        scopes: [...oauth.scopes].sort(),
+      },
+    ]);
+    assert.equal(f.requests.length, 2);
+    const [request] = f.requests;
+    assert.equal(request.body.get("grant_type"), "refresh_token");
+    assert.equal(request.body.get("refresh_token"), "fixture-old");
+    assert.equal(request.body.has("code"), false);
+    assert.equal(
+      request.headers.get("authorization"),
+      mode === "public"
+        ? null
+        : "Basic " +
+            Buffer.from(offline.clientId + ":" + fixtureSecret).toString(
+              "base64",
+            ),
+    );
+    assert.deepEqual(
+      f.reads.map(([ref]) => ref),
+      mode === "public" ? [] : [f.reference],
+    );
+    assert.equal(commits.length, 1);
+    assert.match(commits[0].proof.claimId, /^[\w-]{43}$/u);
+    assert.equal(commits[0].pair.revision, oauth.primaryId);
+    assert.equal(commits[0].pair.refreshToken, "fixture-refresh");
+  }
+});
+
+test("the real X binder requires an active catalog descriptor before claim and publication", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const f = rotation(t, offline);
+  if (!providerCapabilities.x) {
+    await assert.rejects(f.refresh(), refreshDenied);
+    assert.deepEqual(
+      [f.claims, f.reads, f.requests, f.publications],
+      [[], [], [], []],
+    );
+    return;
+  }
+  assert.equal((await f.refresh()).accountId, f.locked.oauth.accountId);
+  assert.equal(f.claims.length, 1);
+  assert.deepEqual(f.publications, [
+    {
+      ...f.locked.oauth,
+      primaryId: uuid(23),
+      refreshId: uuid(24),
+      scopes: [...offline.verifiedScopes].sort(),
+      expiresAtMs: now + 3600000,
+    },
+  ]);
+});
+
+test("online-only X, unauthorized scopes, wrong principal and stale publication fail before secret or provider I/O", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const online = rotation(t, x);
+  delete online.locked.oauth.refreshId;
+  let binds = 0;
+  online.deps.bind = () => binds++;
+  await assert.rejects(online.refresh(), refreshDenied);
+  assert.equal(binds, 0);
+  assert.deepEqual(online.reads, []);
+  for (const app of [offline, tiktok]) {
+    for (const change of [
+      { tenantId: uuid(7) },
+      { actorId: uuid(7) },
+      { connectionId: uuid(7) },
+      { revisionId: uuid(7) },
+      { version: 9 },
+      { registrationDigest: "a".repeat(64) },
+    ]) {
+      const f = rotation(t, app);
+      Object.assign(f.locked.scope, change);
+      await assert.rejects(f.refresh(), refreshDenied);
+      assert.deepEqual([f.reads, f.requests, f.claims], [[], [], []]);
+    }
+    for (const change of [
+      { registrationVersion: 3 },
+      { registrationDigest: "0".repeat(64) },
+      { approvalId: uuid(8) },
+      { primaryId: uuid(20) },
+      { refreshId: uuid(20) },
+      ...(app === offline
+        ? [
+            { accountId: "123" },
+            { clientId: "other" },
+            { mode: "public" },
+            { scopes: ["tweet.read", "users.read", "offline.access"] },
+          ]
+        : [
+            { businessId: "other" },
+            { appId: "456" },
+            { scope: scope + ",extra" },
+            { refreshTokenExpiresAtMs: now },
+          ]),
+    ]) {
+      const f = rotation(t, app);
+      Object.assign(f.locked.oauth, change);
+      f.deps.bind = () => binds++;
+      await assert.rejects(f.refresh(), refreshDenied);
+      assert.equal(binds, 0);
+      assert.deepEqual([f.reads, f.requests], [[], []]);
+    }
+  }
+  for (const change of [
+    { tenantId: uuid(7) },
+    { userId: uuid(7) },
+    { role: "agent" },
+  ]) {
+    const f = rotation(t, tiktok);
+    Object.assign(f.options.principal, change);
+    await assert.rejects(f.refresh(), refreshDenied);
+    assert.equal(f.row.refresh_claim_sha256, null);
+    assert.deepEqual(f.claims, []);
+  }
+});
+
+test("TikTok refresh requires independent, current account consent within the registered scope", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now });
+  for (const change of [
+    null,
+    { consentedScope: undefined },
+    { consentVerified: false },
+    { revoked: true },
+    { hasAdvancedAccess: undefined },
+    { hasAdvancedAccess: false },
+    { validFromMs: now + 1 },
+    { validFromMs: now - 1, expiresAtMs: now },
+    { signupCountry: "GB" },
+    { consentedScope: scope + ",other" },
+  ]) {
+    const f = rotation(t, tiktok);
+    f.replace(change);
+    if (change?.consentedScope) {
+      f.row.oauth.scope = f.locked.oauth.scope = change.consentedScope;
+    }
+    await assert.rejects(f.refresh(), refreshDenied);
+    assert.equal(f.row.refresh_claim_sha256, null);
+    assert.deepEqual([f.claims, f.reads, f.requests], [[], [], []]);
+  }
+});
+
+test("revocation, expired approval and stale grants across waits stop the next outbound step", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now });
+  for (const [boundary, mutate, reads, requests] of [
+    ["authorize", (f) => f.replace({ expiresAtMs: now + 700000 }), 0, 0],
+    ["resolve", (f) => f.replace({ revoked: true }), 0, 0],
+    ["client", (f) => f.replace({}, { ...tiktok, rotationId: uuid(12) }), 1, 0],
+    [
+      "client",
+      (f) => {
+        f.deps.authorize = async () => null;
+      },
+      1,
+      0,
+    ],
+    [
+      "client",
+      (f) => {
+        f.locked.oauth.primaryId = uuid(26);
+      },
+      1,
+      0,
+    ],
+    [
+      "token",
+      (f) => {
+        f.clock = now + 600000;
+      },
+      1,
+      1,
+    ],
+    ["token", (f) => f.replace({ consentVerified: false }), 1, 1],
+    [
+      "profile",
+      (f) => {
+        f.locked.scope.version++;
+      },
+      1,
+      3,
+    ],
+    ["stage", (f) => f.replace({ hasAdvancedAccess: false }), 1, 3],
+  ]) {
+    const f = rotation(t, tiktok);
+    f.clock = now;
+    f.deps.now = () => f.clock;
+    const [obj, key] = {
+      authorize: [f.deps, "authorize"],
+      resolve: [f.options, "resolve"],
+      client: [f.deps.secrets, "resolve"],
+      token: [f.deps, "fetchImpl"],
+      profile: [f.deps, "fetchImpl"],
+      stage: [f.options, "stage"],
+    }[boundary];
+    const original = obj[key];
+    obj[key] = async (...args) => {
+      const value = await original(...args);
+      if (boundary !== "profile" || f.requests.length === 3) {
+        mutate(f);
+      }
+      return value;
+    };
+    await assert.rejects(f.refresh(), refreshDenied);
+    assert.equal(f.reads.length, reads, boundary);
+    assert.equal(f.requests.length, requests, boundary);
+    assert.equal(f.stages.length, Number(boundary === "stage"));
+    assert.deepEqual(f.publications, []);
+  }
+});
+
+test("missing and mismatched X claims or revoked metering never authorize client secret access", async (t) => {
+  for (const change of [
+    null,
+    { revision: uuid(20) },
+    { accountId: "321" },
+    { tenantId: uuid(7) },
+    { claimId: undefined },
+    { refreshToken: "secret://unexpected" },
+    {},
+  ]) {
+    const f = rotation(t, offline);
+    f.deps.bind = () => ({
+      async claimRefresh(expected) {
+        if (change === null) return null;
+        if (Object.keys(change).length === 0)
+          f.replace({ meteredApproved: false });
+        return {
+          ...expected,
+          claimId: "c".repeat(43),
+          refreshToken: "fixture-old",
+          ...change,
+        };
+      },
+    });
+    await assert.rejects(f.refresh(), refreshDenied);
+    assert.deepEqual([f.reads, f.requests], [[], []]);
+  }
+});
+
+test("client secret lookup rejects swapped scopes, reference aliases and unsafe diagnostics", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now });
+  for (const result of [
+    null,
+    { value: "secret://unexpected" },
+    { value: "bad secret" },
+    { value: fixtureSecret, apiKey: "extra" },
+  ]) {
+    const f = rotation(t, tiktok);
+    const bind = f.deps.bind;
+    let rejected = false;
+    f.deps.bind = (binding) =>
+      bind({
+        ...binding,
+        async clientSecret(input) {
+          await assert.rejects(
+            binding.clientSecret({ ...input, tenantId: uuid(7) }),
+            unavailable,
+          );
+          rejected = true;
+          return binding.clientSecret(input);
+        },
+      });
+    f.deps.secrets.resolve = async () => {
+      if (!result) throw new Error(f.reference + fixtureSecret);
+      return result;
+    };
+    await assert.rejects(f.refresh(), refreshDenied);
+    assert.equal(rejected, true);
+    assert.equal(f.claims.length, 1);
+    assert.deepEqual([f.requests, f.publications], [[], []]);
+  }
+});
+
+for (const [change, consent, returned] of [
+  ["expanded", scope, scope + ",optional"],
+  ["reduced", scope + ",optional", scope],
+  ["reordered", scope, scope.split(",").reverse().join(",")],
+]) {
+  test(`TikTok checks ${change} refresh scope before identity requests`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now });
+    const f = rotation(t, {
+      ...tiktok,
+      authorizationUrl: tiktok.authorizationUrl + "%2Coptional",
+    });
+    f.replace({ consentedScope: consent });
+    f.row.oauth.scope = f.locked.oauth.scope = consent;
+    const send = f.deps.fetchImpl;
+    f.deps.fetchImpl = async (...args) => {
+      const body = await (await send(...args)).json();
+      body.data.scope = returned;
+      return Response.json(body);
+    };
+    if (change === "reordered") {
+      assert.equal((await f.refresh()).businessId, f.locked.oauth.businessId);
+      assert.equal(f.requests.length, 3);
+      assert.equal(f.publications.length, 1);
+      return;
+    }
+    await assert.rejects(f.refresh(), refreshDenied);
+    assert.equal(f.requests.length, 1);
+    assert.match(f.requests[0].url, /refresh_token\/$/u);
+    assert.deepEqual([f.stages, f.publications], [[], []]);
+  });
+}
+
+for (const [app, count] of [
+  [offline, 1],
+  [tiktok, 1],
+  [tiktok, 2],
+]) {
+  test(`${app.provider} checks replacement expiry after reauthorization for identity request ${count}`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now });
+    const f = rotation(t, app);
+    const send = f.deps.fetchImpl;
+    f.deps.fetchImpl = async (...args) => {
+      const response = await send(...args);
+      if (f.requests.length !== 1) return response;
+      const body = await response.json();
+      (body.data ?? body).expires_in = 1;
+      return Response.json(body);
+    };
+    let clock = now;
+    f.deps.now = () => clock;
+    f.deps.authorize = async () => {
+      if (f.requests.length === count) clock = now + 1000;
+      return f.locked;
+    };
+    await assert.rejects(f.refresh(), refreshDenied);
+    assert.equal(f.requests.length, count);
+    assert.deepEqual([f.stages, f.publications], [[], []]);
+  });
+}

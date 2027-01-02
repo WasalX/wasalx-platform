@@ -155,6 +155,8 @@ export function createTikTokBusinessOAuth({
   apiBaseUrl,
   redirectUri,
   fetchImpl,
+  beforeRequest,
+  refreshScope,
   now = Date.now,
 }: {
   lifecycle: TikTokOAuthLifecycle;
@@ -162,6 +164,9 @@ export function createTikTokBusinessOAuth({
   apiBaseUrl: string;
   redirectUri: string;
   fetchImpl?: typeof fetch;
+  beforeRequest?: () => Promise<void>;
+  /** Exact independent consent, which may be narrower than the dashboard link. */
+  refreshScope?: string;
   now?: () => number;
 }) {
   if (apiBaseUrl !== tikTokOAuthApiBaseUrl) {
@@ -250,6 +255,7 @@ export function createTikTokBusinessOAuth({
         client_id: binding.appId,
         client_secret: resolvedSecret.parse(credentials.clientSecret),
       };
+      if (beforeRequest) await beforeRequest();
       const requestedAt = now();
       // Authorization codes are single-use and refresh tokens may rotate. Never replay a POST.
       const data =
@@ -268,6 +274,7 @@ export function createTikTokBusinessOAuth({
       return { token: tokenSchema.parse(data), requestedAt, claimId };
     });
 
+    const expiresAtMs = requestedAt + token.expires_in * 1000;
     const account = Object.freeze({ ...binding, businessId: token.open_id });
     await checked("identity or scope verification", async () => {
       requireValid(
@@ -276,8 +283,19 @@ export function createTikTokBusinessOAuth({
       const requested = new Set(link.searchParams.get("scope")!.split(","));
       const granted = token.scope.split(",");
       requireValid(granted.every((scope) => requested.has(scope)));
+      function matchesGrant(scope: unknown) {
+        const expected = new Set(messagingScope.parse(scope).split(","));
+        return (
+          expected.size === granted.length &&
+          granted.every((item) => expected.has(item))
+        );
+      }
+      if (purpose === "refresh" && refreshScope !== undefined)
+        requireValid(matchesGrant(refreshScope));
       if (binding.businessId === null)
         requireValid((await lifecycle.allowsBusiness(account)) === true);
+      if (beforeRequest) await beforeRequest();
+      if (purpose === "refresh") requireValid(expiresAtMs > now());
       // https://business-api.tiktok.com/portal/docs?id=1765927978092545
       const info = await post("tt_user/token_info/get/", {
         app_id: binding.appId,
@@ -286,11 +304,7 @@ export function createTikTokBusinessOAuth({
       requireValid(
         info.app_id === binding.appId && info.creator_id === account.businessId,
       );
-      const confirmed = new Set(messagingScope.parse(info.scope).split(","));
-      requireValid(
-        confirmed.size === granted.length &&
-          granted.every((item) => confirmed.has(item)),
-      );
+      requireValid(matchesGrant(info.scope));
     });
 
     await checked("account eligibility", async () => {
@@ -299,6 +313,8 @@ export function createTikTokBusinessOAuth({
       const url = new URL("business/get/", apiBaseUrl);
       url.searchParams.set("business_id", account.businessId);
       url.searchParams.set("fields", JSON.stringify(["has_advanced_access"]));
+      if (beforeRequest) await beforeRequest();
+      if (purpose === "refresh") requireValid(expiresAtMs > now());
       const profile = await request(url, {
         method: "GET",
         headers: { "Access-Token": token.access_token },
@@ -307,7 +323,6 @@ export function createTikTokBusinessOAuth({
     });
     await checked("grant acceptance", async () => {
       // Account checks take time. Never extend a credential's lifetime by that delay.
-      const expiresAtMs = requestedAt + token.expires_in * 1000;
       const refreshTokenExpiresAtMs =
         requestedAt + token.refresh_token_expires_in * 1000;
       requireValid(Math.min(expiresAtMs, refreshTokenExpiresAtMs) > now());
