@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import { X509Certificate } from "node:crypto";
 import { publicAddress, publicJson } from "./public-https.js";
 import {
   boundedJson,
@@ -33,6 +34,7 @@ export type SamlProviderMetadata = {
 export type CompanyProvider = {
   protocol?: "oidc" | "saml";
   alias: string;
+  generation: string;
   name: string;
   clientId: string;
   /** Left out to keep the stored secret. */
@@ -97,16 +99,18 @@ export class IdentityProvidersService {
     if (!existing && protocol === "oidc" && !provider.clientSecret) throw unavailable("provider_secret_missing");
     if (protocol === "saml") {
       const metadata = provider.metadata as SamlProviderMetadata;
+      const signingCertificate = brokerCertificate(metadata.signingCertificate);
+      if (!signingCertificate) throw unavailable("provider_certificate_invalid");
       await this.write(existing ? "PUT" : "POST", existing ? instancePath(provider.alias) : "/identity-provider/instances", {
         alias: provider.alias, displayName: provider.name, providerId: "saml", ...access(provider.domains),
         trustEmail: true, storeToken: false, hideOnLogin: true,
         firstBrokerLoginFlowAlias: "first broker login", postBrokerLoginFlowAlias: STEP_UP_FLOW,
         config: { entityId: metadata.entityId, singleSignOnServiceUrl: metadata.singleSignOnServiceUrl,
-          signingCertificate: metadata.signingCertificate, validateSignature: "true", wantAssertionsSigned: "true", principalType: "SUBJECT",
+          signingCertificate, validateSignature: "true", wantAssertionsSigned: "true", principalType: "SUBJECT",
           ...emailFilter(provider.domains) },
       }, "provider_save");
-      await this.saveUsernameMapper(provider.alias, "saml");
-      await this.saveEmailMapper(provider.alias);
+      await this.saveSamlEmailMappers(provider.alias);
+      await this.saveBrokerMappers(provider);
       return;
     }
     const metadata = provider.metadata as ProviderMetadata;
@@ -124,20 +128,32 @@ export class IdentityProvidersService {
       },
     };
     await this.write(existing ? "PUT" : "POST", existing ? instancePath(provider.alias) : "/identity-provider/instances", body, "provider_save");
-    await this.saveUsernameMapper(provider.alias);
+    await this.saveBrokerMappers(provider);
   }
 
   /** Applies the verified domains to a saved provider. */
   async setDomains(alias: string, domains: string[]) {
     const existing = await this.read(alias);
     if (!existing) throw unavailable("provider_missing");
+    const config: Record<string, string> = {
+      ...existing.config,
+      ...emailFilter(domains),
+    };
+    // Older WasalX versions sent PEM. Repair it on the next domain write.
+    if (existing.providerId === "saml") {
+      const certificate = brokerCertificate(config.signingCertificate);
+      if (certificate) config.signingCertificate = certificate;
+      // A broken legacy value must never prevent disabling the provider.
+      else if (domains.length) throw unavailable("provider_certificate_invalid");
+      if (domains.length) await this.saveSamlEmailMappers(alias);
+    }
     await this.write(
       "PUT",
       instancePath(alias),
       {
         ...existing,
         ...access(domains),
-        config: { ...existing.config, ...emailFilter(domains) },
+        config,
       },
       "provider_domains",
     );
@@ -152,13 +168,30 @@ export class IdentityProvidersService {
   }
 
   /** A provider chooses its own user names, so they must not collide with other accounts. */
-  private async saveUsernameMapper(alias: string, protocol: "oidc" | "saml" = "oidc") {
+  private async saveBrokerMappers({ alias, protocol = "oidc", generation }: CompanyProvider) {
     const path = `${instancePath(alias)}/mappers`;
     const response = await this.accounts.admin("GET", path);
     const mappers = await boundedJson(response);
     if (response.status !== 200 || !Array.isArray(mappers))
       throw unavailable(`provider_mappers_${response.status}`);
-    if (mappers.some((mapper) => mapper?.name === "username")) return;
+    if (!mappers.some((mapper) => mapper?.name === "username"))
+      await this.saveUsernameMapper(alias, protocol);
+    // Keycloak sets this session note independently of upstream usernames. Repair a
+    // stale mapper if a previous Keycloak write outlived its database transaction.
+    const binding = mappers.find((mapper) => mapper?.name === "company-binding");
+    const value = `${protocol}:${generation}`;
+    const type = "hardcoded-user-session-attribute-idp-mapper";
+    if (binding?.identityProviderMapper === type && binding.config?.attribute === "company_binding" &&
+        binding.config["attribute.value"] === value) return;
+    if (binding && !binding.id) throw unavailable("provider_binding_missing_id");
+    await this.write(binding ? "PUT" : "POST", binding ? `${path}/${encodeURIComponent(binding.id)}` : path, {
+      ...(binding && { id: binding.id }), name: "company-binding", identityProviderAlias: alias, identityProviderMapper: type,
+      config: { syncMode: "INHERIT", attribute: "company_binding", "attribute.value": value },
+    }, "provider_binding_mapper");
+  }
+
+  private async saveUsernameMapper(alias: string, protocol: "oidc" | "saml") {
+    const path = `${instancePath(alias)}/mappers`;
     await this.write(
       "POST",
       path,
@@ -169,11 +202,19 @@ export class IdentityProvidersService {
     );
   }
 
-  private async saveEmailMapper(alias: string) {
+  private async saveSamlEmailMappers(alias: string) {
     const path = `${instancePath(alias)}/mappers`;
     const response = await this.accounts.admin("GET", path);
     const mappers = await boundedJson(response);
     if (response.status !== 200 || !Array.isArray(mappers)) throw unavailable(`provider_mappers_${response.status}`);
+    // The local profile is editable and imported only once. Keep the assertion's
+    // email on the broker session independently without changing the linked subject.
+    if (!mappers.some((mapper) => mapper?.name === "asserted-email")) {
+      await this.write("POST", path, {
+        name: "asserted-email", identityProviderAlias: alias, identityProviderMapper: "saml-username-idp-mapper",
+        config: { syncMode: "INHERIT", template: "saml:${ATTRIBUTE.email}", target: "BROKER_USERNAME" },
+      }, "provider_asserted_email_mapper");
+    }
     if (mappers.some((mapper) => mapper?.name === "email")) return;
     await this.write("POST", path, { name: "email", identityProviderAlias: alias, identityProviderMapper: "saml-user-attribute-idp-mapper", config: { syncMode: "INHERIT", "attribute.name": "email", "user.attribute": "email" } }, "provider_email_mapper");
   }
@@ -272,14 +313,30 @@ function instancePath(alias: string) {
 
 function safeHttps(value: string) { try { const url = new URL(value.trim()); return url.protocol === "https:" && !url.username && !url.password && !url.search && !url.hash ? url.toString().replace(/\/$/u, "") : null; } catch { return null; } }
 
-/** Keycloak expects the PEM armor to remain intact when it stores a SAML certificate. */
-export function normalizePemCertificate(value: unknown) {
+/** Accept exactly one certificate, including one-line PEM from API clients. */
+function pemBody(value: unknown) {
   if (typeof value !== "string") return null;
-  const normalized = value.trim().replace(/\r\n?/gu, "\n");
-  const match = normalized.match(/^-----BEGIN CERTIFICATE-----([\s\S]+)-----END CERTIFICATE-----$/u);
-  if (!match) return null;
-  const body = match[1].replace(/[\s\n]/gu, "");
-  if (!body || !/^[A-Za-z0-9+/=]+$/u.test(body) || body.length % 4 !== 0) return null;
-  const wrapped = body.match(/.{1,64}/gu)?.join("\n");
-  return wrapped ? `-----BEGIN CERTIFICATE-----\n${wrapped}\n-----END CERTIFICATE-----` : null;
+  const match = value.trim().match(/^-----BEGIN CERTIFICATE-----([\s\S]+)-----END CERTIFICATE-----$/u);
+  return match?.[1].replace(/\s/gu, "") ?? null;
+}
+
+function parseCertificate(body: string | null | undefined) {
+  if (!body || !/^[A-Za-z0-9+/]+={0,2}$/u.test(body)) return null;
+  try {
+    const certificate = new X509Certificate(Buffer.from(body, "base64"));
+    // Reject trailing data or a second certificate ignored by the decoder.
+    return certificate.raw.toString("base64") === body ? certificate : null;
+  } catch {
+    return null;
+  }
+}
+
+/** WasalX stores canonical PEM. */
+export function normalizePemCertificate(value: unknown) {
+  return parseCertificate(pemBody(value))?.toString().trim() ?? null;
+}
+
+/** Keycloak's SAML reader adds its own PEM armor around compact base64 DER. */
+function brokerCertificate(value: string | undefined) {
+  return parseCertificate(pemBody(value) ?? value)?.raw.toString("base64");
 }

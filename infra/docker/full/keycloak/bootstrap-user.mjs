@@ -339,7 +339,7 @@ async function reconcilePublicClients(token, { portalOrigin, portalBackchannelOr
         "access.token.claim": "true",
         "introspection.token.claim": "true",
       },
-    }, companySignInMapper],
+    }, companySignInMapper, ...companySessionMappers],
     defaultClientScopes: ["basic", "web-origins", "acr", "roles", "profile", "email"],
     optionalClientScopes: ["address", "phone", "offline_access", "microprofile-jwt"],
   };
@@ -452,6 +452,21 @@ const companySignInMapper = {
     "introspection.token.claim": "true",
   },
 };
+const companySessionMappers = [
+  ["identity_provider_identity", "broker_identity"],
+  ["company_binding", "company_binding"],
+].map(([note, claim]) => ({
+  name: claim === "broker_identity" ? "company-broker-identity" : "company-binding",
+  protocol: "openid-connect",
+  protocolMapper: "oidc-usersessionmodel-note-mapper",
+  consentRequired: false,
+  config: {
+    "user.session.note": note,
+    "claim.name": claim,
+    "jsonType.label": "String",
+    "access.token.claim": "true",
+  },
+}));
 const staffBrowserFlow = "wasalx-browser-step-up-v2";
 const companyStepUpFlow = "wasalx-company-step-up";
 

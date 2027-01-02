@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { X509Certificate } from "node:crypto";
 import test from "node:test";
 import { IdentityAccountsService } from "../services/control-api/dist/identity-accounts.service.js";
 import { IdentityProvidersService } from "../services/control-api/dist/identity-providers.service.js";
@@ -9,28 +10,197 @@ import { providerInput } from "../services/control-api/dist/company-sign-in.cont
 
 const alias = "company-saml";
 
-test("SAML adapter validates the certificate and keeps verified-domain and step-up policy", async () => {
-  const calls = [];
+// Self-signed for idp.example.test. Only the public certificate is needed.
+const certificate = `-----BEGIN CERTIFICATE-----
+MIIBeDCCAR6gAwIBAgIBATAKBggqhkjOPQQDAjAbMRkwFwYDVQQDDBBpZHAuZXhh
+bXBsZS50ZXN0MB4XDTI3MDEwMTA1MjkxM1oXDTM2MTIyOTA1MjkxM1owGzEZMBcG
+A1UEAwwQaWRwLmV4YW1wbGUudGVzdDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IA
+BBSDqkOiVKLv4Q2S039aM0EQLRj4iLqwgcfq0ZCSleMHrIu/45OjClgMChQmKEjA
+GNHAGmcZkS5UrKISqw/PK+2jUzBRMB0GA1UdDgQWBBT/UdJcWjJScSKNEnIH+IMG
+hYnQKDAfBgNVHSMEGDAWgBT/UdJcWjJScSKNEnIH+IMGhYnQKDAPBgNVHRMBAf8E
+BTADAQH/MAoGCCqGSM49BAMCA0gAMEUCIQC3g0g1VBQ3XQjDXMsElwJAKfKhZJaR
+/CcxfcXTvetq7gIgX7A4s3lobAtQfPcmFJ1IezhejkivO9SFw0ElcCpmRF8=
+-----END CERTIFICATE-----`;
+const der = new X509Certificate(certificate).raw;
+
+// Keycloak 26.8.2 SAMLEndpoint strips whitespace, then XMLSignatureUtil adds the armor.
+function readBrokerCertificate(value) {
+  return new X509Certificate(
+    `-----BEGIN CERTIFICATE-----\n${value.replace(/\s/gu, "")}\n-----END CERTIFICATE-----`,
+  );
+}
+
+const legacy = {
+  providerId: "saml",
+  config: { signingCertificate: certificate },
+};
+function samlAdapter(existing) {
+  const writes = [];
+  const mappers = [];
   const service = new IdentityProvidersService({
     enabled: true,
     admin: async (method, path, body) => {
-      calls.push({ method, path, body });
-      if (path.endsWith("/mappers"))
-        return method === "GET"
-          ? Response.json([])
-          : new Response(null, { status: 201 });
-      if (method === "GET") return new Response(null, { status: 404 });
+      if (path.endsWith("/mappers")) {
+        if (method === "GET") return Response.json(mappers);
+        mappers.push(body);
+        return new Response(null, { status: 201 });
+      }
+      if (method === "GET")
+        return existing
+          ? Response.json(existing)
+          : new Response(null, { status: 404 });
+      writes.push({ method, path, body });
       return new Response(null, { status: method === "POST" ? 201 : 204 });
     },
   });
-  const certificate =
-    "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----";
+  return { service, writes, mappers };
+}
+
+for (const method of ["POST", "PUT"]) {
+  test(`SAML ${method} keeps signature, domain and step-up checks`, () =>
+    checkSamlSave(method));
+}
+
+async function checkSamlSave(method) {
+  const { service, writes, mappers } = samlAdapter(
+    method === "PUT" ? legacy : null,
+  );
   const metadata = service.discoverSaml(
     "https://idp.example.test/entity",
     "https://idp.example.test/sso",
     certificate,
   );
   assert.equal(metadata?.protocol, "saml");
+  await service.save({
+    protocol: "saml",
+    alias,
+    name: "Acme SAML",
+    generation: "42",
+    clientId: metadata.entityId,
+    metadata,
+    domains: ["acme.example"],
+  });
+  assert.equal(metadata.signingCertificate, certificate);
+  assert.equal(writes.length, 1);
+  const [{ method: verb, path, body: instance }] = writes;
+  assert.equal(verb, method);
+  const instances = "/identity-provider/instances";
+  assert.equal(path, method === "POST" ? instances : `${instances}/${alias}`);
+  assert.equal(instance.providerId, "saml");
+  const mapper = (key) => mappers.find(({ name }) => name === key);
+  const binding = mapper("company-binding").config;
+  assert.equal(binding["attribute.value"], "saml:42");
+  assert.deepEqual(mapper("asserted-email"), {
+    name: "asserted-email",
+    identityProviderAlias: alias,
+    identityProviderMapper: "saml-username-idp-mapper",
+    config: {
+      syncMode: "INHERIT",
+      template: "saml:${ATTRIBUTE.email}",
+      target: "BROKER_USERNAME",
+    },
+  });
+  assert.equal(instance.enabled, true);
+  assert.equal(instance.postBrokerLoginFlowAlias, "wasalx-company-step-up");
+  assert.equal(instance.config.validateSignature, "true");
+  assert.equal(instance.config.wantAssertionsSigned, "true");
+  assert.equal(instance.config.principalType, "SUBJECT");
+  assert.equal(instance.config.entityId, metadata.entityId);
+  const { signingCertificate, singleSignOnServiceUrl } = instance.config;
+  assert.equal(singleSignOnServiceUrl, metadata.singleSignOnServiceUrl);
+  assert.deepEqual(readBrokerCertificate(signingCertificate).raw, der);
+  assert.equal(signingCertificate, der.toString("base64"));
+  assert.equal(instance.config.filteredByClaim, "true");
+  assert.equal(instance.config.claimFilterName, "email");
+  assert.equal(
+    instance.config.claimFilterValue,
+    "(?i)[^@]+@(?:acme\\.example)",
+  );
+}
+
+test("domain changes repair legacy SAML PEM and leave compact certificates intact", async () => {
+  for (const signingCertificate of [certificate, der.toString("base64")]) {
+    const { service, writes } = samlAdapter({
+      providerId: "saml",
+      enabled: true,
+      postBrokerLoginFlowAlias: "wasalx-company-step-up",
+      config: {
+        signingCertificate,
+        validateSignature: "true",
+        wantAssertionsSigned: "true",
+      },
+    });
+    await service.setDomains(alias, []);
+    assert.equal(writes.length, 1);
+    const [{ method, body }] = writes;
+    assert.equal(method, "PUT");
+    assert.equal(body.enabled, false);
+    assert.equal(body.postBrokerLoginFlowAlias, "wasalx-company-step-up");
+    assert.equal(body.config.claimFilterValue, "(?!)");
+    assert.equal(body.config.validateSignature, "true");
+    assert.equal(body.config.wantAssertionsSigned, "true");
+    assert.equal(body.config.signingCertificate, der.toString("base64"));
+  }
+});
+
+test("enabling a legacy SAML provider installs the assertion mapper once", async () => {
+  const { service, mappers } = samlAdapter(legacy);
+  mappers.push({ name: "email" });
+  await service.setDomains(alias, ["acme.example"]);
+  await service.setDomains(alias, ["other.example"]);
+  assert.deepEqual(
+    mappers.map(({ name }) => name),
+    ["email", "asserted-email"],
+  );
+});
+
+test("a malformed legacy SAML certificate cannot enable the broker", async () => {
+  for (const signingCertificate of [
+    undefined,
+    "MIIB",
+    certificate + certificate,
+  ]) {
+    const config = { signingCertificate };
+    const { service, writes } = samlAdapter({
+      ...legacy,
+      enabled: false,
+      config,
+    });
+    await assert.rejects(service.setDomains(alias, ["acme.example"]), {
+      name: "ServiceUnavailableException",
+    });
+    assert.deepEqual(writes, []);
+    await service.setDomains(alias, []);
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].body.enabled, false);
+  }
+});
+
+test("SAML certificate input canonicalizes line breaks and one-line API values as PEM", () => {
+  const { service } = samlAdapter();
+  const entity = "https://idp.example.test/entity";
+  const sso = "https://idp.example.test/sso";
+  for (const value of [
+    certificate,
+    certificate.replaceAll("\n", " "),
+    certificate.replaceAll("\n", "\r\n"),
+  ]) {
+    assert.equal(
+      service.discoverSaml(entity, sso, value)?.signingCertificate,
+      certificate,
+    );
+    assert.equal(
+      providerInput({
+        name: "Acme",
+        protocol: "saml",
+        samlEntityId: "https://idp.example.test/entity",
+        samlSsoUrl: "https://idp.example.test/sso",
+        samlCertificate: value,
+        expectedVersion: 0,
+      }).samlCertificate,
+      certificate,
+    );
+  }
   assert.equal(
     service.discoverSaml(
       "http://idp.example.test/entity",
@@ -39,65 +209,15 @@ test("SAML adapter validates the certificate and keeps verified-domain and step-
     ),
     null,
   );
-  assert.equal(
-    service.discoverSaml(
-      "https://idp.example.test/entity",
-      "https://idp.example.test/sso",
-      "invalid",
-    ),
-    null,
-  );
-  await service.save({
-    protocol: "saml",
-    alias,
-    name: "Acme SAML",
-    clientId: "https://idp.example.test/entity",
-    metadata,
-    domains: ["acme.example"],
-  });
-  const instance = calls.find(
-    ({ path }) => path === "/identity-provider/instances",
-  ).body;
-  assert.equal(instance.providerId, "saml");
-  assert.equal(instance.enabled, true);
-  assert.equal(instance.postBrokerLoginFlowAlias, "wasalx-company-step-up");
-  assert.equal(instance.config.wantAssertionsSigned, "true");
-  assert.equal(
-    instance.config.signingCertificate,
+  for (const invalid of [
+    "invalid",
     "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----",
-  );
-  assert.equal(instance.config.filteredByClaim, "true");
-  assert.equal(instance.config.claimFilterName, "email");
-  assert.match(instance.config.claimFilterValue, /acme\\.example/u);
-});
-
-test("SAML certificate input accepts PEM line breaks and canonicalizes one-line API values", async () => {
-  const service = new IdentityProvidersService({
-    enabled: true,
-    admin: async () => new Response(null, { status: 404 }),
-  });
-  const oneLine =
-    "-----BEGIN CERTIFICATE----- MIIB\n -----END CERTIFICATE-----";
-  assert.equal(
-    service.discoverSaml(
-      "https://idp.example.test/entity",
-      "https://idp.example.test/sso",
-      oneLine,
-    )?.signingCertificate,
-    "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----",
-  );
-  assert.equal(
-    providerInput({
-      name: "Acme",
-      protocol: "saml",
-      samlEntityId: "https://idp.example.test/entity",
-      samlSsoUrl: "https://idp.example.test/sso",
-      samlCertificate:
-        "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----",
-      expectedVersion: 0,
-    }).samlCertificate,
-    "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----",
-  );
+    `-----BEGIN CERTIFICATE-----\n${Buffer.concat([der, der]).toString("base64")}\n-----END CERTIFICATE-----`,
+    der.toString("base64"),
+    certificate + certificate,
+  ]) {
+    assert.equal(service.discoverSaml(entity, sso, invalid), null);
+  }
 });
 
 test("final offboarding disables the identity before revoking all sessions", async () => {
