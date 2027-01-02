@@ -28,6 +28,15 @@ except the stream and raw file body. Only session creation omits the bearer.
 | POST `/attachments` with raw bytes, file MIME type and operation ID in `Idempotency-Key` | 200 or 201 with `{id}`                                                                            |
 | GET `/events` with optional `Last-Event-ID`                                              | 200 `text/event-stream` with an `id` cursor and JSON `data` of `{type:"reply",id,text}` per event |
 
+For attachments, send a non-empty file with its exact MIME type and byte
+length. The browser sets Content-Length for a File body. Omit compression,
+multipart framing and filenames. Retry the same bytes with the same
+Idempotency-Key (1–128 letters, digits, underscores or hyphens). If the
+bytes do not match the declared MIME type, the API returns 422. Keep the
+session open so the visitor can choose another file. The ID
+identifies a scanned grant scoped to the visitor and connection. Keep uploads
+disabled until message intake can consume these grants.
+
 Deduplicate writes server-side by scope, operation and ID. Set `attachments: true`
 only when the API enforces scoped grants, scanning and media limits. Send
 heartbeat comments more often than every 45 seconds. Resume after the last
