@@ -2,6 +2,7 @@ import { z } from "zod";
 import { MEDIA_LIMITS, type MediaRecord } from "../../../core/src/media.js";
 import {
   CanonicalMessageSchema,
+  MAX_MESSAGE_ATTACHMENTS,
   ChannelCapabilitiesSchema,
   type CanonicalMessage,
   type CanonicalMessagingAdapter,
@@ -51,7 +52,7 @@ const expiry = z.iso.datetime({ offset: true });
 const mediaIds = z
   .array(identifier)
   .min(1)
-  .max(16)
+  .max(MAX_MESSAGE_ATTACHMENTS)
   .refine((ids) => new Set(ids).size === ids.length);
 const incoming = z
   .strictObject({

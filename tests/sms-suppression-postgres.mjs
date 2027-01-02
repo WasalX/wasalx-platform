@@ -109,6 +109,7 @@ export async function privacyOperation(
   jobType,
   participant,
   list = "smsSuppressions",
+  { createdAt, beforeDiscover, external } = {},
 ) {
   const id = randomUUID();
   const leaseId = randomUUID();
@@ -123,8 +124,8 @@ export async function privacyOperation(
     admin.query(
       `INSERT INTO privacy_jobs(id,tenant_id,job_type,scope_type,scope_value,disposition,
          idempotency_key,state,stage,attempts,lease_id,lease_expires_at,fencing_token,
-         unmatched_diagnostic_hours_snapshot)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,'RUNNING','DISCOVER',1,$8,clock_timestamp()+interval '10 minutes',1,$9)
+         unmatched_diagnostic_hours_snapshot,created_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,'RUNNING','DISCOVER',1,$8,clock_timestamp()+interval '10 minutes',1,$9,COALESCE($10,now()))
        RETURNING created_at`,
       [
         id,
@@ -136,6 +137,7 @@ export async function privacyOperation(
         `sms-${id}`,
         leaseId,
         jobType === "RETENTION_SWEEP" ? 24 : null,
+        createdAt,
       ],
     ),
   );
@@ -153,7 +155,9 @@ export async function privacyOperation(
     unmatchedDiagnosticHours: 24,
     exportTtlHours: 24,
   };
+  await beforeDiscover?.(job, leaseId);
   await privacy.discover(job, leaseId);
+  if (external) await external(job, leaseId);
   if (jobType !== "EXPORT")
     return privacy.finalize({ ...job, stage: "EXTERNAL" }, leaseId);
 

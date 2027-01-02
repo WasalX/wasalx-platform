@@ -32,3 +32,19 @@ Deduplicate writes server-side by scope, operation and ID. Set `attachments: tru
 only when the API enforces scoped grants, scanning and media limits. Send
 heartbeat comments more often than every 45 seconds. Resume after the last
 complete cursor. Reopen chat after expiry or exhausted reconnects.
+
+## Server-side upload grants
+
+Keep uploads disabled until the authenticated POST and message intake are wired.
+In a tenant transaction call `reserveWebChatUpload` with the exact file bytes and
+a server-derived inbound scope. Its `lockVisitor(client)` must revalidate the
+bearer, origin, route and active revision under lock, returning the session's
+tenant, connection, visitor address and Unix expiry in seconds. Reuse one
+operation ID per upload and retry only with identical bytes and MIME type.
+
+Commit the reservation before sending bytes and the reserved ID to the scanner
+worker over a tenant- and upload-bound authenticated channel. The worker calls
+`storeWebChatUpload` in its own tenant transaction. After scanning, call
+`resolveWebChatMedia` in a fresh authorized transaction before returning only
+`{id}`. Recheck the entire ID list in the message admission transaction.
+A reservation alone never authorizes a message or a download.
