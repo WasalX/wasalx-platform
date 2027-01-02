@@ -106,6 +106,12 @@ Send `{"provider":"slack","name":"Support"}` or another provider from [the share
 
 HTTP 201 returns only `{"connectionId":"<uuid>","version":1}`. Each successful POST creates a new `PROVISIONING` connection and records `messaging.connection.staged`. Do not automatically retry after an uncertain response. A 403 with `REAUTHENTICATION_REQUIRED` requires fresh authentication. A 409 indicates a setup conflict. Staging does not reserve credentials, contact a provider, publish a route or activate delivery.
 
+## Slack file delivery
+
+For a fresh canonical upload, construct a single-use adapter with a server-owned [SlackFileAttempt](../packages/connectors/src/slack/media.ts) in `SlackConfig.fileAttempt`. Bind it under the active revision lock to the tenant, connection, delivery ID, conversation, thread and reply IDs, and operation signal. Project the single attachment's type, filename, MIME type, byte length and SHA-256 from its locked, scanned record. Keep storage access inside the worker. The canonical attachment carries only `type`, `fileName`, `mimeType` and `sizeBytes`.
+
+`claimBytes()` must consume a durable, exclusive claim for that delivery and attachment before returning bytes. Refuse a spent claim even after a restart. `recordUploaded(providerMediaId)` must return `true` only after durably saving the verified Slack ID for that claim, before Slack shares the file. A write pending commit in the dispatch transaction is insufficient. Both callbacks must honor cancellation. Reconcile ambiguous attempts without replay. Without this binding, the adapter accepts only previously prepared Slack IDs for media. The provider contract alone does not enable worker file dispatch.
+
 ## Custom provider request bodies
 
 Outbound requests use JSON by default. To send a form, set one static `Content-Type` header in `outbound.headers` to `application/x-www-form-urlencoded` with an optional `charset=utf-8`. Header names and media types are case-insensitive. Templates, authentication and idempotency headers cannot set the content type.

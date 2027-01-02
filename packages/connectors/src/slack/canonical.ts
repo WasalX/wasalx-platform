@@ -20,7 +20,7 @@ export function slackId(value: unknown, pattern: RegExp): value is string {
 }
 
 export const userId = /^[UW][A-Z0-9]{1,63}$/u;
-const channelId = /^[CDG][A-Z0-9]{1,63}$/u;
+export const channelId = /^[CDG][A-Z0-9]{1,63}$/u;
 export const fileId = /^F[A-Z0-9]{1,63}$/u;
 const messageSubtypes = new Set<unknown>([
   "message_changed",
@@ -188,6 +188,7 @@ export function matchesBinding(
 export function validateSend(
   message: CanonicalMessage,
   installation: SlackInstallation,
+  freshFile = false,
 ) {
   const { conversationId, sender, recipients, type, metadata } = message;
   const { threadExternalId, replyToExternalId, mediaAttachments, text } =
@@ -202,6 +203,7 @@ export function validateSend(
     recipients[0].type !== "EXTERNAL_ID" ||
     recipients[0].value !== conversationId ||
     !matchesBinding(installation, metadata) ||
+    (freshFile && type !== "MEDIA") ||
     (metadata?.channelId !== undefined &&
       metadata.channelId !== conversationId) ||
     message.commentId ||
@@ -217,7 +219,9 @@ export function validateSend(
     type === "MEDIA" &&
     mediaAttachments?.length === 1 &&
     !mediaAttachments[0].url &&
-    slackId(mediaAttachments[0].providerMediaId, fileId)
+    (freshFile
+      ? mediaAttachments[0].providerMediaId === undefined
+      : slackId(mediaAttachments[0].providerMediaId, fileId))
   )
     return;
   if (

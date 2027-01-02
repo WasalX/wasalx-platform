@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { channelId, fileId, isTimestamp, slackId } from "./canonical.js";
 import {
   mediaDownloader,
   mediaLimit,
@@ -78,17 +79,16 @@ export function createSlackMediaDownloader(
         threadExternalId: thread,
       } = message;
       const id = attachment.providerMediaId!;
-      const timestamp = /^[1-9]\d{0,10}\.\d{1,6}$/u;
       requireMedia(
-        /^F[A-Z0-9]{1,63}$/u.test(id) &&
-          /^[CDG][A-Z0-9]{1,63}$/u.test(channel) &&
+        slackId(id, fileId) &&
+          slackId(channel, channelId) &&
           message.metadata?.teamId === teamId &&
           message.metadata.channelId === channel &&
           SlackIdentitySchema.shape.botUserId.safeParse(message.sender.value)
             .success &&
           message.sender.value !== botUserId &&
-          timestamp.test(ts) &&
-          (!thread || timestamp.test(thread)) &&
+          isTimestamp(ts) &&
+          (!thread || isTimestamp(thread)) &&
           ["FILE", "AUDIO", "IMAGE", "VIDEO"].includes(attachment.type),
       );
       const token = SlackBotCredentialSchema.parse(
