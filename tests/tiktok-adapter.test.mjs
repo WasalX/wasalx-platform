@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { createHash, createHmac } from "node:crypto";
+import { createHash } from "node:crypto";
 import test from "node:test";
+import { tikTokFixture, syntheticGrant } from "./tiktok-fixture.mjs";
 import { mockPoolDispatcher } from "./helpers/x-mock-dispatcher.mjs";
 import { MediaService } from "../services/connector-worker/dist/packages/core/src/media.js";
 import { MessagingAdapterRegistry } from "../services/connector-worker/dist/packages/connectors/src/messaging-adapter-registry.js";
@@ -28,10 +29,7 @@ const account = {
   businessMessagingApproved: true,
   privacyReviewPassed: true,
   expiresAtMs: now + 60000,
-  accessToken: "synthetic-access",
-  appSecret: "synthetic-signing",
-  scope:
-    "message.list.read,user.account.type,message.list.manage,message.list.send",
+  ...syntheticGrant,
 };
 const address = (value) => ({ type: "EXTERNAL_ID", value });
 const outgoing = {
@@ -97,38 +95,14 @@ function setup(overrides = {}) {
   );
   return { adapter, calls };
 }
-function event(content = {}, outer = {}) {
-  return JSON.stringify(
-    {
-      client_key: "app",
-      user_openid: "shop",
-      event: "im_receive_msg",
-      create_time: now / 1000,
-      content: JSON.stringify({
-        message_id: "m1",
-        timestamp: now - 1000,
-        conversation_id: "room+1=",
-        from_user: { id: "peer", role: "personal_account" },
-        to_user: { id: "shop", role: "business_account" },
-        unique_identifier: "peer",
-        type: "text",
-        text: { body: "مرحبا" },
-        ...content,
-      }),
-      ...outer,
-    },
-    null,
-    2,
-  );
-}
-function sign(raw, t = now / 1000) {
-  const mac = createHmac("sha256", account.appSecret)
-    .update(String(t))
-    .update(".")
-    .update(raw)
-    .digest("hex");
-  return new Headers({ "tiktok-signature": `t=${t},s=${mac}` });
-}
+const target = {
+  ...binding,
+  version: 4,
+  provider: "tiktok",
+  routeId: "owned-route",
+  routeVersion: "2",
+};
+const { event, sign, evidence } = tikTokFixture(target, now);
 
 test("registered adapter authenticates exact bytes and maps the peer, account and millisecond instant", async () => {
   const { adapter } = setup();
@@ -892,48 +866,6 @@ test("JPEG at the provider limit uploads with the approved MIME type", async () 
   assert.equal(file.type, "image/jpeg");
 });
 
-const target = {
-  ...binding,
-  version: 4,
-  provider: "tiktok",
-  routeId: "owned-route",
-};
-function evidence() {
-  const proof = () => ({
-    binding: { ...target },
-    verifiedAtMs: now - 1000,
-    expiresAtMs: now + 30000,
-  });
-  return {
-    approval: {
-      ...proof(),
-      value: { businessMessagingApproved: true, privacyReviewPassed: true },
-    },
-    region: {
-      ...proof(),
-      value: { signupRegion: "REST_OF_WORLD", ownerOver18: true },
-    },
-    route: {
-      ...proof(),
-      level: "APP",
-      eventType: "DIRECT_MESSAGE",
-      owned: true,
-      active: true,
-    },
-    grant: {
-      ...proof(),
-      active: true,
-      kind: "DELEGATED",
-      tokenExpiresAtMs: account.expiresAtMs,
-      value: {
-        appSecret: account.appSecret,
-        accessToken: account.accessToken,
-        scope: account.scope,
-        hasAdvancedAccess: true,
-      },
-    },
-  };
-}
 function runtime(overrides = {}, proof = evidence(), expected = target) {
   return createTikTokRuntime(expected, proof, {
     now: () => now,
@@ -993,6 +925,7 @@ test("one fresh scoped registry authenticates the webhook and dispatches an auth
     ...binding,
     version: target.version,
     routeId: target.routeId,
+    routeVersion: target.routeVersion,
     messageId: "local",
     conversationId: "room+1=",
     peerId: "peer",
@@ -1070,7 +1003,8 @@ test("every proof must match the independent server binding and be current", () 
   for (const key of Object.keys(evidence())) {
     for (const field of Object.keys(target)) {
       const proof = evidence();
-      proof[key].binding[field] = field === "version" ? 5 : "other";
+      proof[key].binding[field] =
+        field === "version" ? 5 : field === "routeVersion" ? "3" : "other";
       assert.deepEqual(runtime({}, proof), {
         status: field === "provider" ? missing[key] : "TIKTOK_BINDING_MISMATCH",
       });
@@ -1087,6 +1021,7 @@ test("every proof must match the independent server binding and be current", () 
   for (const change of [
     { version: 0 },
     { routeId: undefined },
+    { routeVersion: undefined },
     { appId: "" },
     { privacyReviewPassed: true },
     { provider: "x" },
@@ -1186,7 +1121,12 @@ test("only approved apps, eligible regions, owned app routes and resolved delega
 
 test("the earliest evidence expiry and exact route/version still gate dispatch after reservation", async () => {
   let calls = 0;
-  for (const change of [{ version: 3 }, { routeId: "other" }, {}]) {
+  for (const change of [
+    { version: 3 },
+    { routeId: "other" },
+    { routeVersion: "3" },
+    {},
+  ]) {
     const proof = evidence();
     proof.route.expiresAtMs = now + 1;
     let clock = now;
@@ -1372,6 +1312,7 @@ test("abort cancels the scoped inbound claim and locked CDN body before private 
   await assert.rejects(ingest, rejected);
   assert.equal(claim.req.version, target.version);
   assert.equal(claim.req.routeId, target.routeId);
+  assert.equal(claim.req.routeVersion, target.routeVersion);
   assert.equal(claim.signal.aborted, true);
   assert.deepEqual(calls, [claim.signal, claim.signal]);
   assert.equal(stalled.cancelled(), true);

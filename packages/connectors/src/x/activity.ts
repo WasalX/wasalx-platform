@@ -11,6 +11,7 @@ import {
   xEventType,
   subscribedEventTypes,
 } from "../../../core/src/x-access.js";
+import { parseSignedJson } from "../signed-json.js";
 import { ProviderError } from "../types.js";
 
 export { subscribedEventTypes };
@@ -264,26 +265,6 @@ function publicPost(data: z.infer<typeof xaa>["data"], account: string) {
   };
 }
 
-// JSON.parse keeps the last occurrence of a duplicate key, even if one spelling
-// was escaped. Valid JSON has one structural colon per retained object member.
-function parseDelivery(bytes: Uint8Array): unknown {
-  const raw = UTF8_FATAL_DECODER.decode(bytes);
-  let fields = 0;
-  const parsed = JSON.parse(raw, (_, value) => {
-    if (value && typeof value === "object" && !Array.isArray(value))
-      fields += Object.keys(value).length;
-    return value;
-  });
-  let quoted = false;
-  for (let i = 0; i < raw.length; i++) {
-    if (quoted && raw[i] === "\\") i++;
-    else if (raw[i] === '"') quoted = !quoted;
-    else if (!quoted && raw[i] === ":") fields--;
-  }
-  if (fields) throw new Error("Duplicate field");
-  return parsed;
-}
-
 function readBatch(
   raw: unknown,
   account: string,
@@ -374,7 +355,11 @@ export function activity(
   const bytes = Buffer.from(payload);
   if (!authentic(bytes, headers, key)) throw invalid;
   try {
-    const batch = readBatch(parseDelivery(bytes), account, subscriptions);
+    const batch = readBatch(
+      parseSignedJson(UTF8_FATAL_DECODER.decode(bytes)),
+      account,
+      subscriptions,
+    );
     const messages = new Map<string, CanonicalMessage>();
     function add(
       peer: string,

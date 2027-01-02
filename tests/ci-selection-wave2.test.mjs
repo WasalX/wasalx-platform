@@ -115,6 +115,39 @@ test("affected PostgreSQL selection uses a fail-closed migration core and determ
   );
 });
 
+test("tenant isolation always includes its populated shared database, once and before the sweep", () => {
+  const inputs = [
+    "services/connector-worker/src/tiktok-reply.ts",
+    "tests/tiktok-reply-postgres.mjs",
+    "tests/tenant-isolation-postgres.mjs",
+  ];
+  const shared = ["migrations", "sharedCore"];
+  assert.deepEqual(
+    postgresScenarioSelection([change("tests/direct-keep-open-postgres.mjs")]),
+    shared,
+  );
+  const sweep = [...shared, "tenantIsolation"];
+  for (const file of inputs)
+    assert.deepEqual(postgresScenarioSelection([change(file)]), sweep, file);
+  assert.deepEqual(
+    postgresScenarioSelection([
+      ...inputs,
+      "tests/direct-keep-open-postgres.mjs",
+      "tests/platform-settings-postgres.mjs",
+      "tests/meta-social-setup-postgres.mjs",
+      "scripts/ci-selection.mjs",
+    ]),
+    [...sweep, "messagingProvisioning", "platformSettings"],
+  );
+  assert.deepEqual(
+    postgresScenarioSelection([
+      ...inputs,
+      "services/control-api/migrations/0042.sql",
+    ]),
+    [...sweep, "nativeRouting", "nativeMembership"],
+  );
+});
+
 test("direct PostgreSQL edits retain their exact scenarios on full PR plans", () => {
   const plan = createSelectionPlanner(new Set(), process.cwd());
   const settings = change("tests/platform-settings-postgres.mjs");
@@ -169,7 +202,10 @@ test("provider rollback edits run sharedCore once alongside other affected scena
     change("services/workspace-provider/src/repository.ts"),
     change("services/workspace-provider/src/service.ts"),
   ]) {
-    assert.deepEqual(postgresScenarioSelection([input]), ["sharedCore"]);
+    assert.deepEqual(postgresScenarioSelection([input]), [
+      "migrations",
+      "sharedCore",
+    ]);
   }
   const migration = change("services/workspace-provider/migrations/0042.sql");
   assert.deepEqual(

@@ -36,22 +36,26 @@ const controlApiDatabasePath = /^services\/control-api\/src\//u;
 const coreDatabasePath = /^packages\/core\/src\//u;
 const devInstallConfigPath =
   /^(?:scripts\/test-docker-stack\.sh|tests\/installer-dev-recreatability\.test\.mjs|scripts\/dev-install\/|infra\/docker\/|compose(?:\.[^/]+)?|\.env(?:\.[^/]+)?|Dockerfile(?:\.[^/]+)?$|services\/[^/]+\/migrations\/)/u;
+// Migrations seed the tenants used by sharedCore, whose rows are swept by
+// tenantIsolation. Each serial scenario requires all earlier fixtures.
+const postgresFixtures = ["migrations", "sharedCore", "tenantIsolation"];
 const postgresCoreScenarios = [
-  "migrations",
-  "sharedCore",
-  "tenantIsolation",
+  ...postgresFixtures,
   "nativeRouting",
   "nativeMembership",
 ];
 // Select the registered parent for test helpers and provider sources
 // even when no migration or control API database file changed.
 const directPostgresScenarios = [
+  ["services/connector-worker/src/tiktok-reply.ts", "tenantIsolation"],
   ["tests/direct-keep-open-postgres.mjs", "sharedCore"],
   ["tests/meta-number-release-postgres.mjs", "metaNumberRelease"],
   ["tests/meta-primary-delivery-postgres.mjs", "metaNumberRelease"],
   ["tests/meta-social-setup-postgres.mjs", "messagingProvisioning"],
   ["tests/platform-settings-postgres.mjs", "platformSettings"],
   ["tests/platform-status-postgres.mjs", "platformStatus"],
+  ["tests/tenant-isolation-postgres.mjs", "tenantIsolation"],
+  ["tests/tiktok-reply-postgres.mjs", "tenantIsolation"],
   ["tests/workspace-closure-postgres.mjs", "workspaceClosure"],
   ["tests/access-requests-postgres.mjs", "accessRequests"],
   ["tests/workspace-provider-rollback-postgres.mjs", "sharedCore"],
@@ -839,7 +843,8 @@ export function postgresScenarioSelection(changes = []) {
     /^(?:services\/control-api\/(?:src\/(?:meta-social-[^/]+|secret-cleanup\.(?:repository|service))\.ts|migrations\/\d+_meta_social_setup\.sql)|tests\/meta-social-oauth-callback[.-])/u;
   if (relevant.some((file) => metaSetup.test(file)))
     scenarios.add("messagingProvisioning");
-  return [...scenarios];
+  const last = postgresFixtures.findLastIndex((name) => scenarios.has(name));
+  return [...new Set([...postgresFixtures.slice(0, last + 1), ...scenarios])];
 }
 
 function affectedDatabaseScenarios(relevant) {

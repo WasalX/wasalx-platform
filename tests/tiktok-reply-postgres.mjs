@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { TIKTOK_CHANNEL_CAPABILITIES } from "../services/connector-worker/dist/packages/connectors/src/tiktok/index.js";
 import { createTikTokReplyReservation } from "../services/connector-worker/dist/services/connector-worker/src/tiktok-reply.js";
+import { tikTokFixture } from "./tiktok-fixture.mjs";
 import { withFixtureTenant } from "./meta-routing-fixture.mjs";
 
 async function fixture(admin) {
@@ -21,7 +22,8 @@ async function fixture(admin) {
     version: 2,
     businessId: "business",
     appId: "app",
-    routeId: "verified-app-route",
+    routeId: randomUUID(),
+    routeVersion: "1",
   };
   const { now } = (
     await admin.query(
@@ -89,6 +91,11 @@ async function fixture(admin) {
     await admin.query(
       "UPDATE messaging_connections SET active_revision_id=$1,version=version+1 WHERE id=$2",
       [revisionId, connectionId],
+    );
+    await admin.query(
+      `INSERT INTO messaging_webhook_routes(id,tenant_id,connection_id,provider_path,route_token_hash)
+       VALUES ($1,$2,$3,'tiktok',encode(digest($4,'sha256'),'hex'))`,
+      [account.routeId, tenantId, connectionId, randomUUID()],
     );
     await admin.query(
       `INSERT INTO messaging_conversations(id,tenant_id,connection_id,channel_type_id,external_conversation_id)
@@ -169,7 +176,19 @@ async function fixture(admin) {
         [tenantId, messageId, state],
       );
     });
-    return { account, route, inbound, leaseId, messageId, attempt: 1 };
+    const replyEvent = tikTokFixture(
+      proof.binding,
+      proof.verifiedAtMs,
+    ).verified(inbound);
+    return {
+      account,
+      route,
+      inbound,
+      replyEvent,
+      leaseId,
+      messageId,
+      attempt: 1,
+    };
   };
   return { tenantId, scoped, source, queue };
 }
@@ -226,6 +245,14 @@ export async function verifyTikTokReply(admin, workerConfig, otherTenant) {
       { leaseId: randomUUID() },
       { attempt: 2 },
       { route: undefined },
+      { replyEvent: undefined },
+      { replyEvent: { ...job.replyEvent } },
+      {
+        replyEvent: tikTokFixture(
+          inbound.binding,
+          inbound.verifiedAtMs,
+        ).verified(inbound, { text: { body: "different" } }),
+      },
       { route: { ...job.route, active: false } },
       { route: { ...job.route, expiresAtMs: inbound.sentAtMs } },
       { inbound: { ...inbound, peerRegionAllowed: undefined } },
@@ -246,6 +273,8 @@ export async function verifyTikTokReply(admin, workerConfig, otherTenant) {
       assert.equal(await reserve({ ...job, ...change }), null);
     for (const change of [
       { version: 1 },
+      { routeVersion: "2" },
+      { routeId: randomUUID() },
       { revisionId: randomUUID() },
       { connectionId: randomUUID() },
       { businessId: "other" },
@@ -257,6 +286,9 @@ export async function verifyTikTokReply(admin, workerConfig, otherTenant) {
           ...job,
           account,
           inbound: { ...inbound, binding },
+          replyEvent: tikTokFixture(binding, inbound.verifiedAtMs).verified(
+            inbound,
+          ),
           route: { ...job.route, binding },
         }),
         null,
@@ -270,6 +302,7 @@ export async function verifyTikTokReply(admin, workerConfig, otherTenant) {
       { appId: "other" },
       { version: undefined },
       { routeId: undefined },
+      { routeVersion: "2" },
     ]) {
       assert.equal(
         await reserve(job, { req: { ...request(job), ...change } }),
