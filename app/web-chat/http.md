@@ -1,6 +1,7 @@
 # Website chat transport
 
-Import `createHttpChatTransport` from `./http.ts` in the trusted embedding website.
+The [website entry](embed/README.md#first-party-website) creates this transport automatically.
+For direct use, import `createHttpChatTransport` from `./http.ts` in the trusted embedding website.
 Pass the result to the launcher as its transport. Create a fresh instance for
 each widget and visitor, and dispose of the previous mount before switching.
 

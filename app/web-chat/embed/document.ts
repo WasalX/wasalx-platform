@@ -1,3 +1,7 @@
+import {
+  webChatPublicBrand,
+  type WebChatPublicBrand,
+} from "../../../packages/core/src/web-chat-brand.ts";
 import { httpsOrigin, identifier } from "./protocol.ts";
 
 // Call only on the dedicated, cookie-free widget origin. The server resolves
@@ -11,8 +15,12 @@ export function frameDocument({
   widgetId: string;
   referrer: string | null;
   allowedOrigins: string[];
-  brand: { name: string; welcome?: string };
+  brand: WebChatPublicBrand;
 }) {
+  const publicBrand = webChatPublicBrand.safeParse({
+    name: brand?.name,
+    welcome: brand?.welcome,
+  });
   const parentOrigin =
     referrer && URL.canParse(referrer) ? new URL(referrer).origin : null;
   if (
@@ -21,9 +29,7 @@ export function frameDocument({
     !httpsOrigin(parentOrigin) ||
     !allowedOrigins.includes(parentOrigin) ||
     !allowedOrigins.every(httpsOrigin) ||
-    typeof brand.name !== "string" ||
-    !brand.name.trim() ||
-    (brand.welcome !== undefined && typeof brand.welcome !== "string")
+    !publicBrand.success
   )
     throw new Error("Invalid web chat configuration");
 
@@ -31,7 +37,7 @@ export function frameDocument({
     JSON.stringify({
       widgetId,
       parentOrigin,
-      brand: { name: brand.name, welcome: brand.welcome },
+      brand: publicBrand.data,
     }),
   );
   return new Response(
