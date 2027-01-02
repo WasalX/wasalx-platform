@@ -15,6 +15,8 @@ import { messagingProviderDescriptor } from "../../../packages/core/src/messagin
 import type { loadChannelOAuthApps } from "./channel-oauth-apps.js";
 import {
   activeSubscription,
+  channelRevision as revision,
+  dispatchBinding,
   xSubscriptionBinding,
 } from "./channel-subscriptions.js";
 
@@ -25,9 +27,7 @@ type Client = Readonly<{
 }>;
 type Apps = ReturnType<typeof loadChannelOAuthApps>;
 const context = activeSubscription.shape.context;
-const binding = context.omit({ routeId: true, routeVersion: true });
-const target = z.union([context, binding]);
-const revision = activeSubscription.omit({ context: true });
+const target = z.union([context, dispatchBinding]);
 const primary = z.strictObject({ accessToken: resolvedSecret });
 const locked = z.strictObject({
   ...context.shape,
@@ -141,7 +141,7 @@ async function readGrant(
   check(
     equal(
       requested,
-      "routeId" in requested ? current : binding.strip().parse(current),
+      "routeId" in requested ? current : dispatchBinding.strip().parse(current),
     ),
   );
   check(

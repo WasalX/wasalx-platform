@@ -134,6 +134,11 @@ const active = common.extend({
   subscriptionDigest: digest,
 });
 export { active as activeSubscription };
+export const channelRevision = active.omit({ context: true });
+export const dispatchBinding = active.shape.context.omit({
+  routeId: true,
+  routeVersion: true,
+});
 type Active = z.input<typeof active>;
 /** Project the runtime binding independently on both sides of the key read. */
 export function xSubscriptionBinding(
@@ -201,17 +206,22 @@ export function subscriptionAuthority(
   deployment: string | undefined,
   receipt: typeof pinned,
   lookup: (
-    target: z.infer<typeof receipt> | Active["context"],
+    target: z.infer<typeof receipt> | z.infer<typeof dispatchBinding>,
     linkedId: string,
   ) => Entry,
 ) {
   const input = z.union([common.extend({ scope: receipt }), active]);
   function verify(request: z.input<typeof input>) {
     const current = input.parse(request);
-    const { oauth, routeTokenHash, claimId } = current;
+    const { oauth } = current;
     const target = "scope" in current ? current.scope : current.context;
     const linked = oauth.provider === "x" ? oauth.accountId : oauth.businessId;
-    const { row, revisionId, account, subscription } = lookup(target, linked);
+    return verified(current, lookup(target, linked));
+  }
+  function verified(current: z.infer<typeof input>, entry: Entry) {
+    const { oauth, routeTokenHash, claimId } = current;
+    const target = "scope" in current ? current.scope : current.context;
+    const { row, revisionId, account, subscription } = entry;
     check(account && subscription);
     const { active: binding, ...proof } = subscription;
     // Pin all evidence (including each provider subscription ID), independent
@@ -326,6 +336,27 @@ export function subscriptionAuthority(
   }
 
   return {
+    // Dispatcher setup has no transaction access. Project the protected
+    // route for capability matching only. Send must lock it independently.
+    projectXDispatch(
+      binding: z.input<typeof dispatchBinding>,
+      configuration: unknown,
+    ) {
+      try {
+        const target = dispatchBinding.parse(binding);
+        const revision = channelRevision.parse(configuration);
+        check(revision.oauth.provider === "x");
+        const entry = lookup(target, revision.oauth.accountId);
+        const pin = entry.subscription?.active;
+        check(pin);
+        const context = { ...pin, ...target };
+        const proof = verified({ context, ...revision }, entry).summary;
+        check(proof.provider === "x");
+        return { context, proof };
+      } catch {
+        throw unavailable();
+      }
+    },
     /** Synchronous, inside the caller's authorized transaction. Repeat after waits. */
     subscriptionProof(request: z.input<typeof input>) {
       try {
