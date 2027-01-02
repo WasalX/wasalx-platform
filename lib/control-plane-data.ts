@@ -119,6 +119,22 @@ export async function requestMessagingStage(
   );
 }
 
+export async function requestSlackOAuth(
+  session: PortalSession,
+  input: import("./slack-oauth.server").SlackOAuthCommand,
+) {
+  const operation = "callback" in input ? "callback" : "start";
+  return call<unknown>(
+    session,
+    `/v1/messaging/connections/slack/${operation}`,
+    { method: "POST", body: JSON.stringify(input) },
+    (_headers, status) => {
+      if (status !== 201)
+        throw new ControlPlaneError("Unexpected Slack OAuth status", 502);
+    },
+  );
+}
+
 export async function requestProviderPing(expected: SessionIdentity, url: string) {
   const session = await matchingPortalSession(expected);
   return call<unknown>(session, "/v1/custom-providers/test-ping", {

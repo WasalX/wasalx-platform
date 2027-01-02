@@ -26,6 +26,12 @@ The development sidecar serializes deletes with encrypted file replacement and s
 - **Secrets and public/private boundaries:** Prefer OIDC keyless federation over static deploy secrets and scope remaining deploy secrets to their GitHub Environment. Keep this repository strictly synthetic (no secrets, real customer/staff PII, or internal hosts/IPs).
 - **Exposure response:** On any credential leak, revoke and rotate immediately (and purge edited GitHub comment/body revisions if exposed there). Escalate real-data exposures to the owner immediately; never rewrite public git history without explicit owner approval.
 
+## Slack workspace authorization
+
+Register the exact HTTPS address `<PORTAL_PUBLIC_ORIGIN>/api/messaging/connections/slack/callback`. Keep Slack setup disabled until the control API can issue and atomically consume attempts. The trusted server action must preserve the operator’s session, origin and CSRF proof when posting only `connectionId` and `expectedVersion` to [start](app/api/messaging/connections/slack/start/route.ts). Relay the cookies and validated 303 as a navigation. A browser fetch cannot navigate the page through this redirect.
+
+Both legs require `connection:write`. Up to four ten-minute, host-only, sealed cookies bind the target and state digest to the initiating login, issuer, actor, workspace and callback. The [return handler](app/api/messaging/connections/slack/callback/route.ts) clears the matching cookie and returns to Connections without OAuth details. Cookie removal cannot prevent replay on its own. The control API must consume the attempt on denial as well as success. Exclude callback queries and authorization headers from logs and reload authoritative connection status after return.
+
 ## Mailbox OAuth grants
 
 [Mailbox OAuth](services/control-api/src/mailbox-oauth.ts) is a server-only authorization contract for native IMAP and SMTP XOAUTH2. It has no public route. Callers must authorize the current actor and load the tenant, mailbox, registered HTTPS redirect, client and trusted directory/account binding on both legs. Use a separate callback per provider. Never derive the binding from callback parameters, a login hint or an email address.
