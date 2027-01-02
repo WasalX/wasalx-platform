@@ -12,7 +12,7 @@ import {
   readBoundedBytes,
   UTF8_FATAL_DECODER,
 } from "../../../core/src/http-pool.js";
-import { renderTemplate } from "../custom-http/mapping.js";
+import { renderTemplate } from "../../../core/src/custom-http-mapping.js";
 import { customHttpPresets } from "../custom-http/presets.js";
 import { secretReference } from "../custom-http/schema.js";
 import type { OutboundResult } from "../custom-http/ssrf.js";

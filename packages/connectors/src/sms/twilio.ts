@@ -9,7 +9,10 @@ import {
   createSmsOptOutClassifier,
   normalizeSmsE164,
 } from "../../../core/src/sms.js";
-import { mapInbound, mapOutbound } from "../custom-http/mapping.js";
+import {
+  mapInbound,
+  mapOutbound,
+} from "../../../core/src/custom-http-mapping.js";
 import { customHttpPresets } from "../custom-http/presets.js";
 import type { ConnectorConnectionContext } from "../slack/index.js";
 import { smsPresetIdentities } from "../sms-presets.js";

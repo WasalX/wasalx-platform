@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import {
   CanonicalMessageSchema,
-  ChannelCapabilitiesSchema,
   ParticipantAddressSchema,
   type CanonicalMessage,
   type CanonicalMessagingAdapter,
@@ -26,7 +25,7 @@ import {
   type CustomProviderDefinition,
   executeCustomOutbound,
   OutboundRequestError,
-  renderOutboundBody,
+  customHttpCapabilities,
 } from "./index.js";
 
 export type CustomHttpScope = Readonly<
@@ -89,18 +88,6 @@ function unknownOutcome(status?: number) {
   );
 }
 
-// A custom body can discard mapped fields. Only advertise media when changing
-// /media/url changes the serialized body. Ignore unrelated required inputs.
-function carriesMedia(definition: CustomProviderDefinition) {
-  const outbound = definition.mappings.outbound.filter(
-    (rule) => rule.source === "/media/url",
-  );
-  const config = { ...definition, mappings: { inbound: [], outbound } };
-  const body = (url: string) =>
-    JSON.stringify(renderOutboundBody(config, { media: { url } }));
-  return body("a") !== body("b");
-}
-
 /** Register with registry.registerCanonicalAdapter in a connection-scoped registry. */
 export class CustomHttpMessagingAdapter implements CanonicalMessagingAdapter {
   readonly provider = CUSTOM_HTTP_PROVIDER;
@@ -130,24 +117,7 @@ export class CustomHttpMessagingAdapter implements CanonicalMessagingAdapter {
     )
       throw unavailable();
     this.channelType = definition.channelKind;
-    const { sendText, media, groups, receipts } = definition.capabilities;
-    this.capabilities = Object.freeze(
-      ChannelCapabilitiesSchema.parse({
-        text: sendText,
-        media: media && carriesMedia(definition),
-        groups,
-        direct: true,
-        readReceipts: receipts,
-        deliveryReceipts: receipts,
-        location: false,
-        choices: "NONE",
-        templates: false,
-        flows: false,
-        reactions: false,
-        customerServiceWindowSeconds: null,
-        authModes: ["CUSTOM_HTTP"],
-      }),
-    );
+    this.capabilities = Object.freeze(customHttpCapabilities(definition));
   }
 
   static async register(

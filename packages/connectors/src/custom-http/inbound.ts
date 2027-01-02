@@ -1,6 +1,6 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { getJsonPointer } from "./mapping.js";
+import { getJsonPointer } from "../../../core/src/custom-http-mapping.js";
 import {
   customProviderDefinitionSchema,
   secretReference,

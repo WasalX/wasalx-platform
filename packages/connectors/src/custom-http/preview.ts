@@ -6,7 +6,7 @@ import {
   MAX_JSON_DEPTH,
   mapInbound,
   renderOutboundBody,
-} from "./mapping.js";
+} from "../../../core/src/custom-http-mapping.js";
 import { mappingDraftSchema } from "./schema.js";
 
 export const PREVIEW_MAX_BYTES = 65_536;

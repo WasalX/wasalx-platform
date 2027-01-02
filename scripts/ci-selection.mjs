@@ -46,6 +46,7 @@ const postgresCoreScenarios = [
 // Select the registered parent for test helpers and provider sources
 // even when no migration or control API database file changed.
 const directPostgresScenarios = [
+  ["tests/custom-http-lifecycle-postgres.mjs", "customHttpLifecycle"],
   ["tests/direct-keep-open-postgres.mjs", "sharedCore"],
   ["tests/meta-number-release-postgres.mjs", "metaNumberRelease"],
   ["tests/meta-primary-delivery-postgres.mjs", "metaNumberRelease"],

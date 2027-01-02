@@ -112,6 +112,7 @@ import { verifyPlatformStatus } from "../tests/platform-status-postgres.mjs";
 import { verifyWebChatSessions } from "../tests/web-chat-session-postgres.mjs";
 import { verifyMessagingProvisioning } from "../tests/messaging-provisioning-postgres.mjs";
 import { verifyOmnichannelMessagingPrivacy } from "../tests/omnichannel-messaging-privacy-postgres.mjs";
+import { verifyCustomHttpLifecycle } from "../tests/custom-http-lifecycle-postgres.mjs";
 import { verifyClientRoutingPostgres } from "../tests/client-routing-postgres.mjs";
 import { verifyDeveloperAccess } from "../tests/developer-access-postgres.mjs";
 import { verifyWahaWorkerModeIdempotency } from "../tests/waha-worker-mode-postgres.mjs";
@@ -6562,6 +6563,7 @@ if (shouldRun("workspaceClosure")) {
     ["webChatSessions",()=>verifyWebChatSessions(adminUrl,appUrl,connectorWorkerConfig)],
     ["messagingProvisioning",()=>verifyMessagingProvisioning(adminUrl,appUrl,cleanupUrl.toString())],
     ["omnichannelMessagingPrivacy",()=>verifyOmnichannelMessagingPrivacy(adminUrl,appUrl)],
+    ["customHttpLifecycle",()=>verifyCustomHttpLifecycle(adminUrl)],
     ["productReleases",()=>verifyProductReleases(adminUrl,appUrl,platformOperationsUrl.toString())],
     ["qualificationFixtures", () => verifyQualificationFixtures(adminUrl, appUrl)],
     ["messagingRevisionPublication",()=>verifyMessagingRevisionPublication(adminUrl)],

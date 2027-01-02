@@ -1,5 +1,5 @@
-import { decodePointer, hasTargetCollision } from "./pointer.js";
-import type { CustomProviderDefinition } from "./schema.js";
+import { decodePointer, hasTargetCollision } from "./custom-http-pointer.js";
+import type { CustomProviderDefinition } from "./custom-http.js";
 
 export const MAX_JSON_DEPTH = 16;
 export type JsonValue =

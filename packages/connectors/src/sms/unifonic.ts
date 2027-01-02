@@ -2,7 +2,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { measureSms, normalizeSmsE164 } from "../../../core/src/sms.js";
 import type { CanonicalReceipt } from "../../../core/src/messaging-contract.js";
-import { mapOutbound } from "../custom-http/mapping.js";
+import { mapOutbound } from "../../../core/src/custom-http-mapping.js";
 import { customHttpPresets } from "../custom-http/presets.js";
 import { secretReference } from "../custom-http/schema.js";
 import type { OutboundResult } from "../custom-http/ssrf.js";

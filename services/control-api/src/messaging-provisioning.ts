@@ -29,6 +29,8 @@ function conflict() {
   return new ConflictException("Messaging setup changed or is unavailable");
 }
 
+export { authorize as authorizeMessagingSetup };
+
 async function authorize(
   client: PoolClient,
   actor: Principal,
@@ -38,7 +40,9 @@ async function authorize(
     "SELECT app.lock_current_operator_principal($1,$2,$3,$4) AS role",
     [actor.userId, actor.subject, actor.email, actor.role],
   );
-  if (current.rows[0]?.role !== actor.role) throw new ForbiddenException();
+  const role = current.rows[0]?.role;
+  if (role !== actor.role || !can(role, "connection:write"))
+    throw new ForbiddenException();
 
   // The volatile lock function can see a replacement newer than its calling
   // statement's snapshot. Read the ID in a fresh snapshot under its row lock.

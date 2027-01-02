@@ -16,7 +16,10 @@ export {
   type ProviderPingResult,
 } from "../../../core/src/custom-http-transport.js";
 import type { CustomProviderDefinition } from "./schema.js";
-import { MappingError, prepareOutbound } from "./mapping.js";
+import {
+  MappingError,
+  prepareOutbound,
+} from "../../../core/src/custom-http-mapping.js";
 
 const formMediaType = "application/x-www-form-urlencoded";
 

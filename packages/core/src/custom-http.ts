@@ -1,10 +1,17 @@
-import { CustomChannelKind } from "./messaging-providers.js";
+import { renderOutboundBody } from "./custom-http-mapping.js";
+import { ChannelCapabilitiesSchema } from "./messaging-contract.js";
+import {
+  CustomChannelKind,
+  providerCapabilities,
+} from "./messaging-providers.js";
 import { z } from "zod";
 import {
   containsControlCharacters,
   decodePointer,
   hasTargetCollision,
 } from "./custom-http-pointer.js";
+
+export { decodePointer };
 
 export const SECRET_REFERENCE =
   /^secret:\/\/[A-Za-z0-9][A-Za-z0-9._/-]{0,254}$/;
@@ -342,3 +349,28 @@ export const customHttpConfigurationSchema = customHttpBindingSchema.extend({
 export type CustomHttpConfiguration = z.infer<
   typeof customHttpConfigurationSchema
 >;
+
+// A template can discard mapped values. Probe only the attachment field so
+// unrelated required inputs do not mask what is actually sent.
+function carriesMedia(definition: CustomProviderDefinition) {
+  const outbound = definition.mappings.outbound.filter(
+    (rule) => rule.source === "/media/url",
+  );
+  const config = { ...definition, mappings: { inbound: [], outbound } };
+  const body = (url: string) =>
+    JSON.stringify(renderOutboundBody(config, { media: { url } }));
+  return body("a") !== body("b");
+}
+
+export function customHttpCapabilities(definition: CustomProviderDefinition) {
+  const { sendText, media, groups, receipts } = definition.capabilities;
+  return ChannelCapabilitiesSchema.parse({
+    ...providerCapabilities.custom_http,
+    text: sendText,
+    media: media && carriesMedia(definition),
+    groups,
+    direct: true,
+    readReceipts: receipts,
+    deliveryReceipts: receipts,
+  });
+}
