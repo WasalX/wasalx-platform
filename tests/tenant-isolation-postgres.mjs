@@ -5,6 +5,7 @@ import { Client } from "pg";
 import { verifyCanonicalAutomation } from "./canonical-automation-postgres.mjs";
 import { verifySmsDelivery } from "./sms-delivery-postgres.mjs";
 import { verifySmsSuppression } from "./sms-suppression-postgres.mjs";
+import { verifyWebChatPublisher } from "./web-chat-publisher-postgres.mjs";
 import { verifyCanonicalHandoff } from "./canonical-zammad-handoff-postgres.mjs";
 import { verifyTikTokReply } from "./tiktok-reply-postgres.mjs";
 import { verifyMetaSocialReceipts } from "./meta-social-receipts-postgres.mjs";
@@ -204,6 +205,7 @@ export async function verifyTenantIsolation({
       tenantId: first.tenantId,
       otherTenantId: second.tenantId,
     });
+    await verifyWebChatPublisher(admin, worker, second.tenantId);
     await verifyCanonicalAutomation({
       admin,
       worker,

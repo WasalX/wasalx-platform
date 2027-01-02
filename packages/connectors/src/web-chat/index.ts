@@ -33,11 +33,11 @@ export type WebChatConfig = WebChatSessionConfig & {
     scope: MediaScope,
     ids: readonly string[],
   ): Promise<readonly WebChatMedia[]>;
-  /** Deliver only to an existing scoped conversation, idempotently by message ID. */
+  /** Return the persisted provider ID for this scoped message, including on replay. */
   publish(
     scope: ConnectorConnectionContext,
     message: CanonicalMessage,
-  ): Promise<void>;
+  ): Promise<string>;
 };
 
 const text = CanonicalMessageSchema.shape.text
@@ -63,10 +63,11 @@ const incoming = z
 const outgoing = CanonicalMessageSchema.omit({
   metadata: true,
   interactive: true,
-  threadExternalId: true,
-  commentId: true,
-  replyToExternalId: true,
 }).extend({
+  // Canonical dispatch retains optional keys with undefined values.
+  threadExternalId: z.never().optional(),
+  commentId: z.never().optional(),
+  replyToExternalId: identifier.optional(),
   id: identifier,
   externalId: identifier,
   direction: z.literal("OUTBOUND"),
@@ -250,7 +251,13 @@ export class WebChatAdapter implements CanonicalMessagingAdapter {
       );
     } else if (!reply.text || reply.mediaAttachments)
       throw new Error("Invalid web chat text");
-    await this.#publish(scope, reply);
-    return reply;
+    const published = identifier.safeParse(await this.#publish(scope, reply));
+    if (
+      !published.success ||
+      published.data === reply.id ||
+      published.data === reply.externalId
+    )
+      throw new Error("Invalid web chat publication receipt");
+    return { ...reply, externalId: published.data };
   }
 }

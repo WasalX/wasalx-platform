@@ -80,6 +80,7 @@ function fixture(overrides = {}) {
       })),
     publish: async (context, message) => {
       published.push({ context, message });
+      return "stored-" + message.id;
     },
     ...runtime,
   };
@@ -163,8 +164,49 @@ test("the registry receives a scoped verified identity and sends only through th
     proof: sign({ nonce: "abcdefghijklmnopqrstuw" }),
   });
   assert.deepEqual(reconnect.message, message);
-  assert.deepEqual(await f.registered.sendCanonicalMessage(reply), reply);
+  assert.deepEqual(await f.registered.sendCanonicalMessage(reply), {
+    ...reply,
+    externalId: "stored-reply-1",
+  });
   assert.deepEqual(f.published, [{ context: scope, message: reply }]);
+});
+
+test("dispatch requires a distinct persisted provider receipt even when the placeholder equals the delivery ID", async () => {
+  const f = fixture();
+  const { reply, message } = await exchange(f);
+  const dispatch = {
+    ...reply,
+    externalId: reply.id,
+    threadExternalId: undefined,
+    commentId: undefined,
+    replyToExternalId: undefined,
+  };
+  for (const replyToExternalId of [undefined, message.externalId]) {
+    const input = { ...dispatch, replyToExternalId };
+    const sent = await f.registered.sendCanonicalMessage(input);
+    assert.deepEqual(sent, { ...input, externalId: "stored-reply-1" });
+    assert.equal(input.externalId, reply.id);
+  }
+  for (const receipt of [
+    undefined,
+    "",
+    reply.id,
+    reply.externalId,
+    "invalid\n",
+    "a".repeat(129),
+  ]) {
+    const adapter = fixture({ publish: async () => receipt }).registered;
+    await assert.rejects(adapter.sendCanonicalMessage(reply), /receipt/);
+  }
+  const rejected = fixture({
+    publish: async () => {
+      throw new Error("storage failed");
+    },
+  });
+  await assert.rejects(
+    rejected.registered.sendCanonicalMessage(dispatch),
+    /storage failed/,
+  );
 });
 
 test("an atomic nonce claim admits one concurrent session across replicas", async () => {
@@ -373,6 +415,8 @@ test("text and outbound destinations are validated before publication", async ()
     { recipients: other.reply.recipients },
     { recipients: [...reply.recipients, ...other.reply.recipients] },
     { metadata: { token: "synthetic" } },
+    { commentId: "post" },
+    { threadExternalId: "thread" },
     { mediaAttachments: [] },
   ])
     await assert.rejects(
@@ -416,7 +460,10 @@ test("media uses batched, scoped clean grants in both directions, never URLs or 
     type: "MEDIA",
     mediaAttachments: media.mediaAttachments,
   };
-  assert.deepEqual(await f.registered.sendCanonicalMessage(outbound), outbound);
+  assert.deepEqual(await f.registered.sendCanonicalMessage(outbound), {
+    ...outbound,
+    externalId: "stored-reply-1",
+  });
   assert.deepEqual(
     calls,
     ["INBOUND", "OUTBOUND"].map((direction) => ({
