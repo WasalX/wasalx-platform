@@ -12,6 +12,7 @@ database=$fixture-db
 keycloak=$fixture-server
 admin_password=Ci1!$(openssl rand -hex 24)
 database_password=$(openssl rand -hex 24)
+provisioner_secret=$(openssl rand -hex 24)
 phase=setup
 
 cleanup() {
@@ -73,7 +74,7 @@ bootstrap_realms() {
   docker run --rm --pull never --network "container:$keycloak" --read-only --user 1000:1000 \
     --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp --entrypoint node \
     --env "WASALX_KEYCLOAK_BOOTSTRAP_MODE=$1" --env KEYCLOAK_ADMIN=example-admin \
-    --env "KEYCLOAK_ADMIN_PASSWORD=$admin_password" \
+    --env "KEYCLOAK_ADMIN_PASSWORD=$admin_password" --env "WASALX_IDENTITY_PROVISIONER_SECRET=${2:-}" \
     --env "WASALX_QUALIFICATION_OWNER_PASSWORD=Ci1!$(openssl rand -hex 24)" \
     --env "WASALX_ISOLATION_OWNER_PASSWORD=Ci1!$(openssl rand -hex 24)" \
     --env "WASALX_PLATFORM_OPERATOR_PASSWORD=Ci1!$(openssl rand -hex 24)" \
@@ -158,7 +159,9 @@ phase="released image realm bootstrap"
 start_keycloak "$previous" keycloak --import-realm
 bootstrap_realms reconcile
 authenticate_cli
-probe_id=$(kcadm create users -r wasalx -s username=ci-upgrade-probe -s enabled=true -i)
+probe_id=$(kcadm create users -r wasalx -s username=ci-upgrade-probe -s enabled=true \
+  -s email=upgrade-probe@example.invalid -s firstName=Upgrade -s lastName=Probe \
+  -s 'requiredActions=["CONFIGURE_TOTP"]' -i)
 [[ $probe_id =~ ^[0-9a-f-]{36}$ ]]
 docker stop "$keycloak" >/dev/null
 docker rm --volumes "$keycloak" >/dev/null
@@ -168,9 +171,17 @@ phase="candidate upgrade"
 start_keycloak "$candidate" keycloak
 check_libraries
 bootstrap_realms preserve-existing
-bootstrap_realms reconcile
+bootstrap_realms reconcile "$provisioner_secret"
 authenticate_cli
 kcadm get "users/$probe_id" -r wasalx | jq -e --arg id "$probe_id" '.id == $id and .username == "ci-upgrade-probe"' >/dev/null
+
+phase="conditional membership disable and recovery"
+docker run --rm --pull never --network "container:$keycloak" --read-only --user 1000:1000 \
+  --cap-drop ALL --security-opt no-new-privileges --entrypoint node \
+  --env KEYCLOAK_ADMIN=example-admin --env "KEYCLOAK_ADMIN_PASSWORD=$admin_password" \
+  --env "PROBE_ID=$probe_id" --env "PROVISIONER_SECRET=$provisioner_secret" \
+  --mount "type=bind,source=$realm_dir,target=/bootstrap,readonly" \
+  "$bootstrap" /bootstrap/test-membership.mjs
 docker stop "$keycloak" >/dev/null
 docker rm --volumes "$keycloak" >/dev/null
 echo 'Candidate upgraded the existing PostgreSQL database and preserved both realms and the probe user.'

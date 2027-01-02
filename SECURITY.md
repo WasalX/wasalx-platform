@@ -26,6 +26,12 @@ The development sidecar serializes deletes with encrypted file replacement and s
 - **Secrets and public/private boundaries:** Prefer OIDC keyless federation over static deploy secrets and scope remaining deploy secrets to their GitHub Environment. Keep this repository strictly synthetic (no secrets, real customer/staff PII, or internal hosts/IPs).
 - **Exposure response:** On any credential leak, revoke and rotate immediately (and purge edited GitHub comment/body revisions if exposed there). Escalate real-data exposures to the owner immediately; never rewrite public git history without explicit owner approval.
 
+## Keycloak membership provider
+
+The [Keycloak extension](infra/docker/full/keycloak/mail-fence/MembershipFactory.java) accepts only the realm’s account provisioner service account with user management permission. Under a local user row lock it rejects stale or conflicting revisions. Recovery requires a later revision and proof that this provisioner disabled the same user with the same authority. An [administrator update](infra/docker/full/keycloak/mail-fence/MembershipOverrideFactory.java) to the enabled flag invalidates the receipt, even if the account was already disabled. Keep the authority and receipt out of logs.
+
+Installing this provider alone leaves control API offboarding and invitation sign-in unchanged. Legacy or unverified disables require administrator review. Before using conditional recovery, upgrade all Keycloak replicas so every administrative disable invalidates ownership.
+
 ## Mailbox OAuth grants
 
 [Mailbox OAuth](services/control-api/src/mailbox-oauth.ts) is a server-only authorization contract for native IMAP and SMTP XOAUTH2. It has no public route. Callers must authorize the current actor and load the tenant, mailbox, registered HTTPS redirect, client and trusted directory/account binding on both legs. Use a separate callback per provider. Never derive the binding from callback parameters, a login hint or an email address.
