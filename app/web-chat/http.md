@@ -28,7 +28,12 @@ except the stream and raw file body. Only session creation omits the bearer.
 | POST `/attachments` with raw bytes, file MIME type and operation ID in `Idempotency-Key` | 200 or 201 with `{id}`                                                                            |
 | GET `/events` with optional `Last-Event-ID`                                              | 200 `text/event-stream` with an `id` cursor and JSON `data` of `{type:"reply",id,text}` per event |
 
-Deduplicate writes server-side by scope, operation and ID. Set `attachments: true`
-only when the API enforces scoped grants, scanning and media limits. Send
+Deduplicate writes server-side by scope, operation and ID. A session request
+UUID can succeed once per tenant, connection, revision and exact origin.
+Reject repeats without returning a bearer, even after session deletion.
+Use a new UUID for a new start.
+
+Set `attachments: true` only when the API enforces scoped grants, scanning
+and media limits. Send
 heartbeat comments more often than every 45 seconds. Resume after the last
 complete cursor. Reopen chat after expiry or exhausted reconnects.

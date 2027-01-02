@@ -76,7 +76,10 @@ export async function verifyWebChatSessions(adminUrl, appUrl, workerConfig) {
       other = await fixture(admin);
     const { tenantId, connectionId } = binding;
     const store = createWebChatSessionStore(db, binding);
-    const second = createWebChatSessionStore(replica, binding);
+    const second = createWebChatSessionStore(replica, {
+      ...binding,
+      requestId: randomUUID(),
+    });
     const key = { tenantId, connectionId, origin, tokenHash: hash("first") };
     const issuedAt = (
       await admin.query(
@@ -91,8 +94,10 @@ export async function verifyWebChatSessions(adminUrl, appUrl, workerConfig) {
     };
     const claim = { nonceHash: hash("proof"), expiresAt: issuedAt + 240 };
     const tokens = [key.tokenHash, hash("second")];
+    // Distinct requests still race for one proof.
+    const contenders = [store, second];
     const outcomes = await Promise.all(
-      [store, second].map((instance, index) =>
+      contenders.map((instance, index) =>
         instance.createSession({ ...session, tokenHash: tokens[index] }, claim),
       ),
     );
@@ -147,7 +152,19 @@ export async function verifyWebChatSessions(adminUrl, appUrl, workerConfig) {
       ),
       0,
     );
-    const otherStore = createWebChatSessionStore(db, other);
+    await assert.rejects(
+      db.withTenant(other.tenantId, (client) =>
+        client.query(
+          "INSERT INTO web_chat_session_requests(tenant_id,revision_id,request_hash) VALUES ($1,$2,$3)",
+          [tenantId, binding.revisionId, hash("foreign")],
+        ),
+      ),
+      { code: "42501" },
+    );
+    const otherStore = createWebChatSessionStore(db, {
+      ...other,
+      requestId: binding.requestId,
+    });
     const otherKey = {
       ...winner,
       tenantId: other.tenantId,
@@ -158,18 +175,32 @@ export async function verifyWebChatSessions(adminUrl, appUrl, workerConfig) {
       true,
     );
 
-    // Token collision rolls back the new claim, so another token can use it.
+    // A new proof cannot replay the creation ID. A token collision on a
+    // separate request rolls back both its request and its proof claim.
     const fresh = { ...claim, nonceHash: hash("another proof") };
+    const duplicate = contenders[outcomes.indexOf(true)];
+    const separate = contenders[outcomes.indexOf(false)];
     assert.equal(
-      await store.createSession({ ...session, ...winner }, fresh),
+      await duplicate.createSession({ ...session, ...loser }, fresh),
       false,
     );
     assert.equal(
-      await second.createSession({ ...session, ...loser }, fresh),
+      await separate.createSession({ ...session, ...winner }, fresh),
+      false,
+    );
+    assert.equal(
+      await separate.createSession({ ...session, ...loser }, fresh),
       true,
     );
     assert.equal(await store.revokeSession(winner), true);
     assert.equal(await second.findSession(winner), null);
+    assert.equal(
+      await duplicate.createSession(
+        { ...session, tokenHash: hash("after revocation") },
+        { ...claim, nonceHash: hash("new nonce") },
+      ),
+      false,
+    );
     await assert.rejects(
       db.withTenant(tenantId, (client) =>
         client.query(
@@ -207,13 +238,44 @@ export async function verifyWebChatSessions(adminUrl, appUrl, workerConfig) {
       ),
       false,
     );
-    const anonKey = { ...key, tokenHash: hash("anonymous") };
-    const anon = {
+    // Different replicas generate different credentials for the same anonymous start.
+    const anonBinding = { ...binding, requestId: randomUUID() };
+    const attempts = ["first anonymous", "second anonymous"].map((label) => ({
       ...session,
-      ...anonKey,
-      visitorAddress: "anonymous:" + hash("anonymous"),
-    };
-    assert.equal(await store.createSession(anon), true);
+      tokenHash: hash(label),
+      visitorAddress: "anonymous:" + hash("visitor " + label),
+    }));
+    const results = await Promise.all(
+      [db, replica].map((database, index) =>
+        createWebChatSessionStore(database, {
+          ...anonBinding,
+          traceId: randomUUID(),
+        }).createSession(attempts[index]),
+      ),
+    );
+    assert.deepEqual([...results].sort(), [false, true]);
+    const anon = attempts[results.indexOf(true)];
+    const anonKey = { ...key, tokenHash: anon.tokenHash };
+    const rejected = attempts[results.indexOf(false)];
+    assert.equal(
+      await second.findSession({ ...key, tokenHash: rejected.tokenHash }),
+      null,
+    );
+    assert.equal(await second.findSession(anonKey), anon);
+    const receiptCount = async () =>
+      (
+        await admin.query(
+          "SELECT 1 FROM web_chat_session_requests WHERE tenant_id=$1",
+          [tenantId],
+        )
+      ).rowCount;
+    assert.equal(await receiptCount(), 3);
+    await assert.rejects(
+      db.withTenant(tenantId, (client) =>
+        client.query("DELETE FROM web_chat_session_requests"),
+      ),
+      { code: "42501" },
+    );
     const audit = (
       await admin.query(
         "SELECT * FROM audit_events WHERE tenant_id=$1 AND target_type='web_chat_session' ORDER BY created_at",
@@ -265,6 +327,7 @@ export async function verifyWebChatSessions(adminUrl, appUrl, workerConfig) {
       2,
     );
     assert.equal(await store.findSession(loser), null);
+    assert.equal(await store.createSession(rejected), false);
     assert.equal(await store.createSession(next, claim), false);
     assert.deepEqual(await second.findSession(anonKey), anon);
     assert.deepEqual(await otherStore.findSession(otherKey), {
@@ -335,15 +398,32 @@ export async function verifyWebChatSessions(adminUrl, appUrl, workerConfig) {
       2,
     );
     assert.equal(await second.createSession(next, claim), false);
-    assert.equal(await store.createSession(anon), true);
+    assert.equal(await receiptCount(), 3);
+    assert.equal(
+      await createWebChatSessionStore(db, anonBinding).createSession(anon),
+      false,
+    );
+    // Same UUID on another allowed origin is a separate request. A previous
+    // rejection for a spent proof must not have reserved this scope.
+    assert.equal(
+      await store.createSession({ ...anon, origin: secondOrigin }),
+      true,
+    );
     for (const state of ["PAUSED", "WORKING", "REVOKED"]) {
+      const current = createWebChatSessionStore(db, {
+        ...binding,
+        requestId: randomUUID(),
+      });
       await admin.query(
         "UPDATE messaging_connections SET state=$2,version=version+1 WHERE id=$1",
         [connectionId, state],
       );
-      assert.equal(await second.findSession(anonKey), null);
       assert.equal(
-        await store.createSession({ ...anon, tokenHash: hash(state) }),
+        await second.findSession({ ...anonKey, origin: secondOrigin }),
+        null,
+      );
+      assert.equal(
+        await current.createSession({ ...anon, tokenHash: hash(state) }),
         state === "WORKING",
       );
     }
@@ -351,6 +431,7 @@ export async function verifyWebChatSessions(adminUrl, appUrl, workerConfig) {
       await finalizeWebChatSessions(worker, { ...sweep, jobType: "DELETE" }),
       2,
     );
+    assert.equal(await receiptCount(), 5);
     assert.deepEqual(await otherStore.findSession(otherKey), {
       ...session,
       ...otherKey,

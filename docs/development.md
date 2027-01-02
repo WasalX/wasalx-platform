@@ -54,6 +54,12 @@ server-derived visitor key reference for that binding. Use `revokeSession` with 
 scoped token digest and origin for logout. Session access ends on expiry, revocation
 or a connection version change. The PostgreSQL scenario is `webChatSessions`.
 
+For session creation pass the [widget request UUID](../app/web-chat/http.md)
+as `requestId` and the server's per-attempt ID as `traceId`. Scope the store to
+one request. The first successful transaction claims that UUID for the tenant,
+connection, revision and exact origin. A retry returns `false` even with fresh
+credentials. Failed transactions release both the request and proof claims.
+
 ## Native SMS credential staging
 
 The server-only [SMS handoff](../packages/connectors/src/sms/staging.ts) has no HTTP route or activation caller.

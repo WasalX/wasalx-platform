@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 export const WEB_CHAT_PROOF_MAX_SECONDS = 300;
+export const webChatSessionRequestId = z.uuid().toLowerCase();
 export const webChatDigest = z.string().regex(/^[a-f0-9]{64}$/u);
 export const webChatEpochSeconds = z.int().positive();
 export const webChatIdentifier = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/u);
@@ -42,7 +43,8 @@ export type WebChatSession = z.infer<typeof webChatSession>;
 export type WebChatSessionKey = z.infer<typeof webChatSessionKey>;
 
 export interface WebChatSessionStore {
-  /** In one transaction, reject expired or previously claimed nonces, retain
+  /** In one transaction, reject duplicate creation requests under the
+   * bound revision and origin, reject expired or previously claimed nonces, retain
    * the claim through proof expiry and insert the session. Return true only
    * upon commit. Revoking a session must not release the nonce early. */
   createSession(

@@ -113,6 +113,8 @@ What the portal added to conversations follows the ticket and the conversation:
 
 Web chat stores a separate one-use proof hash until the first sweep after proof expiry. It has no visitor link and remains effective for the signed lifetime (up to five minutes) even after session revocation or deletion.
 
+Session creation also keeps a digest of the connection, origin and request UUID under the tenant and revision. This claim contains no visitor, contact, session or bearer data. It survives session deletion to prevent a retry from recreating the session and is removed when its revision is deleted.
+
 Privacy deletion and export requests stay within the tenant and can target the tenant, a ticket, a reference, a participant, or a help-desk user. Active legal holds block applicable deletions. The WhatsApp provider's data-deletion callback also accepts requests.
 
 In tenant settings, the Requests and Never delete lists under Privacy show the newest records first. Use the button below either list to reach older records. The list APIs return the same arrays and include an `X-Next-Cursor` header when older records exist. Send that value as the next request's `cursor` query parameter. Both endpoints accept an optional `limit`.
