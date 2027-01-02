@@ -139,6 +139,16 @@ request and internal identifiers without account IDs or credential references.
 
 `createMetaSocialGrantLoader(client)` reads the proof under the worker's tenant
 transaction. A changed connection version invalidates the grant even if the
-connection later returns to working state. The registry still needs a separate
-authorization check at dispatch. These helpers do not enable an endpoint or
-start traffic.
+connection later returns to working state. The provider-local worker exports
+`createMetaSocialDispatchFactory(deps)`. Its returned factory requires
+`(scope, { client, job, route })` from the locked canonical dispatcher.
+Grant lookup runs inside the send callback while its scoped client is active.
+Supply a separate committing
+`withTenant` for reservations and Graph results. Only direct replies qualify.
+An uncertain POST stays fenced until reconciliation.
+
+`processMetaSocialWebhook(client, route, body, headers, deps, admit)` takes
+the server binding, exact raw bytes and an app credential resolver. It
+reconciles verified receipts and watermarks and passes the remaining events
+to `admit(client, scope, events)` in order. Roll back the tenant transaction
+on any failure. Neither entry point enables public traffic.

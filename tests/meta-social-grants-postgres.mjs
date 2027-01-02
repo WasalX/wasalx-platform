@@ -18,31 +18,12 @@ const appId = "11000000000000001";
 const issuedAt = 1_700_000_000;
 const expiry = 4_070_908_800;
 
-// Use the tenant-isolation fixtures and a rollback-only outer transaction.
-// Savepoints model the callback's withTenant boundary, including failed SQL.
-export async function verifyMetaSocialGrants(client, tenantId, other) {
+export async function withSocialSetup(client, tenantId, run, commit = false) {
   const query = (sql, args) => client.query(sql, args);
   const rows = async (sql, args) => (await query(sql, args)).rows;
-  const scope = (tenant) =>
-    query("SELECT set_config('app.tenant_id',$1,true)", [tenant]);
-  const asApp = () => query("SET LOCAL ROLE wasalx_app");
-  const asWorker = () => query("SET LOCAL ROLE wasalx_connector_worker");
-  const load = createMetaSocialGrantLoader(client);
-  const rollback = async (work) => {
-    await query("SAVEPOINT isolated");
-    try {
-      await work();
-    } finally {
-      await query("ROLLBACK TO SAVEPOINT isolated");
-      await query("RELEASE SAVEPOINT isolated");
-    }
-  };
-  const reject = (work, error = denied) =>
-    rollback(() => assert.rejects(work, error));
-
   await query("BEGIN");
   try {
-    await scope(tenantId);
+    await query("SELECT set_config('app.tenant_id',$1,true)", [tenantId]);
     await query(
       "INSERT INTO tenant_settings(tenant_id) VALUES ($1) ON CONFLICT DO NOTHING",
       [tenantId],
@@ -65,8 +46,8 @@ export async function verifyMetaSocialGrants(client, tenantId, other) {
         return work(client);
       },
     };
-    await asApp();
-    for (const target of [
+    await query("SET LOCAL ROLE wasalx_app");
+    const targets = [
       {
         provider: "instagram",
         authMode: "INSTAGRAM_LOGIN",
@@ -84,14 +65,15 @@ export async function verifyMetaSocialGrants(client, tenantId, other) {
         accountId: "44000000000000004",
         pageId: "44000000000000004",
       },
-    ]) {
+    ];
+    const setup = async (target) => {
       const { provider, authMode, accountId, pageId } = target;
       const requestId = randomUUID();
       const staged = await stageMessagingConnection(db, actor, requestId, {
         provider,
         name: "Synthetic social",
       });
-      const { connectionId, channelType } = staged;
+      const { connectionId } = staged;
       const receipt = await reserveMessagingConnection(db, actor, requestId, {
         provider,
         connectionId,
@@ -120,6 +102,46 @@ export async function verifyMetaSocialGrants(client, tenantId, other) {
         secretRef: secretReference,
         ...(provider === "instagram" && pageId ? { pageId } : {}),
       };
+      return { owner, requestId, receipt, binding, settings };
+    };
+    const result = await run(setup, targets);
+    await query(commit ? "COMMIT" : "ROLLBACK");
+    return result;
+  } catch (error) {
+    await query("ROLLBACK");
+    throw error;
+  }
+}
+
+// Use the tenant-isolation fixtures and a rollback-only outer transaction.
+// Savepoints model the callback's withTenant boundary, including failed SQL.
+export async function verifyMetaSocialGrants(client, tenantId, other) {
+  const query = (sql, args) => client.query(sql, args);
+  const rows = async (sql, args) => (await query(sql, args)).rows;
+  const scope = (tenant) =>
+    query("SELECT set_config('app.tenant_id',$1,true)", [tenant]);
+  const asApp = () => query("SET LOCAL ROLE wasalx_app");
+  const asWorker = () => query("SET LOCAL ROLE wasalx_connector_worker");
+  const load = createMetaSocialGrantLoader(client);
+  const rollback = async (work) => {
+    await query("SAVEPOINT isolated");
+    try {
+      await work();
+    } finally {
+      await query("ROLLBACK TO SAVEPOINT isolated");
+      await query("RELEASE SAVEPOINT isolated");
+    }
+  };
+  const reject = (work, error = denied) =>
+    rollback(() => assert.rejects(work, error));
+
+  await withSocialSetup(client, tenantId, async (setup, targets) => {
+    for (const target of targets) {
+      const { provider, authMode, accountId } = target;
+      const { owner, requestId, receipt, binding, settings } =
+        await setup(target);
+      const { connectionId, channelType } = receipt;
+      const { secretReference, expiresAt } = binding;
       let route;
       const publish = (
         issue,
@@ -382,7 +404,5 @@ export async function verifyMetaSocialGrants(client, tenantId, other) {
       );
       await asApp();
     }
-  } finally {
-    await query("ROLLBACK");
-  }
+  });
 }

@@ -187,6 +187,11 @@ test("edited PostgreSQL tests select their registered parent scenarios", () => {
     ["tests/meta-primary-delivery-postgres.mjs", "metaNumberRelease"],
     ["tests/meta-number-release-postgres.mjs", "metaNumberRelease"],
     ["tests/meta-social-setup-postgres.mjs", "messagingProvisioning"],
+    ["tests/meta-social-runtime-postgres.mjs", "tenantIsolation"],
+    ["tests/meta-social-receipt-fixture.mjs", "tenantIsolation"],
+    ["tests/support/meta-social-runtime.mjs", "tenantIsolation"],
+    ["services/connector-worker/src/meta-social-runtime.ts", "tenantIsolation"],
+    ["packages/connectors/src/meta-social/send.ts", "tenantIsolation"],
     ["tests/platform-settings-postgres.mjs", "platformSettings"],
     ["tests/platform-status-postgres.mjs", "platformStatus"],
   ]) {

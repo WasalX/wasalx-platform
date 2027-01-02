@@ -20,6 +20,17 @@ export function signedReceipts(scope, rows, signingKey = "synthetic") {
       throw new Error("Unexpected send");
     },
   });
+  return adapter.normalizeWebhookEvents(
+    ...signedWebhook(scope, rows, signingKey),
+  );
+}
+
+export function signedWebhook(
+  { provider, accountId },
+  rows,
+  signingKey = "synthetic",
+) {
+  const ig = provider === "instagram";
   const messaging = rows.map((row) => ({
     sender: { id: peer },
     recipient: { id: accountId },
@@ -33,8 +44,5 @@ export function signedReceipts(scope, rows, signingKey = "synthetic") {
     }),
   );
   const signature = createHmac("sha256", signingKey).update(body).digest("hex");
-  return adapter.normalizeWebhookEvents(
-    body,
-    new Headers({ "x-hub-signature-256": "sha256=" + signature }),
-  );
+  return [body, new Headers({ "x-hub-signature-256": "sha256=" + signature })];
 }

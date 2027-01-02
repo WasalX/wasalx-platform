@@ -134,6 +134,8 @@ export async function send(
         recipientId,
         operation,
         commentId,
+        ...(m.replyToExternalId && { replyToExternalId: m.replyToExternalId }),
+        ...(m.threadExternalId && { threadExternalId: m.threadExternalId }),
         humanAgentRequested: human,
         requestHash: hash(url, recipientId, body),
       },

@@ -66,7 +66,7 @@ async function seed(admin, r, deliveries) {
             state,attempts,lease_id,lease_expires_at,channel_type,messaging_connection_id,
             messaging_conversation_record_id,messaging_conversation_id,messaging_message_id)
          SELECT id,$1,'23',ordinality::text,'Answer','text/plain',id::text,
-           'SENDING',1,gen_random_uuid(),clock_timestamp()+interval '1 minute','INSTAGRAM',$2,$3,$4,$5
+           'SENDING',1,$7,clock_timestamp()+interval '1 minute','INSTAGRAM',$2,$3,$4,$5
          FROM unnest($6::uuid[]) WITH ORDINALITY AS sending(id,ordinality)
          RETURNING id,tenant_id
        )
@@ -79,6 +79,7 @@ async function seed(admin, r, deliveries) {
         r.conversationId,
         r.sourceId,
         deliveries,
+        r.lease,
       ],
     );
   });

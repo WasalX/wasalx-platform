@@ -1,3 +1,4 @@
+import { withFixtureTenant } from "./meta-routing-fixture.mjs";
 import { verifyMetaSocialGrants } from "./meta-social-grants-postgres.mjs";
 import { deepEqual, equal, rejects } from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -66,13 +67,21 @@ async function bind(db, tenantId, provider, accountId) {
   };
 }
 
-async function messages(db, scope, fixtures) {
+export async function seedIsolationMessages(db, tenantId) {
+  await withFixtureTenant(db, tenantId, async () => {
+    const scope = await bind(db, tenantId, "synthetic", "123");
+    await messages(db, scope, [["isolation"]]);
+  });
+}
+
+export async function messages(db, scope, fixtures) {
   const { tenantId, connectionId, channelId, accountId } = scope;
   const thread = randomUUID();
+  const externalId = scope.conversationId ?? randomUUID();
   await db.query(
     `INSERT INTO messaging_conversations(id,tenant_id,connection_id,channel_type_id,external_conversation_id)
      VALUES ($1,$2,$3,$4,$5)`,
-    [thread, tenantId, connectionId, channelId, randomUUID()],
+    [thread, tenantId, connectionId, channelId, externalId],
   );
   await db.query(
     `INSERT INTO messaging_participant_addresses(tenant_id,conversation_id,address_type,address_value,address_sha256)
@@ -80,6 +89,12 @@ async function messages(db, scope, fixtures) {
      FROM unnest($3::text[]) AS a(value)`,
     [tenantId, thread, [peer, "789", accountId, "999"]],
   );
+  await appendMessages(db, scope, thread, fixtures);
+  return thread;
+}
+
+export async function appendMessages(db, scope, thread, fixtures) {
+  const { tenantId, accountId } = scope;
   const rows = fixtures.map(([id, options = {}]) => ({
     id,
     sender: accountId,
@@ -102,7 +117,6 @@ async function messages(db, scope, fixtures) {
      JOIN messaging_participant_addresses s ON s.tenant_id=$1 AND s.conversation_id=$2 AND s.address_value=f.sender`,
     [tenantId, thread, JSON.stringify(rows)],
   );
-  return thread;
 }
 
 export async function verifyMetaSocialReceipts(db, tenant, other) {

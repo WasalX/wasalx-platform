@@ -835,6 +835,12 @@ export function postgresScenarioSelection(changes = []) {
     scenarios.add("auditChains");
     scenarios.add("listPaging");
   }
+  const metaWorker =
+    /^(?:services\/connector-worker\/src\/meta-social-|packages\/connectors\/src\/(?:meta-social|instagram|messenger)\/)/u;
+  const metaFixture =
+    /^tests\/(?:tenant-isolation-postgres|meta-routing-fixture|meta-social-(?:grants|policy|receipts|runtime)-postgres|meta-social-receipt-fixture|support\/meta-social-(?:policy|runtime))\.mjs$/u;
+  if (relevant.some((file) => metaWorker.test(file) || metaFixture.test(file)))
+    scenarios.add("tenantIsolation");
   const metaSetup =
     /^(?:services\/control-api\/(?:src\/(?:meta-social-[^/]+|secret-cleanup\.(?:repository|service))\.ts|migrations\/\d+_meta_social_setup\.sql)|tests\/meta-social-oauth-callback[.-])/u;
   if (relevant.some((file) => metaSetup.test(file)))

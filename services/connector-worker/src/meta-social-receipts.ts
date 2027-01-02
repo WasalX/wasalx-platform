@@ -17,7 +17,7 @@ import {
 
 const provider = z.enum(["instagram", "messenger"]);
 const version = z.string().regex(/^[1-9]\d{0,18}$/u);
-const route = z.object({
+export const MetaSocialWebhookScope = z.object({
   tenantId: z.uuid(),
   connectionId: z.uuid(),
   provider,
@@ -97,10 +97,10 @@ function evidence(binding: MetaSocialBinding, event: CanonicalMessagingEvent) {
  */
 export async function reconcileMetaSocialReceipts(
   client: PoolClient,
-  context: z.input<typeof route>,
+  context: z.input<typeof MetaSocialWebhookScope>,
   events: readonly CanonicalMessagingEvent[],
 ) {
-  const scope = route.safeParse(context).data;
+  const scope = MetaSocialWebhookScope.safeParse(context).data;
   const batch = CanonicalMessagingEventsSchema.safeParse(events).data;
   if (
     !scope ||
@@ -116,11 +116,24 @@ export async function reconcileMetaSocialReceipts(
     (max, f) => (f.at > max ? f.at : max),
     facts[0].at,
   );
+  const channelId = await lockMetaSocialWebhookRoute(client, scope, latest);
+
+  return insertReceipts(client, scope, channelId, facts);
+}
+
+/** Message-only batches need the same route and privacy locks as receipts. */
+export async function lockMetaSocialWebhookRoute(
+  client: PoolClient,
+  scope: z.infer<typeof MetaSocialWebhookScope>,
+  latest: string | null,
+) {
+  const { tenantId, connectionId, provider, accountId } = scope;
+  if (client.getTransactionStatus() !== "T") denied();
   const lock = await client.query<{ admitted: boolean }>(
     `SELECT pg_try_advisory_xact_lock_shared(hashtextextended('privacy:'||app.current_tenant_id()::text,0))
        AND app.lock_current_active_tenant_for_event_admission() AS admitted
      WHERE app.current_tenant_id()=$1 AND current_setting('transaction_isolation')='read committed'
-       AND $2::timestamptz<=statement_timestamp()`,
+       AND ($2::timestamptz IS NULL OR $2<=statement_timestamp())`,
     [tenantId, latest],
   );
   if (!lock.rows[0]?.admitted) denied();
@@ -161,6 +174,16 @@ export async function reconcileMetaSocialReceipts(
   );
   if (current.rows.length !== 1) denied();
 
+  return current.rows[0].channel_type_id;
+}
+
+async function insertReceipts(
+  client: PoolClient,
+  scope: z.infer<typeof MetaSocialWebhookScope>,
+  channelId: string,
+  facts: ReturnType<typeof evidence>[],
+) {
+  const { tenantId, connectionId, accountId } = scope;
   // Serialize competing deliveries and reads per peer, then use a fresh
   // READ COMMITTED snapshot for the append-only status check.
   await client.query(
@@ -228,13 +251,7 @@ export async function reconcileMetaSocialReceipts(
      INSERT INTO messaging_receipts(tenant_id,message_id,external_message_id,status,received_at,retention_expires_at)
      SELECT $2,e.id,e.external_message_id,e.status,e.cutoff,e.expires FROM strongest e
      ON CONFLICT (tenant_id,message_id,status) DO NOTHING`,
-    [
-      JSON.stringify(facts),
-      tenantId,
-      connectionId,
-      current.rows[0].channel_type_id,
-      accountId,
-    ],
+    [JSON.stringify(facts), tenantId, connectionId, channelId, accountId],
   );
   return { inserted: inserted.rowCount };
 }
