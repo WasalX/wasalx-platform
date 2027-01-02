@@ -42,6 +42,14 @@ Only `workspace_provider.due_rollback_tenants(integer)` discovers work across te
 
 Run `pnpm run test:workspace-provider` for focused checks. The PostgreSQL `sharedCore` scenario exercises the migration upgrade, forced RLS, competing claims, stale leases and terminal audit records using synthetic fixtures.
 
+## Website chat setup
+
+Set `WEB_CHAT_WIDGET_ORIGIN` and `WEB_CHAT_API_ORIGIN` on the portal to the public HTTPS origins from the [embed deployment](../app/web-chat/embed/README.md). Use separate origins for the website, isolated widget, API and portal. Keep the widget host outside portal cookie scope. Never use the internal control API address.
+
+The shared Channels catalog supplies current workspace authorization and owns staging and receipt recovery. Mount `WebChatSetup` only with that access and a confirmed-stage callback for owners and admins with recent MFA. Enter a private connection name, a public name and exact website origins. Leave the greeting blank for the widget’s localized default. Install the generated module on the website. Verified chat needs a separate server-side setup.
+
+Activation keeps a pending marker or the public widget ID per workspace and operator in tab storage. Only an explicit MFA challenge replaces the pending marker with the confirmed connection ID and version. Sign in again, reopen setup in the same tab, re-enter the public settings and enable chat to finish that connection. After a lost response, confirm the connection state with an administrator before starting another setup. Reopening setup in the same tab recovers the last confirmed install code.
+
 ## Web chat session storage
 
 Construct `createWebChatSessionStore(db, { tenantId, connectionId, revisionId, requestId, traceId })`

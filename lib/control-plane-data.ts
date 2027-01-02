@@ -127,6 +127,19 @@ export async function requestProviderPing(expected: SessionIdentity, url: string
   });
 }
 
+export async function requestWebChatActivation(
+  expected: SessionIdentity,
+  input: import("../app/channels/web-chat-contract").Activation,
+) {
+  const session = await matchingPortalSession(expected);
+  return call<unknown>(session, "/v1/messaging/connections/web-chat/activate", {
+    method: "POST",
+    body: JSON.stringify(input),
+  }, (_headers, status) => {
+    if (status !== 201) throw new ControlPlaneError("Invalid activation status", 502);
+  });
+}
+
 export async function requestMetaBillingDiagnostic(id: string, idempotencyKey: string) {
   return call<ConnectionOperationAccepted>(await currentPortalSession(), `/v1/connections/${encodeURIComponent(id)}/meta/billing-diagnostic`,
     {method:"POST",headers:{"idempotency-key":idempotencyKey},body:"{}"});

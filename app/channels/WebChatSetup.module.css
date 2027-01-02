@@ -1,0 +1,29 @@
+.form h3 {
+  margin: 0;
+  font-size: var(--wx-font-size-4);
+}
+
+.form {
+  max-inline-size: 40rem;
+  margin-inline: auto;
+}
+
+.form summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+
+[dir="rtl"] .form input:placeholder-shown {
+  direction: rtl;
+}
+
+[dir="rtl"] .form textarea:placeholder-shown {
+  text-align: end;
+}
+
+@media (width <= 760px) {
+  .form input:not([type="checkbox"]),
+  .form textarea {
+    font-size: var(--wx-font-size-4);
+  }
+}
