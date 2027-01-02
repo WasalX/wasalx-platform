@@ -7,6 +7,7 @@ import {
   processNextCanonicalAutomation,
 } from "../services/connector-worker/dist/services/connector-worker/src/canonical-automation.js";
 import { recordSmsOptOut } from "../services/connector-worker/dist/services/connector-worker/src/sms-suppression.js";
+import { issueMessagingWebhookRoute as issue } from "../services/control-api/dist/messaging-webhook-routes.js";
 import { withFixtureTenant } from "./meta-routing-fixture.mjs";
 
 const sender = "+12025550118";
@@ -48,9 +49,10 @@ async function seed(admin, tenantId, channelType) {
       [revisionId, tenantId, connectionId],
     );
     await admin.query(
-      `INSERT INTO messaging_webhook_routes(id,tenant_id,connection_id,route_token_hash,provider_path)
-       VALUES ($1::uuid,$2,$3,encode(digest($1::text,'sha256'),'hex'),'synthetic')`,
-      [routeId, tenantId, connectionId],
+      `INSERT INTO messaging_webhook_routes(id,tenant_id,connection_id,route_token_hash,provider_path,
+          provider_key,revision_id,connection_version,channel_key)
+       VALUES ($1::uuid,$2,$3,encode(digest($1::text,'sha256'),'hex'),'synthetic','synthetic',$4,2,$5)`,
+      [routeId, tenantId, connectionId, revisionId, channelType],
     );
     await admin.query(
       `INSERT INTO messaging_conversations
@@ -361,28 +363,42 @@ export async function verifyCanonicalAutomation({
     terminal: true,
   });
 
+  const renew = () =>
+    withFixtureTenant(admin, tenantId, async () => {
+      await admin.query(
+        `UPDATE messaging_webhook_routes SET state='REVOKED',version=version+1
+        WHERE tenant_id=$1 AND connection_id=$2 AND state<>'REVOKED'`,
+        [tenantId, connectionId],
+      );
+      const { context } = await issue(admin, verified);
+      assert.notEqual(context.routeId, verified.routeId);
+      Object.assign(verified, context);
+    });
   // Another active route on this connection cannot stand in for the admitted one.
-  await update(
-    `INSERT INTO messaging_webhook_routes(tenant_id,connection_id,route_token_hash,provider_path)
-     VALUES ($1,$2,encode(digest('replacement','sha256'),'hex'),'replacement')`,
-    [connectionId],
-  );
+  const decoy = () =>
+    update(
+      `INSERT INTO messaging_webhook_routes(tenant_id,connection_id,route_token_hash,provider_path)
+     VALUES ($1,$2,encode(digest(gen_random_uuid()::text,'sha256'),'hex'),'replacement')`,
+      [connectionId],
+    );
   const changeRoute = async (state) => {
     const result = await update(
       `UPDATE messaging_webhook_routes SET state=$3,version=version+1
        WHERE tenant_id=$1 AND id=$2 RETURNING version`,
-      [routeId, state],
+      [verified.routeId, state],
     );
     verified.routeVersion = result.rows[0].version;
   };
   for (const state of ["PAUSED", "ACTIVE", "REVOKED"]) {
     const id = await add();
+    await decoy();
     await changeRoute(state);
     assert.equal(await processOne(), "discarded");
     assert.equal((await receipt(id)).state, "DISCARDED");
     if (state !== "ACTIVE") {
       await assert.rejects(add(), /binding unavailable/u);
-      await changeRoute("ACTIVE");
+      await assert.rejects(changeRoute("ACTIVE"), { code: "23514" });
+      await renew();
     }
   }
   const unchanged = await add();
@@ -409,6 +425,7 @@ export async function verifyCanonicalAutomation({
     attempts: 1,
     terminal: true,
   });
+  await renew();
   await add();
   await update(
     "UPDATE messaging_provider_adapters SET state='RETIRED' WHERE tenant_id=$1 AND id=$2",
@@ -419,9 +436,12 @@ export async function verifyCanonicalAutomation({
     "UPDATE messaging_provider_adapters SET state='ACTIVE' WHERE tenant_id=$1 AND id=$2",
     [adapter],
   );
+  await assert.rejects(add(), /binding unavailable/u);
+  await renew();
   await changeConnection(null);
   await assert.rejects(add(), /binding unavailable/u);
   await changeConnection(revisionId);
+  await renew();
   const expired = await add();
   await update(
     "UPDATE messaging_messages SET retention_expires_at='-infinity' WHERE tenant_id=$1 AND id=$2",
@@ -457,6 +477,7 @@ export async function verifyCanonicalAutomation({
   await changeConnection(revisionId, legacy);
   await assert.rejects(add(), /binding unavailable/u);
   await changeConnection(revisionId);
+  await renew();
 
   const redacted = await add();
   await erase(admin, tenantId, redacted);
@@ -505,18 +526,19 @@ export async function verifyCanonicalAutomation({
       "UPDATE messaging_channel_types SET channel_key=$3 WHERE tenant_id=$1 AND id=$2",
       [channel, key],
     );
+  const changeSender = `UPDATE messaging_participant_addresses SET address_value=$3,
+       address_sha256=encode(sha256(convert_to($3::text,'UTF8')),'hex')
+     WHERE tenant_id=$1 AND id=$2`;
+  await update(changeSender, [addressId, "+12025550117"]);
+  await due(changedSender);
+  assert.equal(await processOne(), "discarded");
+
+  await update(changeSender, [addressId, sender]);
   await renameChannel("SYNTHETIC");
   await due(changedChannel);
   assert.equal(await processOne(), "discarded");
   await renameChannel("SMS");
-  await update(
-    `UPDATE messaging_participant_addresses SET address_value=$3,
-       address_sha256=encode(sha256(convert_to($3::text,'UTF8')),'hex')
-     WHERE tenant_id=$1 AND id=$2`,
-    [addressId, "+12025550117"],
-  );
-  await due(changedSender);
-  assert.equal(await processOne(), "discarded");
+  await assert.rejects(add(), /binding unavailable/u);
 
   // A separate channel can use the opted-out phone without inheriting SMS policy.
   const other = await seed(admin, tenantId, "SYNTHETIC");

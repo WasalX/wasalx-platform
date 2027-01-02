@@ -10,6 +10,7 @@ import { verifyTikTokReply } from "./tiktok-reply-postgres.mjs";
 import { verifyMetaSocialReceipts } from "./meta-social-receipts-postgres.mjs";
 import { verifyMetaSocialPolicy } from "./meta-social-policy-postgres.mjs";
 import { AuditController } from "../services/control-api/dist/audit.controller.js";
+import { verifyMessagingWebhookRoutes } from "./messaging-webhook-routes-postgres.mjs";
 import { verifyCanonicalDiscovery } from "./canonical-delivery-discovery-postgres.mjs";
 
 // Operator replay ledgers: tenant_id is a target there, and only platform roles may read them.
@@ -204,6 +205,7 @@ export async function verifyTenantIsolation({
       tenantId: first.tenantId,
       otherTenantId: second.tenantId,
     });
+    await verifyMessagingWebhookRoutes(admin, app, appUrl, asTenant);
     await verifyCanonicalAutomation({
       admin,
       worker,

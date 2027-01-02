@@ -10,6 +10,7 @@ import { parseWahaTestRecipientAllowlist } from "@wasalx/core/waha-test-recipien
 import type { TenantRole } from "@wasalx/core/tenant-permissions";
 import { setMetaTestPhoneTransaction } from "@wasalx/core/meta-test-phone-policy";
 import type { parseMetaMarketingPreferences } from "@wasalx/core/meta-marketing-preferences";
+import { resolveActiveMessagingWebhookRoute } from "./messaging-webhook-routes.js";
 import { platformDenialParameters, type PlatformSecurityAuditInput } from "./audit.js";
 
 /** A plan's blocking limit, raised by app.enforce_billing_limit wherever one more item is added. */
@@ -133,6 +134,9 @@ export class DatabaseService implements OnModuleDestroy {
     }
   }
   async resolveWahaWebhookRoute(routeHash:string){const result=await this.pool.query<WebhookRoute>("SELECT * FROM app.resolve_waha_webhook_route($1)",[routeHash]);return result.rows[0]??null}
+  async resolveActiveMessagingWebhookRoute(provider:string,routeTokenHash:string){
+    return resolveActiveMessagingWebhookRoute(this.pool,provider,routeTokenHash);
+  }
   async resolveMessagingWebhookRoute(provider:string,routeHash:string){
     const result=await this.pool.query<MessagingWebhookRoute>(
       "SELECT * FROM app.resolve_messaging_webhook_route($1,$2)",[provider,routeHash],

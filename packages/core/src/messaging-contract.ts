@@ -9,6 +9,22 @@ export const ChannelTypeSchema = z
   .regex(/^[A-Z][A-Z0-9_]*$/u, "Channel type must be an uppercase identifier");
 export type ChannelType = z.infer<typeof ChannelTypeSchema>;
 
+/** Server-resolved webhook identity. PostgreSQL bigint versions remain decimal strings. */
+export type MessagingWebhookBinding = Readonly<{
+  tenantId: string;
+  connectionId: string;
+  revisionId: string;
+  connectionVersion: string;
+  channelType: ChannelType;
+  provider: string;
+}>;
+
+export type MessagingWebhookContext = MessagingWebhookBinding &
+  Readonly<{
+    routeId: string;
+    routeVersion: string;
+  }>;
+
 export const ParticipantAddressTypeSchema = z.enum([
   "PHONE",
   "EMAIL",
