@@ -1,3 +1,4 @@
+import { verifySmsActivation } from "./messaging-provisioning-sms-postgres.mjs";
 import { verifyMetaSocialSetup } from "./meta-social-setup-postgres.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -199,6 +200,8 @@ export async function verifyMessagingProvisioning(
         },
       ]);
     }
+
+    await verifySmsActivation({ db, owner, peer, other, stage });
 
     const pendingX = await stage(owner, "x");
     await rows(
