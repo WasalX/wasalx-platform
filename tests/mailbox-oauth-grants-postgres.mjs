@@ -112,7 +112,23 @@ export async function verifyMailboxOAuthGrants({
   current = { ...target, configurationRevision: "revision-2" };
   assert.equal(await winner.commitRefresh(scope, v1, rotated), false);
   current = target;
+  // The operator shortens retention after the claim, during the provider exchange.
+  const previous = await admin.query(
+    "SELECT connection_operation_days FROM retention_policies WHERE tenant_id=$1",
+    [tenantId],
+  );
+  const setDays = (days) =>
+    admin.query(
+      `UPDATE retention_policies SET connection_operation_days=$2 WHERE tenant_id=$1
+     RETURNING (clock_timestamp()+interval '1 day')::timestamptz(3) AS deadline`,
+      [tenantId, days],
+    );
+  const before = await setDays(1);
   assert.equal(await winner.commitRefresh(scope, v1, rotated), true);
+  const after = await setDays(previous.rows[0].connection_operation_days);
+  const { retain_until } = await read();
+  assert.ok(retain_until >= before.rows[0].deadline);
+  assert.ok(retain_until <= after.rows[0].deadline);
   assert.equal(await winner.commitRefresh(scope, v1, rotated), false);
   assert.equal(await first.disconnect(scope, v1), false);
   await assert.rejects(store(owner, v1).saveGrant(scope, grant));

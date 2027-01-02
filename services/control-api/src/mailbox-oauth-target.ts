@@ -18,6 +18,15 @@ type Options = {
   secrets: Pick<WebhookSecretService, "resolveMailboxOAuthValue">;
 };
 
+type ApprovalOptions = {
+  tenantId: string;
+  actorId: string;
+  secrets: Options["secrets"];
+  readSource: (
+    mailboxId: string,
+  ) => ReturnType<Options["workspace"]["mailboxOAuthSource"]>;
+};
+
 // Native IDs are decimal strings. A valid 16-digit ID can exceed Number.MAX_SAFE_INTEGER.
 export type NativeMailboxLookupId = string & {
   readonly nativeMailboxLookupId: unique symbol;
@@ -89,10 +98,9 @@ export function managedTeamVersion(
 }
 
 async function authorizedTarget(
-  { request, workspace, secrets }: Options,
+  { tenantId, actorId, readSource, secrets }: ApprovalOptions,
   mailboxId: string,
 ) {
-  const { tenantId, userId: actorId } = request.principal;
   if (
     !isUUID(tenantId) ||
     !isUUID(actorId) ||
@@ -101,7 +109,7 @@ async function authorizedTarget(
     return null;
 
   // Preserve the signed workspace's authorization and reauthentication failures.
-  const source = await workspace.mailboxOAuthSource(request, mailboxId);
+  const source = await readSource(mailboxId);
   if (!source) return null;
   const {
     instanceId,
@@ -175,8 +183,22 @@ async function authorizedTarget(
   }
 }
 
-/** One instance per interactive request. Pin the first successful read, never reuse it as authorization. */
-export function mailboxOAuthTargets(options: Options) {
+export function mailboxOAuthTargets({ request, workspace, secrets }: Options) {
+  return approvedMailboxOAuthTargets({
+    get tenantId() {
+      return request.principal.tenantId;
+    },
+    get actorId() {
+      return request.principal.userId;
+    },
+    secrets,
+    readSource: (id) => workspace.mailboxOAuthSource(request, id),
+  });
+}
+
+/** Pin the first successful read per request. Each caller must supply a fresh
+ * authorized native read, including the applied membership and team version. */
+export function approvedMailboxOAuthTargets(options: ApprovalOptions) {
   let initial: Awaited<ReturnType<typeof authorizedTarget>> = null;
   async function resolveTarget(mailboxId: string) {
     const current = await authorizedTarget(options, mailboxId);
