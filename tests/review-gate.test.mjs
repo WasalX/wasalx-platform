@@ -22,7 +22,9 @@ import {
   hasMatchingVerdict,
   isBotLogin,
   isCriticalPath,
+  main,
   metadataErrors,
+  pullRequestFilePaths,
 } from "../.github/review-gate.mjs";
 
 const head = "0123456789abcdef0123456789abcdef01234567";
@@ -134,7 +136,13 @@ test("verdicts require trusted authors and an active review state", () => {
       author_association,
     );
   }
-  for (const state of ["DISMISSED", "PENDING"]) {
+  for (const state of [
+    "DISMISSED",
+    "PENDING",
+    "dismissed",
+    "pending",
+    "Dismissed",
+  ]) {
     assert.equal(
       hasMatchingVerdict(
         [
@@ -290,7 +298,7 @@ test("external verdict authors fail closed when permission is insufficient or un
 });
 
 test("dismissed and pending reviews are rejected even from administrators", async () => {
-  for (const state of ["DISMISSED", "PENDING"]) {
+  for (const state of ["DISMISSED", "PENDING", "dismissed", "pending"]) {
     const result = await evaluateReviewGate({
       event: event(),
       changedFiles: [".github/workflows/ci.yml"],
@@ -707,5 +715,136 @@ test("handleVerdictRerun re-runs only failed review-gate jobs for trusted 40-cha
     globalThis.fetch = previousFetch;
     if (previousApiUrl === undefined) delete process.env.GITHUB_API_URL;
     else process.env.GITHUB_API_URL = previousApiUrl;
+  }
+});
+
+test("pullRequestFilePaths includes previous_filename and fails closed on malformed entries", () => {
+  assert.deepEqual(
+    pullRequestFilePaths([
+      {
+        filename: "docs/notes.md",
+        previous_filename: "SECURITY.md",
+        status: "renamed",
+      },
+      { filename: "app/Home.tsx", status: "modified" },
+      {
+        filename: "SECURITY.md",
+        previous_filename: "docs/notes.md",
+        status: "renamed",
+      },
+    ]),
+    ["docs/notes.md", "SECURITY.md", "app/Home.tsx"],
+  );
+  for (const bad of [
+    null,
+    [null],
+    [{}],
+    [{ filename: "" }],
+    [{ filename: "   " }],
+    [{ filename: 123 }],
+    [{ filename: "docs/notes.md", previous_filename: "" }],
+    [{ filename: "docs/notes.md", previous_filename: 42 }],
+    [{ filename: "docs/notes.md", status: "renamed" }],
+  ]) {
+    assert.throws(() => pullRequestFilePaths(bad), /PR file/u);
+  }
+});
+
+test("review-gate requires a verdict when a critical file is renamed to a non-critical path via REST API", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "review-gate-rename-"));
+  const previousFetch = globalThis.fetch;
+  const previousExitCode = process.exitCode;
+  const savedEnv = {
+    GITHUB_EVENT_PATH: process.env.GITHUB_EVENT_PATH,
+    GITHUB_REPOSITORY: process.env.GITHUB_REPOSITORY,
+    GITHUB_TOKEN: process.env.GITHUB_TOKEN,
+    GITHUB_API_URL: process.env.GITHUB_API_URL,
+  };
+  let filesPayload = [
+    {
+      filename: "docs/notes.md",
+      previous_filename: "SECURITY.md",
+      status: "renamed",
+    },
+  ];
+  let commentsPayload = [];
+  try {
+    const eventPath = join(directory, "event.json");
+    writeFileSync(
+      eventPath,
+      JSON.stringify(
+        event({
+          number: 42,
+          changed_files: 1,
+        }),
+      ),
+    );
+    process.env.GITHUB_EVENT_PATH = eventPath;
+    process.env.GITHUB_REPOSITORY = "WasalX/wasalx-platform";
+    process.env.GITHUB_TOKEN = "token";
+    process.env.GITHUB_API_URL = "https://api.example.test";
+    globalThis.fetch = async (url) => {
+      const target = String(url);
+      if (target.endsWith("/pulls/42")) {
+        return new Response(
+          JSON.stringify(
+            event({
+              number: 42,
+              changed_files: filesPayload.length,
+            }).pull_request,
+          ),
+          { status: 200 },
+        );
+      }
+      if (target.includes("/pulls/42/files")) {
+        return new Response(JSON.stringify(filesPayload), { status: 200 });
+      }
+      if (target.includes("/issues/42/comments")) {
+        return new Response(JSON.stringify(commentsPayload), { status: 200 });
+      }
+      if (target.includes("/pulls/42/reviews")) {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      return new Response("", { status: 404 });
+    };
+
+    process.exitCode = 0;
+    await main();
+    assert.equal(
+      process.exitCode,
+      1,
+      "renaming SECURITY.md -> docs/notes.md must fail review-gate without a verdict",
+    );
+
+    commentsPayload = [
+      {
+        author_association: "OWNER",
+        user: { login: "reviewer" },
+        body: `VERDICT: GO (${head})`,
+      },
+    ];
+    process.exitCode = 0;
+    await main();
+    assert.equal(
+      process.exitCode,
+      0,
+      "renaming SECURITY.md -> docs/notes.md must pass review-gate with a matching verdict",
+    );
+
+    filesPayload = [{ status: "modified" }];
+    process.exitCode = 0;
+    await assert.rejects(
+      () => main(),
+      /missing a non-empty string filename/u,
+      "malformed REST file entries must fail closed",
+    );
+  } finally {
+    globalThis.fetch = previousFetch;
+    process.exitCode = previousExitCode;
+    for (const [key, value] of Object.entries(savedEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    rmSync(directory, { recursive: true, force: true });
   }
 });

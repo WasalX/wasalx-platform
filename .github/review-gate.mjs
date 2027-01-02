@@ -88,13 +88,13 @@ function isTrustedAuthor(entry) {
 }
 
 function isActiveVerdictEntry(entry) {
-  return (
-    entry &&
-    typeof entry === "object" &&
-    entry.state !== "DISMISSED" &&
-    entry.state !== "PENDING" &&
-    typeof entry.body === "string"
-  );
+  if (!entry || typeof entry !== "object" || typeof entry.body !== "string") {
+    return false;
+  }
+  if (entry.state == null) return true;
+  if (typeof entry.state !== "string") return false;
+  const state = entry.state.toUpperCase();
+  return state !== "DISMISSED" && state !== "PENDING";
 }
 
 function hasVerdictForSha(body, accepted) {
@@ -509,6 +509,45 @@ export async function handleVerdictRerun({
   return { rerun: true, runId: latestRun.id, jobId: reviewGateJob.id };
 }
 
+export function pullRequestFilePaths(files) {
+  if (!Array.isArray(files)) {
+    throw new Error("GitHub API returned a non-list PR files response.");
+  }
+  const paths = new Set();
+  for (const file of files) {
+    if (
+      !file ||
+      typeof file !== "object" ||
+      typeof file.filename !== "string" ||
+      file.filename.trim() === ""
+    ) {
+      throw new Error(
+        "PR file entry from GitHub API is missing a non-empty string filename.",
+      );
+    }
+    paths.add(file.filename);
+    if (file.previous_filename != null) {
+      if (
+        typeof file.previous_filename !== "string" ||
+        file.previous_filename.trim() === ""
+      ) {
+        throw new Error(
+          "PR file entry from GitHub API has an invalid previous_filename.",
+        );
+      }
+      paths.add(file.previous_filename);
+    } else if (
+      typeof file.status === "string" &&
+      file.status.toLowerCase() === "renamed"
+    ) {
+      throw new Error(
+        "Renamed PR file entry from GitHub API is missing previous_filename.",
+      );
+    }
+  }
+  return [...paths];
+}
+
 async function main() {
   let event = await eventContext();
   const repo = process.env.GITHUB_REPOSITORY;
@@ -552,7 +591,7 @@ async function main() {
         `Incomplete PR file list from GitHub API (${files.length} of ${event.pull_request.changed_files}).`,
       );
     }
-    changedFiles = files.map((file) => file.filename);
+    changedFiles = pullRequestFilePaths(files);
   } else {
     changedFiles = await gitChangedFiles(base, head);
   }
