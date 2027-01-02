@@ -1,12 +1,21 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { TIKTOK_CHANNEL_CAPABILITIES } from "../services/connector-worker/dist/packages/connectors/src/tiktok/index.js";
-import { createTikTokReplyReservation } from "../services/connector-worker/dist/services/connector-worker/src/tiktok-reply.js";
+import {
+  createTikTokReplyReservation,
+  createTikTokDispatchReservation,
+} from "../services/connector-worker/dist/services/connector-worker/src/tiktok-reply.js";
+import { createTikTokRuntime } from "../services/connector-worker/dist/packages/connectors/src/tiktok/runtime.js";
+import {
+  admitTikTokWebhook,
+  loadTikTokReplyEvent,
+} from "../services/connector-worker/dist/services/connector-worker/src/tiktok-inbound.js";
+import { admitVerifiedWebhookMessage } from "../services/connector-worker/dist/services/connector-worker/src/canonical-inbound.js";
 import { tikTokFixture } from "./tiktok-fixture.mjs";
 import { withFixtureTenant } from "./meta-routing-fixture.mjs";
 
-async function fixture(admin) {
+async function fixture(admin, transaction) {
   const tenantId = randomUUID(),
     connectionId = randomUUID(),
     revisionId = randomUUID();
@@ -21,7 +30,7 @@ async function fixture(admin) {
     revisionId,
     version: 2,
     businessId: "business",
-    appId: "app",
+    appId: randomUUID(),
     routeId: randomUUID(),
     routeVersion: "1",
   };
@@ -93,9 +102,20 @@ async function fixture(admin) {
       [revisionId, connectionId],
     );
     await admin.query(
-      `INSERT INTO messaging_webhook_routes(id,tenant_id,connection_id,provider_path,route_token_hash)
-       VALUES ($1,$2,$3,'tiktok',encode(digest($4,'sha256'),'hex'))`,
-      [account.routeId, tenantId, connectionId, randomUUID()],
+      `INSERT INTO messaging_provider_identities(tenant_id,id,provider,identity_digest,connection_version,action,confirmed)
+      VALUES ($1,$2,'tiktok',$3,2,'BIND',true)`,
+      [
+        tenantId,
+        connectionId,
+        createHash("sha256")
+          .update(JSON.stringify(["tiktok", account.appId, account.businessId]))
+          .digest("hex"),
+      ],
+    );
+    await admin.query(
+      `INSERT INTO messaging_webhook_routes(id,tenant_id,connection_id,provider_path,route_token_hash,channel_key,provider_key,revision_id,connection_version)
+       VALUES ($1,$2,$3,'tiktok',encode(digest($4,'sha256'),'hex'),'TIKTOK','tiktok',$5,2)`,
+      [account.routeId, tenantId, connectionId, randomUUID(), revisionId],
     );
     await admin.query(
       `INSERT INTO messaging_conversations(id,tenant_id,connection_id,channel_type_id,external_conversation_id)
@@ -114,25 +134,80 @@ async function fixture(admin) {
       [sender, tenantId, conversation],
     );
   });
-  const source = async (age, direction = "INBOUND") => {
-    const sourceId = randomUUID(),
-      sourceRecordId = randomUUID(),
-      sentAtMs = now.getTime() - age;
-    await scoped(() =>
-      admin.query(
-        `INSERT INTO messaging_messages(id,tenant_id,conversation_id,external_message_id,direction,sender_address_id,recipient_addresses,message_type,sent_at,text_content)
-      VALUES ($1,$2,$3,$4,$5,$6,'[{"type":"EXTERNAL_ID","value":"business"}]','TEXT',$7,'hello')`,
-        [
-          sourceRecordId,
-          tenantId,
-          conversation,
-          sourceId,
-          direction,
-          sender,
-          new Date(sentAtMs),
-        ],
+  const context = {
+    tenantId,
+    connectionId,
+    revisionId,
+    connectionVersion: String(account.version),
+    routeId: account.routeId,
+    routeVersion: account.routeVersion,
+    channelType: "TIKTOK",
+    provider: "tiktok",
+    requestId: randomUUID(),
+  };
+  const { event, sign, evidence } = tikTokFixture(
+    proof.binding,
+    proof.verifiedAtMs,
+  );
+  const runtime = createTikTokRuntime(proof.binding, evidence(), {
+    now: () => proof.verifiedAtMs,
+    reserveReply: assert.fail,
+    fetchImpl: assert.fail,
+  });
+  const admit = (
+    sourceId,
+    sentAtMs,
+    changes = {},
+    enqueueAutomation = async () => {},
+  ) => {
+    const raw = Buffer.from(
+      event({
+        message_id: sourceId,
+        timestamp: sentAtMs,
+        conversation_id: "chat",
+        text: { body: "hello" },
+        scene_type: 0,
+        message_tag: { source: "APP" },
+        ...changes,
+      }),
+    );
+    return transaction((client) =>
+      admitTikTokWebhook(
+        client,
+        account,
+        runtime,
+        raw,
+        sign(raw),
+        (tx, message) =>
+          admitVerifiedWebhookMessage(tx, context, message, {
+            enqueueAutomation,
+          }),
       ),
     );
+  };
+  const source = async (age, direction = "INBOUND") => {
+    const sourceId = randomUUID(),
+      sentAtMs = now.getTime() - age;
+    const sourceRecordId =
+      direction === "INBOUND"
+        ? (await admit(sourceId, sentAtMs)).messageId
+        : randomUUID();
+    if (direction !== "INBOUND")
+      await scoped(() =>
+        admin.query(
+          `INSERT INTO messaging_messages(id,tenant_id,conversation_id,external_message_id,direction,sender_address_id,recipient_addresses,message_type,sent_at,text_content)
+      VALUES ($1,$2,$3,$4,$5,$6,'[{"type":"EXTERNAL_ID","value":"business"}]','TEXT',$7,'hello')`,
+          [
+            sourceRecordId,
+            tenantId,
+            conversation,
+            sourceId,
+            direction,
+            sender,
+            new Date(sentAtMs),
+          ],
+        ),
+      );
     return {
       ...proof,
       sourceRecordId,
@@ -190,7 +265,7 @@ async function fixture(admin) {
       attempt: 1,
     };
   };
-  return { tenantId, scoped, source, queue };
+  return { tenantId, scoped, source, queue, admit, context };
 }
 
 function request({ account, inbound, messageId }) {
@@ -205,7 +280,10 @@ function request({ account, inbound, messageId }) {
 }
 
 export async function verifyTikTokReply(admin, workerConfig, otherTenant) {
-  const { tenantId, scoped, source, queue } = await fixture(admin);
+  const { tenantId, scoped, source, queue, admit, context } = await fixture(
+    admin,
+    transaction,
+  );
   const pool = new Pool({ ...workerConfig, max: 6 });
   async function transaction(run, tenant = tenantId, rollback = false) {
     const client = await pool.connect();
@@ -241,6 +319,174 @@ export async function verifyTikTokReply(admin, workerConfig, otherTenant) {
   try {
     const inbound = await source(60_000);
     const job = await queue(inbound);
+    const projection = {
+      ...context,
+      messageId: job.messageId,
+      providerConnectionId: job.account.businessId,
+      sourceRecordId: inbound.sourceRecordId,
+      sourceId: inbound.sourceId,
+      sourceTime: new Date(inbound.sentAtMs).toISOString(),
+      conversationId: "chat",
+      direction: "INBOUND",
+      messageType: "TEXT",
+      sender: { type: "EXTERNAL_ID", value: "peer" },
+      recipients: [{ type: "EXTERNAL_ID", value: "business" }],
+      threadExternalId: null,
+      commentId: null,
+    };
+    const load = (client, change = {}, account = job.account) =>
+      loadTikTokReplyEvent(client, account, { ...projection, ...change });
+    const hydrated = await transaction(async (client) => {
+      const event = await load(client);
+      assert.deepEqual(event, job.replyEvent);
+      assert.ok(Object.isFrozen(event));
+      assert.ok(Object.isFrozen(event.binding));
+      let active = true;
+      const cancelled = await load({
+        getTransactionStatus: () => (active ? "T" : null),
+        query: async (...args) => {
+          const rows = await client.query(...args);
+          active = false;
+          return rows;
+        },
+      });
+      assert.equal(active, false);
+      assert.equal(cancelled, null);
+      for (const drift of [
+        { sourceRecordId: randomUUID() },
+        { sourceId: "another" },
+        { sourceTime: new Date(inbound.sentAtMs - 1).toISOString() },
+        { sourceTime: projection.sourceTime.replace("Z", "001Z") },
+        { conversationId: "other" },
+        { sender: { type: "EXTERNAL_ID", value: "other" } },
+        { direction: "OUTBOUND" },
+        { connectionId: randomUUID() },
+        { revisionId: randomUUID() },
+        { connectionVersion: "3" },
+        { tenantId: otherTenant },
+        { providerConnectionId: "other" },
+        { commentId: "extra" },
+        { messageType: "MEDIA" },
+      ])
+        assert.equal(await load(client, drift), null);
+      for (const drift of [
+        { appId: "other" },
+        { routeId: randomUUID() },
+        { routeVersion: "2" },
+      ])
+        assert.equal(
+          await load(client, {}, { ...job.account, ...drift }),
+          null,
+        );
+      return event;
+    });
+    assert.equal(
+      await transaction((client) => load(client), otherTenant),
+      null,
+    );
+    assert.equal(await reserve({ ...job, replyEvent: hydrated }), null);
+    assert.equal(
+      await reserve({ ...job, replyEvent: structuredClone(hydrated) }),
+      null,
+    );
+
+    // A signed replay with different eligibility hints must not rewrite
+    // either an existing proof or an inbox-only insertion.
+    const replay = await admit(
+      inbound.sourceId,
+      inbound.sentAtMs,
+      { message_tag: { source: "WEB" } },
+      assert.fail,
+    );
+    assert.equal(replay.inserted, false);
+    assert.equal(replay.messageId, inbound.sourceRecordId);
+    assert.deepEqual(await transaction((client) => load(client)), hydrated);
+    const inboxId = randomUUID();
+    const inbox = await admit(inboxId, inbound.sentAtMs, {
+      message_tag: { source: "API" },
+    });
+    assert.equal(
+      (await admit(inboxId, inbound.sentAtMs, {}, assert.fail)).inserted,
+      false,
+    );
+    const unsigned = {
+      ...inbound,
+      sourceRecordId: inbox.messageId,
+      sourceId: inboxId,
+    };
+    assert.equal(await reserve(await queue(unsigned)), null);
+    assert.equal(await transaction((client) => load(client, unsigned)), null);
+    await assert.rejects(
+      admit(inbound.sourceId, inbound.sentAtMs, {
+        conversation_id: "elsewhere",
+      }),
+      { code: "23505" },
+    );
+    await assert.rejects(
+      admit(inbound.sourceId, inbound.sentAtMs, { text: { body: "changed" } }),
+      /identity conflict/,
+    );
+    const collision = await source(1200);
+    await admit(collision.sourceRecordId, inbound.sentAtMs);
+    assert.equal(
+      await reserve(
+        await queue(collision, "SENDING", null, collision.sourceRecordId),
+      ),
+      null,
+    );
+    const retryId = randomUUID();
+    await assert.rejects(
+      admit(retryId, inbound.sentAtMs, {}, () => {
+        throw new Error("rollback");
+      }),
+      /rollback/,
+    );
+    const retry = await admit(retryId, inbound.sentAtMs);
+    assert.equal(retry.inserted, true);
+    assert.equal(
+      await transaction(
+        async (client) =>
+          (
+            await client.query(
+              "SELECT app.seal_tiktok_event($1,$2,'APP',now(),now()+interval '1 second') AS ok",
+              [inbox.messageId, Buffer.alloc(32)],
+            )
+          ).rows[0].ok,
+      ),
+      false,
+    );
+    await assert.rejects(
+      transaction((client) =>
+        client.query("UPDATE tiktok_inbound_events SET proof=NULL"),
+      ),
+      { code: "42501" },
+    );
+    await assert.rejects(
+      transaction((client) =>
+        client.query("DELETE FROM tiktok_inbound_events"),
+      ),
+      { code: "42501" },
+    );
+    await transaction(async (client) => {
+      assert.equal(
+        (
+          await client.query(
+            "SELECT id FROM tiktok_inbound_events WHERE id=$1",
+            [inbound.sourceRecordId],
+          )
+        ).rowCount,
+        0,
+      );
+    }, otherTenant);
+    await scoped(async () => {
+      const audit = await admin.query(
+        "SELECT new_value FROM audit_events WHERE tenant_id=$1 AND target_type='tiktok_inbound_events' AND target_id=$2",
+        [tenantId, inbound.sourceRecordId],
+      );
+      assert.deepEqual(audit.rows, [
+        { new_value: { table: "tiktok_inbound_events", operation: "UPDATE" } },
+      ]);
+    });
     for (const change of [
       { leaseId: randomUUID() },
       { attempt: 2 },
@@ -319,7 +565,8 @@ export async function verifyTikTokReply(admin, workerConfig, otherTenant) {
       await reserve(job, { commit: (run) => transaction(run, tenantId, true) }),
       null,
     );
-    assert.equal(await reserve(await queue(await source(48 * 3600_000))), null);
+    const expiredSource = await source(48 * 3600_000);
+    assert.equal(await reserve(await queue(expiredSource)), null);
     assert.equal(
       await reserve(await queue(await source(1000, "OUTBOUND"))),
       null,
@@ -339,7 +586,34 @@ export async function verifyTikTokReply(admin, workerConfig, otherTenant) {
     );
     assert.equal(await reserve(expired), null);
 
-    const duplicate = await Promise.all([reserve(job), reserve(job)]);
+    const reserveHydrated = () =>
+      transaction(
+        async (client) => {
+          let sending = false;
+          const dispatch = {
+            getTransactionStatus: () =>
+              sending ? client.getTransactionStatus() : null,
+            query: (...args) => {
+              assert.ok(sending);
+              return client.query(...args);
+            },
+          };
+          const { account, route, inbound, messageId, leaseId, attempt } = job;
+          const reserve = createTikTokDispatchReservation(
+            dispatch,
+            transaction,
+            { account, route, inbound, messageId, leaseId, attempt },
+            projection,
+          );
+          const signal = new AbortController().signal;
+          assert.equal(await reserve(request(job), signal), null);
+          sending = true;
+          return reserve(request(job), signal);
+        },
+        tenantId,
+        true,
+      );
+    const duplicate = await Promise.all([reserveHydrated(), reserveHydrated()]);
     assert.deepEqual(duplicate.filter(Boolean), [
       {
         ...job.account,
@@ -468,6 +742,89 @@ export async function verifyTikTokReply(admin, workerConfig, otherTenant) {
         [tenantId],
       );
       assert.equal(charges.rows[0].count, 10);
+    });
+    await scoped(() =>
+      admin.query(
+        "UPDATE messaging_messages SET retention_expires_at=now()-interval '1 second' WHERE id=$1",
+        [inbound.sourceRecordId],
+      ),
+    );
+    assert.equal(await transaction((client) => load(client)), null);
+    await scoped(() =>
+      admin.query(
+        "UPDATE messaging_messages SET retention_expires_at=NULL WHERE id=$1",
+        [inbound.sourceRecordId],
+      ),
+    );
+    assert.deepEqual(await transaction((client) => load(client)), hydrated);
+    await scoped(() =>
+      admin.query(
+        "UPDATE messaging_webhook_routes SET version=version+1 WHERE id=$1",
+        [job.account.routeId],
+      ),
+    );
+    assert.equal(await transaction((client) => load(client)), null);
+    assert.equal(
+      await transaction((client) =>
+        load(client, {}, { ...job.account, routeVersion: "2" }),
+      ),
+      null,
+    );
+    await scoped(async () => {
+      const privacy = randomUUID();
+      await admin.query(
+        `INSERT INTO privacy_jobs(id,tenant_id,job_type,scope_type,scope_value,disposition,idempotency_key,state,stage,attempts,lease_id,lease_expires_at,fencing_token)
+        VALUES($1::uuid,$2,'DELETE','PARTICIPANT','peer','DELETE_TICKETS',$1::text,'RUNNING','DISCOVER',1,gen_random_uuid(),now()+interval '1 minute',1)`,
+        [privacy, tenantId],
+      );
+      await admin.query(
+        `INSERT INTO privacy_job_targets(tenant_id,job_id,target_type,target_id,target_sha256,state)
+        SELECT $1,$2,'MESSAGING_MESSAGE',id,encode(digest(id,'sha256'),'hex'),'PENDING' FROM unnest($3::text[]) AS ids(id)`,
+        [tenantId, privacy, [inbound.sourceRecordId, retry.messageId]],
+      );
+      await admin.query("UPDATE privacy_jobs SET stage='LOCAL' WHERE id=$1", [
+        privacy,
+      ]);
+      const keys = await admin.query(
+        "SELECT replay_key FROM tiktok_inbound_events WHERE id=ANY($1::uuid[]) AND proof IS NOT NULL",
+        [[inbound.sourceRecordId, retry.messageId]],
+      );
+      assert.equal(keys.rowCount, 2);
+      await admin.query(
+        `UPDATE messaging_messages SET redacted_at=clock_timestamp(),text_content=NULL,content='{"redacted":true}'::jsonb WHERE id=$1`,
+        [inbound.sourceRecordId],
+      );
+      await admin.query("DELETE FROM messaging_messages WHERE id=$1", [
+        retry.messageId,
+      ]);
+      const detached = () =>
+        admin.query(
+          `SELECT replay_key FROM tiktok_inbound_events WHERE replay_key=ANY($1::bytea[])
+          AND num_nonnulls(id,proof,origin,verified_at,expires_at,inserted_in)=0`,
+          [keys.rows.map((row) => row.replay_key)],
+        );
+      assert.equal((await detached()).rowCount, 2);
+      await admin.query("SAVEPOINT replay");
+      await assert.rejects(
+        admin.query(
+          `INSERT INTO messaging_messages(tenant_id,conversation_id,external_message_id,direction,message_type,sent_at,text_content)
+        VALUES($1,$2,$3,'INBOUND','TEXT',clock_timestamp(),'replayed')`,
+          [tenantId, retry.conversationId, retryId],
+        ),
+        { code: "23505" },
+      );
+      await admin.query("ROLLBACK TO SAVEPOINT replay");
+      await admin.query("SELECT app.purge_tiktok_events()");
+      assert.equal(
+        (
+          await admin.query(
+            "SELECT id FROM tiktok_inbound_events WHERE id=$1",
+            [expiredSource.sourceRecordId],
+          )
+        ).rowCount,
+        0,
+      );
+      assert.equal((await detached()).rowCount, 2);
     });
   } finally {
     await pool.end();

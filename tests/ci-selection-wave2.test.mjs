@@ -117,6 +117,7 @@ test("affected PostgreSQL selection uses a fail-closed migration core and determ
 
 test("tenant isolation always includes its populated shared database, once and before the sweep", () => {
   const inputs = [
+    "services/connector-worker/src/tiktok-inbound.ts",
     "services/connector-worker/src/tiktok-reply.ts",
     "tests/tiktok-reply-postgres.mjs",
     "tests/tenant-isolation-postgres.mjs",

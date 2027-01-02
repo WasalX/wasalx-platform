@@ -47,6 +47,7 @@ const postgresCoreScenarios = [
 // Select the registered parent for test helpers and provider sources
 // even when no migration or control API database file changed.
 const directPostgresScenarios = [
+  ["services/connector-worker/src/tiktok-inbound.ts", "tenantIsolation"],
   ["services/connector-worker/src/tiktok-reply.ts", "tenantIsolation"],
   ["tests/direct-keep-open-postgres.mjs", "sharedCore"],
   ["tests/meta-number-release-postgres.mjs", "metaNumberRelease"],
