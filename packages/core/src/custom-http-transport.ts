@@ -50,7 +50,10 @@ export async function resolveAndValidate(
   let addresses;
   try {
     addresses = family ? [{ address: host, family }] : await resolve(host);
-  } catch {
+  } catch (error) {
+    // A grant check can stop the resolver before it performs a lookup.
+    if (error instanceof OutboundRequestError && error.code === "AUTH_FAILED")
+      throw new OutboundRequestError("AUTH_FAILED", "DNS authorization failed");
     throw new OutboundRequestError(
       "DNS_FAILED",
       "destination DNS resolution failed",

@@ -112,6 +112,16 @@ Outbound requests use JSON by default. To send a form, set one static `Content-T
 
 The mapping preview shows the rendered fields. For forms, supply a nonempty flat object with nonblank field names and string, boolean or finite number values. Use an empty string for a blank value. The connector URL-encodes the fields once, checks `maxRequestBytes` against the encoded bytes before any network call and passes that same string to the signing transport.
 
+## Custom provider worker binding
+
+Create a fresh [custom HTTP registry](../services/connector-worker/src/custom-http-registry.ts) with `createCustomHttpRegistryFactory(deps)(route)` for each operation. Keep the tenant transaction open through completion. Supply `loadActive` from the locked active revision and `loadActiveGrant` from independent server reservations in that transaction. Return null on lost authority. The local participant's value must match `providerConnectionId`. Store the full effective adapter capabilities, including whether the rendered body actually carries media.
+
+The grant fixes the HTTP method, exact HTTPS destination and, for OAuth, the token URL. Use fixed URLs and reserve a separate UUID reference with a single `{value}` sidecar record per field. `refs.primary` supplies the bearer token, API key, Basic password, HMAC secret or OAuth client secret. Basic and OAuth also require `refs.username` or `refs.clientId`. Only `refs.webhook` signs inbound bytes. Provide cancellable DNS and fetch implementations that preserve the connector's pinned dispatcher and abort signal.
+
+If the grant expires before dispatch, including after an OAuth token exchange, delivery has a known, non-retryable failure. Once delivery starts, a transport exception leaves the outcome unknown. Never replay an ambiguous send.
+
+Pass the original bytes and headers to normalization. Shared `acceptOnce` atomically deduplicates and persists each event by tenant, connection and key across revisions. Treat returned events as already persisted. Send only the reason and scope to quarantine. The factory does not activate connections or install a dispatch route. Run `node --test tests/custom-http-registry.test.mjs tests/custom-http-adapter.test.mjs` after compiling the worker.
+
 ## Custom provider draft ping
 
 Workspace owners and admins with `connection:write` can POST `{"url":"<outbound HTTPS URL>"}` (up to 2,048 characters) to `/v1/custom-providers/test-ping` before saving a draft. Only the origin receives a single `HEAD /` over port 443. The five-second deadline includes DNS and TLS. All addresses must be public. The connection targets the first validated IP directly and keeps the provider hostname for TLS certificate verification and the HTTP `Host` header. The probe omits the configured path, query, headers and credentials and never follows redirects.
