@@ -590,6 +590,12 @@ export class PrivacyRepository {
               ORDER BY created_at,id`,
             identityParameters, tooLarge("many participant identities"))
         : [];
+      const customHttpDefinitionRevisions = job.jobType === "EXPORT" && job.scopeType === "TENANT"
+        ? await rows("customHttpDefinitionRevisions", ["connection_id","revision_no"],
+            `SELECT id,connection_id,revision_no,created_by,created_at,published_at
+             FROM custom_http_definition_revisions WHERE tenant_id=$1 ORDER BY connection_id,revision_no`,
+            [job.tenantId], tooLarge("many custom HTTP definitions"))
+        : [];
       const smsDeliveries = await rows("smsDeliveries", ["delivery_id","attempt_number","position"],
         `SELECT s.id AS delivery_id,t.attempt_number,s.provider,s.created_at,s.outcome,s.error_codes,
            p.position,p.external_id,p.status,p.received_at
@@ -723,7 +729,7 @@ export class PrivacyRepository {
       const {metaCostStatements,metaCostSourceReviewStatus}=finance;
       const metaSignupAttempts = (firstPart ? await this.signupPrivacy(client,job,leaseId,"export") : []) as Array<Record<string,unknown>>;
       const webChatSessions = await exportWebChatSessions(job, rows, tooLarge("many web chat sessions"));
-      return { ...(webChatSessions.length ? { webChatSessions } : {}), ...(job.exportPart?{nextCursors}:{}), ...(smsDeliveries.length?{smsDeliveries}:{}), ...(smsSuppressions.length?{smsSuppressions}:{}), ...(whatsappMarketingPreferences.length?{whatsappMarketingPreferences}:{}), ...(groupDetails.length?{groupDetails}:{}), ...(groupNotes.length?{groupNotes}:{}), metaSignupAttempts, metaCostStatements, metaCostSourceReviewStatus, metaCostAssessments, metaCostTariffs, ticketIds, messages, participantIdentities, metaDirectAliases, metaDirectIdentityEvents, metaDirectRecipients, metaCoexistence, metaRouting, metaBillingEvidence, metaAccountPolicies, metaAccountTransitions, metaManagedAuthority, metaFinancialEffects, groupWorkspaceParticipants, correlations, botConversations, botEvents, botActions };
+      return { ...(webChatSessions.length ? { webChatSessions } : {}), ...(job.exportPart?{nextCursors}:{}), ...(customHttpDefinitionRevisions.length?{customHttpDefinitionRevisions}:{}), ...(smsDeliveries.length?{smsDeliveries}:{}), ...(smsSuppressions.length?{smsSuppressions}:{}), ...(whatsappMarketingPreferences.length?{whatsappMarketingPreferences}:{}), ...(groupDetails.length?{groupDetails}:{}), ...(groupNotes.length?{groupNotes}:{}), metaSignupAttempts, metaCostStatements, metaCostSourceReviewStatus, metaCostAssessments, metaCostTariffs, ticketIds, messages, participantIdentities, metaDirectAliases, metaDirectIdentityEvents, metaDirectRecipients, metaCoexistence, metaRouting, metaBillingEvidence, metaAccountPolicies, metaAccountTransitions, metaManagedAuthority, metaFinancialEffects, groupWorkspaceParticipants, correlations, botConversations, botEvents, botActions };
     });
   }
 

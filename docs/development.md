@@ -156,6 +156,8 @@ The connector worker reuses a resolved secret in memory for `SECRET_CACHE_TTL_MS
 
 For native messaging credentials, create `bindMessagingSecretResolver(resolver, binding)` inside the operation that locks and verifies the active revision. Pass the trusted tenant, connection, provider, revision ID and reserved `secretReference` from that read. Never build this binding from a job or webhook payload or reuse the callback across operations. The provider can request only that versioned reference. Pending reads and cached values are scoped to the revision. Keep the worker's exact allowlist restricted to configured WAHA references.
 
+Save custom HTTP configuration in `custom_http_definition_revisions` with `schemaVersion: 1`, `definition` and `webhookSecretRef`. Validate transport settings before storage. Append `revision_no = expected + 1` starting at 1 and treat SQLSTATE `40001` as a stale edit. Page by tenant and connection with `revision_no < cursor ORDER BY revision_no DESC`. Only the newest draft can set `published_at`, once. Saving and publishing leave the provisioning version, binding, active revision and routes unchanged. Credential references confer no permission to resolve a secret.
+
 ## Case workspace health
 
 Set `ZAMMAD_HEALTH_CHECK_INTERVAL_SECONDS` on the control API to change how often
