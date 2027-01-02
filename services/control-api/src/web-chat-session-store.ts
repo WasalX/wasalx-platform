@@ -9,6 +9,7 @@ import {
   type WebChatSessionKey,
   type WebChatSessionStore,
 } from "@wasalx/core/web-chat-session";
+import { ZammadHandoffDestinationSchema } from "@wasalx/core/messaging-contract";
 import type { PoolClient } from "pg";
 import { appendAuditEvent } from "./audit.js";
 import type { DatabaseService } from "./database.service.js";
@@ -20,6 +21,11 @@ type Binding = {
   requestId: string;
   traceId: string;
 };
+
+// The server-owned handoff destination is not part of the widget policy.
+const revisionPolicy = webChatSessionPolicy.extend({
+  zammadHandoff: ZammadHandoffDestinationSchema.optional(),
+});
 
 const denied = new Error("Web chat session denied");
 
@@ -79,7 +85,7 @@ export function createWebChatSessionStore(
       binding,
     );
     const row = result.rows[0];
-    const policy = webChatSessionPolicy.safeParse(row?.configuration);
+    const policy = revisionPolicy.safeParse(row?.configuration);
     if (!row || !policy.success || !policy.data.allowedOrigins.includes(origin))
       throw denied;
     return { version: row.version, ...policy.data };

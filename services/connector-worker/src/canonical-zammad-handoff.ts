@@ -4,7 +4,10 @@ import { z } from "zod";
 import {
   ChannelCapabilitiesSchema,
   ParticipantAddressSchema,
+  ZammadHandoffDestinationSchema,
 } from "../../../packages/core/src/messaging-contract.js";
+import { scopedId } from "../../../packages/connectors/src/web-chat/session.js";
+import { webChatDigest } from "../../../packages/core/src/web-chat-session.js";
 import { isOwnedSecretReference } from "../../../packages/core/src/secret-reference.js";
 import {
   ZammadClient,
@@ -40,10 +43,8 @@ type Route = {
   destination: unknown;
   capability_snapshot: unknown;
   recipient_addresses: unknown;
+  web_chat_session_id: string | null;
 };
-const destination = z.strictObject({
-  groupId: z.string().regex(/^[1-9]\d{0,9}$/u),
-});
 
 function deny(): never {
   throw new ZammadError("Canonical handoff is unavailable", false);
@@ -80,6 +81,7 @@ async function route(client: PoolClient, work: Work) {
               r.configuration->'zammadHandoff'->>'groupId',v.external_conversation_id,s.id,s.address_type,
               s.address_value)::text,'UTF8')),'hex') AS digest,m.text_content,m.recipient_addresses,r.capability_snapshot,
             r.configuration->'zammadHandoff' AS destination,
+            m.content#>>'{webChat,sessionId}' AS web_chat_session_id,
             least(v.retention_expires_at,s.retention_expires_at,m.retention_expires_at)::text AS expires
        FROM messaging_connections c
        JOIN messaging_connection_revisions r ON r.tenant_id=c.tenant_id AND r.connection_id=c.id
@@ -95,7 +97,8 @@ async function route(client: PoolClient, work: Work) {
       WHERE c.tenant_id=$1 AND c.id=$2 AND c.state='WORKING' AND c.legacy_connection_id IS NULL
         AND v.legacy_whatsapp_group_id IS NULL AND m.legacy_normalized_message_id IS NULL
         AND m.direction='INBOUND' AND m.message_type='TEXT' AND m.redacted_at IS NULL
-        AND m.text_content IS NOT NULL AND m.content='{}' AND m.created_at>=r.activated_at
+        AND m.text_content IS NOT NULL AND m.created_at>=r.activated_at
+        AND (t.channel_key='WEB_CHAT' OR m.content='{}')
         AND coalesce(least(v.retention_expires_at,s.retention_expires_at,m.retention_expires_at),
                      'infinity'::timestamptz)>clock_timestamp()
         AND (t.channel_key<>'SMS' OR (s.address_type='PHONE' AND app.sms_sending_allowed($1,s.address_value)))
@@ -111,7 +114,7 @@ async function route(client: PoolClient, work: Work) {
   );
   if (rows.length !== 1) return;
   const row = rows[0];
-  const group = destination.safeParse(row.destination).data;
+  const group = ZammadHandoffDestinationSchema.safeParse(row.destination).data;
   const capabilities = ChannelCapabilitiesSchema.safeParse(
     row.capability_snapshot,
   ).data;
@@ -135,6 +138,31 @@ async function route(client: PoolClient, work: Work) {
     )
   )
     return;
+  if (row.channel_key === "WEB_CHAT") {
+    if (
+      row.provider_key !== "web-chat" ||
+      !webChatDigest.safeParse(row.external_message_id).success ||
+      !z.uuid().safeParse(row.web_chat_session_id).success
+    )
+      return;
+    // The immutable source pins the session. Keep the ticket key stable for
+    // subsequent messages from the same visitor after a session renewal.
+    const locked = await client.query<{ visitor: string; expires: string }>(
+      `SELECT visitor,least(valid_until,$3::timestamptz)::text AS expires
+         FROM app.lock_web_chat_handoff($1,$2)
+        WHERE least(valid_until,$3::timestamptz)>clock_timestamp()
+          AND NOT EXISTS (SELECT FROM ${destructiveTargets} p WHERE p.tenant_id=app.current_tenant_id()
+            AND p.target_type='MESSAGING_PARTICIPANT_ADDRESS' AND p.target_id=recipient_id::text)`,
+      [messageId, row.web_chat_session_id, row.expires],
+    );
+    if (
+      locked.rows.length !== 1 ||
+      scopedId(work, "conversation", locked.rows[0].visitor) !==
+        row.external_conversation_id
+    )
+      return;
+    row.expires = locked.rows[0].expires;
+  }
   return { ...work, ...row, groupId: group.groupId };
 }
 
