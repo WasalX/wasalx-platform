@@ -102,6 +102,39 @@ async function lockCatalog(
   return catalog.rows[0];
 }
 
+export async function withAuthorizedMessagingCatalog<T>(
+  db: Database,
+  actor: Principal,
+  requestId: string,
+  descriptor: Descriptor,
+  work: (
+    client: PoolClient,
+    membershipId: string,
+    catalog: Catalog,
+  ) => Promise<T>,
+  initial = false,
+) {
+  if (!isTenantRole(actor?.role) || !can(actor.role, "connection:write"))
+    throw new ForbiddenException();
+  const { tenantId } = actor;
+  try {
+    return await db.withTenant(tenantId, async (client) => {
+      const membershipId = await authorize(client, actor, requestId);
+      const catalog = await lockCatalog(client, tenantId, descriptor, initial);
+      return work(client, membershipId, catalog);
+    });
+  } catch (error) {
+    if (
+      error &&
+      typeof error === "object" &&
+      "code" in error &&
+      error.code === "55P03"
+    )
+      throw conflict();
+    throw error;
+  }
+}
+
 type Stage = ReturnType<typeof StageMessagingConnection.parse>;
 type Reservation = ReturnType<typeof ReserveMessagingConnection.parse>;
 
@@ -122,9 +155,6 @@ export async function withProvisioningBinding<T>(
     > & { version: number },
   ) => Promise<T>,
 ) {
-  if (!isTenantRole(actor?.role) || !can(actor.role, "connection:write"))
-    throw new ForbiddenException();
-  const { tenantId, userId } = actor;
   const descriptor = messagingProviderDescriptor({
     provider: input.provider,
     channelType: input.channelType,
@@ -133,10 +163,13 @@ export async function withProvisioningBinding<T>(
   const initial = "name" in input;
   const connectionId = initial ? randomUUID() : input.connectionId;
   const version = initial ? 1 : input.expectedVersion;
-  try {
-    return await db.withTenant(tenantId, async (client) => {
-      const membershipId = await authorize(client, actor, requestId);
-      const catalog = await lockCatalog(client, tenantId, descriptor, initial);
+  return withAuthorizedMessagingCatalog(
+    db,
+    actor,
+    requestId,
+    descriptor,
+    async (client, membershipId, catalog) => {
+      const { tenantId, userId } = actor;
       // A stage is bound to this membership incarnation and exact server policy.
       // The digest is not a credential. Advancing the version consumes it once.
       const binding = createHash("sha256")
@@ -180,17 +213,9 @@ export async function withProvisioningBinding<T>(
         if (locked.rowCount !== 1) throw conflict();
       }
       return work(client, args, { provider, channelType, version });
-    });
-  } catch (error) {
-    if (
-      error &&
-      typeof error === "object" &&
-      "code" in error &&
-      error.code === "55P03"
-    )
-      throw conflict();
-    throw error;
-  }
+    },
+    initial,
+  );
 }
 
 async function provision(

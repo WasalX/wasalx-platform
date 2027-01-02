@@ -175,6 +175,14 @@ export async function startMetaSocialOAuth(
   return authorizationUrl;
 }
 
+// A Page data-access deadline may shorten, but never extend, the original grant.
+export function metaSocialExpiry(
+  original: number | null,
+  current: number | null,
+) {
+  return original === null ? current : Math.min(original, current ?? original);
+}
+
 export async function completeMetaSocialOAuth(
   context: MetaSocialOAuthContext,
   callback: URLSearchParams,
@@ -231,12 +239,7 @@ export async function completeMetaSocialOAuth(
     if ((await reservation.claim(binding)) !== true) throw new Error();
     stage = "SUBSCRIPTION";
     const result = await client.subscribe(binding);
-    // A Page grant may now have an earlier data-access deadline. Subscription
-    // must never extend the original grant or adopt an already expired token.
-    const expiresAt =
-      binding.expiresAt === null
-        ? result.expiresAt
-        : Math.min(binding.expiresAt, result.expiresAt ?? binding.expiresAt);
+    const expiresAt = metaSocialExpiry(binding.expiresAt, result.expiresAt);
     if (
       !result.subscribed ||
       (expiresAt !== null && expiresAt * 1000 <= Date.now())

@@ -212,6 +212,10 @@
       "types": "./dist/meta-social-setup.d.ts",
       "default": "./dist/meta-social-setup.js"
     },
+    "./meta-social-grants": {
+      "types": "./dist/meta-social-grants.d.ts",
+      "default": "./dist/meta-social-grants.js"
+    },
     "./meta-social-apps": {
       "types": "./dist/meta-social-apps.d.ts",
       "default": "./dist/meta-social-apps.js"
