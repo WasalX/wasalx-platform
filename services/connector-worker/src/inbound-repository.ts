@@ -1,3 +1,4 @@
+import { mappedConnectionSql, persistMappedWhatsAppMessage, type NormalizedInsert } from "./canonical-message-persistence.js";
 import { recordWhatsAppMarketingRejection } from "./whatsapp-marketing-preferences.js";
 import { createHash, randomUUID } from "node:crypto";
 import { applyMetaLifecycleObservation, assertMetaLifecycleAccess, classifyMetaLifecycleValue, metaLifecycleAccountId, metaLifecycleBlockingReasons, metaLifecyclePayloadSha256, MetaLifecycleError, normalizeMetaDisplayPhoneNumber, parseMetaLifecycleObservation, parseMetaLifecycleState } from "../../../packages/core/src/meta-account-relation.js";
@@ -593,7 +594,7 @@ export class InboundRepository{
 
   async linkMediaObject(event:InboundEvent,message:ProviderMessage,mediaObjectId:string,filename:string,mimeType:string){return this.tenant(event.tenantId,async client=>{const result=await client.query(`UPDATE normalized_messages message SET provider_metadata=message.provider_metadata || jsonb_build_object('media_object_id',$1::text,'media_scan_state','CLEAN','fileName',$2::text,'mimeType',$3::text) WHERE message.tenant_id=$4 AND message.event_inbox_id=$5 AND message.connection_id=$6 AND message.external_message_id=$7 AND EXISTS (SELECT 1 FROM media_objects media WHERE media.tenant_id=message.tenant_id AND media.id=$1 AND media.scan_state='CLEAN' AND NOT EXISTS (SELECT 1 FROM privacy_job_targets target WHERE target.tenant_id=media.tenant_id AND target.target_type='MEDIA_OBJECT' AND target.target_id=(SELECT media.id::text) AND target.state IN ('PENDING','EXTERNAL_COMPLETE','COMPLETE') OFFSET 0))`,[mediaObjectId,filename,mimeType,event.tenantId,event.id,event.connectionId,message.messageId]);if(result.rowCount!==1)throw new Error("Normalized message media link could not be persisted")})}
 
-  async normalize(event:InboundEvent,message:ProviderMessage,captureOnly=false){return this.tenant(event.tenantId,async client=>{const inserted=await client.query<{id:string}>(`WITH capture AS (
+  async normalize(event:InboundEvent,message:ProviderMessage,captureOnly=false){return this.tenant(event.tenantId,async client=>{const inserted=await client.query<NormalizedInsert>(`WITH capture AS (
       SELECT EXISTS (
         SELECT 1 FROM tenant_settings tenant
         JOIN whatsapp_groups group_record ON group_record.tenant_id=tenant.tenant_id
@@ -610,7 +611,14 @@ export class InboundRepository{
       SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,
              CASE WHEN capture.enabled THEN now() END
         FROM capture WHERE NOT $14 OR capture.enabled
-      ON CONFLICT (connection_id,external_message_id) DO NOTHING RETURNING id`,[event.tenantId,event.id,event.connectionId,message.messageId,message.groupId,message.participantId,message.participantName??null,message.text,message.quotedMessageId??null,message.fromApi,message.fromMe??false,message.timestamp,{...(message.media??{}),eventKind:message.eventKind??"MESSAGE"},captureOnly]);if(inserted.rows[0]){if(!message.fromMe)await upsertParticipantName(client,event,message.participantId,message.participantName,message.participantPhone,1);return"new" as const;}const existing=(await client.query<{event_inbox_id:string;processing_status:string}>("SELECT event_inbox_id,processing_status FROM normalized_messages WHERE tenant_id=$1 AND connection_id=$2 AND external_message_id=$3",[event.tenantId,event.connectionId,message.messageId])).rows[0];if(!existing)return"skipped" as const;return existing.event_inbox_id===event.id&&existing.processing_status==="PROCESSING"?"resume" as const:"duplicate" as const})}
+      ON CONFLICT (connection_id,external_message_id) DO NOTHING
+      RETURNING id,CASE WHEN history_captured_at IS NOT NULL THEN ${mappedConnectionSql} END AS mapping`,[event.tenantId,event.id,event.connectionId,message.messageId,message.groupId,message.participantId,message.participantName??null,message.text,message.quotedMessageId??null,message.fromApi,message.fromMe??false,message.timestamp,{...(message.media??{}),eventKind:message.eventKind??"MESSAGE"},captureOnly]);
+    if(inserted.rows[0]){
+      await persistMappedWhatsAppMessage(client,event,inserted.rows[0],message,message.text);
+      if(!message.fromMe)await upsertParticipantName(client,event,message.participantId,message.participantName,message.participantPhone,1);
+      return"new" as const;
+    }
+    const existing=(await client.query<{event_inbox_id:string;processing_status:string}>("SELECT event_inbox_id,processing_status FROM normalized_messages WHERE tenant_id=$1 AND connection_id=$2 AND external_message_id=$3",[event.tenantId,event.connectionId,message.messageId])).rows[0];if(!existing)return"skipped" as const;return existing.event_inbox_id===event.id&&existing.processing_status==="PROCESSING"?"resume" as const:"duplicate" as const})}
 
   async linkZammadCustomer(event:InboundEvent,message:ProviderMessage,customer:{id:number;login:string}){return this.tenant(event.tenantId,async client=>{
     if(!message.fromMe)await upsertParticipantName(client,event,message.participantId,message.participantName,message.participantPhone,1);
@@ -1125,17 +1133,19 @@ export class InboundRepository{
           return{duplicate:false,queued:false,state:conversation?.state,ignored:true,ignoreReason:"DIRECT_CHOICE_PROMPT_MISMATCH"};
         }
       }
-      const inserted=(await client.query<{id:string}>(`INSERT INTO normalized_messages
+      const inputText=directInputText(message);
+      const inserted=(await client.query<NormalizedInsert>(`INSERT INTO normalized_messages
         (tenant_id,event_inbox_id,connection_id,external_message_id,external_group_id,
          external_participant_id,participant_name,message_text,quoted_external_message_id,from_api,from_me,
          provider_timestamp,provider_metadata)
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,false,$10,$11,$12)
-        ON CONFLICT (connection_id,external_message_id) DO NOTHING RETURNING id`,[
+        ON CONFLICT (connection_id,external_message_id) DO NOTHING RETURNING id,${mappedConnectionSql} AS mapping`,[
         event.tenantId,event.id,event.connectionId,message.messageId,message.chatId,message.senderId,
-        message.senderName??null,directInputText(message),message.quotedMessageId??null,message.fromMe,message.timestamp,
+        message.senderName??null,inputText,message.quotedMessageId??null,message.fromMe,message.timestamp,
         {...directInputMetadata(message),zammad_customer_id:customer.id,zammad_customer_login:customer.login},
       ])).rows[0];
       if(!inserted)return{duplicate:true,queued:false,state:undefined,ignored:false};
+      await persistMappedWhatsAppMessage(client,event,inserted,message,inputText);
       if(!message.fromMe)await upsertParticipantName(client,event,message.senderId,message.senderName,message.senderPhone,directNameQuality(message.senderNameQuality));
       if(message.input.type==="reaction"&&!conversation){
         return{duplicate:false,queued:false,state:undefined,ignored:false};
