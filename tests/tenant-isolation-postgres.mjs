@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { Client } from "pg";
 import { verifyCanonicalAutomation } from "./canonical-automation-postgres.mjs";
+import { verifyDirectText } from "./zammad-direct-text-postgres.mjs";
 import { verifySmsDelivery } from "./sms-delivery-postgres.mjs";
 import { verifySmsSuppression } from "./sms-suppression-postgres.mjs";
 import { verifyCanonicalHandoff } from "./canonical-zammad-handoff-postgres.mjs";
@@ -195,6 +196,8 @@ export async function verifyTenantIsolation({
     await verifyCanonicalHandoff(admin, worker, workerConfig, second.tenantId);
     await verifyMessagingProviderIdentity(admin, app, appUrl, first, second);
     await verifyMetaSocialReceipts(admin, first.tenantId, second.tenantId);
+    const reply = await seedWorkspace(admin, "reply", sharedId);
+    await verifyDirectText(admin, app, reply, second.tenantId);
     await verifySmsDelivery(admin, workerConfig, second.tenantId);
     await verifySmsSuppression({
       admin,

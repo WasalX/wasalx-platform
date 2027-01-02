@@ -1,3 +1,4 @@
+import { DirectTextReadiness, directTextEligible, type NeutralOutboundRoute } from "./zammad-direct-text.js";
 import {parseRating, ratingExpiry, type RatingContent} from '@wasalx/core/direct-rating';
 import { uuidReplayDigests } from "./uuid-replay-digests.js";
 import { assertMetaCredentialProof } from '@wasalx/core/meta-account-relation';
@@ -11,7 +12,7 @@ import {directControlDeliveryAllowed,directHumanDeliveryAllowed} from '@wasalx/c
 import { createHash } from "node:crypto";
 import {assertNewRating,reserveDirectNativeReply,admitDirectReplyIntent,completeDirectReplyIntent,reconcileAbsentDirectReplyIntent} from "./direct-native-operations.js";
 import type { PoolClient } from "pg";
-import { BadRequestException, Body, ConflictException, Controller, Get, Headers, NotFoundException, Param, Post, Query, Req, ServiceUnavailableException, SetMetadata, UnauthorizedException } from "@nestjs/common";
+import { BadRequestException, Body, ConflictException, Controller, Get, Headers, NotFoundException, Optional, Param, Post, Query, Req, ServiceUnavailableException, SetMetadata, UnauthorizedException } from "@nestjs/common";
 import { normalizeRoutingEmail, parseClientRouting, type ClientRoute, type ClientRoutingDefinition } from "@wasalx/core/client-routing";
 import { PUBLIC_ROUTE } from "./auth.guard.js";
 import { DatabaseService } from "./database.service.js";
@@ -29,7 +30,7 @@ import {directCustomerCloseAdmission} from '@wasalx/core/direct-customer-close';
 import {ticketCommandAdmission,assertTicketCommandBarrier,lockTicketCommand} from '@wasalx/core/ticket-command-guards';
 
 type OutboundAttachment={id?:string|number;filename?:string;content_type?:string;size?:string|number};
-type OutboundBody={rating_invalidated?:unknown;rating?:unknown;native_reply_intent_id?:string;tenant_id?:string;instance_id?:string;connection_id?:string;group_id?:string;channel?:string;conversation_id?:string;message_id?:string;ticket_id?:string|number;article_id?:string|number;body?:string;content_type?:string;reply_to_message_id?:string;reply_to_article_id?:string|number;idempotency_key?:string;internal?:boolean;agent?:{id?:string|number;display_name?:string};attachments?:OutboundAttachment[]};
+type OutboundBody={native_group_id?:unknown;rating_invalidated?:unknown;rating?:unknown;native_reply_intent_id?:string;tenant_id?:string;instance_id?:string;connection_id?:string;group_id?:string;channel?:string;conversation_id?:string;message_id?:string;ticket_id?:string|number;article_id?:string|number;body?:string;content_type?:string;reply_to_message_id?:string;reply_to_article_id?:string|number;idempotency_key?:string;internal?:boolean;agent?:{id?:string|number;display_name?:string};attachments?:OutboundAttachment[]};
 type TicketTemplateBody={tenant_id?:string;connection_id?:string;group_id?:string;ticket_id?:string|number;
   request_token?:string;delivery_id?:string;template_id?:string;template_sha256?:string;parameters?:unknown};
 type ConversationStartBody=TicketTemplateBody&{ticket_number?:string;customer_id?:string|number;query?:string;phone?:string};
@@ -63,7 +64,8 @@ const DELIVERY_CONTEXT_STATES=new Set(["QUEUED","CLAIMED","SENDING","SENT","DELI
 @SetMetadata(PUBLIC_ROUTE,true)
 export class ZammadInternalController{
   constructor(private readonly database:DatabaseService,private readonly auth:ServiceAuthService,private readonly drain:TenantDrainService,
-    private readonly metaCredentials:MetaCredentialService,private readonly metaClients:MetaGroupsClientFactory){}
+    private readonly metaCredentials:MetaCredentialService,private readonly metaClients:MetaGroupsClientFactory,
+    @Optional() private readonly directTextReadiness?:DirectTextReadiness){}
   private async claims(authorization:string|undefined,scope:string,request?:ZammadServiceRequest){const claims=await this.auth.verify(authorization,scope,request);const rows=await this.database.rows<{id:string}>(claims.tenantId,"SELECT id FROM zammad_instances WHERE tenant_id=$1 AND id=$2 AND state='WORKING'",[claims.tenantId,claims.instanceId]);if(!rows[0])throw new UnauthorizedException("Zammad instance is not active");return claims}
   @Get("health")async health(@Headers("authorization")authorization:string|undefined,@Req()request?:ZammadServiceRequest){const claims=await this.claims(authorization,"zammad:health",request);return{ok:true,tenant_id:claims.tenantId,instance_id:claims.instanceId,time:new Date().toISOString()}}
   @Post("privacy/admission")
@@ -426,10 +428,11 @@ async quotedCommandAdmission(@Headers('authorization') authorization:string|unde
   @Get("outbound/preflight")async outboundPreflight(@Headers("authorization")authorization:string|undefined,
     @Query("connection_id")connectionId:unknown,@Query("group_id")groupId:unknown,
     @Query("ticket_id")ticketIdValue:unknown,@Req()request?:ZammadServiceRequest,
-    @Query("channel")channel?:unknown,@Query("conversation_id")conversationId?:unknown){
+    @Query("channel")channel?:unknown,@Query("conversation_id")conversationId?:unknown,
+    @Query("message_id")messageId?:unknown,@Query("native_group_id")nativeGroupId?:unknown){
     const claims=await this.claims(authorization,"zammad:outbound",request);
     if(!claims.userId)throw new UnauthorizedException("A Zammad agent identity is required");
-    const genericProvided=channel!==undefined||conversationId!==undefined;
+    const genericProvided=channel!==undefined||conversationId!==undefined||messageId!==undefined||nativeGroupId!==undefined;
     if(genericProvided){
       if(typeof connectionId!=="string"||!UUID.test(connectionId))throw new BadRequestException("Messaging destination is invalid");
       const channelType=validateChannelKey(channel);
@@ -463,11 +466,15 @@ async quotedCommandAdmission(@Headers('authorization') authorization:string|unde
             AND jsonb_typeof(version.definition->'keepOpenPolicy')='object') AS enabled`,[claims.tenantId,connectionId,validGroupId,ticketId]))[0]?.enabled;
         return{available:true,keep_open:keepOpen===true};
       }
-      await this.database.withTenant(claims.tenantId,async client=>{
+      const source=messageId===undefined?undefined:genericIdentifier(messageId,"message");
+      return this.database.withTenant(claims.tenantId,async client=>{
         await assertTicketCommandBarrier(client,{tenantId:claims.tenantId,ticketId});
-        await resolveNeutralOutboundRoute(client,claims,{connectionId,ticketId,channelType,messagingConversationId});
+        const route=await resolveNeutralOutboundRoute(client,claims,{connectionId,ticketId,channelType,messagingConversationId});
+        if(channelType==="WHATSAPP"||channelType==="EMAIL"||(source===undefined&&nativeGroupId===undefined))return{available:true,keep_open:false};
+        if(!await directTextEligible(client,this.directTextReadiness,claims,route,ticketId,source,nativeGroupId))
+          throw new ConflictException("Direct text reply is unavailable");
+        return{available:true,keep_open:false,direct_text_reply:true};
       });
-      return{available:true,keep_open:false};
     }
     if(typeof connectionId!=="string"||!UUID.test(connectionId)||typeof groupId!=="string"||!groupId||groupId.length>512||hasControl(groupId))throw new BadRequestException("WhatsApp destination is invalid");
     const ticketId=String(positiveIdentifier(ticketIdValue,"Ticket ID"));
@@ -632,7 +639,13 @@ async quotedCommandAdmission(@Headers('authorization') authorization:string|unde
           agentIdentityPlacementSnapshot:input.agentDisplayName?"OFF":null,deliveryOrigin:"TICKET",
           directOrigin:null,mentions:[],channelType:route.channel_type,
           messagingConversationId:route.external_conversation_id,messagingMessageId:input.messagingMessageId??null,
-          attachments:input.attachments.map(attachment=>({source:"ARTICLE" as const,...attachment}))});
+          attachments:input.attachments.map(attachment=>({source:"ARTICLE" as const,...attachment}))},async()=>{
+          if(route.channel_type==="WHATSAPP"||route.channel_type==="EMAIL")return;
+          if(input.contentType!=="text/plain"||input.attachments.length||input.replyToMessageId||input.replyToArticleId||
+            body.native_reply_intent_id!==undefined||body.internal!==false||
+            !await directTextEligible(client,this.directTextReadiness,claims,route,input.ticketId,input.messagingMessageId,body.native_group_id,input.body))
+            throw new ConflictException("Direct text reply is unavailable");
+        });
         Reflect.deleteProperty(queued,"duplicate");
         return queued;
       }
@@ -835,9 +848,10 @@ async quotedCommandAdmission(@Headers('authorization') authorization:string|unde
       const requestId=`zammad-retry:${input.idempotencyKey}`;
       const requestSha256=retryFingerprint(input);
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[`${claims.tenantId}:${requestId}`]);
-      const previous=(await client.query<{id:string;state:string;manual_retry_allowed:boolean;safe_error:string|null;bot_conversation_id:string|null;direct_origin:string|null}>(
+      const previous=(await client.query<{id:string;state:string;manual_retry_allowed:boolean;safe_error:string|null;bot_conversation_id:string|null;direct_origin:string|null;neutral_reply:boolean}>(
         `SELECT delivery.id,delivery.state,delivery.manual_retry_allowed,delivery.safe_error,
-                delivery.bot_conversation_id,delivery.direct_origin
+                delivery.bot_conversation_id,delivery.direct_origin,
+                delivery.messaging_conversation_record_id IS NOT NULL AND delivery.channel_type NOT IN ('WHATSAPP','EMAIL') AS neutral_reply
           FROM delivery_outbox delivery
           LEFT JOIN group_bindings binding ON binding.tenant_id=delivery.tenant_id AND binding.id=delivery.group_binding_id
           LEFT JOIN whatsapp_groups group_record ON group_record.tenant_id=delivery.tenant_id
@@ -874,6 +888,8 @@ async quotedCommandAdmission(@Headers('authorization') authorization:string|unde
         return{delivery:{id:input.deliveryId,state:String(value.state??"QUEUED"),duplicate:true},wake:false};
       }
       await assertTicketCommandBarrier(client,{tenantId:claims.tenantId,ticketId:input.ticketId});
+      // Manual retry has no fresh server-side neutral ticket snapshot.
+      if(previous.neutral_reply)throw new ConflictException("Direct text reply is unavailable");
       if(!retryAllowed(previous.state,previous.manual_retry_allowed))throw new NotFoundException("Retryable delivery was not found");
       if(previous.direct_origin==='HUMAN'&&previous.bot_conversation_id&&!await directHumanDeliveryAllowed(client,{tenantId:claims.tenantId,conversationId:previous.bot_conversation_id,deliveryId:previous.id}))throw new BadRequestException('Agent reply ownership changed');
         if(previous.direct_origin==="BOT"&&previous.bot_conversation_id){const conversation=(await client.query<{state:string;resolution_kind:string|null}>(
@@ -1137,7 +1153,6 @@ function emailRoutingAcknowledgementResult(row:EmailRouteApplicationRow,duplicat
 }
 
 type LegacyOutboundRoute={kind:"LEGACY";connection_id:string;binding_id:string|null;group_workspace_group_id:string|null;bot_conversation_id:string|null;external_chat_id:string|null;provider:"WAHA"|"META";agent_prefix:string;agent_identity_placement:"HEADER"|"FOOTER"|"OFF";media_enabled:boolean};
-type NeutralOutboundRoute={kind:"NEUTRAL";connection_id:string|null;messaging_connection_id:string;messaging_conversation_record_id:string;external_conversation_id:string;channel_type:string;provider_key:string};
 type ResolvedOutboundRoute=LegacyOutboundRoute|NeutralOutboundRoute;
 
 async function resolveLegacyWhatsAppRoute(client:PoolClient,claims:ZammadClaims,input:{connectionId:string;groupId:string;ticketId:string},allowBotPreview=false):Promise<LegacyOutboundRoute|null>{
@@ -1187,14 +1202,8 @@ async function resolveNeutralOutboundRoute(
   claims:ZammadClaims,
   input:{connectionId:string;ticketId:string;channelType:string;messagingConversationId:string},
 ):Promise<NeutralOutboundRoute>{
-  const row=(await client.query<{
-    messaging_connection_id:string;
-    connection_id:string|null;
-    messaging_conversation_record_id:string;
-    external_conversation_id:string;
-    channel_type:string;
-    provider_key:string;
-  }>(`SELECT mc.id AS messaging_connection_id,
+  const row=(await client.query<Omit<NeutralOutboundRoute,"kind">>(`SELECT mc.id AS messaging_connection_id,
+             handoff.id AS handoff_id,handoff.zammad_group_id AS native_group_id,
              mc.legacy_connection_id AS connection_id,
              conv.id AS messaging_conversation_record_id,
              conv.external_conversation_id,
@@ -1229,7 +1238,7 @@ async function resolveNeutralOutboundRoute(
          AND handoff.state IN ('OPEN','RESOLVED')
          AND ((handoff.zammad_group_id IS NOT NULL AND handoff.zammad_group_id=ANY($6::text[]))
            OR (handoff.zammad_group_id IS NULL AND $7::boolean))
-       FOR SHARE OF handoff,mc,conv`,
+       FOR SHARE OF handoff,mc,conv,ct,adapter`,
     [claims.tenantId,claims.instanceId,input.ticketId,input.connectionId,input.messagingConversationId,claims.groupIds,claims.groupAdmin],
   )).rows[0];
   if(!row)throw new NotFoundException("Messaging destination was not found");

@@ -20,6 +20,16 @@ Take each viewport screenshot in `tests/e2e/` with [`captureViewport`](../tests/
 
 For control API actions with canonical UUID fingerprints, keep the same idempotency key when retrying with a different spelling of the same UUID. A legacy receipt that used a mixed-case fingerprint can still be recovered using its original spelling.
 
+## Neutral Zammad direct text
+
+For a managed agent with current ticket update access, the add-on signs the ticket’s current native group as the sole group, with admin disabled. Both `GET /internal/v1/zammad/outbound/preflight` and `POST /internal/v1/zammad/outbound` use the same server-owned `ticket_id`, `native_group_id`, `connection_id`, `channel`, `conversation_id` and external `message_id`. A legacy `group_id` must match the conversation when present. The composer requires `available: true`, `keep_open: false` and `direct_text_reply: true`. A new send repeats admission under lock and accepts only unquoted plain text. A matching accepted replay reads the original receipt. Manual retry lacks a fresh ticket snapshot and cannot requeue a neutral reply.
+
+The [admission check](../services/control-api/src/zammad-direct-text.ts) uses a [tenant-bound boolean lookup](../services/control-api/migrations/20270101062700_zammad_direct_text_source.sql) over the worker’s locked route. It checks the completed inbound article, original handoff digest and current revision without exposing the worker function or intent rows to the application. Later arrivals cannot replace the original source of a queued reply. Older preflight requests without either new field retain general availability only.
+
+No live `DirectTextReadiness` provider is registered. Direct requests must fail closed until the configured worker can confirm current dispatch and provider policy for this exact source, then recheck policy before each provider effect. An adapter, connection state or previous preflight cannot provide that evidence.
+
+Run [the contract tests](../tests/zammad-generic-handoff.test.mjs) with synthetic readiness decisions. The [tenant isolation scenario](../tests/zammad-direct-text-postgres.mjs) checks denial without a completed handoff and uses the real handoff writer when the worker schema is installed. Verify group and membership changes, comments, expiry, STOP, cross-tenant access and queued source immutability. The database must accept the full capability snapshot before admission. Native email, WhatsApp groups, Meta direct replies and ratings use their existing paths.
+
 ## Operator journeys
 
 The [tenant workspace](../app/app/page.tsx) and [platform console](../app/platform/page.tsx) have separate sessions. Access-only entries describe the permission or read-only state the test checks.

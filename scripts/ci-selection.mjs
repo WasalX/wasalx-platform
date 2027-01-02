@@ -53,6 +53,7 @@ const directPostgresScenarios = [
   ["tests/platform-settings-postgres.mjs", "platformSettings"],
   ["tests/platform-status-postgres.mjs", "platformStatus"],
   ["tests/workspace-closure-postgres.mjs", "workspaceClosure"],
+  ["tests/zammad-direct-text-postgres.mjs", "tenantIsolation"],
   ["tests/access-requests-postgres.mjs", "accessRequests"],
   ["tests/workspace-provider-rollback-postgres.mjs", "sharedCore"],
   ["services/workspace-provider/src/migrate.ts", "sharedCore"],
