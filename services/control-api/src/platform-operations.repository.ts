@@ -240,8 +240,11 @@ export class PlatformOperationsRepository implements OnModuleDestroy {
   async accessRequest(id:string,operator:PlatformOperatorPrincipal,requestId:string) {
     return this.jsonFunction("SELECT app.operator_get_access_request($1,$2,$3) AS result",[id,operator.subject,requestId]);
   }
-  async beginAccessRequestApproval(id:string,expectedVersion:number,key:string,hash:string,operator:PlatformOperatorPrincipal,requestId:string) {
-    return this.jsonFunction("SELECT app.operator_begin_access_request_approval($1,$2,$3,$4,$5,$6) AS result",[id,expectedVersion,key,hash,operator.subject,requestId]);
+  async beginAccessRequestApproval(id:string,expectedVersion:number,key:string,hash:string,operator:PlatformOperatorPrincipal,requestId:string,choices:object) {
+    return this.jsonFunction("SELECT app.operator_begin_access_request_approval($1,$2,$3,$4,$5,$6,$7::jsonb) AS result",[id,expectedVersion,key,hash,operator.subject,requestId,choices]);
+  }
+  async resumeAccessRequestApproval(id:string,version:number,operator:PlatformOperatorPrincipal,requestId:string) {
+    return this.jsonFunction("SELECT app.operator_resume_access_request_approval($1,$2,$3,$4) AS result",[id,version,operator.subject,requestId]);
   }
   async completeAccessRequestApproval(id:string,key:string,tenantId:string,operator:PlatformOperatorPrincipal,requestId:string) {
     return this.jsonFunction("SELECT app.operator_complete_access_request_approval($1,$2,$3,$4,$5) AS result",[id,key,tenantId,operator.subject,requestId]);

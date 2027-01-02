@@ -6565,7 +6565,7 @@ if (shouldRun("workspaceClosure")) {
     ["productReleases",()=>verifyProductReleases(adminUrl,appUrl,platformOperationsUrl.toString())],
     ["qualificationFixtures", () => verifyQualificationFixtures(adminUrl, appUrl)],
     ["messagingRevisionPublication",()=>verifyMessagingRevisionPublication(adminUrl)],
-    ["accessRequests",()=>verifyAccessRequests(adminUrl,appUrl,platformOperationsUrl.toString())],
+    ["accessRequests",()=>verifyAccessRequests(adminUrl,appUrl,platformOperationsUrl.toString(),provisioningUrl.toString(),provisioningRelease)],
     ["metaDeletion",()=>verifyMetaDeletionPostgres(adminUrl,appUrl,connectorWorkerConfig,platformOperationsUrl.toString(),cleanupUrl.toString())],
     ["metaPricingObservations",()=>verifyMetaPricingReceipts(adminUrl,connectorWorkerConfig,appUrl)],
     ["metaPublicTariffAcceptance",()=>verifyMetaPublicTariffAcceptance(metaCostOptions)],

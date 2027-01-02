@@ -15,6 +15,7 @@ import type {
   WorkspaceClosure,
 } from "../../app/platform/platform-types";
 import { formatDuration, formatNativeDateValue, formatNumber } from "../../lib/i18n/format";
+import { getPublicMessages } from "../../lib/i18n/messages/public";
 import { getMessages } from "../../lib/i18n/messages/index";
 import { createTranslator } from "../../lib/i18n/translate";
 import { expectInterfaceFont, expectTableKeyCellsOnScreen } from "./design-evidence.fixture";
@@ -1563,3 +1564,67 @@ for (const theme of ["dark", "light"] as const) {
     await verifyStaleSuspension(page, testInfo, theme);
   });
 }
+
+test("an interrupted approval resumes after reload without a new key or deployment defaults", async ({
+  page,
+}) => {
+  const copy = getPublicMessages(locale);
+  const id = "fcb4c820-44b5-4ef4-beef-000000000001";
+  const organization = "Synthetic workspace";
+  const request = {
+    id,
+    organization,
+    full_name: "Synthetic Owner",
+    email: "synthetic@example.invalid",
+    team_size: "1-5",
+    locale,
+    message: null,
+    received_at: createdAt,
+  };
+  let state = "PENDING";
+  let reads = 0;
+  const writes: { path: string; key?: string; body: unknown }[] = [];
+  await page.route(`**${api}/tenants/deployment-options`, (route) => {
+    reads++;
+    return route.fulfill({
+      json: { regions: ["original"], resourceProfiles: ["small"], zammadVersions: ["7.1.3"] },
+    });
+  });
+  await page.route(
+    (url) =>
+      url.pathname === `${api}/access-requests` || url.pathname.startsWith(`${api}/access-requests/${id}/`),
+    (route) => {
+      const http = route.request();
+      if (http.method() === "GET") {
+        const items =
+          state === "ACCEPTED" ? [] : [{ ...request, state, version: state === "PENDING" ? 1 : 2 }];
+        return route.fulfill({ json: { items, next_cursor: null } });
+      }
+      const path = new URL(http.url()).pathname;
+      writes.push({ path, key: http.headers()["idempotency-key"], body: http.postDataJSON() });
+      if (path.endsWith("/approve")) {
+        state = "APPROVING";
+        return route.fulfill({ status: 503, json: { code: "UNAVAILABLE" } });
+      }
+      state = "ACCEPTED";
+      return route.fulfill({ json: { state, version: 3 } });
+    },
+  );
+  await page.goto(new URL("/platform/access-requests", platformUrl!).href);
+  const row = page.getByRole("listitem").filter({ hasText: organization });
+  await row.getByText(copy["public.queue.action.APPROVE"], { exact: true }).click();
+  await expect(row.getByText(copy["public.queue.state.APPROVING"])).toBeVisible();
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("dir", locale === "ar" ? "rtl" : "ltr");
+  await expect(row.getByRole("button")).toHaveCount(1);
+  await row.getByRole("button", { name: copy["public.queue.action.RESUME"] }).click();
+  await expect(page.getByText(copy["public.queue.empty.open"])).toBeVisible();
+  expect(reads).toBe(1);
+  expect(writes).toHaveLength(2);
+  expect(writes[0]!.key).toBeTruthy();
+  expect(writes[1]).toEqual({
+    path: `${api}/access-requests/${id}/resume`,
+    key: undefined,
+    body: { expectedVersion: 2 },
+  });
+});

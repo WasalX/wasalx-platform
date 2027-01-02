@@ -298,6 +298,8 @@ test("operators reach only the review commands, with a checked cursor and state"
   assert.ok(allowedPlatformProxyRoute("GET", "access-requests"));
   assert.ok(allowedPlatformProxyRoute("POST", `access-requests/${id}/state`));
   assert.ok(allowedPlatformProxyRoute("POST", `access-requests/${id}/delete`));
+  assert.ok(allowedPlatformProxyRoute("POST", `access-requests/${id}/resume`));
+  assert.ok(!allowedPlatformProxyRoute("GET", `access-requests/${id}/resume`));
   assert.ok(!allowedPlatformProxyRoute("POST", "access-requests"));
   assert.ok(!allowedPlatformProxyRoute("GET", `access-requests/${id}`));
   const calls: unknown[][] = [];

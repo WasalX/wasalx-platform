@@ -14,6 +14,7 @@ import { IdentityAccountsService } from "./identity-accounts.service.js";
 import { InvitationTokenService } from "./invitation-token.service.js";
 import { TenantProvisioningRepository } from "./tenant-provisioning.repository.js";
 import type {
+  AccessApproval,
   PlatformOperatorPrincipal,
   TenantDeploymentOptions,
   TenantProvisioningCreateSpec,
@@ -46,11 +47,14 @@ export class TenantProvisioningService {
     }
   }
 
-  async create(spec: TenantProvisioningCreateSpec, input: OperatorCall) {
+  async create(spec: TenantProvisioningCreateSpec, input: OperatorCall & { approval?: AccessApproval }) {
     this.assertDatabase();
     try {
       const requestSha256 = requestHash({ action: "CREATE", spec });
       const replay = await this.repository.replayCreate({ ...input, requestSha256 });
+      if (input.approval?.legacyTenant && replay?.tenant_id !== input.approval.legacyTenant) {
+        throw new ConflictException("The original provisioning receipt could not be verified");
+      }
       if (replay) return replay;
       this.assertOperational();
       assertConfiguredRegion(spec.deployment.region);

@@ -2,6 +2,7 @@ import { Injectable, OnModuleDestroy } from "@nestjs/common";
 import { Pool } from "pg";
 import type { InvitationTokenEnvelope } from "./invitation-token.service.js";
 import type {
+  AccessApproval,
   PlatformOperatorPrincipal,
   TenantProvisioningSpec,
   TenantProvisioningStep,
@@ -17,6 +18,7 @@ type OperatorCall = {
 };
 
 type OwnerInvitationCall = {
+  approval?: AccessApproval;
   ownerInvitation: InvitationTokenEnvelope;
   invitationDays: number;
 };
@@ -146,8 +148,11 @@ export class TenantProvisioningRepository
     input: OperatorCall & { spec: TenantProvisioningSpec } & Partial<OwnerInvitationCall>,
   ) {
     if (input.ownerInvitation) {
+      // The function argument is evaluated in the CREATE transaction. A stale
+      // worker must not create a tenant after a concurrent reset or decline.
+      const key = input.approval ? "app.lock_access_request_create($15,$16,$1,$9)" : "$1";
       const invited = await this.requiredPool().query<{ result: Record<string, unknown> }>(
-        "SELECT app.operator_create_tenant_inviting_owner($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10,$11,$12,$13,$14) AS result",
+        `SELECT app.operator_create_tenant_inviting_owner(${key},$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10,$11,$12,$13,$14) AS result`,
         [
           input.idempotencyKey,
           input.requestSha256,
@@ -163,6 +168,7 @@ export class TenantProvisioningRepository
           input.ownerInvitation.ciphertext,
           input.ownerInvitation.keyVersion,
           input.invitationDays,
+          ...(input.approval ? [input.approval.id, input.approval.version] : []),
         ],
       );
       return requiredResult(invited.rows[0]?.result);
