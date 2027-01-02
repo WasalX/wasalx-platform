@@ -107,6 +107,48 @@ test("affected PostgreSQL selection uses a fail-closed migration core and determ
       "nativeMembership",
     ],
   );
+  const privacy = "services/connector-worker/src/privacy-repository.ts";
+  const omni = "services/control-api/src/omnichannel-messaging.service.ts";
+  const scenario = "omnichannelMessagingPrivacy";
+  const core = postgresScenarioSelection([
+    "services/control-api/migrations/0042_add_rls.sql",
+  ]);
+  const routing = "services/control-api/src/native-routing.repository.ts";
+  const hints = ["metaDeletion", "privacyTargetLookup", scenario];
+  assert.deepEqual(postgresScenarioSelection([privacy]), hints);
+  assert.deepEqual(postgresScenarioSelection([omni]), [...core, scenario]);
+  const routes = ["clientRouting", "metaDeletion", "nativeRouting"];
+  assert.deepEqual(postgresScenarioSelection([privacy, routing]), [
+    ...routes,
+    "privacyTargetLookup",
+    scenario,
+  ]);
+  assert.deepEqual(postgresScenarioSelection(["docs/privacy.md"]), []);
+  const migration =
+    "20270101003000_omnichannel_messaging_privacy_worker_grants.sql";
+  const add = (file) => ({ status: "A", file });
+  const plan = createSelectionPlanner(new Set(), process.cwd());
+  const selector = change("scripts/ci-selection.mjs");
+  const mixed = [
+    add(`scripts/release/migration-reviews/${migration}.json`),
+    add(`services/control-api/migrations/${migration}`),
+    add("services/connector-worker/src/omnichannel-messaging-privacy.ts"),
+    change("tests/omnichannel-messaging-privacy-postgres.mjs"),
+  ];
+  const unmapped = [change("lib/unmapped.ts"), change(privacy)];
+  const closure = change("tests/workspace-closure-postgres.mjs");
+  const combined = [...mixed, closure, change(routing)];
+  for (const inputs of [[selector, ...mixed], mixed, unmapped, combined]) {
+    const output = selectionOutputs(plan(inputs));
+    assert.equal(output.full, true);
+    assert.equal(output.integration, true);
+    const selected = output.postgresScenarios.split(",");
+    const expected = [...core, ...hints];
+    if (inputs.includes(closure))
+      expected.push("workspaceClosure", "clientRouting");
+    assert.deepEqual(new Set(selected), new Set(expected));
+    assert.equal(selected.length, new Set(selected).size);
+  }
   assert.deepEqual(
     postgresScenarioSelection([
       change("services/connector-worker/src/worker.ts"),

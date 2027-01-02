@@ -24,6 +24,7 @@ import {
   MediaRuntimeError,
   S3MediaStorage,
 } from "../services/connector-worker/dist/services/connector-worker/src/media-runtime.js";
+import { emptyOmnichannelMessagingExport } from "../services/connector-worker/dist/services/connector-worker/src/omnichannel-messaging-privacy.js";
 import { PrivacyController } from "../services/control-api/dist/privacy.controller.js";
 import { PrivacyArtifactService } from "../services/control-api/dist/privacy-artifact.service.js";
 import { SidecarSecretResolver } from "../services/connector-worker/dist/services/connector-worker/src/secrets.js";
@@ -776,6 +777,8 @@ for (const {coexistence,routing,previews,label} of [
   {coexistence:undefined,routing:undefined,previews:[],label:"absent projections"},
   {coexistence:populatedCoexistenceExport,routing:populatedRoutingExport,previews:[{id:'private-preview',requested_mode:'CUSTOMER',target_currency:'SAR',state:'BLOCKED'}],label:"private account preview"},
 ]) test(`exports preserve projected data without sensitive summaries (${label})`, async () => {
+  const omnichannelMessaging = { ...emptyOmnichannelMessagingExport(), messages: [{ id: "m1", text_content: "synthetic text" }],
+    connections: previews.length ? [{ id: "cn1", name: "Synthetic Channel" }] : [] };
   const current = job({ jobType: "EXPORT", scopeType: previews.length ? "TENANT" : "REFERENCE", scopeValue: previews.length ? null : "ABC1234567", disposition: "EXPORT_ONLY" });
   let uploaded;
   let completionSummary;
@@ -788,6 +791,7 @@ for (const {coexistence,routing,previews,label} of [
     exportData: async () => ({
       ticketIds: ["42"],
       messages: [{ id: "message-1", message_text: "authorized export body" }],
+      omnichannelMessaging,
       ...(previews.length ? { smsSuppressions: [{ id: "sms-private", opted_out: true, observed_at: null }] } : {}),
       participantIdentities:[{id:"identity-1",external_participant_id:"12025550120@c.us"}],
       metaDirectAliases:[{id:"alias-1",kind:"BSUID",value:"SA.PrivateExport"}],
@@ -861,6 +865,10 @@ for (const {coexistence,routing,previews,label} of [
   assert.equal(uploaded.metadata.mime_type, "application/json");
   const exportValue = JSON.parse(new TextDecoder().decode(uploaded.bytes));
   assert.equal(exportValue.local.messages[0].message_text, "authorized export body");
+  assert.deepEqual(exportValue.local.omnichannelMessaging, omnichannelMessaging);
+  assert.equal(completionSummary.messagingMessages, 1);
+  assert.equal(completionSummary.messagingConnections, omnichannelMessaging.connections.length);
+  assert.doesNotMatch(JSON.stringify(completionSummary), /synthetic text|Synthetic Channel/u);
   assert.deepEqual(exportValue.local.smsSuppressions, previews.length ? [{ id: "sms-private", opted_out: true, observed_at: null }] : undefined);
   assert.deepEqual(exportValue.local.metaSignupAttempts,[]);
   assert.equal(completionSummary.metaSignupAttempts,0);

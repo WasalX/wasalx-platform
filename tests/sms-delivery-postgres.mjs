@@ -351,6 +351,9 @@ export async function verifySmsDelivery(admin, workerConfig, otherTenant) {
     assert.ok(audit.rowCount > 0);
     for (const secret of [sender, recipient, sid, externalMessageId])
       assert.ok(!JSON.stringify(audit.rows).includes(secret));
+    const refused = { code: "PRIVACY_CONVERSATION_RETAINED" };
+    await assert.rejects(operate("DELETE", sender), refused);
+    assert.deepEqual(await exportSms(recipient), records);
     // A second row may use the original UUID as its external ID. Never
     // reinterpret a receipt using that second source.
     await withFixtureTenant(admin, tenantId, () =>
@@ -379,7 +382,27 @@ export async function verifySmsDelivery(admin, workerConfig, otherTenant) {
     );
     await operate("RETENTION_SWEEP");
     assert.equal((await exportSms(recipient)).length, 1);
-    await operate("DELETE", recipient);
+    const retained = () =>
+      query(
+        "SELECT * FROM delivery_outbox WHERE messaging_conversation_record_id=$1 ORDER BY id",
+        [route.conversation],
+      );
+    const before = (await retained()).rows;
+    assert.ok(before.some((row) => row.id === id && row.state === "DELIVERED"));
+    await assert.rejects(operate("DELETE", sender), refused);
+    const targets =
+      "SELECT FROM privacy_job_targets WHERE target_type='DELIVERY' AND target_id=$1";
+    assert.equal((await query(targets, [id])).rowCount, 0);
+    assert.deepEqual((await retained()).rows, before);
+    const deleted = await operate("DELETE", recipient);
+    assert.equal(deleted.messagingConversations, 2);
+    assert.equal(deleted.deliveryBodies, 2);
+    assert.deepEqual((await retained()).rows, before);
+    const detached = await query(
+      "SELECT id FROM delivery_outbox WHERE id=ANY($1::uuid[]) AND content_redacted_at IS NOT NULL AND messaging_conversation_record_id IS NULL AND NOT EXISTS (SELECT FROM sms_delivery_owners o WHERE o.id=delivery_outbox.id)",
+      [[twilioId, unifonicId]],
+    );
+    assert.equal(detached.rowCount, 2);
     assert.equal(await exportSms(recipient), undefined);
     assert.equal((await transaction(parts)).rowCount, 0);
   } finally {

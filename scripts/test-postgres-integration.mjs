@@ -4171,7 +4171,7 @@ try{
   assert.deepEqual((await tenant(botPrincipal.tenantId,()=>app.query(`SELECT
     (SELECT count(*)::integer FROM privacy_export_artifacts WHERE request_id=$1) AS artifacts,
     (SELECT count(*)::integer FROM privacy_object_cleanup WHERE job_id=$2) AS cleanup`,[exportRequestId,exportJob.id]))).rows,[{artifacts:1,cleanup:0}]);
-  assert.deepEqual(await privacyRepository.exportData(crossTenantExport,crossTenantExport.leaseId),{ticketIds:[],messages:[],participantIdentities:[],metaDirectAliases:[],metaDirectIdentityEvents:[],metaDirectRecipients:[],metaCoexistence:{messages:[],contacts:[]},metaRouting:{events:[],actions:[]},metaBillingEvidence:[],metaAccountPolicies:[],metaManagedAuthority:[],metaFinancialEffects:[],metaAccountTransitions:[],metaCostAssessments:[],metaCostTariffs:[],metaCostStatements:[],metaCostSourceReviewStatus:[{unknownSubjectCoverage:0,unknownRecordSubjectCoverage:0,unresolvedWrites:0}],metaSignupAttempts:[],groupWorkspaceParticipants:[],correlations:[],botConversations:[],botEvents:[],botActions:[]});
+  assert.deepEqual(await privacyRepository.exportData(crossTenantExport,crossTenantExport.leaseId),{ticketIds:[],messages:[],participantIdentities:[],metaDirectAliases:[],metaDirectIdentityEvents:[],metaDirectRecipients:[],metaCoexistence:{messages:[],contacts:[]},metaRouting:{events:[],actions:[]},omnichannelMessaging:{conversations:[],participantAddresses:[],messages:[],receipts:[],channelTypes:[],providerAdapters:[],connections:[],connectionRevisions:[],webhookRoutes:[]},metaBillingEvidence:[],metaAccountPolicies:[],metaManagedAuthority:[],metaFinancialEffects:[],metaAccountTransitions:[],metaCostAssessments:[],metaCostTariffs:[],metaCostStatements:[],metaCostSourceReviewStatus:[{unknownSubjectCoverage:0,unknownRecordSubjectCoverage:0,unresolvedWrites:0}],metaSignupAttempts:[],groupWorkspaceParticipants:[],correlations:[],botConversations:[],botEvents:[],botActions:[]});
   const exportedParticipant=await privacyRepository.exportData(participantExport,participantExport.leaseId);
   assert.deepEqual(exportedParticipant.participantIdentities.map(identity=>identity.external_participant_id),["12025550120@c.us"]);
   assert.deepEqual(exportedParticipant.groupWorkspaceParticipants.map(participant=>participant.external_participant_id),["12025550120@c.us"]);
@@ -6561,7 +6561,7 @@ if (shouldRun("workspaceClosure")) {
     ["platformStatus",()=>verifyPlatformStatus(adminUrl,appUrl)],
     ["webChatSessions",()=>verifyWebChatSessions(adminUrl,appUrl,connectorWorkerConfig)],
     ["messagingProvisioning",()=>verifyMessagingProvisioning(adminUrl,appUrl,cleanupUrl.toString())],
-    ["omnichannelMessagingPrivacy",()=>verifyOmnichannelMessagingPrivacy(adminUrl,appUrl)],
+    ["omnichannelMessagingPrivacy",()=>verifyOmnichannelMessagingPrivacy(adminUrl,appUrl,connectorWorkerConfig)],
     ["productReleases",()=>verifyProductReleases(adminUrl,appUrl,platformOperationsUrl.toString())],
     ["qualificationFixtures", () => verifyQualificationFixtures(adminUrl, appUrl)],
     ["messagingRevisionPublication",()=>verifyMessagingRevisionPublication(adminUrl)],

@@ -59,6 +59,8 @@ const directPostgresScenarios = [
   ["services/workspace-provider/src/repository.ts", "sharedCore"],
   ["services/workspace-provider/src/service.ts", "sharedCore"],
 ];
+const messagingPrivacyPath =
+  /^(?:services|packages|tests)\/.*(?:privacy|retention|deletion|omnichannel)/iu;
 const postgresScenarioHints = [
   [/routing/iu, ["nativeRouting", "clientRouting"]],
   [/membership/iu, ["nativeMembership"]],
@@ -827,6 +829,8 @@ export function postgresScenarioSelection(changes = []) {
   );
   const relevant = files.filter((file) => typeof file === "string");
   const scenarios = new Set(affectedDatabaseScenarios(relevant));
+  if (relevant.some((file) => messagingPrivacyPath.test(file)))
+    scenarios.add("omnichannelMessagingPrivacy");
   const changed = new Set(relevant);
   for (const [file, scenario] of directPostgresScenarios)
     if (changed.has(file)) scenarios.add(scenario);
@@ -848,7 +852,8 @@ function affectedDatabaseScenarios(relevant) {
       (file) =>
         postgresMigrationPath.test(file) ||
         controlApiDatabasePath.test(file) ||
-        coreDatabasePath.test(file),
+        coreDatabasePath.test(file) ||
+        messagingPrivacyPath.test(file),
     )
   )
     return [];

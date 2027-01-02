@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { observeDuration, recordMetric, recordStructuredLog, safeErrorCode } from "@wasalx/observability";
 import { EXPORT_PART_TICKETS } from "./privacy-export-parts.js";
+import { emptyOmnichannelMessagingExport, messagingCounts } from "./omnichannel-messaging-privacy.js";
 import { PrivacyLegalHoldError, PrivacyRepositoryError, type PrivacyJob, type PrivacyRepository, type PrivacyTarget } from "./privacy-repository.js";
 import { PrivacyZammadClient, PrivacyZammadError } from "./privacy-zammad.js";
 import { SecretResolutionError, type SecretResolver } from "./secrets.js";
@@ -157,6 +158,7 @@ export class PrivacyProcessor {
         metaAccountTransitions: artifact.metaAccountTransitions,
         metaRoutingEvents: artifact.metaRoutingEvents,
         metaRoutingActions: artifact.metaRoutingActions,
+        ...artifact.messagingCounts,
         metaManagedAuthority: artifact.metaManagedAuthority,
         metaFinancialEffects: artifact.metaFinancialEffects,
         metaCostAssessments: artifact.metaCostAssessments,
@@ -230,6 +232,7 @@ export class PrivacyProcessor {
     const local = await this.repository.exportData(job, leaseId);
     const metaCoexistence = local.metaCoexistence ?? { messages: [], contacts: [] };
     const metaRouting = local.metaRouting ?? { events: [], actions: [] };
+    const omnichannelMessaging = local.omnichannelMessaging ?? emptyOmnichannelMessagingExport();
     const zammad = await this.zammad(job, leaseId);
     let lastRenewedAt: number | undefined;
     const renewLease = async (force = false) => {
@@ -303,6 +306,7 @@ export class PrivacyProcessor {
         metaAccountPolicies: local.metaAccountPolicies,
         metaAccountTransitions: local.metaAccountTransitions,
         metaRouting,
+        omnichannelMessaging,
         metaManagedAuthority: local.metaManagedAuthority,
         metaFinancialEffects: local.metaFinancialEffects,
         metaCostAssessments: local.metaCostAssessments,
@@ -346,6 +350,7 @@ export class PrivacyProcessor {
       metaAccountTransitions: local.metaAccountTransitions.length,
       metaRoutingEvents: metaRouting.events.length,
       metaRoutingActions: metaRouting.actions.length,
+      messagingCounts: messagingCounts(omnichannelMessaging),
       metaManagedAuthority: local.metaManagedAuthority.length,
       metaFinancialEffects: local.metaFinancialEffects.length,
       metaCostAssessments: local.metaCostAssessments.length,

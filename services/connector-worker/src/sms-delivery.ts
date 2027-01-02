@@ -78,7 +78,7 @@ const smsSource = `
       HAVING count(*)=1)
   JOIN messaging_participant_addresses a ON a.tenant_id=m.tenant_id AND a.conversation_id=v.id
     AND a.id=m.sender_address_id`;
-const smsRecipient = `CASE WHEN m.direction='INBOUND' THEN a.address_value
+export const smsRecipient = `CASE WHEN m.direction='INBOUND' THEN a.address_value
   ELSE m.recipient_addresses#>>'{0,value}' END`;
 const activeSource = `
   AND delivery.channel_type='SMS' AND delivery.connection_id IS NULL AND delivery.content_redacted_at IS NULL
